@@ -19,6 +19,7 @@ import decisions
 import dispatch_state
 import front_matter
 import journal_store
+import native_settings
 import outcomes
 from executor_config import (read_executors, read_session, reset_session, save_session, session_path,
                              validate_execution_config, validate_schema, validate_settings)
@@ -30,28 +31,25 @@ ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ('claude', 'codex', 'pi', 'opencode')
 OPENCODE_NATIVE_REFUSAL = ('native OpenCode dispatch is not supported; use the Herdr route '
                            'in hosts/opencode/workers.md (top-level workers)')
-# Herdr is zloop's built-in worker provider: in a Herdr session every runtime is reachable through it, and a host whose
-# own delegation would come from a third-party extension (Pi) prefers it. Its procedure is hosts/herdr.md. T3 Code is
-# the other built-in provider, but it has no ambient marker: a configuration layer selects it (a `t3` context key or a
-# `{"type": "t3"}` route); outside that selection it is unreachable. Its procedure is hosts/t3.md.
-BUILT_IN_ROUTES = {'herdr': {'type': 'herdr'}, 't3': {'type': 't3'}}
-BUILT_IN_TYPES = ('herdr', 't3')
+# Herdr is zloop's built-in worker provider: in a Herdr session every host runtime is reachable through it, and a host
+# whose own delegation would come from a third-party extension (Pi) prefers it. Its procedure is hosts/herdr.md. T3 Code
+# is the other built-in provider, selected explicitly in `transports` or a direct T3 model binding; its procedure is
+# hosts/t3.md.
 BUILT_IN_GUIDES = {'herdr': 'hosts/herdr.md', 't3': 'hosts/t3.md'}
 EXTENSION_DELEGATION = ('pi',)
 DEFINITIONS = agent_defs.load()
 AGENTS = tuple(sorted(DEFINITIONS['agents']))
 JOBS = DEFINITIONS['jobs']
 DEFAULT_ROUTER = {'type': 'host'}
+ALLOWANCE_KEYS = {'claudeAgent': 'claude'}
 
 
-def check_thinking(policy, value, *, automatic=False):
-    baseline = policy.get('thinking')
-    if isinstance(baseline, dict):
-        if value not in baseline['allowed']:
-            raise ValueError(f'thinking {value!r} is outside allowed {baseline["allowed"]}')
-    elif automatic and (policy.get('mode', 'inherit') != 'override'
-                        or (value != baseline and not policy.get('allow_thinking_override', False))):
-        raise ValueError('agent does not allow this automatic thinking override')
+def check_thinking(policy, value):
+    thinking = policy.get('thinking')
+    if not isinstance(thinking, dict):
+        raise ValueError('model binding does not configure thinking overrides')
+    if value not in thinking['allowed']:
+        raise ValueError(f'thinking {value!r} is outside allowed {thinking["allowed"]}')
 
 
 QUALITY_SIGNALS = {'review_defects': 'review defects', 'repair_rounds': 'repair rounds',
@@ -116,13 +114,11 @@ def recorded_state(trace):
 
 def decision_levels(instance, name, task, eligible_thinking):
     """Thinking choices that remain for a candidate under the task and runtime preflight."""
-    policy = instance.get('models', {'mode': 'inherit'})
-    if policy['mode'] == 'inherit' and task:
-        return []
+    policy = instance['models']
     if 'model' in task and task['model'] != policy.get('model'):
         return []
-    baseline = policy.get('thinking')
-    levels = baseline['allowed'] if isinstance(baseline, dict) else [baseline]
+    thinking = policy.get('thinking')
+    levels = thinking['allowed'] if isinstance(thinking, dict) else [None]
     if 'effort' in task:
         try:
             check_thinking(policy, task['effort'])
@@ -138,6 +134,8 @@ def decision_model_selection(router, candidates, definitions, agent, job, host, 
     """Score permitted model/effort pairs together; the service never supplies launch settings."""
     if not isinstance(assignment, str) or not assignment.strip() or len(assignment) > 16000:
         raise ValueError('Decision model requires a nonempty assignment of at most 16000 characters')
+    if not decision_policy or 'backend' not in decision_policy:
+        raise ValueError('Decision-model router requires decisions.backend configuration')
     options, criteria = {}, {}
     for name, instance in candidates.items():
         for level in decision_levels(instance, name, task, eligible_thinking):
@@ -146,7 +144,7 @@ def decision_model_selection(router, candidates, definitions, agent, job, host, 
             options[key] = {'candidate': name, **({'thinking': level} if level is not None else {})}
             route = definitions.get(name, {})
             criteria[key] = json.dumps({
-                **options[key], 'model': policy.get('model', 'inherited'),
+                **options[key], 'model': policy['model'],
                 'runtime': route.get('target_runtime', 'executor-defined'),
                 'route': route.get('executor_context', instance['executor']['type']),
                 'task_fit': instance.get('description', 'No task-fit description configured.')})
@@ -154,9 +152,6 @@ def decision_model_selection(router, candidates, definitions, agent, job, host, 
         raise ValueError('No permitted model/thinking pairs remain for the explicit task settings')
     if len(options) > 254:
         raise ValueError('System One permits at most 254 worker options plus abstention; narrow the eligible pool')
-    decision_policy = decision_policy or {'backend': {key: value for key, value in router.items()
-                                                      if key not in decisions.ROUTING_KEYS},
-                        'enabled': ['worker-selection']}
     if len(options) == 1:
         # Nothing to choose: settle without inference and keep the phase accounted for.
         reason = 'Only one permitted model/thinking option remains.'
@@ -243,7 +238,7 @@ def shadow_selection(names, catalog, agent, job, seed, levels=None):
     for name in names:
         definition = catalog[name][0] if name in catalog else {}
         # Attempts registered without a candidate name are known by their model ID.
-        known = {name} | {binding['id'] for binding in definition.get('runtimes', {}).values()}
+        known = {name} | {binding['id'] for binding in definition.get('bindings', ())}
         successes = sum(counts.get(key, {}).get('successes', 0) for key in known)
         failures = sum(counts.get(key, {}).get('failures', 0) for key in known)
         cost = definition.get('cost')
@@ -288,17 +283,12 @@ def allowance_refusal(unavailable):
 
 
 def weight(runtime, levels):
-    return PRESSURE_WEIGHTS.get(levels.get(runtime), COST_WEIGHT)
+    return PRESSURE_WEIGHTS.get(levels.get(ALLOWANCE_KEYS.get(runtime, runtime)), COST_WEIGHT)
 
 
 def select_candidate(pool, candidate, recommendation, eligible_candidates, task,
-                     *, overrides=None, definitions=None, target_runtime=None, configured_candidates=None,
-                     default_runtime=None):
-    """Validate a recommendation or pin; never infer runtime support from model names.
-
-    Profile overrides are keyed by worker runtime; a rule route over a pool spanning runtimes
-    passes the runtime whose entry applies (`default_runtime`); a plain profile router passes none.
-    """
+                     *, overrides=None, configured_candidates=None):
+    """Validate a recommendation, profile override or pin; never infer runtime support from model names."""
     candidates = pool['candidates']
     eligible = list(candidates) if eligible_candidates is None else eligible_candidates
     if (not isinstance(eligible, list) or any(not isinstance(name, str) or name not in candidates
@@ -337,15 +327,7 @@ def select_candidate(pool, candidate, recommendation, eligible_candidates, task,
             thinking = recommendation.get('thinking')
     else:
         source, reason = 'sole-candidate', 'Only one eligible candidate remains.'
-    definitions = definitions or {}
-    runtime = target_runtime or definitions.get(candidate, {}).get('target_runtime')
-    if runtime is None:
-        possible = {definitions.get(name, {}).get('target_runtime') for name in eligible}
-        if len(possible) == 1:
-            runtime = possible.pop()
-        elif candidate is None:
-            runtime = default_runtime
-    override = (overrides or {}).get(runtime, {}) if not pinned else {}
+    override = dict(overrides or {}) if not pinned else {}
     if 'candidate' in override:
         preferred = override['candidate']
         if preferred not in eligible:
@@ -356,7 +338,7 @@ def select_candidate(pool, candidate, recommendation, eligible_candidates, task,
             if candidate is None:
                 return None, None, dict(info, status='selection_required')
         else:
-            candidate, source, reason = preferred, 'profile', f'Configured choice for worker runtime {runtime}.'
+            candidate, source, reason = preferred, 'profile', 'Configured profile choice.'
     if candidate is None:
         if len(eligible) != 1:
             return None, None, dict(info, status='selection_required')
@@ -365,83 +347,109 @@ def select_candidate(pool, candidate, recommendation, eligible_candidates, task,
         thinking = override['thinking']
         info['profile_thinking'] = thinking
     instance = candidates[candidate]
-    policy = instance.get('models', {'mode': 'inherit'})
+    policy = instance['models']
     if thinking is not None and 'effort' not in task:
         try:
-            check_thinking(policy, thinking, automatic=True)
+            check_thinking(policy, thinking)
         except ValueError as error:
             return None, None, dict(info, status='selection_required', selection_error=str(error))
-        if thinking == policy.get('thinking'):
+        if thinking == (policy.get('thinking') or {}).get('default'):
             thinking = None
     else:
         thinking = None
     if 'model' in task and task['model'] != policy.get('model'):
-        raise ValueError('task model conflicts with candidate; select a candidate or an explicit --route-choice')
+        raise ValueError('task model conflicts with candidate; select a candidate')
     info.update(candidate=candidate, selection_source=source, selection_reason=reason)
     return instance, thinking, info
 
 
-def expand_executor_type(instance, executor_types):
-    """Resolve a named skill usage while leaving assignment and model policy intact."""
-    name = instance['executor']['type']
-    if name in ('subagent', 'skill', 'bash'):
-        return instance, {}
-    if name not in executor_types and name in BUILT_IN_TYPES:
-        # Built-in types are the lowest layer: a user, project or session type of the same name replaces them.
-        return instance, {'configured_executor_type': name, 'executor_definition_source': 'built-in'}
-    if name not in executor_types:
-        raise ValueError(f'Unknown executor type {name!r}; define it in executor_types')
-    definition, source = executor_types[name]
-    return dict(instance, executor=definition), {
-        'configured_executor_type': name, 'executor_definition_source': source}
-
-
-def expand_model(name, catalog, runtimes, host, target_runtime=None):
-    """Resolve a model's runtime binding and a launch route available to this caller."""
+def expand_model(name, catalog, transports, host, target_runtime=None, target_provider=None):
+    """Resolve a model's ordered bindings and launch transport available to this caller."""
     if name not in catalog:
         raise ValueError(f'Unknown model definition {name!r}')
     definition, source = catalog[name]
-    bindings = definition['runtimes']
-    for runtime in bindings:
-        if runtime not in runtimes:
-            raise ValueError(f'Unknown runtime configuration {runtime!r} for model {name!r}')
-    ordered = ([host] if host in bindings else []) + [runtime for runtime in bindings if runtime != host]
+    model_thinking = definition.get('thinking')
+    indexed = list(enumerate(definition['bindings']))
+    ordered = ([pair for pair in indexed if pair[1].get('runtime') == host]
+               + [pair for pair in indexed if pair[1].get('runtime') != host])
     if target_runtime is not None:
-        ordered = [runtime for runtime in ordered if runtime == target_runtime]
-    for runtime in ordered:
-        runtime_definition, runtime_source = runtimes[runtime]
-        executors = runtime_definition['executors']
-        contexts = [host]
-        if 't3' in executors:
-            # T3 Code is never ambient: only an explicit `t3` context key selects it, after the
-            # caller's own key and before the Herdr fallback.
-            contexts.append('t3')
-        if os.environ.get('HERDR_ENV') == '1' and host in EXTENSION_DELEGATION:
-            # Pi's own delegation is a third-party extension, so Herdr precedes the caller key in a Herdr session.
-            contexts.insert(0, 'herdr')
-        elif os.environ.get('HERDR_ENV') == '1':
-            contexts.append('herdr')
-        context = next((name for name in contexts if name in executors or name in BUILT_IN_ROUTES), None)
-        if context is None:
-            continue
-        binding = bindings[runtime]
-        policy = {key: binding[key] for key in ('thinking', 'allow_thinking_override') if key in binding}
-        instance = {'executor': executors.get(context) or BUILT_IN_ROUTES[context],
-                    'description': definition['description'],
-                    'models': dict(policy, mode='override', model=binding['id'])}
-        if runtime == 'opencode' and instance['executor']['type'] == 'subagent':
-            return None, OPENCODE_NATIVE_REFUSAL
-        return instance, {'executor_context': context, 'target_runtime': runtime,
-                          'model_definition_source': source,
-                          'model_binding_source': source + '.runtimes.' + runtime,
-                          't3_provider': binding.get('provider'),
-                          'executor_source': (runtime_source + '.executors.' + context if context in executors
-                                              else 'built-in')}
-    return None, f'No configured route from {host!r} to model runtimes {ordered} in this environment'
+        ordered = [pair for pair in ordered if pair[1].get('runtime') == target_runtime]
+    opencode_blocked = False
+    for index, binding in ordered:
+        effective_thinking = binding['thinking'] if 'thinking' in binding else model_thinking
+        thinking_source = f'{source}.bindings[{index}].thinking' if 'thinking' in binding else f'{source}.thinking'
+        binding_source = f'{source}.bindings[{index}]'
+        models_policy = {'model': binding['id'],
+                         **({'thinking': effective_thinking} if effective_thinking is not None else {})}
+        if binding.get('transport') == 't3':
+            provider = binding['provider']
+            if target_provider is not None and provider != target_provider:
+                continue
+            t3_opt = binding.get('thinking_option') or native_settings.t3_option(provider)
+            executor = {'type': 't3', **({'environment': binding['environment']} if binding.get('environment') else {})}
+            instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
+            return instance, {'executor_context': 't3', 'target_runtime': provider,
+                              't3_provider': provider, **({'t3_option': t3_opt} if t3_opt else {}),
+                              'model_definition_source': source, 'model_binding_source': binding_source,
+                              'thinking_source': thinking_source, 'executor_source': binding_source}
+        runtime = binding['runtime']
+        if runtime == 'opencode' and target_provider is None and host == 'opencode':
+            opencode_blocked = True
+        default_transports = [] if runtime == 'opencode' else ['subagent']
+        raw_list, transport_source = transports.get(runtime, (default_transports, 'built-in'))
+        entries = [(dict(type=entry) if isinstance(entry, str) else dict(entry), transport_source)
+                   for entry in raw_list]
+        if os.environ.get('HERDR_ENV') == '1' and not any(entry['type'] == 'herdr' for entry, _ in entries):
+            if host in EXTENSION_DELEGATION and runtime == host and transport_source == 'built-in':
+                entries.insert(0, ({'type': 'herdr'}, 'built-in'))
+            else:
+                entries.append(({'type': 'herdr'}, 'built-in'))
+        for entry, entry_source in entries:
+            kind = entry['type']
+            if target_provider is not None and kind != 't3':
+                continue
+            if kind == 'subagent':
+                if runtime == 'opencode':
+                    opencode_blocked = True
+                    continue
+                agent_name = entry.get('agent')
+                if agent_name:
+                    allowed_callers = entry.get('callers') or (runtime,)
+                    if host not in allowed_callers:
+                        continue
+                    executor = {'type': 'subagent', 'config': {'agent': agent_name}}
+                else:
+                    if host != runtime:
+                        continue
+                    executor = {'type': 'subagent'}
+                context = host
+                metadata = {}
+            elif kind == 'herdr':
+                if os.environ.get('HERDR_ENV') != '1':
+                    continue
+                executor = {'type': 'herdr'}
+                context = 'herdr'
+                metadata = {}
+            else:  # t3
+                provider = entry.get('provider') or native_settings.DEFAULT_T3_PROVIDERS[runtime]
+                if target_provider is not None and provider != target_provider:
+                    continue
+                t3_opt = entry.get('thinking_option') or native_settings.t3_option(provider, runtime)
+                executor = {'type': 't3',
+                            **({'environment': entry['environment']} if entry.get('environment') else {})}
+                context = 't3'
+                metadata = {'t3_provider': provider, **({'t3_option': t3_opt} if t3_opt else {})}
+            instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
+            return instance, {'executor_context': context, 'target_runtime': runtime,
+                              'model_definition_source': source, 'model_binding_source': binding_source,
+                              'thinking_source': thinking_source, 'executor_source': entry_source, **metadata}
+    if opencode_blocked:
+        return None, OPENCODE_NATIVE_REFUSAL
+    return None, f'No configured route from {host!r} for model {name!r} in this environment'
 
 
 class NoRoute(ValueError):
-    """The one `--route` refusal, by its exit status, under which a review may be local: no reachable runtime."""
+    """The one refusal, by its exit status, under which a review may be local: no reachable runtime."""
     exit_status = 3
 
 
@@ -456,7 +464,7 @@ def route_argv(repo, host, reports):
     the review's worktree, which a reviewer that starts its own process needs for its launch controls."""
     python = Path(__file__).resolve().parents[1] / '.venv/bin/python'
     return [str(python) if python.is_file() else sys.executable, str(Path(__file__).resolve()), '--repo', str(repo),
-            '--host', host, '--route', '--job', 'diff-review', '--worktree', str(review_worktree(repo, reports)),
+            '--host', host, '--job', 'diff-review', '--worktree', str(review_worktree(repo, reports)),
             '--reports', str(reports)]
 
 
@@ -473,23 +481,25 @@ def ask_route(repo, host, reports, timeout, cwd=None):
     return {'status': result.get('status', 'resolved'), 'result': result}
 
 
-def profile_entry(profile, agent, job, job_pool=None):
+def profile_entry(profile, agent, job, pool_candidates=None):
     """A routing profile's overrides for this job, or else for its agent. When the job has its own pool,
     an agent-level override applies only where its candidate belongs to that pool."""
     if job in profile:
         return profile[job]
     entry = profile.get(agent, {})
-    if job_pool is None:
+    if pool_candidates is None:
         return entry
-    return {runtime: override for runtime, override in entry.items()
-            if override.get('candidate') is None or override['candidate'] in job_pool}
+    if 'candidate' in entry and entry['candidate'] not in pool_candidates:
+        return {}
+    return entry
 
 
-def resolve_execution(repo, user_config, user_executors, host, agent, task, choice=None, config_profile=None,
+def resolve_execution(repo, user_executors, host, agent, task, config_profile=None,
                       adaptive_thinking=None, *, job=None, session_id=None, candidate=None, selection=None,
-                      eligible_candidates=None, list_candidates=False, target_runtime=None, assignment=None,
-                      eligible_thinking=None, journal=None, assignment_id=None, excluded_candidates=None,
-                      after_failure=None, worktree=None, reports=None, offline=False, deny_hosts=()):
+                      eligible_candidates=None, list_candidates=False, target_runtime=None, target_provider=None,
+                      assignment=None, eligible_thinking=None, journal=None, assignment_id=None,
+                      excluded_candidates=None, after_failure=None, worktree=None, reports=None, offline=False,
+                      deny_hosts=()):
     if job is not None:
         if job not in JOBS:
             raise ValueError(f'Unknown job {job!r}; jobs: {", ".join(sorted(JOBS))}')
@@ -530,6 +540,8 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
     require_url = dispatch_state.destination_check(deny_hosts)
     catalog = {name: (definition, f'{path}:models.{name}')
                for path, data in layers for name, definition in data.get('models', {}).items()}
+    transports = {name: (entries, f'{path}:transports.{name}')
+                  for path, data in layers for name, entries in data.get('transports', {}).items()}
     allow_training, include_critical, backends, checked = False, False, {}, {}
     for _, data in layers:
         allow_training = data.get('allow_training', allow_training)
@@ -561,41 +573,41 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
 
     def spent(name, runtime):
         # Only a subscription model spends an allowance; free and local ones do not. A model names the reading it
-        # spends (`allowance`), else its worker runtime does: a Pi binding can spend a Claude or Codex subscription.
+        # spends (`allowance`), else its worker runtime/provider does.
         definition = catalog[name][0]
-        return (pressure.get(definition.get('allowance', runtime)) == 'critical'
-                and COSTS.get(definition.get('cost'), 1.0) > 0)
+        key = definition.get('allowance', ALLOWANCE_KEYS.get(runtime, runtime))
+        return pressure.get(key) == 'critical' and COSTS.get(definition.get('cost'), 1.0) > 0
 
     def critical(name, runtime):
-        return CRITICAL.format(provider=catalog[name][0].get('allowance', runtime))
-    runtimes = {name: (definition, f'{path}:runtimes.{name}')
-                for path, data in layers for name, definition in data.get('runtimes', {}).items()}
-    executor_types = {name: (definition, f'{path}:executor_types.{name}')
-                      for path, data in layers for name, definition in data.get('executor_types', {}).items()}
-    instance, source = None, None
-    # Layers run user → project → session; within one layer a job's entry wins over its agent's.
+        key = catalog[name][0].get('allowance', ALLOWANCE_KEYS.get(runtime, runtime))
+        return CRITICAL.format(provider=key)
+
+    instance, source, explicit_found = None, None, False
+    # Layers run user -> project -> session; within one layer a job's entry wins over its agent's.
     for path, data in layers:
         if job in data.get('jobs', {}):
-            instance, source = data['jobs'][job], f'{path}:jobs.{job}'
+            instance, source, explicit_found = data['jobs'][job], f'{path}:jobs.{job}', True
         elif agent in data.get('agents', {}):
-            instance, source = data['agents'][agent], f'{path}:agents.{agent}'
-    if choice is not None:
-        validate_execution_config({'agents': {agent: choice}}, 'task choice')
-        if 'executor' not in choice:
-            raise ValueError('task choice requires a complete single agent instance')
-        instance, source = choice, 'task choice'
+            instance, source, explicit_found = data['agents'][agent], f'{path}:agents.{agent}', True
+    if not explicit_found:
+        if job is not None and any(job in (defn.get('roles') or ()) for defn, _ in catalog.values()):
+            role_candidates = [name for name, (defn, _) in catalog.items() if job in (defn.get('roles') or ())]
+            role_source = f'models.roles.{job}'
+        else:
+            role_candidates = [name for name, (defn, _) in catalog.items() if agent in (defn.get('roles') or ())]
+            role_source = f'models.roles.{agent}'
+        if role_candidates:
+            instance, source = {'candidates': role_candidates}, role_source
     pooled = instance is not None and 'candidates' in instance
     configured_candidates = list(instance['candidates']) if pooled else []
-    job_pool = configured_candidates if pooled and ':jobs.' in (source or '') else None
+    job_pool = configured_candidates if (pooled and (':jobs.' in (source or '') or source == f'models.roles.{job}')) else None
     if profile is not None and job_pool is not None:
         overrides = metadata['profile_overrides'] = profile_entry(profiles[profile][0], agent, job, job_pool)
     definitions = {}
     if target_runtime is not None and target_runtime not in HOSTS:
         raise ValueError(f'Unknown target runtime {target_runtime!r}')
-    if target_runtime is not None and not (instance is not None and (
-            'model' in instance or (pooled and isinstance(instance['candidates'], list)))):
-        raise ValueError('An explicit target runtime requires a catalog model reference or pool; '
-                         'complete executor instances determine their own destination')
+    if (target_runtime is not None or target_provider is not None) and instance is None:
+        raise ValueError('An explicit target runtime or provider requires a configured model or pool')
     if pooled:
         if eligible_candidates is not None and (
                 not isinstance(eligible_candidates, list)
@@ -608,37 +620,24 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
                 raise ValueError('candidates cannot be both eligible and excluded: ' + ', '.join(both))
             if eligible_candidates is None:
                 eligible_candidates = [name for name in configured_candidates if name not in excluded_candidates]
-        for runtime, override in overrides.items():
-            name = override.get('candidate')
-            if name is None:
-                continue
-            if name not in instance['candidates']:
+        if 'candidate' in overrides:
+            name = overrides['candidate']
+            if name not in configured_candidates:
                 raise ValueError(f'Profile candidate {name!r} is outside the pool at {source}')
-            if isinstance(instance['candidates'], list):
-                if name not in catalog or runtime not in catalog[name][0]['runtimes']:
-                    raise ValueError(f'Profile candidate {name!r} has no {runtime!r} binding')
-                binding = catalog[name][0]['runtimes'][runtime]
-                if 'thinking' in override:
-                    check_thinking(dict(binding, mode='override'), override['thinking'], automatic=True)
-        if isinstance(instance['candidates'], list) and overrides and target_runtime is None:
-            baseline = candidate
-            if baseline is None:
-                try:
-                    value = json.loads(selection) if isinstance(selection, str) else selection
-                    baseline = value.get('candidate') if isinstance(value, dict) else None
-                except ValueError:
-                    pass
-            if baseline in instance['candidates'] and (eligible_candidates is None or baseline in eligible_candidates):
-                resolved, detail = expand_model(baseline, catalog, runtimes, host)
-                if resolved is not None:
-                    target_runtime = detail['target_runtime']
-    if pooled and isinstance(instance['candidates'], list):
+            if name not in catalog:
+                raise ValueError(f'Unknown model definition {name!r}')
+            if 'thinking' in overrides:
+                probe, _ = expand_model(name, catalog, transports, host, target_runtime, target_provider)
+                if probe is not None:
+                    check_thinking(probe['models'], overrides['thinking'])
+                else:
+                    check_thinking(catalog[name][0], overrides['thinking'])
         expanded, unavailable = {}, {}
-        for name in instance['candidates']:
+        for name in configured_candidates:
             if name in catalog and catalog[name][0].get('data') == 'trains' and not allow_training:
                 unavailable[name] = TRAINING
                 continue
-            resolved, detail = expand_model(name, catalog, runtimes, host, target_runtime)
+            resolved, detail = expand_model(name, catalog, transports, host, target_runtime, target_provider)
             if resolved is None:
                 unavailable[name] = detail
             elif spent(name, detail['target_runtime']):
@@ -662,7 +661,7 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
         name = instance['model']
         if name in catalog and catalog[name][0].get('data') == 'trains' and not allow_training:
             raise ValueError(f'Model {name!r}: {TRAINING}')
-        resolved, detail = expand_model(name, catalog, runtimes, host, target_runtime)
+        resolved, detail = expand_model(name, catalog, transports, host, target_runtime, target_provider)
         if resolved is None:
             raise NoRoute(f'Model {name!r}: {detail}')
         if spent(name, detail['target_runtime']):
@@ -674,21 +673,6 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
             if blocked := mandate_exclusion(backend):
                 raise ValueError(f'Model {name!r}: {blocked}')
             metadata.update(backend=backend, capacity=backends[backend])
-    if pooled:
-        expanded = {}
-        for name, value in instance['candidates'].items():
-            expanded[name], detail = expand_executor_type(value, executor_types)
-            if (expanded[name]['executor']['type'] == 'subagent'
-                    and not expanded[name]['executor'].get('config', {}).get('agent')):
-                definitions.setdefault(name, {}).setdefault('target_runtime', host)
-            if detail:
-                definitions.setdefault(name, {}).update(detail)
-        instance = dict(instance, candidates=expanded)
-        if definitions:
-            metadata['candidate_routes'] = definitions
-    elif instance is not None:
-        instance, detail = expand_executor_type(instance, executor_types)
-        metadata.update(detail)
     if eligible_thinking is not None:
         if not pooled or not isinstance(eligible_thinking, dict):
             raise ValueError('eligible thinking requires a candidate pool and a JSON candidate-to-levels object')
@@ -698,8 +682,8 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
                     or len(set(levels)) != len(levels)):
                 raise ValueError('eligible thinking requires configured candidate IDs and unique levels')
             if name in instance['candidates']:
-                baseline = instance['candidates'][name].get('models', {}).get('thinking')
-                permitted = baseline['allowed'] if isinstance(baseline, dict) else [baseline]
+                baseline = instance['candidates'][name]['models'].get('thinking')
+                permitted = baseline['allowed'] if isinstance(baseline, dict) else [None]
                 if any(level not in permitted for level in levels):
                     raise ValueError(f'eligible thinking for {name!r} exceeds configured thinking choices')
         metadata['eligible_thinking'] = eligible_thinking
@@ -736,14 +720,14 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
                                  '; '.join(f'{name}: {reason}' for name, reason in unavailable.items()))
         metadata['candidate_pool'] = instance
         pool = instance
-        # Shadow scoring weighs every reachable candidate the host did not exclude, whatever the route's runtime.
+        # Shadow scoring weighs every reachable candidate the host did not exclude, whatever the targeted runtime.
         competing = {}
         for name in configured_candidates:
             if ((eligible_candidates is None or name in eligible_candidates) and name in catalog
                     and (catalog[name][0].get('data') != 'trains' or allow_training)
                     and not checked.get(catalog[name][0].get('backend'))
                     and not mandate_exclusion(catalog[name][0].get('backend'))):
-                reachable, route = expand_model(name, catalog, runtimes, host)
+                reachable, route = expand_model(name, catalog, transports, host)
                 if reachable is not None and not spent(name, route['target_runtime']):
                     competing[name] = route['target_runtime']
         if eligible_candidates is not None:
@@ -755,22 +739,17 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
             rule_profile = router.get('fallback_profile')
             if rule_profile is None:
                 raise ValueError('router consult "after-failure" needs a fallback_profile as its rule route')
-            rule = profile_entry(profiles[rule_profile][0], agent, job, job_pool)
-            usable = [runtime for runtime, entry in rule.items()
-                      if entry.get('candidate') in (eligible_candidates or pool['candidates'])
-                      and definitions.get(entry['candidate'], {}).get('target_runtime') == runtime]
-            rule_runtime = host if host in usable else usable[0] if len(usable) == 1 else None
-            try:
-                settled = select_candidate(pool, None, None, eligible_candidates, task, overrides=rule,
-                                           definitions=definitions, target_runtime=target_runtime,
-                                           configured_candidates=configured_candidates,
-                                           default_runtime=rule_runtime)[2]
-            except ValueError:
-                settled = {}  # The rule cannot route this assignment; consult as usual.
-            if settled.get('selection_source') == 'profile':
-                overrides, decision_requested = rule, False
-                metadata.update(config_profile=rule_profile, profile_source=profiles[rule_profile][1],
-                                profile_overrides=rule, rule_route=True)
+            rule = profile_entry(profiles[rule_profile][0], agent, job, configured_candidates)
+            if rule.get('candidate') in (eligible_candidates or pool['candidates']):
+                try:
+                    settled = select_candidate(pool, None, None, eligible_candidates, task,
+                                               overrides=rule, configured_candidates=configured_candidates)[2]
+                except ValueError:
+                    settled = {}  # The rule cannot route this assignment; consult as usual.
+                if settled.get('selection_source') == 'profile':
+                    overrides, decision_requested = rule, False
+                    metadata.update(config_profile=rule_profile, profile_source=profiles[rule_profile][1],
+                                    profile_overrides=rule, rule_route=True)
         if decision_requested:
             if adaptive_thinking is not None:
                 raise ValueError('Use decision-model thinking selection or --adaptive-thinking, not both')
@@ -815,7 +794,7 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
                                 eligible_candidates=eligible, candidates=pool['candidates'],
                                 selection_router=DEFAULT_ROUTER)
                 # Deterministic recovery: apply the configured profile before asking the host.
-                overrides = profile_entry(profiles[fallback][0], agent, job, job_pool)
+                overrides = profile_entry(profiles[fallback][0], agent, job, configured_candidates)
                 metadata.update(config_profile=fallback, profile_source=profiles[fallback][1],
                                 profile_overrides=overrides, selection_error=str(error))
                 metadata['decision_warnings'] = metadata['decision_warnings'] + [{
@@ -824,9 +803,7 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
                 decision_requested, selection = False, None
         instance, recommended_thinking, info = select_candidate(
             pool, candidate, selection, eligible_candidates, task,
-            overrides=overrides, definitions=definitions, target_runtime=target_runtime,
-            configured_candidates=configured_candidates,
-            default_runtime=rule_runtime if metadata.get('rule_route') else None)
+            overrides=overrides, configured_candidates=configured_candidates)
         metadata.update(info)
         if info.get('status') == 'selection_required':
             return dict(metadata, host=host, agent=agent, job=job, route_source=source,
@@ -852,63 +829,55 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
             if adaptive_thinking is not None:
                 raise ValueError('use selection thinking or adaptive thinking, not both')
             adaptive_thinking = recommended_thinking
-    elif choice is None and any(value is not None for value in (candidate, selection, eligible_candidates)):
+    elif any(value is not None for value in (candidate, selection, eligible_candidates)):
         raise ValueError('candidate selection requires a configured candidate pool')
-    if not pooled and 'target_runtime' not in metadata and pressure.get(host) == 'critical' and (
-            instance is None or (instance['executor']['type'] == 'subagent'
-                                 and not instance['executor'].get('config', {}).get('agent'))):
-        raise ValueError(f'Native route: {CRITICAL.format(provider=host)}')  # A catalog model's own cost decides.
     if instance is None:
         if host == 'opencode':
             raise NoRoute(OPENCODE_NATIVE_REFUSAL)
+        if not include_critical and pressure.get(host) == 'critical':
+            raise ValueError(f'Native route: {CRITICAL.format(provider=host)}')
         if adaptive_thinking is not None:
-            raise ValueError('adaptive thinking requires an agent with allow_thinking_override: true')
-        result = resolve(repo, user_config, host, agent, task)
-        result.update(host=host, job=job, executor='native', executor_type='subagent',
-                      executor_config={}, native_dispatch=True, model_mode='existing',
-                      route_source=source, allow_thinking_override=False, **metadata,
-                      executor_guide=str(ROOT / 'hosts/executors/subagent.md'))
-        return result
+            raise ValueError('adaptive thinking requires a configured model with bounded thinking')
+        validate_settings(task, 'task', runtime_labels=True)
+        settings = {key: value for key, value in task.items() if value is not None}
+        sources = {key: 'task' for key in task}
+        return dict(host=host, agent=agent, job=job, settings=settings, sources=sources, files=[],
+                    executor='native', executor_type='subagent', executor_config={}, native_dispatch=True,
+                    route_source=source, **metadata,
+                    executor_guide=str(ROOT / 'hosts/executors/subagent.md'))
     executor = instance['executor']
     kind, config = executor['type'], executor.get('config', {})
     native = kind == 'subagent' and not config.get('agent')
     if native and metadata.get('target_runtime', host) == 'opencode':
         raise NoRoute(OPENCODE_NATIVE_REFUSAL)
-    policy = instance.get('models', {'mode': 'inherit'})
-    mode = policy['mode']
+    policy = instance['models']
     validate_settings(task, 'task', runtime_labels=True)
-    if mode == 'inherit' and task:
-        raise ValueError('inherit conflicts with task model/thinking; choose override mode explicitly')
     thinking = policy.get('thinking')
     bounded = isinstance(thinking, dict)
-    allow_thinking_override = bounded or policy.get('allow_thinking_override', False)
-    if bounded and 'model' in task and task['model'] != policy.get('model'):
-        raise ValueError('task model conflicts with bounded thinking; use an explicit --route-choice')
-    if bounded and 'effort' in task:
+    if 'model' in task and task['model'] != policy['model']:
+        raise ValueError('task model conflicts with configured model binding')
+    if 'effort' in task:
         check_thinking(policy, task['effort'])
     if adaptive_thinking is not None:
-        if not allow_thinking_override:
-            raise ValueError('agent does not allow automatic thinking overrides')
+        if not bounded:
+            raise ValueError('model binding does not configure thinking overrides')
         if 'effort' in task:
             raise ValueError('explicit user thinking takes precedence; omit adaptive thinking')
         validate_settings({'effort': adaptive_thinking}, 'adaptive thinking', runtime_labels=True)
         if adaptive_thinking == 'native':
             raise ValueError('adaptive thinking requires a runtime label, not native')
-        check_thinking(policy, adaptive_thinking, automatic=True)
-    settings = {}
-    sources = {}
-    if mode == 'override':
-        for field, key in (('model', 'model'), ('thinking', 'effort')):
-            if field in policy:
-                settings[key] = thinking['default'] if field == 'thinking' and bounded else policy[field]
-                sources[key] = (metadata['model_binding_source'] + '.' + ('id' if field == 'model' else field)
-                                if 'model_binding_source' in metadata else source + '.models.' + field)
-        for key, value in task.items():
-            if value is None:
-                settings.pop(key, None)
-            else:
-                settings[key] = value
-            sources[key] = 'task'
+        check_thinking(policy, adaptive_thinking)
+    settings = {'model': policy['model']}
+    sources = {'model': metadata.get('model_binding_source', source) + '.id'}
+    if bounded:
+        settings['effort'] = thinking['default']
+        sources['effort'] = metadata.get('thinking_source', source)
+    for key, value in task.items():
+        if value is None:
+            settings.pop(key, None)
+        else:
+            settings[key] = value
+        sources[key] = 'task'
     if adaptive_thinking is not None:
         settings['effort'] = adaptive_thinking
         sources['effort'] = 'adaptive thinking'
@@ -933,7 +902,6 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
             if pooled:
                 raise ValueError(f'candidate {selected!r} is not eligible; {full}')
             raise ValueError(f'Model {name!r}: {full}')
-    # Named delegates and skills can forward to another runtime; the host is not the destination.
     environment = None
     if kind == 't3':
         if offline:
@@ -953,28 +921,20 @@ def resolve_execution(repo, user_config, user_executors, host, agent, task, choi
                 raise NoRoute(f'T3 environment preflight failed at {verdict["reason"]}: '
                               f'{verdict.get("detail", "")}')
         provider = metadata.get('t3_provider')
-        if not provider and target_runtime:
-            raise NoRoute(f'Model binding for {target_runtime!r} names no T3 provider: '
-                          "add models.<name>.runtimes.<runtime>.provider (the T3 provider instance id)")
-    if kind == 't3' and provider:
-        # The T3 provider instance id rides the settings: `t3 thread start --provider` uses it.
-        settings = {**settings, 'provider': provider}
-    scope_fields = ({} if kind != 'bash' else
-                    {'worktree': str(worktree) if worktree else None,
-                     'reports': str(reports) if reports else None})
+        if provider:
+            settings = {**settings, 'provider': provider}
+        if 'effort' in settings and not (metadata.get('t3_option') or native_settings.t3_option(provider, runtime)):
+            raise NoRoute(f'T3 route for provider {provider!r} sets thinking without a known thinking_option')
     return {'host': host, 'agent': agent, 'job': job,
             'settings': settings, 'sources': sources, 'files': [],
             'executor': 'native' if native else kind, 'executor_type': kind,
-            'executor_config': config, 'native_dispatch': native, 'model_mode': mode,
-            'allow_thinking_override': allow_thinking_override,
+            'executor_config': config, 'native_dispatch': native,
             **({'environment': verdict['environment']['id'],
                 'environment_access': verdict['environment']} if environment is not None else {}),
-            'thinking_baseline': thinking['default'] if bounded else thinking,
+            'thinking_baseline': thinking['default'] if bounded else None,
             **({'thinking_allowed': thinking['allowed']} if bounded else {}),
             'route_source': source, **metadata, **({'launch': launch} if launch else {}),
-            **scope_fields,
-            'executor_guide': str(ROOT / {'bash': 'runtime/config/bash-executor.md', **BUILT_IN_GUIDES}.get(
-                kind, f'hosts/executors/{kind}.md'))}
+            'executor_guide': str(ROOT / BUILT_IN_GUIDES.get(kind, f'hosts/executors/{kind}.md'))}
 
 
 PI_TOOLS = {'none': ('read', 'grep', 'find', 'ls', 'bash'), 'worktree': ('read', 'bash', 'edit', 'write', 'grep', 'find', 'ls')}
@@ -1057,41 +1017,6 @@ def launch_controls(runtime, agent, settings, repo, worktree=None, reports=None)
         'filesystem': sorted(['read :root'] + [f'write {path}' for path in writable])}}
 
 
-def read_config(path):
-    if not path.exists():
-        return {}
-    data = json.loads(path.read_text())
-    if not isinstance(data, dict) or set(data) - set(HOSTS):
-        raise ValueError(f'{path}: expected host keys {HOSTS}')
-    for host, entries in data.items():
-        if not isinstance(entries, dict) or set(entries) - set(AGENTS + ('defaults',)):
-            raise ValueError(f'{path}:{host}: unknown agent or invalid object')
-        for agent, settings in entries.items():
-            validate_settings(settings, f'{path}:{host}.{agent}')
-    return data
-
-
-def resolve(repo, user_config, host, agent, task):
-    settings, sources = {}, {}
-    files = (user_config, repo / '.zloop/models.json')
-    layers = []
-    for path in files:
-        data = read_config(path).get(host, {})
-        for key in ('defaults', agent):
-            layers.append((data.get(key, {}), f'{path}:{host}.{key}'))
-    validate_settings(task, 'task', runtime_labels=True)
-    layers.append((task, 'task'))
-    for values, source in layers:
-        for key, value in values.items():
-            if value is None:
-                settings.pop(key, None)
-            else:
-                settings[key] = value
-            sources[key] = source
-    return {'host': host, 'agent': agent, 'settings': settings,
-            'sources': sources, 'files': [str(path) for path in files]}
-
-
 def native_profile(result):
     host, agent, settings = result['host'], result['agent'], result['settings']
     if host != 'claude':
@@ -1141,8 +1066,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', required=True, type=Path,
                         help='canonical project checkout, not the worker worktree')
-    parser.add_argument('--user-config', type=Path,
-                        default=Path.home() / '.config/zloop/models.json')
     parser.add_argument('--host', required=True, choices=HOSTS)
     who = parser.add_mutually_exclusive_group(required=True)
     who.add_argument('--agent', choices=AGENTS, help='inspect or edit settings for an agent')
@@ -1150,31 +1073,30 @@ def main():
     parser.add_argument('--model', help='explicit task override; native masks saved overrides')
     parser.add_argument('--thinking', '--effort', dest='effort',
                         help='explicit thinking label within bounds; native removes an unbounded override')
-    parser.add_argument('--adaptive-thinking', help='agent-chosen thinking label; requires --route and opt-in')
+    parser.add_argument('--adaptive-thinking', help='agent-chosen thinking label; requires bounded thinking')
     parser.add_argument('--profile', action='store_true', help='also render a native profile; no writes')
-    parser.add_argument('--config-profile', help='select a named configuration profile; requires --route')
+    parser.add_argument('--config-profile', help='select a named configuration profile')
     parser.add_argument('--target-runtime', choices=HOSTS,
-                        help='worker runtime for catalog selection/profile lookup; requires --route')
-    parser.add_argument('--route', action='store_true', help='resolve the worker executor and model policy')
-    parser.add_argument('--offline', action='store_true', help='resolve without network checks; requires --route')
+                        help='worker host runtime for binding selection')
+    parser.add_argument('--target-provider', help='T3 provider instance id for binding selection')
+    parser.add_argument('--offline', action='store_true', help='resolve without network checks')
     parser.add_argument('--user-executors', type=Path,
                         default=Path.home() / '.config/zloop/executors.json')
-    parser.add_argument('--route-choice', help='complete JSON agent instance for this assignment only; requires --route')
-    parser.add_argument('--candidate', help='explicit user pin to a configured candidate; requires --route')
-    parser.add_argument('--selection', help='JSON candidate/thinking/reason recommendation; requires --route')
+    parser.add_argument('--candidate', help='explicit user pin to a configured candidate')
+    parser.add_argument('--selection', help='JSON candidate/thinking/reason recommendation')
     parser.add_argument('--assignment', type=Path, metavar='PATH',
-                        help='compact assignment text file for the decision-model router; requires --route')
+                        help='compact assignment text file for the decision-model router')
     parser.add_argument('--eligible-candidates', help='inline JSON array of candidate IDs, e.g. ["luna","sol"]')
     parser.add_argument('--excluded-candidates',
                         help='JSON object giving a reason for each configured candidate left out of --eligible-candidates; '
                              'alone, it removes those candidates')
     parser.add_argument('--eligible-thinking',
                         help='JSON candidate-to-thinking-level lists from runtime preflight; null means inherited')
-    parser.add_argument('--session', help='root session ID; defaults to ZLOOP_SESSION, requires --route')
+    parser.add_argument('--session', help='root session ID; defaults to ZLOOP_SESSION')
     parser.add_argument('--after-failure', metavar='EVIDENCE',
                         help='retry after a failed attempt: consult the decision model with this failure evidence')
     parser.add_argument('--journal', type=Path, help='absolute session journal for decision-model calls')
-    parser.add_argument('--worktree', type=Path, help='the worker\'s worktree, for launch controls; requires --route')
+    parser.add_argument('--worktree', type=Path, help='the worker\'s worktree, for launch controls')
     parser.add_argument('--reports', type=Path, help='the reports directory a worker writes, for launch controls')
     parser.add_argument('--assignment-id', help='stable assignment/attempt identity; required with --journal')
     parser.add_argument('--dispatch-card', type=Path, help='apply a managed autopilot card and record launch routes')
@@ -1192,15 +1114,12 @@ def main():
         task = {key: None if value == 'native' else value
                 for key, value in {'model': args.model, 'effort': args.effort}.items()
                 if value is not None}
-        user_config = args.user_config.expanduser().resolve()
         pool_options = (args.candidate, args.selection, args.eligible_candidates, args.eligible_thinking,
                         args.session, args.assignment, args.excluded_candidates, args.after_failure)
         session_action = args.save_session is not None or args.reset_session
-        if (args.journal or args.assignment_id) and (not args.route or args.list_candidates or session_action):
-            raise ValueError('Decision recording requires --route and cannot be used for inspection/session edits')
-        if (any(value is not None for value in pool_options) or args.list_candidates or session_action) and not args.route:
-            raise ValueError('candidate and session options require --route')
-        if (args.list_candidates or session_action) and (args.profile or args.route_choice or task
+        if (args.journal or args.assignment_id) and (args.list_candidates or session_action):
+            raise ValueError('Decision recording cannot be used for inspection/session edits')
+        if (args.list_candidates or session_action) and (args.profile or task
                 or args.assignment is not None or args.adaptive_thinking is not None
                 or any(value is not None for value in pool_options[:4])):
             raise ValueError('inspection/session edits cannot be combined with launch overrides or --profile')
@@ -1217,56 +1136,41 @@ def main():
             print(json.dumps({'session': {'id': session_id, 'repo': str(repo), 'path': str(path)},
                               'config': config}, indent=2))
             return
-        if args.route_choice and not args.route:
-            raise ValueError('--route-choice requires --route')
         if args.dispatch_card is not None:
-            if not args.route or session_action:
-                raise ValueError('--dispatch-card requires --route and cannot be used for session edits')
+            if session_action:
+                raise ValueError('--dispatch-card cannot be used for session edits')
             if not args.list_candidates and (not args.assignment_id or args.assignment is None or args.worktree is None):
                 raise ValueError('Managed launch routing requires --assignment-id, --assignment and --worktree')
-        if args.config_profile is not None and not args.route:
-            raise ValueError('--config-profile requires --route')
-        if args.target_runtime is not None and not args.route:
-            raise ValueError('--target-runtime requires --route')
-        if args.offline and not args.route:
-            raise ValueError('--offline requires --route')
-        if args.adaptive_thinking is not None and not args.route:
-            raise ValueError('--adaptive-thinking requires --route')
         agent = JOBS[args.job]['agent'] if args.job else args.agent
-        if args.route and not args.list_candidates and args.job is None:
+        if not args.list_candidates and args.job is None:
             raise ValueError('a launch route requires --job; use --agent only to inspect or edit settings')
-        if args.route:
-            configuration = [user_config, repo / '.zloop/models.json', args.user_executors.expanduser().resolve(),
-                             repo / '.zloop/executors.json']
-            card = args.dispatch_card.expanduser().resolve() if args.dispatch_card else None
-            route_session, deny_hosts, revision = (dispatch_state.routing_context(card, args.session)
-                                                   if card else (args.session, (), None))
-            if route_session:
-                configuration.append(session_path(repo, route_session))
-            issue_receipt = card is not None and not args.list_candidates
-            before_configuration = dispatch_state.files(configuration) if issue_receipt else None
-            choice = json_argument(args.route_choice, '--route-choice', dict,
-                                   '\'{"executor":{"type":"subagent"}}\'')
-            result = resolve_execution(repo, user_config, args.user_executors.expanduser().resolve(),
-                                       args.host, agent, task, choice, args.config_profile,
-                                       args.adaptive_thinking, job=args.job, session_id=route_session, candidate=args.candidate,
-                                       selection=args.selection,
-                                       eligible_candidates=json_argument(args.eligible_candidates, '--eligible-candidates', list,
-                                                                         '\'["luna","sol"]\''),
-                                       eligible_thinking=json_argument(args.eligible_thinking, '--eligible-thinking', dict,
-                                                                       '\'{"opus":["medium"]}\''),
-                                       list_candidates=args.list_candidates, target_runtime=args.target_runtime,
-                                       assignment=assignment_text(args.assignment) if args.assignment else None,
-                                       journal=args.journal,
-                                       assignment_id=(args.assignment_id if args.journal or not args.dispatch_card else None),
-                                       after_failure=args.after_failure, offline=args.offline, deny_hosts=deny_hosts,
-                                       # Canonical, as Codex records resolved paths (/private/var for /var).
-                                       worktree=args.worktree.expanduser().resolve() if args.worktree else None,
-                                       reports=args.reports.expanduser().resolve() if args.reports else None,
-                                       excluded_candidates=json_argument(args.excluded_candidates, '--excluded-candidates',
-                                                                         dict, '\'{"luna":"quota exhausted"}\''))
-        else:
-            result = resolve(repo, user_config, args.host, agent, task)
+        configuration = [args.user_executors.expanduser().resolve(), repo / '.zloop/executors.json']
+        card = args.dispatch_card.expanduser().resolve() if args.dispatch_card else None
+        route_session, deny_hosts, revision = (dispatch_state.routing_context(card, args.session)
+                                               if card else (args.session, (), None))
+        if route_session:
+            configuration.append(session_path(repo, route_session))
+        issue_receipt = card is not None and not args.list_candidates
+        before_configuration = dispatch_state.files(configuration) if issue_receipt else None
+        result = resolve_execution(repo, args.user_executors.expanduser().resolve(),
+                                   args.host, agent, task, args.config_profile,
+                                   args.adaptive_thinking, job=args.job, session_id=route_session, candidate=args.candidate,
+                                   selection=args.selection,
+                                   eligible_candidates=json_argument(args.eligible_candidates, '--eligible-candidates', list,
+                                                                     '\'["luna","sol"]\''),
+                                   eligible_thinking=json_argument(args.eligible_thinking, '--eligible-thinking', dict,
+                                                                   '\'{"opus":["medium"]}\''),
+                                   list_candidates=args.list_candidates, target_runtime=args.target_runtime,
+                                   target_provider=args.target_provider,
+                                   assignment=assignment_text(args.assignment) if args.assignment else None,
+                                   journal=args.journal,
+                                   assignment_id=(args.assignment_id if args.journal or not args.dispatch_card else None),
+                                   after_failure=args.after_failure, offline=args.offline, deny_hosts=deny_hosts,
+                                   # Canonical, as Codex records resolved paths (/private/var for /var).
+                                   worktree=args.worktree.expanduser().resolve() if args.worktree else None,
+                                   reports=args.reports.expanduser().resolve() if args.reports else None,
+                                   excluded_candidates=json_argument(args.excluded_candidates, '--excluded-candidates',
+                                                                     dict, '\'{"luna":"quota exhausted"}\''))
         if result.get('launch', {}).get('missing'):
             raise ValueError(f'This {result["target_runtime"]} route starts its own process, and its launch controls '
                              f'need {", ".join(result["launch"]["missing"])}: pass the absolute paths')
@@ -1276,7 +1180,7 @@ def main():
             if result.get('executor', 'native') != 'native':
                 raise ValueError('external executors own their launch settings; do not use native child profiles')
             result['native_profile'] = native_profile(result)
-        if args.route and issue_receipt:
+        if issue_receipt:
             if before_configuration != dispatch_state.files(configuration):
                 raise ValueError('Routing configuration changed during resolution; resolve routing again')
             result = dispatch_state.issue_route(card, repo, args.assignment_id,

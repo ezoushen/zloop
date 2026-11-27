@@ -180,12 +180,12 @@ sys.exit(65)  # sandbox-exec's profile-parse failure code
 
 class Wrapping(Machine):
     def route_launch(self):
-        """A bash route's executor argv, as bash_executor receives it."""
+        """A worker launch argv and write scope wrapped by Seatbelt."""
         return {'argv': ['bash', str(self.root / 'worker.sh')], 'writes': 'worktree'}
 
     @unittest.skipUnless(sys.platform == 'darwin', 'Seatbelt is macOS-only')
-    def test_the_bash_executor_wraps_its_worker_argv(self):
-        # Rule: the wrap point is bash_executor's subprocess — sandbox-exec in front of the configured argv.
+    def test_seatbelt_wraps_worker_argv(self):
+        # Rule: Seatbelt wraps the launched argv with sandbox-exec and a write-scoped profile.
         with self.stub_sandbox(present=True, enforcing=True):
             wrapped = sandbox.wrap(self.route_launch()['argv'], 'worktree',
                                    worktree=str(self.worktree), reports=str(self.reports), tag='t1')
@@ -219,8 +219,7 @@ class Wrapping(Machine):
 
 
 class ResolverGating(Machine):
-    """The resolver's own gating (darwin / kind / herdr / t3) is covered where it lives now — the bash
-    executor, the only wrap point."""
+    """Native routes carry no sandbox launch."""
 
     def setUp(self):
         super().setUp()
@@ -228,74 +227,18 @@ class ResolverGating(Machine):
 
     def resolve(self, worktree, reports):
         import agent_models
-        return agent_models.resolve_execution(self.root, self.root / 'absent.json', self.user,
+        return agent_models.resolve_execution(self.root, self.user,
                                               'claude', 'reviewer', {}, worktree=worktree, reports=reports)
 
     def test_a_native_route_carries_no_sandbox_launch(self):
-        # The wrap point is the bash executor only: resolving a NATIVE route must return native_dispatch with no
-        # launch keys or profile anywhere — mutating the resolver to add a sandbox launch to native routes would
-        # surface here. The bash side of the contract is covered where the wrap lives (Wrapping, BashExecution).
         self.user.write_text(json.dumps({
-            'models': {'sol': {'description': 'Review.', 'runtimes': {'claude': {'id': 'sol-1'}}}},
-            'runtimes': {'claude': {'executors': {'claude': {'type': 'subagent'}}}},
+            'models': {'sol': {'description': 'Review.', 'bindings': [{'runtime': 'claude', 'id': 'sol-1'}]}},
+            'transports': {'claude': ['subagent']},
             'agents': {'reviewer': {'model': 'sol'}}}))
         native = self.resolve(str(self.worktree), str(self.reports))
         self.assertTrue(native.get('native_dispatch'))
         self.assertNotIn('launch', native)
         self.assertNotIn('sandbox', json.dumps(native))
-
-
-
-
-class BashExecutionCarriesScope(unittest.TestCase):
-    """A resolved bash execution carries the worktree, reports directory and attempt the executor needs,
-    so its Seatbelt profile bounds the real scope instead of falling back to the worktree."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix='zloop bash exec ')
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.user = self.root / 'executors.json'
-        self.user.write_text(json.dumps({
-            'agents': {'reviewer': {'executor': {'type': 'bash', 'config': {'argv': ['bash', '/tmp/w.sh']}},
-                                    'models': {'mode': 'inherit'}}}}))
-
-    def resolve(self, worktree, reports):
-        return models.resolve_execution(self.root, self.root / 'absent.json', self.user,
-                                        'claude', 'reviewer', {}, worktree=worktree, reports=reports)
-
-    def test_a_resolved_bash_execution_names_its_scope_and_attempt(self):
-        execution = self.resolve(str(self.root / 'wt'), str(self.root / 'reports'))
-        self.assertEqual(execution.get('worktree'), str(self.root / 'wt'))
-        self.assertEqual(execution.get('reports'), str(self.root / 'reports'))
-        self.assertNotIn('attempt', execution)  # The executor tags its profile with the assignment id it receives.
-
-    def test_a_missing_reports_path_leaves_the_scope_fields_absent(self):
-        # Without a reports directory the executor records its fallback reason instead of a profile; the resolver
-        # carries no scope fields rather than inventing one inside the worktree it would bound.
-        execution = self.resolve(str(self.root / 'wt'), None)
-        self.assertIsNone(execution.get('reports'))
-        self.assertEqual(execution.get('worktree'), str(self.root / 'wt'))
-
-    @unittest.skipUnless(sys.platform == 'darwin', 'Seatbelt is macOS-only')
-    def test_a_macos_bash_route_without_an_outside_reports_directory_is_refused(self):
-        # The Seatbelt profile lives under the reports directory; with none outside the worktree there is nowhere
-        # for it, so the executor refuses rather than bounding a worker by a profile inside what it bounds.
-        import bash_executor
-        execution = {'executor_type': 'bash', 'agent': 'reviewer', 'model_mode': 'inherit', 'settings': {},
-                     'executor_config': {'argv': [sys.executable, '-c', 'print(1)']}}
-        # No reports value, and one inside the worktree: both must be refused.
-        for reports in (None, str(self.root / 'wt')):
-            execution = dict(execution, reports=reports)
-            assignment = {'assignment_id': 'a/1', 'worktree': str(self.root / 'wt'),
-                          'agent_file': str(self.root / 'agent.md'), 'job_file': str(self.root / 'job.md'),
-                          'head': 'h', 'prompt': 'p'}
-            (self.root / 'agent.md').write_text('a')
-            (self.root / 'job.md').write_text('j')
-            (self.root / 'wt').mkdir(exist_ok=True)
-            with self.assertRaises(ValueError) as raised:
-                bash_executor.run(execution, dict(assignment, worktree=str(self.root / 'wt')))
-            self.assertIn('reports directory outside', str(raised.exception))
 
 
 if __name__ == '__main__':

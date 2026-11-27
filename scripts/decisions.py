@@ -207,17 +207,12 @@ def effective_policy(layers, router=None):
     for _, config in layers:
         if 'decisions' in config:
             policy = config['decisions']
-    if policy is not None:
-        return policy
-    if router and router['type'] == 'decision-model' and 'endpoint' in router:
-        return {'backend': {key: value for key, value in router.items() if key not in ROUTING_KEYS},
-                'enabled': ['worker-selection']}
-    return {'enabled': []}
+    return policy if policy is not None else {'enabled': []}
 
 
 def decision_context(layers):
     return {key: {name: value for _, data in layers for name, value in data.get(key, {}).items()}
-            for key in ('models', 'runtimes', 'agents', 'executor_types')}
+            for key in ('models', 'transports', 'agents', 'jobs', 'profiles')}
 
 
 def digest(value):

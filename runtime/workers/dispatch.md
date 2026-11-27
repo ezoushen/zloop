@@ -22,7 +22,7 @@ Write each complete job packet with `assignment`, `attempt`, `dispatch_card` and
 result at its absolute `execution` path:
 
 ```sh
-python3 <plugin_root>/scripts/agent_models.py --repo <repo> --host <host> --job <job> --route \
+python3 <plugin_root>/scripts/agent_models.py --repo <repo> --host <host> --job <job> \
   --dispatch-card <card> --assignment-id <attempt> --assignment <packet> --worktree <worktree>
 ```
 

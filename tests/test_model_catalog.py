@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reusable model definitions, context-specific executors and allowed fallback paths."""
+"""Model definitions, bindings, roles, thinking inheritance, transports, and direct T3 routes."""
 
 import json
 import os
@@ -29,25 +29,34 @@ class Catalog(unittest.TestCase):
                                      'CODEX_HOME': str(self.root / 'codex-home')})
         env.start()
         self.addCleanup(env.stop)
-        self.data = {'runtimes': {
-            'codex': {'executors': {'codex': {'type': 'subagent'}, 'herdr': {
-                'type': 'skill', 'config': {'skill': 'herdr', 'instruction': 'Run a Codex worker.'}}}},
-            'pi': {'executors': {'pi': {'type': 'subagent'}, 'herdr': {
-                'type': 'skill', 'config': {'skill': 'herdr', 'instruction': 'Run a Pi worker.'}}}}},
+        self.data = {
+            'transports': {
+                'codex': ['subagent', 'herdr'],
+                'pi': ['subagent', 'herdr'],
+            },
             'models': {
-                'sol': {'description': 'Implementation and repair.', 'runtimes': {'codex': {
-                    'id': 'gpt-6.1-sol', 'thinking': {'default': 'medium', 'allowed': ['medium', 'high']}}}},
-                'local': {'description': 'Heavy local tasks.', 'runtimes': {'pi': {'id': 'local/glm'}}}},
-            'agents': {'builder': {'candidates': ['sol', 'local']},
-                       'reviewer': {'model': 'sol'}}}
+                'sol': {
+                    'description': 'Implementation and repair.',
+                    'thinking': {'default': 'medium', 'allowed': ['medium', 'high']},
+                    'bindings': [{'runtime': 'codex', 'id': 'gpt-6.1-sol'}],
+                },
+                'local': {
+                    'description': 'Heavy local tasks.',
+                    'bindings': [{'runtime': 'pi', 'id': 'local/glm'}],
+                },
+            },
+            'agents': {
+                'builder': {'candidates': ['sol', 'local']},
+                'reviewer': {'model': 'sol'},
+            },
+        }
         self.save()
 
     def save(self):
         self.user.write_text(json.dumps(self.data))
 
     def resolve(self, host='codex', role='builder', **kwargs):
-        return models.resolve_execution(self.root, self.root / 'absent.json', self.user,
-                                        host, role, {}, **kwargs)
+        return models.resolve_execution(self.root, self.user, host, role, {}, **kwargs)
 
     def test_native_same_host_and_herdr_cross_host(self):
         result = self.resolve()
@@ -58,9 +67,8 @@ class Catalog(unittest.TestCase):
         with patch.dict(os.environ, {'HERDR_ENV': '1'}):
             self.assertTrue(self.resolve(candidate='sol')['native_dispatch'])
             result = self.resolve(host='claude', candidate='sol')
-            self.assertEqual(result['executor_type'], 'skill')
+            self.assertEqual(result['executor_type'], 'herdr')
             self.assertEqual(result['executor_context'], 'herdr')
-            self.assertEqual(result['executor_config']['skill'], 'herdr')
             self.assertEqual(self.resolve(eligible_candidates=['local'])['settings']['model'], 'local/glm')
         with self.assertRaises(ValueError):
             self.resolve(host='claude')
@@ -85,18 +93,21 @@ class Catalog(unittest.TestCase):
 
     def test_definition_replacement_and_source_across_layers(self):
         replacement = {'description': 'Project serving configuration.',
-                       'runtimes': {'codex': {'id': 'project-sol'}}}
+                       'bindings': [{'runtime': 'codex', 'id': 'project-sol'}]}
         self.project.write_text(json.dumps({'models': {'sol': replacement}}))
         result = self.resolve(role='reviewer')
         self.assertEqual(result['settings'], {'model': 'project-sol'})
         self.assertEqual(result['model_definition_source'], f'{self.project}:models.sol')
-        self.assertEqual(result['sources']['model'], f'{self.project}:models.sol.runtimes.codex.id')
-        models.save_session(self.root, 'one', {'models': {'sol': dict(replacement, runtimes={'codex': {'id': 'session-sol'}})}})
+        self.assertEqual(result['sources']['model'], f'{self.project}:models.sol.bindings[0].id')
+        models.save_session(self.root, 'one', {
+            'models': {'sol': dict(replacement, bindings=[{'runtime': 'codex', 'id': 'session-sol'}])}})
         self.assertEqual(self.resolve(session_id='one')['settings'], {'model': 'session-sol'})
         self.assertEqual(self.resolve()['settings'], {'model': 'project-sol'})
-        self.project.write_text(json.dumps({'models': {'sol': replacement},
-            'runtimes': {'codex': {'executors': {'codex': {'type': 'subagent'}}}}}))
-        # The project's codex routes replace the user's whole, so its herdr route goes; Herdr is still built in.
+        self.project.write_text(json.dumps({
+            'models': {'sol': replacement},
+            'transports': {'codex': ['subagent']},
+        }))
+        # Project transports.codex replaces user transports.codex whole, dropping its herdr entry; built-in Herdr stays.
         with patch.dict(os.environ, {'HERDR_ENV': '1'}):
             result = self.resolve(host='claude', candidate='sol')
             self.assertEqual((result['executor_source'], result['settings']['model']), ('built-in', 'project-sol'))
@@ -109,29 +120,26 @@ class Catalog(unittest.TestCase):
         self.assertEqual(result['status'], 'selection_required')
         self.assertIn('selection_error', result)
 
-    def test_bad_catalog_references_are_configuration_errors(self):
-        self.project.write_text(json.dumps({'agents': {'builder': {
-            'candidates': ['typo', 'sol']}}}))
+    def test_bad_catalog_references_and_invalid_schemas_fail(self):
+        self.project.write_text(json.dumps({'agents': {'builder': {'candidates': ['typo', 'sol']}}}))
         with self.assertRaisesRegex(ValueError, 'Unknown model'):
             self.resolve()
-        for entry in ({'default': 'sol', 'candidates': ['sol', 'sol']},
-                      {'default': 'other', 'candidates': ['sol']}):
-            with self.assertRaises(ValueError):
-                models.validate_execution_config({'agents': {'builder': entry}}, 'test')
-        for definition in ({'description': 'Task fit.', 'runtimes': {}},
-                           {'description': 'Task fit.', 'runtimes': {'unknown': {'id': 'id'}}},
-                           {'description': 'Task fit.', 'runtimes': {'pi': {
-                               'id': 'id', 'thinking': {'default': 'low', 'allowed': ['high']}}}}):
-            with self.assertRaises(ValueError):
-                models.validate_execution_config({'models': {'sol': definition}}, 'test')
-        with self.assertRaisesRegex(ValueError, 'runtime bindings'):
-            models.validate_execution_config({'models': {'old': {'model': 'old',
-                'description': 'Old layout.', 'executors': {'pi': {'type': 'subagent'}}}}}, 'test')
+        for data in (
+            {'agents': {'builder': {'default': 'sol', 'candidates': ['sol']}}},
+            {'agents': {'builder': {'candidates': ['sol', 'sol']}}},
+            {'models': {'sol': {'description': 'Task fit.', 'bindings': []}}},
+            {'models': {'sol': {'description': 'Task fit.', 'bindings': [{'runtime': 'unknown', 'id': 'x'}]}}},
+            {'models': {'sol': {'description': 'Task fit.', 'thinking': {'default': 'low', 'allowed': ['high']},
+                                'bindings': [{'runtime': 'pi', 'id': 'id'}]}}},
+            {'models': {'sol': {'description': 'Task fit.', 'bindings': [{
+                'runtime': 'pi', 'id': 'id', 'thinking': {'default': 'low', 'allowed': ['high']}}]}}},
+            {'models': {'old': {'model': 'old', 'description': 'Old layout.', 'executors': {'pi': {'type': 'subagent'}}}}},
+        ):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                models.validate_execution_config(data, 'test')
 
     def test_herdr_is_the_built_in_provider_for_every_runtime(self):
-        # The user (2026-10-26): "Own the contract and have herdr be our built in provider for this." In Herdr, every
-        # runtime is reachable through it with no route or executor type configured; outside Herdr, it is not.
-        del self.data['runtimes']['codex']['executors']['herdr']
+        self.data['transports']['codex'] = ['subagent']
         self.save()
         with self.assertRaises(ValueError):
             self.resolve(host='claude', candidate='sol')
@@ -142,31 +150,9 @@ class Catalog(unittest.TestCase):
         self.assertEqual(result['executor_source'], 'built-in')
         self.assertEqual(result['executor_guide'], str(models.ROOT / 'hosts/herdr.md'))
         self.assertIn('launch', result)
-        # The built-in is the lowest layer of the executor types: a user, project or session type named herdr
-        # replaces it in full, as any type of the same name replaces the one below, and the source says which won.
-        wrapper = {'type': 'skill', 'config': {'skill': 'herdr', 'instruction': 'Launch through the herdr skill.'}}
-        self.data['executor_types'] = {'herdr': wrapper}
-        self.save()
-        with patch.dict(os.environ, {'HERDR_ENV': '1'}):
-            result = self.resolve(host='claude', candidate='sol')
-        self.assertEqual((result['executor_type'], result['executor_config']), ('skill', wrapper['config']))
-        self.assertEqual(result['executor_definition_source'], f'{self.user}:executor_types.herdr')
-        self.project.write_text(json.dumps({'executor_types': {'herdr': {'type': 'herdr'}}}))
-        with patch.dict(os.environ, {'HERDR_ENV': '1'}):
-            result = self.resolve(host='claude', candidate='sol')
-        self.assertEqual((result['executor_type'], result['executor_definition_source']),
-                         ('herdr', f'{self.project}:executor_types.herdr'))
-        self.project.unlink()
-        del self.data['executor_types']
-        self.save()
-        with patch.dict(os.environ, {'HERDR_ENV': '1'}):
-            result = self.resolve(host='claude', candidate='sol')
-        self.assertEqual((result['executor_type'], result['executor_definition_source']), ('herdr', 'built-in'))
 
-    def test_a_pi_host_in_herdr_runs_its_workers_through_herdr(self):
-        # Pi's own delegation is a third-party extension; in Herdr the built-in provider serves Pi workers, and the
-        # extension route serves only outside Herdr.
-        del self.data['runtimes']['pi']['executors']['herdr']
+    def test_a_pi_host_in_herdr_prefers_herdr_unless_explicit_transports_order_subagent_first(self):
+        del self.data['transports']['pi']
         self.save()
         result = self.resolve(host='pi', candidate='local')
         self.assertEqual((result['executor_context'], result['native_dispatch']), ('pi', True))
@@ -176,51 +162,43 @@ class Catalog(unittest.TestCase):
                          ('herdr', 'herdr', False))
         self.assertEqual(result['settings'], {'model': 'local/glm'})
 
-    def test_skill_routes_use_each_callers_interface_and_destination_settings(self):
-        routes = self.data['runtimes']['pi']['executors']
-        for host in ('claude', 'codex'):
-            routes[host] = {'type': 'skill', 'config': {
-                'skill': f'{host}-pi-bridge', 'instruction': f'Delegate to Pi from {host}.'}}
-        self.data['models']['local']['runtimes']['pi']['thinking'] = {
-            'default': 'high', 'allowed': ['high']}
+    def test_ordered_transports_named_subagent_and_callers_restriction(self):
+        self.data['transports']['pi'] = [
+            {'type': 'subagent', 'agent': 'claude-pi-bridge', 'callers': ['claude']},
+            {'type': 'subagent', 'agent': 'pi-named'},
+            'subagent',
+            'herdr',
+        ]
         self.save()
+        # Claude uses the caller-specific delegate even in Herdr because it precedes herdr.
         for managed in ('', '1'):
-            for host in ('claude', 'codex'):
-                with self.subTest(host=host, herdr=managed), patch.dict(os.environ, {'HERDR_ENV': managed}):
-                    result = self.resolve(host=host, candidate='local')
-                    self.assertEqual(result['executor_type'], 'skill')
-                    self.assertFalse(result['native_dispatch'])
-                    self.assertEqual(result['executor_config'], routes[host]['config'])
-                    self.assertEqual(result['executor_context'], host)
-                    self.assertEqual(result['target_runtime'], 'pi')
-                    self.assertEqual(result['settings'], {'model': 'local/glm', 'effort': 'high'})
-                    self.assertEqual(result['executor_source'], f'{self.user}:runtimes.pi.executors.{host}')
-                    self.assertEqual(result['candidate_routes']['local']['executor_context'], host)
-
-    def test_missing_caller_route_never_borrows_another_hosts_skill(self):
-        for host, other in (('claude', 'codex'), ('codex', 'claude')):
-            with self.subTest(host=host):
-                self.data['runtimes']['pi']['executors'] = {
-                    other: {'type': 'skill', 'config': {
-                        'skill': f'{other}-pi-bridge', 'instruction': 'Delegate to Pi.'}},
-                    'herdr': {'type': 'skill', 'config': {
-                        'skill': 'herdr', 'instruction': 'Launch Pi through Herdr.'}}}
-                self.data['profiles'] = {other: {}}
-                self.save()
-                listing = self.resolve(host=host, config_profile=other, list_candidates=True)
-                self.assertNotIn('local', listing['candidates'])
-                self.assertIn('No configured route', listing['unavailable_candidates']['local'])
-                with self.assertRaisesRegex(ValueError, "candidate 'local' is not eligible"):
-                    self.resolve(host=host, config_profile=other, candidate='local')
-                with patch.dict(os.environ, {'HERDR_ENV': '1'}):
-                    result = self.resolve(host=host, config_profile=other, candidate='local')
-                    self.assertEqual(result['executor_context'], 'herdr')
-                    self.assertEqual(result['executor_config']['skill'], 'herdr')
+            with patch.dict(os.environ, {'HERDR_ENV': managed}):
+                claude_res = self.resolve(host='claude', candidate='local')
+                self.assertEqual(claude_res['executor_type'], 'subagent')
+                self.assertEqual(claude_res['executor_config'], {'agent': 'claude-pi-bridge'})
+                self.assertFalse(claude_res['native_dispatch'])
+                self.assertEqual(claude_res['executor_context'], 'claude')
+                self.assertEqual(claude_res['executor_source'], f'{self.user}:transports.pi')
+        # Pi skips the Claude-only entry, and matches the caller-less named entry only for same-host Pi.
+        pi_res = self.resolve(host='pi', candidate='local')
+        self.assertEqual(pi_res['executor_config'], {'agent': 'pi-named'})
+        # Codex matches neither named entry (one restricts to claude, the other has no callers -> pi only).
+        with self.assertRaises(ValueError):
+            self.resolve(host='codex', candidate='local')
+        # Reordering transports changes preference cleanly.
+        self.data['transports']['pi'] = ['herdr', {'type': 'subagent', 'agent': 'claude-pi-bridge', 'callers': ['claude']}]
+        self.save()
+        with patch.dict(os.environ, {'HERDR_ENV': '1'}):
+            self.assertEqual(self.resolve(host='claude', candidate='local')['executor_type'], 'herdr')
 
     def test_binding_ids_and_thinking_are_runtime_specific(self):
-        self.data['models']['local']['runtimes'] = {
-            'codex': {'id': 'codex-local', 'thinking': {'default': 'medium', 'allowed': ['medium', 'high']}},
-            'pi': {'id': 'pi-local', 'thinking': {'default': 'xhigh', 'allowed': ['xhigh']}}}
+        self.data['models']['local'] = {
+            'description': 'Multi-runtime local model.',
+            'bindings': [
+                {'runtime': 'codex', 'id': 'codex-local', 'thinking': {'default': 'medium', 'allowed': ['medium', 'high']}},
+                {'runtime': 'pi', 'id': 'pi-local', 'thinking': {'default': 'xhigh', 'allowed': ['xhigh']}},
+            ],
+        }
         self.save()
         result = self.resolve(host='pi', candidate='local')
         self.assertEqual(result['settings'], {'model': 'pi-local', 'effort': 'xhigh'})
@@ -229,48 +207,127 @@ class Catalog(unittest.TestCase):
         self.assertEqual(result['settings'], {'model': 'codex-local', 'effort': 'medium'})
         with self.assertRaises(ValueError):
             self.resolve(host='pi', candidate='local', adaptive_thinking='high')
-        # A model's bindings are tried in declaration order through whatever route reaches them, Herdr included.
-        self.data['runtimes']['codex']['executors'] = {'codex': {'type': 'subagent'}}
+        self.data['transports']['codex'] = ['subagent']
         self.save()
         with patch.dict(os.environ, {'HERDR_ENV': '1'}):
             result = self.resolve(host='claude', candidate='local')
             self.assertEqual((result['target_runtime'], result['executor_source']), ('codex', 'built-in'))
 
-    def test_shared_routes_replace_whole_and_do_not_invent_bridges(self):
-        self.data['runtimes']['codex']['executors']['claude'] = {
-            'type': 'subagent', 'config': {'agent': 'codex-delegate'}}
+    def test_model_level_thinking_inheritance_override_and_null_opt_out(self):
+        self.data['transports']['opencode'] = ['herdr']
+        self.data['models']['argon'] = {
+            'description': 'Shared thinking across bindings.',
+            'thinking': {'default': 'high', 'allowed': ['low', 'medium', 'high']},
+            'bindings': [
+                {'runtime': 'codex', 'id': 'codex-argon'},
+                {'runtime': 'pi', 'id': 'cursor/gemini-4-argon', 'thinking': None},
+                {'runtime': 'opencode', 'id': 'cursorbridge/gemini-4-argon',
+                 'thinking': {'default': 'low', 'allowed': ['low']}},
+            ],
+        }
+        self.data['agents']['builder'] = {'model': 'argon'}
         self.save()
-        result = self.resolve(host='claude')
-        self.assertFalse(result['native_dispatch'])
-        self.assertEqual(result['target_runtime'], 'codex')
-        self.assertEqual(result['executor_config'], {'agent': 'codex-delegate'})
-        self.assertEqual(result['executor_source'], f'{self.user}:runtimes.codex.executors.claude')
-        self.project.write_text(json.dumps({'runtimes': {'codex': {'executors': {
-            'codex': {'type': 'subagent'}}}}}))
-        with self.assertRaises(ValueError):
-            self.resolve(host='claude')
-        self.project.unlink()
-        models.save_session(self.root, 'route-one', {'runtimes': {'codex': {'executors': {
-            'claude': {'type': 'subagent', 'config': {'agent': 'session-delegate'}}}}}})
-        result = self.resolve(host='claude', session_id='route-one')
-        self.assertEqual(result['executor_config'], {'agent': 'session-delegate'})
-        self.assertIn('runtimes.codex.executors.claude', result['executor_source'])
-        self.assertTrue(self.resolve(session_id='another')['native_dispatch'])
-        with self.assertRaises(ValueError):
-            self.resolve(session_id='route-one')
-        del self.data['runtimes']['pi']
+        codex_res = self.resolve(host='codex')
+        self.assertEqual(codex_res['settings'], {'model': 'codex-argon', 'effort': 'high'})
+        self.assertEqual(codex_res['thinking_allowed'], ['low', 'medium', 'high'])
+        self.assertEqual(codex_res['sources']['effort'], f'{self.user}:models.argon.thinking')
+        pi_res = self.resolve(host='pi')
+        self.assertEqual(pi_res['settings'], {'model': 'cursor/gemini-4-argon'})
+        self.assertIsNone(pi_res['thinking_baseline'])
+        self.assertNotIn('thinking_allowed', pi_res)
+        with patch.dict(os.environ, {'HERDR_ENV': '1'}):
+            oc_res = self.resolve(host='claude', target_runtime='opencode')
+            self.assertEqual(oc_res['settings'], {'model': 'cursorbridge/gemini-4-argon', 'effort': 'low'})
+            self.assertEqual(oc_res['thinking_allowed'], ['low'])
+            self.assertEqual(oc_res['sources']['effort'], f'{self.user}:models.argon.bindings[2].thinking')
+
+    def test_roles_derive_agent_and_job_pools_and_explicit_entries_override(self):
+        self.data['transports']['claude'] = ['subagent', 'herdr']
+        self.data['agents'] = {}
+        self.data['models'] = {
+            'sol': {'description': 'Builder & reviewer.', 'roles': ['builder', 'reviewer', 'repair'],
+                    'bindings': [{'runtime': 'codex', 'id': 'codex-sol'}]},
+            'opus': {'description': 'Builder only.', 'roles': ['builder'],
+                     'bindings': [{'runtime': 'claude', 'id': 'claude-opus'}]},
+            'luna': {'description': 'Repair specialist.', 'roles': ['repair'],
+                     'bindings': [{'runtime': 'codex', 'id': 'codex-luna'}]},
+        }
         self.save()
-        with self.assertRaisesRegex(ValueError, 'Unknown runtime'):
-            self.resolve()
-        with self.assertRaises(ValueError):
-            models.validate_execution_config({'runtimes': {'pi': {'executors': {
-                'codex': {'type': 'subagent'}}}}}, 'test')
+        # Agent role derives builder pool [sol, opus]; reviewer derives [sol].
+        with patch.dict(os.environ, {'HERDR_ENV': '1'}):
+            builder_list = self.resolve(host='claude', role='builder', list_candidates=True)
+            self.assertEqual(list(builder_list['candidates']), ['sol', 'opus'])
+            self.assertEqual(builder_list['route_source'], 'models.roles.builder')
+            reviewer_res = self.resolve(host='codex', role='reviewer')
+            self.assertEqual(reviewer_res['candidate'], 'sol')
+            self.assertEqual(reviewer_res['route_source'], 'models.roles.reviewer.candidates.sol')
+            # Job roles override agent roles for that job; jobs without role entries inherit agent roles.
+            repair_list = self.resolve(host='codex', role='builder', job='repair', list_candidates=True)
+            self.assertEqual(list(repair_list['candidates']), ['sol', 'luna'])
+            self.assertEqual(repair_list['route_source'], 'models.roles.repair')
+            ticket_list = self.resolve(host='codex', role='builder', job='ticket', list_candidates=True)
+            self.assertEqual(list(ticket_list['candidates']), ['sol', 'opus'])
+            self.assertEqual(ticket_list['route_source'], 'models.roles.builder')
+        # Explicit agents.<agent> overrides role-derived pool; null masks lower scopes & roles to native defaults.
+        self.project.write_text(json.dumps({'agents': {'reviewer': {'model': 'opus'}}}))
+        self.assertEqual(self.resolve(host='claude', role='reviewer')['settings'], {'model': 'claude-opus'})
+        self.project.write_text(json.dumps({'agents': {'builder': None}}))
+        native_res = self.resolve(host='claude', role='builder')
+        self.assertTrue(native_res['native_dispatch'])
+        self.assertEqual(native_res['executor'], 'native')
+
+    def test_direct_t3_bindings_options_and_target_provider(self):
+        home = self.root / 't3home/userdata'
+        home.mkdir(parents=True)
+        (home / 'server-runtime.json').write_text('{}')
+        import stat
+        bindir = self.root / 'bin'
+        bindir.mkdir(exist_ok=True)
+        t3 = bindir / 't3'
+        t3.write_text('#!' + sys.executable + '\nimport json; print(json.dumps([{"threadId": "th-1"}]))\n')
+        t3.chmod(stat.S_IRWXU)
+        self.data['agents'] = {}
+        self.data['models'] = {
+            'gem': {
+                'description': 'Gemini 4 direct T3 bindings.',
+                'roles': ['builder'],
+                'thinking': {'default': 'medium', 'allowed': ['low', 'medium', 'high']},
+                'bindings': [
+                    {'transport': 't3', 'provider': 'antigravity_antigravity_pro', 'id': 'gemini-4-hydrogen'},
+                    {'transport': 't3', 'provider': 'cursor', 'id': 'gemini-4-hydrogen'},
+                ],
+            },
+        }
+        self.save()
+        with patch.dict(os.environ, {'PATH': str(bindir) + os.pathsep + os.environ['PATH'],
+                                     'T3CODE_HOME': str(self.root / 't3home')}):
+            default_res = self.resolve(host='claude', job='ticket')
+            self.assertEqual(default_res['executor_type'], 't3')
+            self.assertEqual(default_res['t3_provider'], 'antigravity_antigravity_pro')
+            self.assertEqual(default_res['t3_option'], 'thought_level')
+            self.assertEqual(default_res['settings']['provider'], 'antigravity_antigravity_pro')
+            self.assertEqual(default_res['settings']['effort'], 'medium')
+            cursor_res = self.resolve(host='claude', job='ticket', target_provider='cursor')
+            self.assertEqual(cursor_res['t3_provider'], 'cursor')
+            self.assertEqual(cursor_res['t3_option'], 'reasoning_effort')
+            self.assertEqual(cursor_res['settings']['provider'], 'cursor')
+            with self.assertRaises(ValueError):
+                self.resolve(host='claude', job='ticket', target_provider='unknown-provider')
+        # Unknown provider with thinking requires explicit thinking_option; optional if omitted when thinking is null.
+        bad = {'models': {'custom': {'description': 'x', 'thinking': {'default': 'high', 'allowed': ['high']},
+                                     'bindings': [{'transport': 't3', 'provider': 'custom_p', 'id': 'm1'}]}}}
+        with self.assertRaisesRegex(ValueError, 'thinking_option'):
+            models.validate_execution_config(bad, 'test')
+        good = {'models': {'custom': {'description': 'x', 'thinking': {'default': 'high', 'allowed': ['high']},
+                                      'bindings': [{'transport': 't3', 'provider': 'custom_p', 'id': 'm1',
+                                                    'thinking_option': 'reasoningEffort'}]}}}
+        models.validate_execution_config(good, 'test')
 
     def test_catalog_cli_is_read_only_and_explains_exclusions(self):
         before = self.user.read_bytes()
         args = [sys.executable, '-B', str(models.ROOT / 'scripts/agent_models.py'),
                 '--repo', str(self.root), '--host', 'codex', '--job', 'ticket',
-                '--user-executors', str(self.user), '--route']
+                '--user-executors', str(self.user)]
         result = subprocess.run(args, capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(result.stdout)['executor_context'], 'codex')
         result = subprocess.run(args + ['--list-candidates'], capture_output=True, text=True, check=True)
@@ -279,82 +336,6 @@ class Catalog(unittest.TestCase):
         self.assertIn('local', listing['unavailable_candidates'])
         self.assertEqual(before, self.user.read_bytes())
         self.assertFalse((self.root / 'state').exists())
-
-    def test_user_skill_type_expands_without_changing_caller_or_model_policy(self):
-        definition = {'type': 'skill', 'config': {
-            'skill': 'local-worker', 'instruction': 'Use its single-assignment entrypoint.'}}
-        self.data['executor_types'] = {'local-direct': definition}
-        self.data['runtimes']['pi']['executors']['claude'] = {'type': 'local-direct'}
-        self.save()
-        before = self.user.read_bytes()
-        for managed in ('', '1'):
-            with patch.dict(os.environ, {'HERDR_ENV': managed}):
-                result = self.resolve(host='claude', candidate='local')
-                self.assertEqual(result['executor_type'], 'skill')
-                self.assertEqual(result['configured_executor_type'], 'local-direct')
-                self.assertEqual(result['executor_config'], definition['config'])
-                self.assertEqual(result['executor_context'], 'claude')
-                self.assertEqual(result['target_runtime'], 'pi')
-                self.assertEqual(result['settings'], {'model': 'local/glm'})
-                self.assertEqual(result['executor_definition_source'], f'{self.user}:executor_types.local-direct')
-                self.assertTrue(result['executor_guide'].endswith('/skill.md'))
-                self.assertFalse(result['native_dispatch'])
-                listing = self.resolve(host='claude', list_candidates=True)
-                self.assertEqual(listing['candidates']['local']['executor'], definition)
-                self.assertEqual(listing['candidate_routes']['local']['configured_executor_type'], 'local-direct')
-        self.assertIn('local', self.resolve(list_candidates=True)['unavailable_candidates'])
-        self.assertTrue(self.resolve(host='pi', candidate='local')['native_dispatch'])
-        self.assertEqual(before, self.user.read_bytes())
-
-    def test_skill_type_layering_applies_to_instances_pools_and_task_choices(self):
-        def definition(skill):
-            return {'type': 'skill', 'config': {'skill': skill, 'instruction': 'Delegate one task.'}}
-
-        instance = {'executor': {'type': 'bridge'}, 'models': {
-            'mode': 'override', 'model': 'chosen-model',
-            'thinking': {'default': 'medium', 'allowed': ['medium', 'high']}}}
-        self.data['executor_types'] = {'bridge': definition('user-bridge')}
-        self.data['agents']['reviewer'] = instance
-        self.save()
-        self.assertEqual(self.resolve(role='reviewer')['executor_config']['skill'], 'user-bridge')
-        self.project.write_text(json.dumps({'executor_types': {'bridge': definition('project-bridge')},
-            'agents': {'builder': {'candidates': {'named': instance}}}}))
-        result = self.resolve(adaptive_thinking='high')
-        self.assertEqual(result['executor_config']['skill'], 'project-bridge')
-        self.assertEqual(result['settings'], {'model': 'chosen-model', 'effort': 'high'})
-        self.assertEqual(result['executor_definition_source'], f'{self.project}:executor_types.bridge')
-        listing = self.resolve(list_candidates=True)
-        self.assertEqual(listing['candidates']['named']['executor'], definition('project-bridge'))
-        models.save_session(self.root, 'types', {'executor_types': {'bridge': definition('session-bridge')}})
-        result = self.resolve(session_id='types', choice=instance)
-        self.assertEqual(result['executor_config']['skill'], 'session-bridge')
-        self.assertIn(':executor_types.bridge', result['executor_definition_source'])
-        self.assertEqual(self.resolve(choice=instance)['executor_config']['skill'], 'project-bridge')
-        self.assertEqual(self.resolve(choice={'executor': {'type': 'bridge'}})['settings'], {})
-
-    def test_unknown_skill_type_is_an_error_not_an_availability_fallback(self):
-        self.data['runtimes']['pi']['executors']['claude'] = {'type': 'missing'}
-        self.save()
-        with self.assertRaisesRegex(ValueError, 'Unknown executor type'):
-            self.resolve(host='claude', list_candidates=True)
-        with self.assertRaisesRegex(ValueError, 'Unknown executor type'):
-            self.resolve(choice={'executor': {'type': 'missing'}})
-
-    def test_skill_type_definitions_cannot_override_builtins_or_nest_types(self):
-        definition = {'type': 'skill', 'config': {'skill': 'worker', 'instruction': 'Delegate.'}}
-        for name in ('subagent', 'skill', 'bash', 'bad name'):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                models.validate_execution_config({'executor_types': {name: definition}}, 'test')
-        for value in ({'type': 'loop'}, {'type': 'subagent'},
-                      {'type': 'bash', 'config': {'argv': ['worker']}},
-                      {'type': 'skill', 'config': {'skill': 'worker'}},
-                      dict(definition, schema={})):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                models.validate_execution_config({'executor_types': {'loop': value}}, 'test')
-        self.data['executor_types'] = {'bridge': definition}
-        self.save()
-        with self.assertRaises(ValueError):
-            self.resolve(choice={'executor': {'type': 'bridge', 'config': {'instruction': 'Replace.'}}})
 
 
 if __name__ == '__main__':

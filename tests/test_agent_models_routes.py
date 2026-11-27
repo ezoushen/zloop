@@ -25,14 +25,14 @@ class ClaudeEffortRoutes(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.config = self.root / 'executors.json'
         self.config.write_text(json.dumps({
-            'runtimes': {'claude': {'executors': {'claude': {'type': 'subagent'}}}},
-            'models': {'sonnet': {'description': 'Sonnet worker', 'runtimes': {'claude': {
-                'id': 'sonnet', 'thinking': {'default': 'medium', 'allowed': ['medium', 'high']}}}}},
+            'transports': {'claude': ['subagent']},
+            'models': {'sonnet': {'description': 'Sonnet worker',
+                                  'thinking': {'default': 'medium', 'allowed': ['medium', 'high']},
+                                  'bindings': [{'runtime': 'claude', 'id': 'sonnet'}]}},
             'agents': {'builder': {'model': 'sonnet'}}}))
 
     def route(self):
-        return models.resolve_execution(self.root, self.root / 'models.json', self.config,
-                                        'claude', 'builder', {}, job='ticket')
+        return models.resolve_execution(self.root, self.config, 'claude', 'builder', {}, job='ticket')
 
     def test_sonnet_launch_controls_do_not_inherit_an_effort_outside_the_allowed_set(self):
         result = self.route()

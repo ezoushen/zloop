@@ -198,9 +198,6 @@
    "docs": [
     "hosts/**/*.md"
    ],
-   "code": [
-    "scripts/bash_executor.py"
-   ],
    "unlinked": true
   },
   "config": {

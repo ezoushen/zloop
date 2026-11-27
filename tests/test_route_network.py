@@ -49,8 +49,7 @@ class RouteNetwork(RouterCase):
     def cli(self, *args, listing=False, env=None):
         return subprocess.run(
             [sys.executable, str(Path(models.__file__)), '--repo', str(self.root),
-             '--host', 'codex', '--user-config', str(self.root / 'absent.json'),
-             '--user-executors', str(self.user), '--route',
+             '--host', 'codex', '--user-executors', str(self.user),
              *(['--agent', 'builder', '--list-candidates'] if listing else ['--job', 'ticket']), *args],
             check=False, capture_output=True, text=True,
             env={**os.environ, 'HERDR_ENV': '', 'ZLOOP_NO_NETWORK': '', 'no_proxy': '*', **(env or {})})
@@ -94,7 +93,7 @@ class RouteNetwork(RouterCase):
         port = self.server.server_port
         self.data['capacity']['luna']['health'] = f'http://LOCALHOST.:{port}/luna'
         self.data['capacity']['opus']['health'] = 'http://remote.invalid/opus'
-        self.data['models']['opus']['runtimes'] = self.data['models']['sol']['runtimes']
+        self.data['models']['opus']['bindings'] = self.data['models']['sol']['bindings']
         self.save()
         card, managed = self.managed(f'[LOCALHOST.:{port}, ReMote.Invalid.:80, 127.0.0.1:1]')
         probe, env = self.guard_network()
@@ -149,9 +148,6 @@ class RouteNetwork(RouterCase):
         self.assertEqual(self.hits, [])
 
     def test_non_decision_pool_probes_only_matching_model_runtime_and_effort(self):
-        self.data['runtimes']['claude']['executors']['codex'] = {
-            'type': 'skill', 'config': {'skill': 'claude-bridge', 'instruction': 'Run one worker.'}}
-        self.save()
         for args, candidates, hits in (
             (('--model', 'codex/sol'), {'luna', 'sol', 'opus'}, ['/sol']),
             (('--target-runtime', 'codex'), {'luna', 'sol'}, ['/luna', '/sol']),
@@ -161,7 +157,8 @@ class RouteNetwork(RouterCase):
         ):
             with self.subTest(args=args):
                 self.hits.clear()
-                result = self.cli(*args)
+                # Herdr reaches the Claude-bound candidate from a Codex host.
+                result = self.cli(*args, env={'HERDR_ENV': '1'})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 route = json.loads(result.stdout)
                 self.assertEqual(route['status'], 'selection_required')
@@ -172,8 +169,10 @@ class RouteNetwork(RouterCase):
         self.data['capacity']['luna']['health'] = 'http://remote.invalid/luna'
         self.data['capacity']['opus']['health'] = 'http://remote.invalid/opus'
         self.save()
+        self.data['agents']['builder'] = None
+        self.save()
         probe, env = self.guard_network()
-        result = self.cli('--route-choice', '{"executor":{"type":"subagent"}}', env=env)
+        result = self.cli(env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)['native_dispatch'])
         self.assertEqual(self.hits, [])

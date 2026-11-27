@@ -6,11 +6,9 @@ and changes it.
 
 | File | Read |
 |---|---|
-| [executors.md](executors.md) | executor examples, named skill types and manual setup |
-| [catalog.md](catalog.md) | models, runtime bindings and caller-specific routes |
-| [routers.md](routers.md) | routers and sparse profiles |
+| [executors.md](executors.md) | executor examples, Herdr/T3 setup, and manual configuration |
+| [catalog.md](catalog.md) | models, transport bindings, roles, and caller-specific routes |
+| [routers.md](routers.md) | routers and flat sparse profiles |
 | [decision-backend.md](decision-backend.md) | the decision backend |
 | [session.md](session.md) | session-scoped overrides |
-| [bash-executor.md](bash-executor.md) | the Bash executor's assignment/result contract |
-| [skill-executor.md](skill-executor.md) | the skill executor |
-| [troubleshooting.md](troubleshooting.md) | reset recipes, troubleshooting and migrating old layouts |
+| [troubleshooting.md](troubleshooting.md) | reset recipes and troubleshooting |

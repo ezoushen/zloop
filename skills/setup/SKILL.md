@@ -2,7 +2,7 @@
 name: setup
 description: "Explain the current zloop setup, or inspect, configure or reset worker models, routes, pools, routers, profiles, thinking bounds and decision opt-ins and calibration at user, project or session scope."
 disable-model-invocation: true
-argument-hint: "[<question> | show|set|reset [agent|router|decisions|profile|model-definition|runtime-definition|executor-definition] | calibrate | calibration status | check | retro <journal> | replay <journal> <cases>] [--scope user|project|session] [--route] [--config-profile <name>] [host=claude|codex|pi|opencode] [--candidate <id>] [thinking=<label|JSON>]"
+argument-hint: "[<question> | show|set|reset [agent|job|router|decisions|profile|model-definition|transport-definition] | calibrate | calibration status | check | retro <journal> | replay <journal> <cases>] [--scope user|project|session] [--config-profile <name>] [host=claude|codex|pi|opencode] [--candidate <id>] [thinking=<label|JSON>]"
 ---
 
 # setup
@@ -38,16 +38,15 @@ names `show`, `set` or `reset` goes straight to
 For example, using Claude's spelling:
 
 ```text
-/zloop:setup set reviewer --route executor=subagent mode=inherit
-/zloop:setup set reviewer --route thinking=high
-/zloop:setup show reviewer --route
-/zloop:setup reset reviewer --route thinking
+/zloop:setup set reviewer null
+/zloop:setup set gemini-hydrogen roles=builder,reviewer thinking={"default":"medium","allowed":["medium","high"]}
+/zloop:setup show reviewer
+/zloop:setup reset model-definition gemini-hydrogen thinking
 ```
 
-The second command explicitly overrides thinking; the worker's model remains at
-its native default. The last removes only that thinking override. Use an actual
-supported `model=<id>` when you want to select a model too. Labels are validated
-against the destination before launch, not assumed portable across runtimes.
+The first command masks lower-scope config for `reviewer` and restores native
+defaults; the second assigns roles and bounded thinking on a model definition (labels
+are checked against the destination before launch, not assumed portable across runtimes).
 
 You can describe the same changes in natural language after the command. Name the
 agent, desired executor and any model/thinking choices. Available agents are
@@ -65,56 +64,46 @@ executor/model policy and any runtime checks still pending. Use the next ordinar
 
 ## Select the configuration flow
 
-For new setup and natural-language configuration requests, use model definitions and agent entries
-in `executors.json`; **--route** is the explicit command spelling for that flow.
-Read [configuration examples](../../runtime/config/executors.md) and only the selected
-executor's schema/adapter. Preserve structured legacy commands without
---route, --config-profile, --scope session or pool options, and explicit models.json
-requests, using
-[legacy preferences](../../runtime/workers/legacy-preferences.md).
-The optional `host=` argument means the host for per-agent setup and the target
-preference host for legacy settings. If omitted, use the current host; never
-infer it from a model name. It does not change the main session or supply tools.
+For configuration requests, use `models`, `transports`, `agents`, `jobs`, `profiles`,
+and `router` in `executors.json`. Read
+[configuration examples](../../runtime/config/executors.md) and only the relevant
+transport or adapter guide. The optional `host=` argument specifies the calling host
+for inspection or host-scoped transport setup; if omitted, use the current host and
+never infer it from a model name. It does not change the main session or supply tools.
 Use [host selection](../../runtime/workers/launch.md#host-selection) to distinguish the
-caller from the worker runtime. A named-profile request uses
-`profiles.<name>.<agent>.<worker-runtime>.candidate/thinking`; there is no `agents` or
-`choices` wrapper. Require the target runtime for a profile edit, establishing it
-from the requested candidate's binding when unambiguous. Preserve omitted fields.
-Profiles never replace pools or routes. `--config-profile` explicitly selects a
-profile router; host/Herdr names do not automatically select profiles.
+caller from the worker runtime. A named-profile request uses flat
+`profiles.<name>.<agentOrJob>.candidate/thinking`; there is no `agents`, `choices`, or
+`<worker-runtime>` wrapper. Preserve omitted fields. Profiles never replace pools or
+transports. `--config-profile` explicitly selects a profile router; host or Herdr
+names do not automatically select profiles.
 For reusable models, read [model definitions](../../runtime/config/catalog.md).
-Store descriptions under `models.<name>`; its `runtimes.<runtime>` bindings contain
-the registered `id` and thinking policy. Top-level `runtimes.<runtime>.executors`
-owns reusable launch routes indexed by caller context. For skill bridges, use
-[caller-specific routes](../../runtime/config/catalog.md#caller-specific-skill-routes).
-Establish both the caller and worker runtime before editing; update the requested
-caller's route and preserve sibling routes when saving the complete runtime definition.
-Use configured native routes
-for same-runtime work, including Pi, and a supported bridge for cross-runtime work.
-Herdr routes require a real managed environment. Provider connections stay in the runtime.
-Keep agent pools shared. A routing profile may cover multiple worker runtimes.
-Preserve selection policy when changing only transport.
-For reusable skill usage, read [named skill executor types](../../runtime/config/executors.md#named-skill-executor-types).
-An executor-definition request selects this per-agent flow. Store the complete skill
-instance under `executor_types.<name>` and reference it with `{"type":"<name>"}`.
-Keep destination routes and model settings separate; a definition name is not a host.
-Resetting a named definition removes that definition only after its references have
-been removed or reassigned as requested; preserve unrelated types and routes.
+Store descriptions, shared `thinking`, and optional `roles` under `models.<name>`, and
+place host-runtime or direct T3 entries in its ordered `bindings` array. Top-level
+`transports.<runtime>` owns ordered launch transports (`subagent`, `herdr`, `t3`). For
+caller-specific delegates, use
+[caller-specific routes](../../runtime/config/catalog.md#caller-specific-routes).
+Update only the requested transport or binding and preserve sibling entries when saving.
+Use `subagent` transports for same-runtime work (including Pi), named `subagent`
+entries with `callers` or `herdr`/`t3` transports for cross-runtime work, or direct T3
+bindings for T3 provider models. Herdr transports require a real managed environment.
+Provider connections stay in the host runtime or T3. Keep agent pools shared;
+preserve selection policy when changing only transport.
 
 ## Inspect effective settings
 
-For a full inspection (**show** with `--route`, or a request to see every setting), show the host, router and selected profile/source, then each
-agent's pool or fixed instance, settings and source.
+For a full inspection (**show**, or a request to see every setting), show the host,
+router and selected profile/source, then each agent's and job's pool or single-model
+pin, settings, and source.
 Include shared decision backend, enabled families and offline calibration status;
 `decisions.py status` reports saved warnings without inference or state writes.
-Include a pool's candidates and descriptions, thinking defaults/allowed
-sets or legacy adjustment permission, and active session ID/path/source when present.
-Show runtime bindings, model IDs, definition sources, launch routes and excluded candidates with reasons;
-include named executor types and their effective skill/config and definition source.
-`--list-candidates` permits inspection even when no candidate has a matching route.
+Include a pool's candidates and descriptions, bounded `thinking` (`default` and
+`allowed`), derived `roles`, and active session ID/path/source when present.
+Show bindings, model IDs, definition sources, launch transports, direct T3 providers,
+and excluded candidates with reasons.
+`--list-candidates` permits inspection even when no candidate has a matching transport.
 Report `selection_required` as an undecided assignment, not a selected model.
-Show sparse profile overrides separately from the resolved pool.
-Include native preferences only where
-no agent instance is configured. A named bridge's destination may be unresolved;
-show that honestly. Read-only inspection never creates files, installs dependencies,
-loads executor skills or starts workers. Requested settings are not runtime proof.
+Show sparse flat profile overrides separately from the resolved pool.
+Note native defaults only where no agent/job pool or `null` mask configures one. A
+named bridge's destination may be unresolved; show that honestly. Read-only inspection
+never creates files, installs dependencies, loads bridge agents, or starts workers.
+Requested settings are not runtime proof.

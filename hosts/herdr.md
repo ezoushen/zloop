@@ -144,7 +144,7 @@ through the installed skill, then confirm closure and clear the live handle. Use
 the [collection](../runtime/workers/collect.md) and [retirement](../runtime/resources/retire.md) integration
 so native closure also retires its registered handle.
 An idle reviewer needed for a repair recheck stays available until that phase ends;
-retiring it early requires the explicit handoff in the [skill executor](executors/skill.md).
+retiring it early requires an explicit [retirement](../runtime/resources/retire.md) handoff.
 Retain active, approval-blocked or deliberately reusable workers with a stated
 reason. For a reusable worker, the reason names the assignment it will take next.
 When that assignment goes to another worker or finishes, close the pane. Existing user panes and the caller's pane are not cleanup targets.

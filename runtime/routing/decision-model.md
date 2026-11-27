@@ -56,12 +56,11 @@ replace the saved baseline or consume worker attempts.
 
 Add `"consult": "after-failure"` to route by rule first; it requires a
 `fallback_profile`, which then settles routine routes with no service call and
-reports `selection_source: rule-profile`. When the eligible pool spans worker
-runtimes and none is targeted, the rule uses the host runtime's entry, or else the
-only entry whose eligible candidate routes to that entry's runtime. The service
-is consulted only when the profile has no eligible route for that runtime, or when the host retries after
-a failed or rejected attempt with `--after-failure "<failure evidence>"`, which the
-request states. The default, `"always"`, consults on every `--assignment`.
+reports `selection_source: rule-profile` whenever the flat profile yields a valid
+eligible route. The service is consulted only when the profile has no eligible route
+or leaves selection open, or when the host retries after a failed or rejected attempt
+with `--after-failure "<failure evidence>"`, which the request states. The default,
+`"always"`, consults on every `--assignment`.
 
 With an optional `"fallback_profile": "<profile>"` on the decision-model router, an
 outage, timeout, abstention or invalid answer first applies that

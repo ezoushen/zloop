@@ -89,7 +89,7 @@ class Submission(WorkerLifecycleCase):
         self.assertEqual(len(self.cli('status')['attempts']), 1)
 
     def test_registration_refuses_an_untargeted_top_level_route_by_its_registered_runtime(self):
-        # Rule (review reproducer): a route that names no target runtime, such as a --route-choice Herdr route, is
+        # Rule (review reproducer): a route that names no target runtime is
         # judged by the runtime it registers as; without launch controls a danger-full-access worker would verify.
         self.execution.write_text(json.dumps({'host': 'claude', 'target_runtime': None, 'native_dispatch': False,
             'executor': 'skill', 'agent': 'reviewer', 'job': 'diff-review',

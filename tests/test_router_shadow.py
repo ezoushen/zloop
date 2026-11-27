@@ -35,7 +35,7 @@ class ShadowAndCapacity(RouterCase):
             outcomes.put(f'seed#sol-{index}', {'agent': 'builder', 'job': 'ticket', 'candidate': 'codex/sol' if index else 'sol',
                                                'status': 'succeeded', 'accepted': True})
         outcomes.put('seed#glm-0', {'agent': 'builder', 'job': 'ticket', 'candidate': 'glm', 'status': 'failed'})
-        self.profile({'codex': {'candidate': 'sol'}})
+        self.profile({'candidate': 'sol'})
         result = self.resolve(target_runtime='codex', assignment='Implement ticket 1.')
         self.assertEqual((result['candidate'], result['selection_source']), ('sol', 'profile'))
         shadow = result['shadow_selection']
@@ -71,7 +71,7 @@ class ShadowAndCapacity(RouterCase):
         claude.parent.mkdir(parents=True)
         claude.write_text(json.dumps({'recorded_at': now, 'rate_limits': {
             'five_hour': {'used_percentage': 10, 'resets_at': now + 600}}}))
-        self.profile({'codex': {'candidate': 'sol'}})
+        self.profile({'candidate': 'sol'})
         self.data['models']['opus']['cost'] = 'subscription'
         self.save()
         # Weights show only for candidates routing still reaches, so the critical provider is included.
@@ -143,7 +143,7 @@ class ShadowAndCapacity(RouterCase):
             self.data['models'][name]['backend'] = 'lane'
         self.data['capacity'] = {'lane': {'slots': 4, 'health': f'http://127.0.0.1:{server.server_port}/health'}}
         self.project.write_text(json.dumps({'allow_training': True}))
-        self.profile({'codex': {'candidate': 'sol'}})
+        self.profile({'candidate': 'sol'})
         self.resolve(target_runtime='codex', assignment='Implement ticket 1.')
         self.assertEqual(hits, ['/health'])
 

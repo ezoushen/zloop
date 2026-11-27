@@ -6,20 +6,26 @@
     "$schema": {
       "type": "string"
     },
-    "executor_types": {
+    "include_critical_allowance": {
+      "description": "Keep routing subscription candidates whose provider's allowance is critical; by default they are unavailable.",
+      "type": "boolean"
+    },
+    "allow_training": {
+      "description": "Permit models whose data policy is trains. Set it in a repository's .zloop/executors.json only where its code may train a provider's models.",
+      "type": "boolean"
+    },
+    "transports": {
       "type": "object",
+      "description": "Ordered launch transports keyed by worker host runtime.",
       "propertyNames": {
-        "$ref": "#/$defs/customExecutorName"
+        "$ref": "#/$defs/hostName"
       },
       "additionalProperties": {
-        "oneOf": [
-          {
-            "$ref": "#/$defs/skillExecutor"
-          },
-          {
-            "$ref": "#/$defs/builtInExecutor"
-          }
-        ]
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "$ref": "#/$defs/transportEntry"
+        }
       }
     },
     "models": {
@@ -31,23 +37,45 @@
         "$ref": "#/$defs/modelDefinition"
       }
     },
-    "runtimes": {
+    "agents": {
       "type": "object",
       "propertyNames": {
-        "$ref": "#/$defs/runtimeName"
+        "$ref": "#/$defs/agentName"
       },
       "additionalProperties": {
-        "$ref": "#/$defs/runtime"
+        "$ref": "#/$defs/poolOrPin"
       }
     },
-    "agents": {
-      "$ref": "#/$defs/agents"
-    },
     "jobs": {
-      "$ref": "#/$defs/jobs"
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/jobName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/poolOrPin"
+      }
     },
     "router": {
       "$ref": "#/$defs/router"
+    },
+    "profiles": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "not": {
+          "pattern": "[\\s\\u0000-\\u001f]"
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "$ref": "#/$defs/agentOrJob"
+        },
+        "additionalProperties": {
+          "$ref": "#/$defs/routingOverride"
+        }
+      }
     },
     "decisions": {
       "$ref": "#/$defs/decisions"
@@ -80,43 +108,420 @@
         ],
         "additionalProperties": false
       }
-    },
-    "allow_training": {
-      "description": "Permit models whose data policy is trains. Set it in a repository's .zloop/executors.json only where its code may train a provider's models.",
-      "type": "boolean"
-    },
-    "include_critical_allowance": {
-      "description": "Keep routing subscription candidates whose provider's allowance is critical; by default they are unavailable.",
-      "type": "boolean"
-    },
-    "profiles": {
-      "type": "object",
-      "propertyNames": {
-        "type": "string",
-        "minLength": 1,
-        "not": {
-          "pattern": "[\\s\\u0000-\\u001f]"
-        }
-      },
-      "additionalProperties": {
-        "type": "object",
-        "propertyNames": {
-          "$ref": "#/$defs/agentOrJob"
-        },
-        "additionalProperties": {
-          "type": "object",
-          "propertyNames": {
-            "$ref": "#/$defs/runtimeName"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/routingOverride"
-          }
-        }
-      }
     }
   },
   "additionalProperties": false,
   "$defs": {
+    "hostName": {
+      "enum": [
+        "claude",
+        "codex",
+        "pi",
+        "opencode"
+      ]
+    },
+    "agentName": {
+      "enum": [
+        "builder",
+        "researcher",
+        "reviewer",
+        "verifier"
+      ]
+    },
+    "jobName": {
+      "enum": [
+        "acceptance-rerun",
+        "audit",
+        "diff-review",
+        "e2e-gate",
+        "merge-conflict",
+        "prototype",
+        "readiness",
+        "repair",
+        "reproduce",
+        "research",
+        "ticket"
+      ]
+    },
+    "agentOrJob": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/agentName"
+        },
+        {
+          "$ref": "#/$defs/jobName"
+        }
+      ]
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\s\\u0000-\\u001f]"
+      }
+    },
+    "nonBlankString": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "thinkingLabel": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/identifier"
+        },
+        {
+          "not": {
+            "const": "native"
+          }
+        }
+      ]
+    },
+    "thinking": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "$ref": "#/$defs/thinkingLabel"
+        },
+        "allowed": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/thinkingLabel"
+          }
+        }
+      },
+      "required": [
+        "default",
+        "allowed"
+      ],
+      "additionalProperties": false
+    },
+    "transportEntry": {
+      "oneOf": [
+        {
+          "enum": [
+            "subagent",
+            "herdr",
+            "t3"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "subagent"
+            },
+            "agent": {
+              "$ref": "#/$defs/identifier"
+            },
+            "callers": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/hostName"
+              }
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "herdr"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "t3"
+            },
+            "provider": {
+              "$ref": "#/$defs/identifier"
+            },
+            "environment": {
+              "description": "A linked environment a t3 route targets: the label or environmentId `t3 environment list` answers with.",
+              "$ref": "#/$defs/nonBlankString"
+            },
+            "thinking_option": {
+              "$ref": "#/$defs/identifier"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "binding": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "runtime": {
+              "$ref": "#/$defs/hostName"
+            },
+            "id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "thinking": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/thinking"
+                }
+              ]
+            }
+          },
+          "required": [
+            "runtime",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "transport": {
+              "const": "t3"
+            },
+            "provider": {
+              "description": "The T3 provider instance id this binding launches under.",
+              "$ref": "#/$defs/identifier"
+            },
+            "id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "thinking_option": {
+              "description": "The T3 model option key for thinking (e.g. thought_level, reasoning_effort).",
+              "$ref": "#/$defs/identifier"
+            },
+            "environment": {
+              "description": "A linked environment a t3 route targets: the label or environmentId `t3 environment list` answers with.",
+              "$ref": "#/$defs/nonBlankString"
+            },
+            "thinking": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/thinking"
+                }
+              ]
+            }
+          },
+          "required": [
+            "transport",
+            "provider",
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "modelDefinition": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/nonBlankString"
+        },
+        "roles": {
+          "description": "Agents and jobs eligible to use this model unless an explicit pool overrides them.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/agentOrJob"
+          }
+        },
+        "thinking": {
+          "$ref": "#/$defs/thinking"
+        },
+        "cost": {
+          "description": "What a worker spends: a subscription allowance, nothing (a free hosted endpoint), or local machine capacity.",
+          "enum": [
+            "subscription",
+            "free",
+            "local"
+          ]
+        },
+        "allowance": {
+          "description": "The subscription allowance reading this model spends, when its worker runtime is not that provider (a Pi binding to a Claude or Codex plan).",
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "backend": {
+          "description": "The local model server this model runs on; its slots are shared through top-level capacity.",
+          "$ref": "#/$defs/identifier"
+        },
+        "data": {
+          "description": "Where prompts go: a local model, a provider that retains nothing, a provider under its usual terms, or one that trains on prompts. Training endpoints need allow_training.",
+          "enum": [
+            "local",
+            "no-retention",
+            "provider",
+            "trains"
+          ]
+        },
+        "bindings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/binding"
+          }
+        }
+      },
+      "required": [
+        "description",
+        "bindings"
+      ],
+      "additionalProperties": false
+    },
+    "poolOrPin": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "model": {
+              "$ref": "#/$defs/identifier"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fallback": {
+              "type": "boolean",
+              "default": true
+            },
+            "candidates": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/identifier"
+              }
+            }
+          },
+          "required": [
+            "candidates"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "router": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "host"
+            },
+            "instruction": {
+              "$ref": "#/$defs/nonBlankString"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "skill"
+            },
+            "skill": {
+              "$ref": "#/$defs/nonBlankString"
+            },
+            "instruction": {
+              "$ref": "#/$defs/nonBlankString"
+            }
+          },
+          "required": [
+            "type",
+            "skill"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "profile"
+            },
+            "profile": {
+              "$ref": "#/$defs/identifier"
+            }
+          },
+          "required": [
+            "type",
+            "profile"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "decision-model"
+            },
+            "fallback_profile": {
+              "type": "string",
+              "minLength": 1
+            },
+            "consult": {
+              "enum": [
+                "always",
+                "after-failure"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "routingOverride": {
+      "type": "object",
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/identifier"
+        },
+        "thinking": {
+          "$ref": "#/$defs/thinkingLabel"
+        }
+      },
+      "additionalProperties": false
+    },
     "decisionBackend": {
       "type": "object",
       "properties": {
@@ -131,8 +536,7 @@
           "$ref": "#/$defs/identifier"
         },
         "revision": {
-          "type": "string",
-          "pattern": "\\S"
+          "$ref": "#/$defs/nonBlankString"
         },
         "timeout_seconds": {
           "type": "number",
@@ -140,8 +544,7 @@
           "maximum": 60
         },
         "instruction": {
-          "type": "string",
-          "pattern": "\\S"
+          "$ref": "#/$defs/nonBlankString"
         }
       },
       "required": [
@@ -223,654 +626,6 @@
       "required": [
         "backend",
         "enabled"
-      ],
-      "additionalProperties": false
-    },
-    "agentName": {
-      "enum": [
-        "builder",
-        "researcher",
-        "reviewer",
-        "verifier"
-      ]
-    },
-    "jobName": {
-      "enum": [
-        "acceptance-rerun",
-        "audit",
-        "diff-review",
-        "e2e-gate",
-        "merge-conflict",
-        "prototype",
-        "readiness",
-        "repair",
-        "reproduce",
-        "research",
-        "ticket"
-      ]
-    },
-    "agentOrJob": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/agentName"
-        },
-        {
-          "$ref": "#/$defs/jobName"
-        }
-      ]
-    },
-    "router": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "decision-model"
-            },
-            "fallback_profile": {
-              "type": "string",
-              "minLength": 1
-            },
-            "consult": {
-              "enum": [
-                "always",
-                "after-failure"
-              ]
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "host"
-            },
-            "instruction": {
-              "type": "string",
-              "pattern": "\\S"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "skill"
-            },
-            "skill": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "instruction": {
-              "type": "string",
-              "pattern": "\\S"
-            }
-          },
-          "required": [
-            "type",
-            "skill"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "decision-model"
-            },
-            "protocol": {
-              "const": "systemone"
-            },
-            "endpoint": {
-              "type": "string",
-              "pattern": "^https?://[^\\s]+$"
-            },
-            "model": {
-              "$ref": "#/$defs/identifier"
-            },
-            "timeout_seconds": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 60,
-              "default": 20
-            },
-            "instruction": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "fallback_profile": {
-              "type": "string",
-              "minLength": 1
-            },
-            "consult": {
-              "enum": [
-                "always",
-                "after-failure"
-              ]
-            }
-          },
-          "required": [
-            "type",
-            "protocol",
-            "endpoint",
-            "model"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "profile"
-            },
-            "profile": {
-              "$ref": "#/$defs/identifier"
-            }
-          },
-          "required": [
-            "type",
-            "profile"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "routingOverride": {
-      "type": "object",
-      "properties": {
-        "candidate": {
-          "$ref": "#/$defs/identifier"
-        },
-        "thinking": {
-          "$ref": "#/$defs/thinkingLabel"
-        }
-      },
-      "additionalProperties": false
-    },
-    "agents": {
-      "type": "object",
-      "propertyNames": {
-        "$ref": "#/$defs/agentName"
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/agent"
-      }
-    },
-    "jobs": {
-      "type": "object",
-      "propertyNames": {
-        "$ref": "#/$defs/jobName"
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/agent"
-      }
-    },
-    "agent": {
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "$ref": "#/$defs/instance"
-        },
-        {
-          "$ref": "#/$defs/pool"
-        },
-        {
-          "$ref": "#/$defs/modelReference"
-        }
-      ]
-    },
-    "executor": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "subagent"
-            },
-            "config": {
-              "$ref": "executors/subagent.schema.json"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "$ref": "#/$defs/skillExecutor"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "const": "bash"
-            },
-            "config": {
-              "$ref": "executors/bash.schema.json"
-            }
-          },
-          "required": [
-            "type",
-            "config"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "$ref": "#/$defs/builtInExecutor"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "allOf": [
-                {
-                  "$ref": "#/$defs/customExecutorName"
-                },
-                {
-                  "not": {
-                    "enum": [
-                      "herdr",
-                      "t3"
-                    ]
-                  }
-                }
-              ]
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "customExecutorName": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/identifier"
-        },
-        {
-          "not": {
-            "enum": [
-              "subagent",
-              "skill",
-              "bash"
-            ]
-          }
-        }
-      ]
-    },
-    "builtInExecutor": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "enum": [
-                "herdr"
-              ]
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "enum": [
-                "t3"
-              ]
-            },
-            "environment": {
-              "description": "A linked environment a t3 route targets: the label or environmentId `t3 environment list` answers with.",
-              "type": "string",
-              "pattern": "\\S"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "skillExecutor": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "skill"
-        },
-        "config": {
-          "$ref": "executors/skill.schema.json"
-        }
-      },
-      "required": [
-        "type",
-        "config"
-      ],
-      "additionalProperties": false
-    },
-    "modelReference": {
-      "type": "object",
-      "properties": {
-        "model": {
-          "$ref": "#/$defs/identifier"
-        }
-      },
-      "required": [
-        "model"
-      ],
-      "additionalProperties": false
-    },
-    "modelDefinition": {
-      "type": "object",
-      "properties": {
-        "description": {
-          "type": "string",
-          "pattern": "\\S"
-        },
-        "cost": {
-          "description": "What a worker spends: a subscription allowance, nothing (a free hosted endpoint), or local machine capacity.",
-          "enum": [
-            "subscription",
-            "free",
-            "local"
-          ]
-        },
-        "allowance": {
-          "description": "The subscription allowance reading this model spends, when its worker runtime is not that provider (a Pi binding to a Claude or Codex plan).",
-          "enum": [
-            "claude",
-            "codex"
-          ]
-        },
-        "backend": {
-          "description": "The local model server this model runs on; its slots are shared through top-level capacity.",
-          "$ref": "#/$defs/identifier"
-        },
-        "data": {
-          "description": "Where prompts go: a local model, a provider that retains nothing, a provider under its usual terms, or one that trains on prompts. Training endpoints need allow_training.",
-          "enum": [
-            "local",
-            "no-retention",
-            "provider",
-            "trains"
-          ]
-        },
-        "runtimes": {
-          "type": "object",
-          "minProperties": 1,
-          "propertyNames": {
-            "$ref": "#/$defs/runtimeName"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/modelBinding"
-          }
-        }
-      },
-      "required": [
-        "description",
-        "runtimes"
-      ],
-      "additionalProperties": false
-    },
-    "runtimeName": {
-      "enum": [
-        "claude",
-        "codex",
-        "pi",
-        "opencode"
-      ]
-    },
-    "runtime": {
-      "type": "object",
-      "properties": {
-        "executors": {
-          "type": "object",
-          "description": "Launch routes keyed by the actual caller runtime. The herdr key is a shared fallback only in a managed Herdr environment; every selected route still requires caller-specific preflight. The t3 key selects the built-in T3 Code route explicitly.",
-          "minProperties": 1,
-          "propertyNames": {
-            "enum": [
-              "claude",
-              "codex",
-              "pi",
-              "opencode",
-              "herdr",
-              "t3"
-            ]
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/executor"
-          }
-        }
-      },
-      "required": [
-        "executors"
-      ],
-      "additionalProperties": false
-    },
-    "modelBinding": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/identifier"
-        },
-        "provider": {
-          "description": "The provider instance id a T3 Code route launches this binding under ('pi', 'codex', 'claudeAgent', 'opencode').",
-          "$ref": "#/$defs/identifier"
-        },
-        "thinking": {
-          "oneOf": [
-            {
-              "$ref": "#/$defs/identifier"
-            },
-            {
-              "$ref": "#/$defs/thinking"
-            }
-          ]
-        },
-        "allow_thinking_override": {
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "additionalProperties": false,
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "thinking"
-            ],
-            "properties": {
-              "thinking": {
-                "type": "object"
-              }
-            }
-          },
-          "then": {
-            "not": {
-              "required": [
-                "allow_thinking_override"
-              ]
-            }
-          }
-        }
-      ]
-    },
-    "instance": {
-      "type": "object",
-      "properties": {
-        "executor": {
-          "$ref": "#/$defs/executor"
-        },
-        "models": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "mode": {
-                  "const": "inherit"
-                }
-              },
-              "required": [
-                "mode"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "mode": {
-                  "const": "override"
-                },
-                "allow_thinking_override": {
-                  "type": "boolean",
-                  "default": false
-                },
-                "model": {
-                  "type": "string",
-                  "minLength": 1,
-                  "not": {
-                    "pattern": "[\\s\\u0000-\\u001f]"
-                  }
-                },
-                "thinking": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/$defs/identifier"
-                    },
-                    {
-                      "$ref": "#/$defs/thinking"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "mode"
-              ],
-              "additionalProperties": false,
-              "allOf": [
-                {
-                  "if": {
-                    "required": [
-                      "thinking"
-                    ],
-                    "properties": {
-                      "thinking": {
-                        "type": "object"
-                      }
-                    }
-                  },
-                  "then": {
-                    "not": {
-                      "required": [
-                        "allow_thinking_override"
-                      ]
-                    }
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        "description": {
-          "type": "string",
-          "pattern": "\\S"
-        }
-      },
-      "required": [
-        "executor"
-      ],
-      "additionalProperties": false
-    },
-    "identifier": {
-      "type": "string",
-      "minLength": 1,
-      "not": {
-        "pattern": "[\\s\\u0000-\\u001f]"
-      }
-    },
-    "thinking": {
-      "type": "object",
-      "properties": {
-        "default": {
-          "$ref": "#/$defs/thinkingLabel"
-        },
-        "allowed": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/thinkingLabel"
-          }
-        }
-      },
-      "required": [
-        "default",
-        "allowed"
-      ],
-      "additionalProperties": false
-    },
-    "thinkingLabel": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/identifier"
-        },
-        {
-          "not": {
-            "const": "native"
-          }
-        }
-      ]
-    },
-    "pool": {
-      "type": "object",
-      "properties": {
-        "fallback": {
-          "type": "boolean",
-          "default": true
-        },
-        "candidates": {
-          "oneOf": [
-            {
-              "type": "array",
-              "minItems": 1,
-              "uniqueItems": true,
-              "items": {
-                "$ref": "#/$defs/identifier"
-              }
-            },
-            {
-              "type": "object",
-              "minProperties": 1,
-              "propertyNames": {
-                "$ref": "#/$defs/identifier"
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/instance"
-              }
-            }
-          ]
-        }
-      },
-      "required": [
-        "candidates"
       ],
       "additionalProperties": false
     }

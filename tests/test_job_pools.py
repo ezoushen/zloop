@@ -30,8 +30,8 @@ class JobPools(RouterCase):
         self.assertEqual(self.listed('ticket', session_id='run')['candidates'], ['opus'])
 
     def test_a_profile_can_pin_a_job_apart_from_its_agent(self):
-        self.data['profiles'] = {'balanced': {'builder': {'codex': {'candidate': 'luna'}},
-                                              'repair': {'codex': {'candidate': 'sol'}}}}
+        self.data['profiles'] = {'balanced': {'builder': {'candidate': 'luna'},
+                                              'repair': {'candidate': 'sol'}}}
         self.data['router'] = {'type': 'profile', 'profile': 'balanced'}
         self.save()
         self.assertEqual(self.resolve(job='repair', target_runtime='codex')['candidate'], 'sol')
@@ -39,21 +39,21 @@ class JobPools(RouterCase):
 
     def test_an_agent_profile_entry_fits_a_narrower_job_pool(self):
         self.data['jobs'] = {'repair': {'candidates': ['sol']}}
-        self.data['profiles'] = {'balanced': {'builder': {'codex': {'candidate': 'luna'}}}}
+        self.data['profiles'] = {'balanced': {'builder': {'candidate': 'luna'}}}
         self.data['router'] = {'type': 'profile', 'profile': 'balanced'}
         self.save()
         # luna is outside the repair pool, so the agent's pin does not apply to repair; ticket keeps it.
         self.assertEqual(self.resolve(job='repair', target_runtime='codex')['candidate'], 'sol')
         self.assertEqual(self.resolve(job='ticket', target_runtime='codex')['candidate'], 'luna')
         # A pin written for the job itself must belong to the job's pool.
-        self.data['profiles']['balanced']['repair'] = {'codex': {'candidate': 'luna'}}
+        self.data['profiles']['balanced']['repair'] = {'candidate': 'luna'}
         self.save()
         with self.assertRaisesRegex(ValueError, "'luna' is outside the pool at .*jobs.repair"):
             self.resolve(job='repair', target_runtime='codex')
 
     def test_unknown_jobs_and_another_agents_job_are_rejected(self):
         for data in ({'jobs': {'implement': {'candidates': ['sol']}}},
-                     {'profiles': {'balanced': {'implement': {'codex': {'candidate': 'sol'}}}}}):
+                     {'profiles': {'balanced': {'implement': {'candidate': 'sol'}}}}):
             with self.subTest(data=data):
                 with self.assertRaises(ValueError):
                     models.validate_execution_config(data, 'test')

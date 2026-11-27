@@ -4,7 +4,8 @@ The backend that decision-model routers and checkpoints call is in [decision bac
 
 ## Routers and sparse profiles
 
-`agents.<agent>.candidates` is the allowed pool, without a model default. The optional
+`agents.<agent>.candidates` (or models listing `<agent>` in `models.<name>.roles`)
+forms the allowed pool, without a model default. The optional
 `router` chooses the selection strategy. Omission uses host judgment:
 
 ```json
@@ -23,38 +24,33 @@ inspection never loads the skill, calls an API or installs a dependency.
 For a service exposing System One directly, use the built-in
 decision-model router.
 
-A profile router applies sparse overrides after establishing the worker runtime:
+A profile router applies flat per-agent or per-job overrides:
 
 ```json
 {
   "profiles": {
     "balanced": {
-      "builder": {
-        "codex": {"candidate": "sol", "thinking": "medium"},
-        "pi": {"candidate": "glm"}
-      }
+      "builder": {"candidate": "sol", "thinking": "medium"},
+      "repair": {"candidate": "sonnet"}
     }
   },
   "router": {"type": "profile", "profile": "balanced"}
 }
 ```
 
-`builder.codex` means the worker runs in Codex, including a Claude caller that
-launches it through a bridge. A job name beside the agent names (for example
-`"repair": {"codex": {"candidate": "sol"}}`) overrides the agent's entry for that job.
-For a job with its own pool, an agent-level pin applies only where its candidate is
-in that pool; a job-level pin must be. The host still determines which launch routes exist.
-No `choices` wrapper is used. Missing candidate, thinking, agent or runtime leaves
-that part of selection unchanged; an empty profile is valid. Profiles do not alter
-pools or executors. Candidate overrides must belong to the agent pool and have a
-binding for that worker runtime. Thinking must fit the final candidate's policy.
-Use catalog pools for runtime profiles; a complete instance with an opaque external
-executor has no inferred worker runtime. `--target-runtime` requires a catalog
-reference or pool so the resolver can verify the requested binding.
+A job name alongside agent names (for example `"repair": {"candidate": "sonnet"}`)
+overrides the agent's entry for that job. For a job with its own pool, an agent-level
+pin applies only where its candidate is in that pool; a job-level pin must belong to it.
+The host and configured `transports` still determine which launch routes exist.
+No `choices` wrapper or `<worker-runtime>` nesting is used. Missing `candidate`,
+`thinking`, agent, or job leaves that part of selection unchanged; an empty profile
+is valid. Profiles do not alter pools or transports. Candidate overrides must belong
+to the agent pool and have a reachable binding (filtering with `--target-runtime` and
+`--target-provider` when supplied). Thinking must fit the final candidate's policy.
 
 Profile selection precedence is `--config-profile`, then `ZLOOP_PROFILE`,
 then the configured `router`. Host/Herdr names never automatically select profiles.
-With several reachable worker runtimes, a profile alone does not choose the runtime.
-Use `--target-runtime` or let an assignment recommendation establish it. Partial
-profiles can therefore still need host judgment. An explicit user candidate pin
-bypasses profile overrides; an explicit thinking pin wins over profile thinking.
+Partial profiles or omitted fields can still require host judgment across remaining
+candidates or choices. An explicit user candidate pin (`--candidate`) bypasses
+profile overrides; an explicit thinking pin (`--thinking`) wins over profile
+thinking.

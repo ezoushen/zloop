@@ -1,7 +1,7 @@
 # Claude Code workers
 
 Before launching a worker, resolve [executors](../../runtime/workers/launch.md) with the plugin's
-validator Python and `agent_models.py --route --repo <canonical-repo> --host claude
+validator Python and `agent_models.py --repo <canonical-repo> --host claude
 --job <job>`; include any explicit configuration profile. Record the full result,
 without piping through head/tail or masking its exit status. Inspect the pool with
 `--list-candidates`, establish the available model/effort pairs below, then select

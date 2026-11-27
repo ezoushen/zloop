@@ -1090,8 +1090,8 @@ class RegistrationRouting(DispatchFixture, unittest.TestCase):
         config = self.repo / 'executors.json'
         config.write_text(json.dumps(dict(
             capacity={'sol': {'slots': 1, 'health': f'http://{self.allowed}/health'}},
-            models={'sol': {'description': 'Local fixture', 'backend': 'sol', 'runtimes': {'pi': {'id': 'sol'}}}},
-            runtimes={'pi': {'executors': {'pi': {'type': 'subagent'}}}},
+            models={'sol': {'description': 'Local fixture', 'backend': 'sol', 'bindings': [{'runtime': 'pi', 'id': 'sol'}]}},
+            transports={'pi': ['subagent']},
             agents={'builder': {'candidates': ['sol']}},
         )))
         item = self.items[0]
@@ -1100,8 +1100,7 @@ class RegistrationRouting(DispatchFixture, unittest.TestCase):
                    no_proxy='*')
         routed = subprocess.run(
             [sys.executable, str(support.script('agent_models.py')), '--repo', str(self.repo),
-             '--host', 'pi', '--job', 'ticket', '--route', '--candidate', 'sol',
-             '--user-config', str(self.repo / 'absent-models'), '--user-executors', str(config),
+             '--host', 'pi', '--job', 'ticket', '--candidate', 'sol', '--user-executors', str(config),
              '--dispatch-card', str(self.card), '--assignment-id', item['attempt'],
              '--assignment', item['packet'], '--worktree', item['worktree']],
             capture_output=True, text=True, env=env)
@@ -1131,10 +1130,13 @@ class ResolverReceipt(DispatchFixture, unittest.TestCase):
         import sys
         item = self.items[0]
         config = self.repo / 'session-policy.json'
-        config.write_text(json.dumps(dict(agents=dict(builder=dict(executor=dict(type='subagent'),
-            models=dict(mode='override', model='approved-session-model'))))))
+        config.write_text(json.dumps(dict(
+            models=dict(approved=dict(description='Session model',
+                                      bindings=[dict(runtime='pi', id='approved-session-model')])),
+            transports=dict(pi=['subagent']),
+            agents=dict(builder=dict(model='approved')))))
         base = [sys.executable, '-B', str(support.SCRIPTS / 'agent_models.py'), '--repo', str(self.repo),
-                '--host', 'pi', '--job', 'ticket', '--route', '--user-config', str(self.repo / 'absent-models'),
+                '--host', 'pi', '--job', 'ticket',
                 '--user-executors', str(self.repo / 'absent-executors')]
         env = dict(os.environ, ZLOOP_SESSION='fresh-host', HERDR_ENV='', ZLOOP_PROFILE='',
                    XDG_STATE_HOME=str(self.repo / 'state'), CODEX_HOME=str(self.repo / 'codex-home'))
@@ -1167,38 +1169,21 @@ class ResolverReceipt(DispatchFixture, unittest.TestCase):
         self.assertEqual(result['settings'].get('model'), 'approved-session-model')
         self.assertEqual(result['session']['id'], 'host-1')
 
-    def test_bash_executor_cannot_run_a_handwritten_managed_route(self):
-        import sys
-        import bash_executor
-        item = self.items[0]
-        marker = Path(item['worktree']) / 'should-not-launch'
-        execution = json.loads(Path(item['execution']).read_text())
-        execution.pop('dispatch')
-        reports = self.card.parent / 'reports'
-        reports.mkdir()
-        execution.update(executor_type='bash', reports=str(reports), executor_config=dict(argv=[sys.executable,
-            '-c', f'import json;from pathlib import Path;Path({str(marker)!r}).touch();'
-                  'print(json.dumps(dict(assignment_id="a/1",status="completed",report="done")))']))
-        assignment = dict(assignment_id='a/1', worktree=item['worktree'], head='head-1',
-            agent_file=str(support.ROOT / 'agents/builder.md'),
-            job_file=str(support.ROOT / 'skills/dispatch/jobs/ticket.md'), prompt=Path(item['packet']).read_text())
-        with self.assertRaisesRegex(ValueError, 'receipt'):
-            bash_executor.run(execution, assignment)
-        self.assertFalse(marker.exists())
-
     def test_real_resolver_refuses_selection_required_then_emits_a_bound_allowed_route(self):
         import os
         import sys
         config = self.repo / '.zloop/executors.json'
         config.parent.mkdir()
-        config.write_text(json.dumps({'agents': {'builder': {'candidates': {
-            name: dict(executor=dict(type='subagent'), models=dict(mode='override', model=name))
-            for name in ('sol', 'sonnet')}}}}))
+        config.write_text(json.dumps({
+            'models': {name: {'description': name, 'bindings': [{'runtime': 'pi', 'id': name}]}
+                       for name in ('sol', 'sonnet')},
+            'transports': {'pi': ['subagent']},
+            'agents': {'builder': {'candidates': ['sol', 'sonnet']}}}))
         item = self.items[0]
         argv = [sys.executable, '-B', str(support.SCRIPTS / 'agent_models.py'), '--repo', str(self.repo),
-                '--host', 'pi', '--job', 'ticket', '--route', '--dispatch-card', str(self.card),
+                '--host', 'pi', '--job', 'ticket', '--dispatch-card', str(self.card),
                 '--assignment-id', 'a/1', '--assignment', item['packet'], '--worktree', item['worktree'],
-                '--user-config', str(self.repo / 'absent-models'), '--user-executors', str(self.repo / 'absent-executors')]
+                '--user-executors', str(self.repo / 'absent-executors')]
         env = dict(os.environ, HERDR_ENV='', ZLOOP_SESSION='', ZLOOP_PROFILE='',
                    XDG_STATE_HOME=str(self.repo / 'state'), CODEX_HOME=str(self.repo / 'codex-home'))
         unresolved = subprocess.run(argv, capture_output=True, text=True, env=env)

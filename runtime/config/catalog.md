@@ -1,50 +1,63 @@
-# Models and runtime routes
+# Models, bindings, roles, and transports
 
-## Configure an agent
+Contents:
+- [Models, roles, and pools](#models-roles-and-pools)
+- [Transports and bindings](#transports-and-bindings)
+- [Allowance and local capacity](#allowance-and-local-capacity)
 
-Define models by task-fit description and **runtime bindings**. Each binding holds
-that runtime's registered `id` and optional thinking policy. Define launch routes
-once under top-level `runtimes`, shared by every model using that runtime. Agents
-reference a model with `{"model":"sol"}` or list allowed models in a pool.
+## Models, roles, and pools
 
-Here `sol` is the catalog name, `codex` is the worker runtime, and `gpt-6.1-sol` is its
-registered model ID. Replace illustrative local IDs with installed catalog values:
+Define each model once under `models.<name>` with a task-fit `description`, ordered
+`bindings`, optional shared `thinking`, and optional `roles`.
+
+- `bindings` is an ordered preference list of runtime or direct T3 bindings.
+- `roles` lists agent (`builder`, `reviewer`, `verifier`, `researcher`) or job names
+  whose derived pool should include the model when not explicitly overridden in
+  `agents` or `jobs`. A job without a role-derived or explicit `jobs.<job>` entry
+  inherits its mapped agent's pool.
+- `thinking` sets bounded reasoning (`{"default":"<label>","allowed":[...]}`). When
+  placed on the model, every binding inherits it unless the binding specifies its own
+  `thinking` object or sets `"thinking": null` to opt out and keep runtime defaults.
 
 ```json
 {
   "models": {
     "sol": {
-      "description": "Cost-conscious complex implementation, repair and scoped review.",
-      "runtimes": {
-        "codex": {
-          "id": "gpt-6.1-sol",
-          "thinking": {"default": "medium", "allowed": ["medium", "high"]}
-        }
-      }
+      "description": "Complex implementation, repair and scoped review.",
+      "roles": ["builder", "reviewer"],
+      "thinking": {"default": "medium", "allowed": ["medium", "high"]},
+      "bindings": [
+        {"runtime": "codex", "id": "gpt-6.2-sol"}
+      ]
     },
     "glm": {
-      "description": "Heavier local implementation and review.",
-      "runtimes": {"pi": {"id": "local/glm"}}
+      "description": "Fast open verification and repair.",
+      "roles": ["builder", "verifier"],
+      "thinking": {"default": "high", "allowed": ["low", "high", "max"]},
+      "bindings": [
+        {"runtime": "opencode", "id": "opencode/glm-5.3-flash-free"}
+      ]
     }
-  },
-  "runtimes": {
-    "codex": {"executors": {"codex": {"type": "subagent"}}},
-    "pi": {"executors": {"pi": {"type": "subagent"}}}
-  },
-  "agents": {
-    "builder": {"candidates": ["sol", "glm"]},
-    "reviewer": {"model": "sol"}
   }
 }
 ```
 
-A model may also state `cost` (`subscription`, `free` or `local`) and `data`
-(`local`, `no-retention`, `provider` or `trains`). A model whose `data` is `trains`
-uses prompts to train the provider's models, so it is unavailable unless a
-configuration layer sets top-level `"allow_training": true`: a pool lists it in
-`unavailable_candidates` with that reason, and an agent pinned to it fails. The last
-layer that sets `allow_training` wins; set it only in the `.zloop/executors.json`
-of a repository whose code may be used that way.
+You can also override derived pools explicitly under `agents.<agent>` or `jobs.<job>`:
+
+- `{"candidates": ["sol", "glm"]}` sets an ordered/explicit candidate pool (optional
+  `"fallback": true` triggers automatic fallback behavior where configured).
+- `{"model": "sol"}` pins a single model from `models`.
+- `null` masks lower configuration scopes and restores native worker defaults.
+
+A model may also declare `cost` (`subscription`, `free`, or `local`), `data`
+(`local`, `no-retention`, `provider`, or `trains`), `allowance` (`claude` or `codex`),
+and `backend` (a key under `capacity`).
+
+A model whose `data` is `trains` uses prompts to train the provider's models, so it is
+unavailable unless a configuration layer sets top-level `"allow_training": true`: a
+pool lists it in `unavailable_candidates` with that reason, and an agent pinned to it
+fails. The last layer that sets `allow_training` wins; set it only in the
+`.zloop/executors.json` of a repository whose code may be used that way.
 
 A subscription candidate whose provider's allowance level is `critical` is likewise
 unavailable, with the allowance as its reason, unless a configuration layer sets
@@ -54,101 +67,56 @@ and the setting. A pinned model or a native route on a `critical` host provider 
 refused the same way; a model names the reading it spends with `allowance: claude|codex`,
 else its worker runtime does.
 
-`models.<name>.runtimes` lists supported worker runtimes: `claude`, `codex`, `pi`,
-`opencode`. Herdr is a launch mechanism, not a worker runtime or model provider.
-One model can have multiple bindings with distinct IDs and thinking policies.
-Prefer its current-host binding when configured and reachable, then other bindings
-in declaration order. This preference never infers model support from its name.
+## Transports and bindings
 
-`runtimes.<target>.executors` contains routes indexed by **caller context**. Try
-the actual caller's host key first, then `herdr` only with `HERDR_ENV=1`; a Pi caller tries `herdr` first. Herdr is
-built in, so with `HERDR_ENV=1` every runtime has a `herdr` route even when none is configured. For example,
-`runtimes.pi.executors.pi` launches native Pi children outside Herdr. A caller-specific named subagent can bridge runtimes:
-`runtimes.codex.executors.claude` may select an installed Codex delegate in Claude.
-An unnamed subagent is valid only when caller and target are the same runtime.
-Only the actual caller's key and an eligible `herdr` route participate; another
-host's route is never borrowed, even when its skill file exists on disk or its
-profile is selected. Caller keys already scope routes, so no separate
-`supported_runtimes` field is needed.
+Each entry in `models.<name>.bindings` uses one of two shapes:
 
-Routing profiles override candidate/thinking by agent and worker runtime; they do not create runtime capabilities.
-A model with no reachable binding is an inspectable exclusion. Unknown model or
-runtime references are configuration errors. The selected route still needs runtime
-preflight. Native availability, tools and supported settings must be established;
-configuration does not prove a provider or worker can execute.
+1. **Host-runtime binding:** `{"runtime": "claude|codex|pi|opencode", "id": "<model-id>", "thinking"?: ... | null}`
+   reaches the worker runtime through top-level `transports.<runtime>`.
+2. **Direct T3 binding:** `{"transport": "t3", "provider": "<provider-id>", "id": "<model-id>", "thinking_option"?: "<option>", "environment"?: "<env-id>", "thinking"?: ... | null}`
+   launches directly in a T3 Code thread for that provider instance without requiring
+   an entry under `transports`. Known providers (`claudeAgent`, `antigravity`, `cursor`)
+   supply default `thinking_option` keys; other T3 providers must specify
+   `thinking_option` whenever `thinking` is configured.
 
-Model, runtime, profile and named executor definitions merge by name across user, project and session layers;
-each definition replaces the lower definition in full. Agent entries, `router` and
-`decisions` also replace in full. The resolver reports `target_runtime`, `executor_context`, model/binding
-and executor sources; pool inspection includes each candidate's resolved route.
-These fields describe the requested route, not observed runtime identity.
+`transports.<target>` is an ordered array of launch mechanisms (`"subagent"`, `"herdr"`,
+`"t3"`, or object forms) tried in order for host runtime `<target>`:
 
-Existing complete executor instances and maps of complete candidates remain
-supported, including inherit mode. Use these for destination defaults or a fixed
-assignment-specific executor/model policy. For catalog migration, move the previous
-`model` value to `models.<name>.runtimes.<target>.id`, thinking policy alongside it,
-and launch routes to `runtimes.<target>.executors`. Confirm the destination from its
-installed contract or existing known setup; never infer it from model names or prose
-alone. Reconcile conflicting shared routes before saving. The old catalog layout
-fails with a migration diagnostic; it is not silently treated as native defaults.
+- `"subagent"` or `{"type": "subagent", "agent"?: "<delegate>", "callers"?: [...]}`
+  launches a native child worker. Without `callers`, a `subagent` entry applies only
+  when caller and `<target>` are the same runtime. `subagent` transport is refused on
+  `opencode` because OpenCode workers must run inside an OS sandbox (`herdr` or `t3`).
+- `"herdr"` or `{"type": "herdr"}` runs under Herdr when `HERDR_ENV=1` (built in as a
+  fallback whenever `HERDR_ENV=1`).
+- `{"type": "t3", "provider"?: "<provider-id>", "environment"?: "<env-id>", "thinking_option"?: "<option>"}`
+  routes `<target>` through T3 Code.
 
-Use `thinking: {"default":"medium","allowed":["medium","high"]}` on a runtime
-binding, or `models.thinking` on a complete instance. The default must belong to the
-nonempty, unique allowed set. A single value locks thinking. Omit
-`allow_thinking_override` with this form; strings and the legacy boolean remain
-supported. Bounds apply to explicit task thinking too. Runtime-specific IDs and
-thinking policy move together; one runtime never borrows another's labels.
+Bindings try same-host `runtime` entries first when reachable, then remaining
+bindings in declaration order unless narrowed by `--target-runtime`,
+`--target-provider`, or caller reachability. One model may combine host-runtime and
+direct T3 bindings with runtime-specific IDs and thinking overrides; thinking policy
+always belongs to the destination runtime and never borrows another runtime's labels.
 
-Provider URLs, credentials, quantization and inference options stay in the owning
-runtime's configuration. Register local models there and reference their exact IDs.
-Omit thinking when no supported control is configured. Record serving versions with
-evidence when they affect comparisons; zloop does not configure model servers.
+### Caller-specific routes
 
-### Caller-specific skill routes
-
-For cross-runtime delegation through a skill, configure each caller's own interface.
-For example, this runtime definition launches Pi through different skills in Claude
-Code and Codex, while Pi uses native children:
+To allow another host to call a `subagent` delegate (for example, calling a Codex or
+OpenCode delegate agent from Claude Code while keeping native `"subagent"` for Codex
+itself), list the allowed callers on the `subagent` transport entry:
 
 ```json
 {
-  "runtimes": {
-    "pi": {
-      "executors": {
-        "claude": {
-          "type": "skill",
-          "config": {
-            "skill": "example-claude-pi-bridge",
-            "instruction": "Delegate the supplied assignment to Pi and return its complete report."
-          }
-        },
-        "codex": {
-          "type": "skill",
-          "config": {
-            "skill": "example-codex-pi-bridge",
-            "instruction": "Delegate the supplied assignment to Pi and return its complete report."
-          }
-        },
-        "pi": {"type": "subagent"}
-      }
-    }
+  "transports": {
+    "codex": [
+      {"type": "subagent", "agent": "codex:codex-rescue", "callers": ["claude"]},
+      "subagent",
+      "herdr"
+    ]
   }
 }
 ```
 
-The skill names are illustrative. Replace them with verified interfaces in each
-caller; one portable skill may use the same name in both entries. Preserve existing
-sibling routes, including `herdr`, when editing a runtime definition. Model IDs and
-thinking stay in the model's Pi binding. Apply the same pattern under
-`runtimes.opencode` for skills that launch OpenCode.
-
-A caller-specific route takes precedence over the shared Herdr route even inside
-Herdr, except for a Pi caller. Configure one only when its [skill contract](skill-executor.md) can honor the
-assignment and model policy. Neither an explicit caller key nor the shared `herdr`
-key proves that the skill and its tools work in the current host.
-To reuse the same skill usage across routes, define a
-[named executor type](executors.md#named-skill-executor-types) and reference it with
-`{"type":"<name>"}`. Different callers can select different definitions.
+When `callers` is omitted, a `subagent` transport only matches same-host calls (`codex`
+calling `codex`). Only an entry matching the active caller host participates.
 
 ## Allowance and local capacity
 
@@ -160,9 +128,20 @@ A model may name the local `backend` it runs on, and top-level `capacity` gives 
 backend's `slots` with an optional `health` URL and `min_free_memory_percent`:
 
 ```json
-{"models": {"glm": {"description": "...", "cost": "local", "data": "local", "backend": "dgx",
-                    "runtimes": {"pi": {"id": "dgx/glm"}}}},
- "capacity": {"dgx": {"slots": 4, "health": "http://dgx.local:8000/health"}}}
+{
+  "models": {
+    "deepseek": {
+      "description": "Local DGX worker.",
+      "cost": "local",
+      "data": "local",
+      "backend": "dgx",
+      "bindings": [{"runtime": "pi", "id": "dgx/DeepSeek-V4.1-Flash-TF"}]
+    }
+  },
+  "capacity": {
+    "dgx": {"slots": 4, "health": "http://dgx.local:8000/health"}
+  }
+}
 ```
 
 Each lifecycle attempt reserves one slot on its selected backend. Once registration

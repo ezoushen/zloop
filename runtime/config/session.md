@@ -9,7 +9,7 @@ Only the orchestrator changes the shared override record.
 
 State lives under `${XDG_STATE_HOME:-~/.local/state}/zloop/sessions/`, keyed by
 canonical repository and root session ID. The record includes both identities and
-`config`, using the same schema (including `executor_types`) as executors.json. Inspection does
+`config`, using the same schema as executors.json. Inspection does
 not create it. New sessions use durable defaults; resume with the same ID restores
 the session layer. Store policy only; keep transcripts and credentials in their
 owning systems.
@@ -24,7 +24,7 @@ Use the setup command with `--scope session` to edit it. Its helper operations a
 These are explicit writes: save validates and atomically replaces the session's
 complete configuration, so preserve unrelated entries from its existing `config`.
 Reset removes only this session record and exposes project/user defaults. Both
-require the normal repo/host/agent/route arguments. For an agent-only reset, remove
+require the normal repo, host, and agent arguments. For an agent-only reset, remove
 its override from the saved configuration instead of resetting the whole session.
 The resolver returns the absolute state path in `session.path`. Root identity is
 checked when reading, replacing or deleting an existing record.

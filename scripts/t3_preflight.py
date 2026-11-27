@@ -136,8 +136,11 @@ def launch_arguments(execution):
     target = {argument: settings[setting] for setting, argument in
               (('provider', 'providerInstanceId'), ('model', 'model')) if setting in settings}
     if 'effort' in settings:
-        runtime = execution.get('target_runtime') or execution['host']
-        target['options'] = {native_settings.T3_OPTIONS[runtime]: settings['effort']}
+        option = execution.get('t3_option') or native_settings.t3_option(
+            settings.get('provider'), execution.get('target_runtime') or execution.get('host'))
+        if not option:
+            raise ValueError('T3 route has effort without a known thinking_option')
+        target['options'] = {option: settings['effort']}
     definitions = agent_defs.load()
     agent = definitions['agents'][definitions['jobs'][execution['job']]['agent']]
     return dict(target=target, isolation='shared' if agent['writes'] == 'none' else 'worktree', mode='async')

@@ -30,10 +30,7 @@ class RouterCase(unittest.TestCase):
         self.addCleanup(env.stop)
         self.data = {
             'models': {},
-            'runtimes': {runtime: {'executors': {
-                runtime: {'type': 'subagent'},
-                'herdr': {'type': 'skill', 'config': {'skill': 'herdr', 'instruction': 'Run one worker.'}}
-            }} for runtime in ('codex', 'claude')},
+            'transports': {runtime: ['subagent', 'herdr'] for runtime in ('codex', 'claude')},
             'agents': {'builder': {'candidates': ['luna', 'sol', 'opus']}},
         }
         for name, runtime, default, allowed in (
@@ -41,8 +38,11 @@ class RouterCase(unittest.TestCase):
             ('sol', 'codex', 'medium', ['medium', 'high']),
             ('opus', 'claude', 'medium', ['medium', 'high']),
         ):
-            self.data['models'][name] = {'description': name, 'runtimes': {runtime: {
-                'id': runtime + '/' + name, 'thinking': {'default': default, 'allowed': allowed}}}}
+            self.data['models'][name] = {
+                'description': name,
+                'thinking': {'default': default, 'allowed': allowed},
+                'bindings': [{'runtime': runtime, 'id': runtime + '/' + name}],
+            }
         self.save()
 
     def save(self):
@@ -54,7 +54,7 @@ class RouterCase(unittest.TestCase):
             configured = self.data['agents']['builder'].get('candidates', [])
             kwargs['excluded_candidates'] = {name: 'Not under test.' for name in configured
                                              if name not in (kwargs['eligible_candidates'] or configured)}
-        return models.resolve_execution(self.root, self.root / 'absent.json', self.user,
+        return models.resolve_execution(self.root, self.user,
                                         host, 'builder', kwargs.pop('task', {}), job=kwargs.pop('job', 'ticket'),
                                         **kwargs)
 
@@ -93,9 +93,13 @@ class RouterCase(unittest.TestCase):
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        self.data['router'] = {'type': 'decision-model', 'protocol': 'systemone',
-                               'endpoint': f'http://127.0.0.1:{server.server_port}/v1/systemone',
-                               'model': 'local/OpenJev-27B-Splash', 'timeout_seconds': 1}
+        self.data['decisions'] = {
+            'backend': {'protocol': 'systemone',
+                        'endpoint': f'http://127.0.0.1:{server.server_port}/v1/systemone',
+                        'model': 'local/OpenJev-27B-Splash', 'timeout_seconds': 1},
+            'enabled': ['worker-selection'],
+        }
+        self.data['router'] = {'type': 'decision-model'}
         self.save()
 
     def fallback_router(self):
@@ -104,7 +108,7 @@ class RouterCase(unittest.TestCase):
             answer.update(choice='abstain', probabilities={key: float(key == 'abstain')
                                                          for key in answer['probabilities']})
         self.decision_router(abstain)
-        self.data['profiles'] = {'balanced': {'builder': {'codex': {'candidate': 'sol', 'thinking': 'high'}}}}
+        self.data['profiles'] = {'balanced': {'builder': {'candidate': 'sol', 'thinking': 'high'}}}
         self.data['router']['fallback_profile'] = 'balanced'
         self.save()
 
@@ -112,7 +116,7 @@ class RouterCase(unittest.TestCase):
         """Add a training endpoint and a local model to the builder pool."""
         for name, cost, data in (('muse', 'free', 'trains'), ('glm', 'local', 'local')):
             self.data['models'][name] = {'description': name, 'cost': cost, 'data': data,
-                                         'runtimes': {'codex': {'id': 'codex/' + name}}}
+                                         'bindings': [{'runtime': 'codex', 'id': 'codex/' + name}]}
         for name in ('luna', 'sol'):
             self.data['models'][name]['cost'] = 'subscription'
         self.data['agents']['builder']['candidates'] += ['muse', 'glm']

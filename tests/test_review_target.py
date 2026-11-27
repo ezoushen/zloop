@@ -152,7 +152,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertEqual(result['route']['status'], 'resolved')
         self.assertEqual(result['route']['result']['host'], 'codex')
         self.assertEqual(result['route']['result']['job'], 'diff-review')
-        self.assertIn('--route --job diff-review', result['next_commands']['route'])
+        self.assertIn('--job diff-review', result['next_commands']['route'])
         for action, verb in (('register', 'record'), ('submit', 'submit'), ('collect', 'collect')):
             self.assertIn(f'worker_lifecycle.py {verb} --state', result['next_commands'][action])
             self.assertIn(str(state), result['next_commands'][action])
@@ -342,8 +342,8 @@ class ReviewTarget(unittest.TestCase):
         config = self.repo / '.zloop/executors.json'
         config.parent.mkdir()
         config.write_text(json.dumps({'models': {'local': {'description': 'Local reviewer',
-                                                          'runtimes': {'pi': {'id': 'local/reviewer'}}}},
-                                     'runtimes': {'pi': {'executors': {'pi': {'type': 'subagent'}}}},
+                                                          'bindings': [{'runtime': 'pi', 'id': 'local/reviewer'}]}},
+                                     'transports': {'pi': ['subagent']},
                                      'agents': {'reviewer': {'model': 'local'}}}))
         result = self.launch('--workstream', 'fx')
         self.assertEqual(result['route']['status'], 'no_route')
@@ -352,8 +352,11 @@ class ReviewTarget(unittest.TestCase):
         self.assertEqual(binding['route'], result['route'])
         # User (2026-11-07): delivery asks the router again for this host before local review counts.
         self.assertEqual(binding['host'], 'codex')
-        config.write_text(json.dumps({'agents': {'reviewer': {'candidates': {
-            'first': {'executor': {'type': 'subagent'}}, 'second': {'executor': {'type': 'subagent'}}}}}}))
+        config.write_text(json.dumps({
+            'models': {name: {'description': name, 'bindings': [{'runtime': 'codex', 'id': name}]}
+                       for name in ('first', 'second')},
+            'transports': {'codex': ['subagent']},
+            'agents': {'reviewer': {'candidates': ['first', 'second']}}}))
         selected = self.launch('--workstream', 'fx')
         self.assertEqual(selected['route']['status'], 'selection_required')
 
@@ -361,9 +364,11 @@ class ReviewTarget(unittest.TestCase):
         # A reviewer route with its own process needs a worktree for its launch controls; start names the review's.
         config = self.repo / '.zloop/executors.json'
         config.parent.mkdir()
-        config.write_text(json.dumps({'models': {'sonnet-x': {'description': 'Reviewer', 'runtimes': {'claude': {
-            'id': 'claude-sonnet-5-5', 'thinking': {'default': 'medium', 'allowed': ['medium']}}}}},
-            'runtimes': {'claude': {'executors': {'claude': {'type': 'subagent'}}}},
+        config.write_text(json.dumps({
+            'models': {'sonnet-x': {'description': 'Reviewer',
+                                      'thinking': {'default': 'medium', 'allowed': ['medium']},
+                                      'bindings': [{'runtime': 'claude', 'id': 'claude-sonnet-5-5'}]}},
+            'transports': {'claude': ['subagent']},
             'agents': {'reviewer': {'candidates': ['sonnet-x']}}}))
         result = self.launch('--workstream', 'fx', host='claude', HERDR_ENV='1', CLAUDE_CODE_SESSION_ID='s1')
         worktree = str(Path(self.directory).resolve() / '.worktrees/review-fx')
@@ -389,7 +394,6 @@ class ReviewTarget(unittest.TestCase):
         config = self.repo / '.zloop'
         config.mkdir()
         for name, content, reason in (
-                ('models.json', '{"agents":{"reviewer":{"model":"typo-model"}}}', 'expected host keys'),
                 ('executors.json', '{broken', 'Expecting property name enclosed in double quotes'),
                 ('executors.json', '{"agents":{"reviewer":{"model":"typo-model"}}}',
                  "Unknown model definition 'typo-model'")):

@@ -18,7 +18,6 @@ class RuntimeModules(unittest.TestCase):
                      'config/executors.md', 'resources/resources.md', 'resources/retire-worktree.md'):
             self.assertTrue((RUNTIME / name).is_file(), name)
         self.assertTrue((RUNTIME / 'config/troubleshooting.md').is_file())
-        self.assertTrue((RUNTIME / 'workers/legacy-preferences.md').is_file())
         for name in ('SKILL.md', 'tour.md', 'apply.md', 'reset-and-validate.md'):
             self.assertTrue((ROOT / 'skills/setup' / name).is_file(), name)
 

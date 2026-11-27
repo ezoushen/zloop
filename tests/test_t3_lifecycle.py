@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from lifecycle_case import WorkerLifecycleCase, SCRIPT
 import dispatch_state
+import support
 import worker_lifecycle as worker_lifecycle_module
 
 
@@ -635,6 +636,7 @@ class ResolvedRegistration(T3Threads):
         self.git(self.root, 'add', '-f', '.gitignore')
         self.git(self.root, 'commit', '-m', 'base')
         self.head = self.git(self.root, 'rev-parse', 'HEAD')
+        self.native_env = support.isolated_env(self.root, HERDR_ENV='', ZLOOP_PROFILE='', ZLOOP_SESSION='')
 
     def registration(self, *args, **fields):
         data = super().registration(*args, **fields)
@@ -671,7 +673,9 @@ else:
     sys.exit(3)
 ''')
         executable.chmod(0o700)
-        self.native_env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'])
+        self.native_env = support.isolated_env(
+            self.root, PATH=str(directory) + os.pathsep + os.environ['PATH'],
+            HERDR_ENV='', ZLOOP_PROFILE='', ZLOOP_SESSION='')
 
     def snapshot(self, thread):
         process = subprocess.run(['t3', 'thread', 'show', '--json', thread],
@@ -690,16 +694,15 @@ else:
         (home / 'server-runtime.json').write_text('{}')
         self.native_env['T3CODE_HOME'] = str(home.parent)
         config = self.root / 'executors.json'
-        binding = {'id': model, 'provider': self.PROVIDERS[runtime]}
+        binding = {'runtime': runtime, 'id': model}
         if effort:
-            binding['thinking'] = effort
+            binding['thinking'] = {'default': effort, 'allowed': [effort]}
         config.write_text(json.dumps({
-            'models': {'smoke': {'description': 'Read-only lifecycle check.', 'runtimes': {
-                runtime: binding}}},
-            'runtimes': {runtime: {'executors': {'t3': {'type': 't3'}}}},
+            'models': {'smoke': {'description': 'Read-only lifecycle check.', 'bindings': [binding]}},
+            'transports': {runtime: [{'type': 't3', 'provider': self.PROVIDERS[runtime]}]},
             'agents': {'verifier': {'model': 'smoke'}}}))
         process = subprocess.run([sys.executable, '-B', str(Path(SCRIPT).with_name('agent_models.py')),
-            '--repo', str(self.root), '--host', caller, '--job', 'e2e-gate', '--route',
+            '--repo', str(self.root), '--host', caller, '--job', 'e2e-gate',
             '--user-executors', str(config), '--target-runtime', runtime,
             '--worktree', str(self.root), '--reports', str(self.root)],
             capture_output=True, text=True, env=self.native_env)
@@ -801,6 +804,46 @@ else:
                 saved = self.cli('status', '--attempt', attempt)['attempts'][0]
                 self.assertTrue(saved['verified'], saved)
                 self.assertEqual(saved['observed']['effort'], 'high')
+
+    def test_t3_configuration_proves_thought_level_and_reasoning_effort_for_antigravity_and_cursor(self):
+        cases = [('antigravity', 'antigravity_antigravity_pro', 'gemini-4-neon', 'thought_level'),
+                 ('cursor', 'cursor', 'gemini-4-neon', 'reasoning_effort')]
+        for runtime, provider, model, option in cases:
+            with self.subTest(runtime=runtime, provider=provider):
+                thread = f'claude-{runtime}'
+                self.t3_fixture(thread=thread, runtime=provider, model=model)
+                home = self.root / 't3home' / 'userdata'
+                home.mkdir(parents=True, exist_ok=True)
+                (home / 'server-runtime.json').write_text('{}')
+                self.native_env['T3CODE_HOME'] = str(home.parent)
+                config = self.root / 'executors.json'
+                config.write_text(json.dumps({
+                    'models': {'gemini': {
+                        'description': 'Gemini 4 check.',
+                        'thinking': {'default': 'high', 'allowed': ['high']},
+                        'bindings': [{'transport': 't3', 'provider': provider, 'id': model}]}},
+                    'agents': {'verifier': {'model': 'gemini'}}}))
+                process = subprocess.run([sys.executable, '-B', str(Path(SCRIPT).with_name('agent_models.py')),
+                    '--repo', str(self.root), '--host', 'claude', '--job', 'e2e-gate',
+                    '--user-executors', str(config), '--target-provider', provider,
+                    '--worktree', str(self.root), '--reports', str(self.root)],
+                    capture_output=True, text=True, env=self.native_env)
+                self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+                self.execution.write_text(process.stdout)
+                attempt = f'{thread}/1'
+                self.register(attempt, assignment=thread, session=thread, worker=thread,
+                              runtime='t3', t3={'thread': thread})
+                native = self.snapshot(thread)
+                record = json.loads(native.read_text())
+                record['configuration'] = {'threadId': thread, 'modelSelection': {
+                    'instanceId': provider, 'model': model,
+                    'options': [{'id': option, 'value': 'high'}]}}
+                native.write_text(json.dumps(record))
+                self.record('startup', attempt=attempt, native=str(native))
+                saved = self.cli('status', '--attempt', attempt)['attempts'][0]
+                self.assertTrue(saved['verified'], saved)
+                self.assertEqual(saved['observed']['effort'], 'high')
+                self.assertEqual(saved['observed']['provider'], provider)
 
     def test_thinking_without_configuration_evidence_cannot_pass_the_work_gate(self):
         thread = self.resolved_route('pi', 'pi', effort='high')

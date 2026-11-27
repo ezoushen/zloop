@@ -47,7 +47,6 @@ cross-runtime dispatch, even when no startup hook supplied it. Carry root-sessio
 identity and canonical repo to assignments; retain their resolved settings on resume.
 Workers own their bounded task; further scoping and delegation belong to the
 orchestrator under [job lifetime](../resources/lifetime.md).
-Agent-chosen thinking changes require the selected agent's allowed set or legacy
-opt-in and the
+Agent-chosen thinking changes require bounded `allowed` thinking on the selected binding or model and the
 [automatic adjustment path](thinking.md); explicit
 user override flags are not a substitute for that permission.

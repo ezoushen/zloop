@@ -1059,7 +1059,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         target = get(db, attempt)
         try:
             observation = native_settings.observe(data['native'], target['runtime'], target['native_session'],
-                None if not submitting and target['execution_snapshot'].get('native_dispatch') else target['worktree'])
+                None if not submitting and target['execution_snapshot'].get('native_dispatch') else target['worktree'],
+                t3_option=target['execution_snapshot'].get('t3_option'))
             located = observation.get('cwd')
         except (OSError, ValueError) as error:
             raise ValueError(f'{error}; record startup with native: the session record of registered worker '
@@ -1080,7 +1081,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 f'Completion requires the startup session record; set native: {native}')
         try:
             native_settings.observe(data['native'], target['runtime'], target['native_session'],
-                None if target['execution_snapshot'].get('native_dispatch') else target['worktree'])
+                None if target['execution_snapshot'].get('native_dispatch') else target['worktree'],
+                t3_option=target['execution_snapshot'].get('t3_option'))
         except (OSError, ValueError) as error:
             raise ValueError(f'{error}; collect with native: {native}, the registered worker session record '
                              '(OpenCode: a fresh opencode session export)') from None
@@ -1217,7 +1219,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             # runtime mode, not zloop launch flags.
             require(scope or not own_process or data['runtime'] not in TOP_LEVEL or kind_route_is_t3,
                     f'A route to a {data["runtime"]} worker started as its own process requires its launch controls '
-                    '(launch.verify); resolve it again with agent_models.py --route')
+                    '(launch.verify); resolve it again with agent_models.py')
             owner = data.pop('local_owner', None)
             if (owner is not None and data['owned'] and execution.get('backend') and own_process
                     and execution.get('executor_type') == 'bash' and not in_herdr and not kind_route_is_t3):

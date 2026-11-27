@@ -31,7 +31,7 @@ class CriticalAllowance(RouterCase):
         self.assertEqual(set(listed['candidates']), {'opus'})
         self.assertNotIn('opus', listed['unavailable_candidates'])
         # An excluded candidate does not compete in the shadow choice either.
-        self.profile({'claude': {'candidate': 'opus'}})
+        self.profile({'candidate': 'opus'})
         route = self.resolve(assignment='Implement ticket 1.')
         self.assertEqual(set(route['shadow_selection']['candidates']), {'opus'})
 
@@ -43,7 +43,7 @@ class CriticalAllowance(RouterCase):
         listed = self.resolve(list_candidates=True)
         self.assertEqual(set(listed['candidates']), {'luna', 'sol', 'opus'})
         self.assertEqual(listed['unavailable_candidates'], {})
-        self.profile({'codex': {'candidate': 'sol'}})
+        self.profile({'candidate': 'sol'})
         route = self.resolve(target_runtime='codex', assignment='Implement ticket 1.')
         self.assertEqual(route['shadow_selection']['allowance']['codex'], 'critical')
         shadow = route['shadow_selection']['candidates']['sol']
@@ -80,11 +80,11 @@ class CriticalAllowance(RouterCase):
 
     def test_a_model_names_the_allowance_it_spends_whatever_runtime_binds_it(self):
         self.codex_critical()
-        self.data['runtimes']['pi'] = {'executors': {'pi': {'type': 'subagent'}}}
+        self.data['transports']['pi'] = ['subagent']
         self.data['models']['pisol'] = {'description': 'sol over pi', 'cost': 'subscription', 'allowance': 'codex',
-                                        'runtimes': {'pi': {'id': 'openai-codex/sol'}}}
+                                        'bindings': [{'runtime': 'pi', 'id': 'openai-codex/sol'}]}
         self.data['models']['pifree'] = {'description': 'unnamed over pi', 'cost': 'subscription',
-                                         'runtimes': {'pi': {'id': 'pi/free'}}}
+                                         'bindings': [{'runtime': 'pi', 'id': 'pi/free'}]}
         self.data['agents']['builder']['candidates'] = ['opus', 'pisol', 'pifree']
         self.save()
         listed = self.resolve(list_candidates=True)

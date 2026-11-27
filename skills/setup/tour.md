@@ -23,12 +23,13 @@ installing or reconfiguring them merely to complete this tour.
 Begin with a compact picture of what is active and why. Explain responsibilities
 before field names, using one representative agent from the actual configuration:
 
-- **Available workers:** model definitions bind registered IDs and thinking limits
-  to worker runtimes; each agent's pool controls which it may use.
-- **How a worker runs:** runtime routes choose a native child, skill bridge or Bash
-  executor for the caller. Named executor types reuse skill instructions.
-- **Who chooses:** the router uses host judgment through a skill, a sparse profile,
-  or a decision backend. A profile applies only its specified agent/runtime fields;
+- **Available workers:** model definitions declare `bindings`, optional `roles`,
+  and `thinking` bounds; each agent or job can derive from `roles` or override with
+  its own pool or single-model pin.
+- **How a worker runs:** host `transports` list ordered launch mechanisms (`subagent`,
+  `herdr`, `t3`), and direct T3 bindings name a T3 `provider` directly.
+- **Who chooses:** the router uses host judgment, a skill, a flat sparse profile,
+  or a decision backend. A profile applies its specified agent or job fields;
   configured pins and bounds still apply.
 - **Which workflow decisions are delegated:** enabled decision families and their
   calibration evidence. Worker selection and recovery are separate opt-ins; showing

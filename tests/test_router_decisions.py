@@ -46,7 +46,7 @@ class DecisionRouting(RouterCase):
         result = self.resolve(assignment='Implement the agreed bounded fix.', eligible_thinking={'sol': ['medium']},
                               excluded_candidates={'luna': 'Quota exhausted.', 'opus': 'Allowance critical.'})
         self.assertEqual(result['candidate'], 'sol')
-        self.profile({'codex': {'candidate': 'sol'}, 'claude': {'candidate': 'opus'}})
+        self.profile({'candidate': 'opus'})
         result = self.resolve(selection=self.choose('opus'), excluded_candidates={'opus': 'Allowance critical.'})
         self.assertEqual(result['status'], 'selection_required')
         self.assertIn('sol', result['eligible_candidates'])
@@ -255,10 +255,7 @@ class DecisionRouting(RouterCase):
 
     def test_shared_decisions_config_preserves_routing_and_disabled_family_is_offline(self):
         self.decision_router()
-        self.data['decisions'] = {'backend': {key: value for key, value in self.data['router'].items()
-                                            if key != 'type'},
-                                  'enabled': ['worker-selection', 'recovery']}
-        self.data['router'] = {'type': 'decision-model'}
+        self.data['decisions']['enabled'] = ['worker-selection', 'recovery']
         self.save()
         self.assertEqual(self.resolve(assignment='Fix the constant.')['candidate'], 'luna')
         self.assertEqual(len(self.requests), 2)  # one decision, scored in both option orders
@@ -311,7 +308,7 @@ class DecisionRouting(RouterCase):
                          [{'candidate': 'opus', 'thinking': 'medium'}])
 
     def test_preflight_blocks_unavailable_pins_profiles_and_host_recommendations(self):
-        self.profile({'claude': {'candidate': 'opus', 'thinking': 'high'}})
+        self.profile({'candidate': 'opus', 'thinking': 'high'})
         for override in ({}, {'candidate': 'opus', 'task': {'effort': 'high'}},
                          {'selection': self.choose('opus', thinking='high')}):
             with self.subTest(override=override), self.assertRaisesRegex(ValueError, 'runtime preflight'):
@@ -333,8 +330,8 @@ class DecisionRouting(RouterCase):
         self.assertEqual(self.requests, [])
 
     def test_preflight_cli_rejects_unavailable_profile_without_rendering(self):
-        self.profile({'claude': {'candidate': 'opus', 'thinking': 'high'}})
-        result = subprocess.run([sys.executable, str(Path(models.__file__)), '--route', '--profile',
+        self.profile({'candidate': 'opus', 'thinking': 'high'})
+        result = subprocess.run([sys.executable, str(Path(models.__file__)), '--profile',
                                  '--repo', str(self.root), '--user-executors', str(self.user),
                                  '--host', 'claude', '--job', 'ticket', '--target-runtime', 'claude',
                                  '--eligible-thinking', '{"opus":["medium"]}'], capture_output=True, text=True)
@@ -345,8 +342,7 @@ class DecisionRouting(RouterCase):
     def test_decision_model_preserves_explicit_pins_and_inspection_is_offline(self):
         self.decision_router()
         for kwargs in ({'list_candidates': True}, {}, {'candidate': 'sol'},
-                       {'selection': self.choose('sol')},
-                       {'choice': {'executor': {'type': 'subagent'}}}):
+                       {'selection': self.choose('sol')}):
             with self.subTest(kwargs=kwargs):
                 self.resolve(**kwargs, **({} if not kwargs or kwargs.get('list_candidates')
                                          else {'assignment': 'Some task.'}))
@@ -369,19 +365,21 @@ class DecisionRouting(RouterCase):
         self.assertNotIn('settings', blocked)
         self.assertEqual(len(self.requests), 2)  # one decision, scored in both option orders
 
-    def test_decision_model_does_not_invent_effort_for_inherited_or_fixed_models(self):
+    def test_decision_model_does_not_invent_effort_for_unbounded_or_locked_models(self):
         self.decision_router()
-        self.data['agents']['builder'] = {'candidates': {
-            'inherit': {'executor': {'type': 'subagent'}},
-            'haiku': {'executor': {'type': 'subagent'}, 'models': {'mode': 'override', 'model': 'haiku'}},
-            'fixed': {'executor': {'type': 'subagent'}, 'models': {
-                'mode': 'override', 'model': 'fixed', 'thinking': 'medium', 'allow_thinking_override': True}}
-        }}
+        self.data['models'] = {
+            'nothink': {'description': 'No thinking override.',
+                        'bindings': [{'runtime': 'codex', 'id': 'codex/nothink'}]},
+            'locked': {'description': 'Locked thinking.',
+                       'thinking': {'default': 'medium', 'allowed': ['medium']},
+                       'bindings': [{'runtime': 'codex', 'id': 'codex/locked'}]},
+        }
+        self.data['agents']['builder'] = {'candidates': ['nothink', 'locked']}
         self.save()
         result = self.resolve(assignment='Complete a small edit.')
         self.assertEqual(result['decision_model']['options'], {
-            'option_0': {'candidate': 'inherit'}, 'option_1': {'candidate': 'haiku'},
-            'option_2': {'candidate': 'fixed', 'thinking': 'medium'}})
+            'option_0': {'candidate': 'nothink'},
+            'option_1': {'candidate': 'locked', 'thinking': 'medium'}})
 
     def test_decision_model_abstention_and_invalid_answers_fall_back_to_host(self):
         self.decision_router()
@@ -392,7 +390,7 @@ class DecisionRouting(RouterCase):
         ]
         for answer in cases:
             with self.subTest(answer=answer), patch.object(models, 'systemone_request', return_value={
-                    'model': self.data['router']['model'], 'answers': {'worker': answer}}):
+                    'model': self.data['decisions']['backend']['model'], 'answers': {'worker': answer}}):
                 result = self.resolve(assignment='Route this assignment.', eligible_candidates=['sol'])
                 self.assertEqual(result['status'], 'selection_required')
                 self.assertEqual(result['selection_router'], {'type': 'host'})
@@ -428,12 +426,14 @@ class DecisionRouting(RouterCase):
                 self.resolve(assignment='Implement the fix.', **kwargs)
         self.assertEqual(self.requests, [])
 
-    def test_decision_router_schema_rejects_invalid_protocol_endpoint_and_timeout(self):
+    def test_decision_backend_schema_rejects_invalid_protocol_endpoint_and_timeout(self):
         self.decision_router()
         for change in ({'protocol': 'chat'}, {'endpoint': 'file:///tmp/a'},
                        {'timeout_seconds': 0}, {'timeout_seconds': 61}, {'model': ''}):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                models.validate_execution_config({'router': dict(self.data['router'], **change)}, 'fixture')
+                models.validate_execution_config({
+                    'decisions': {'backend': dict(self.data['decisions']['backend'], **change),
+                                  'enabled': ['worker-selection']}}, 'fixture')
 
     def test_decision_router_cli_uses_assignment_and_rejects_inspection_mix(self):
         self.decision_router()
@@ -441,7 +441,7 @@ class DecisionRouting(RouterCase):
         assignment.write_text('Implement the exact supplied fix and run its regression test.')
         command = [sys.executable, '-B', str(models.ROOT / 'scripts/agent_models.py'),
                    '--repo', str(self.root), '--host', 'codex', '--job', 'ticket',
-                   '--route', '--user-executors', str(self.user), '--assignment', str(assignment),
+                   '--user-executors', str(self.user), '--assignment', str(assignment),
                    '--eligible-candidates', '["sol"]']
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
@@ -465,7 +465,7 @@ class DecisionRouting(RouterCase):
         self.decision_router()
         result = self.resolve(assignment='Implement the fix.', task={'model': 'codex/sol'})
         self.assertEqual({entry['candidate'] for entry in result['decision_model']['options'].values()}, {'sol'})
-        self.data['profiles'] = {'fixed': {'builder': {'codex': {'candidate': 'sol'}}}}
+        self.data['profiles'] = {'fixed': {'builder': {'candidate': 'sol'}}}
         self.save()
         result = self.resolve(assignment='Some task.', config_profile='fixed', target_runtime='codex')
         self.assertEqual(result['selection_source'], 'profile')
@@ -482,7 +482,7 @@ class DecisionRouting(RouterCase):
         self.assertEqual(self.user.read_bytes(), before)
 
     def test_excluded_recommendation_does_not_pin_runtime_during_recovery(self):
-        self.profile({'codex': {'candidate': 'sol'}})
+        self.profile({'candidate': 'sol'})
         result = self.resolve(eligible_candidates=['opus'], selection=self.choose('sol'))
         self.assertEqual(result['status'], 'selection_required')
         self.assertEqual(result['eligible_candidates'], ['opus'])

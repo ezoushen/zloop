@@ -1,7 +1,8 @@
 # Sub-agent executor
 
-`{"type":"subagent"}` selects the default worker. Omitted `config` and
-`"config": {}` are equivalent; provide `config.agent` only for a named delegate.
+`transports` entries `"subagent"` and `{"type":"subagent"}` select the default worker.
+Omitted `executor_config` and `"executor_config": {}` are equivalent; set `agent` on the
+transport entry (resolved as `executor_config.agent`) only for a named delegate.
 
 Use the current host's delegation tool and lifecycle from its adapter. With empty
 `executor_config`, use its normal profile for the job's agent. A configured `agent` selects

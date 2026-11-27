@@ -6,13 +6,15 @@ Contents:
 - [Local capacity](#local-capacity)
 
 Read this when a resolver result includes `candidate_pool` or when choosing thinking
-within configured bounds. Session overrides are under [session scope](../config/session.md). Fixed configurations
-retain their existing behavior. The orchestrator chooses; the resolver validates;
-the selected executor applies settings and confirms what actually ran.
+within configured bounds. Session overrides are under [session scope](../config/session.md).
+Single-model pins (`{"model": "..."}`) and native fallback routes resolve directly.
+The orchestrator chooses; the resolver validates; the selected executor applies settings
+and confirms what actually ran.
 
 1. Inspect with `--list-candidates` under [local capacity](#local-capacity). Use
-   `candidate_routes` for worker runtimes and caller routes. Filter by task fit,
-   tools, context, permissions and known availability. Preserve a fixed instance.
+   `candidate_routes` for reachable bindings, transports (`subagent`, `herdr`, `t3`),
+   `target_runtime` and `target_provider`. Filter by task fit, tools, context,
+   permissions and known availability.
 2. Resolve with the filtered `--eligible-candidates` and, when preflight restricts
    efforts, `--eligible-thinking '{"opus":["medium"]}'`. With the decision-model
    router, each configured candidate left out needs a reason in
@@ -42,9 +44,9 @@ the selected executor applies settings and confirms what actually ran.
    orchestrator, choose a model and thinking setting, and submit `--selection`.
    For a decision-model router, follow [its protocol](decision-model.md).
    This is normal internal continuation, not a human approval checkpoint.
-3. For `router.type: profile`, establish the target runtime from the proposed
-   candidate or `--target-runtime`. Apply the specified fields only. A single
-   eligible candidate can resolve directly; no list position becomes a default.
+3. For `router.type: profile`, narrow bindings with `--target-runtime` or
+   `--target-provider` when needed and apply the flat profile entry's specified fields.
+   A single eligible candidate can resolve directly; no list position becomes a default.
 4. Preflight the final settings, save the resolved JSON with the assignment, and
    [report the decision](report.md) before passing it once to the
    selected executor. A `selection_required` result cannot launch a worker or
@@ -56,7 +58,7 @@ the selected executor applies settings and confirms what actually ran.
    dropping rejected fields or bypassing resolution.
 
 Use the plugin's Python environment, not a guessed system interpreter. Examples
-extend `<plugin_root>/.venv/bin/python -B <plugin_root>/scripts/agent_models.py --repo <repo> --host <host> --job <job> --route`;
+extend `<plugin_root>/.venv/bin/python -B <plugin_root>/scripts/agent_models.py --repo <repo> --host <host> --job <job>`;
 a launch also passes `--assignment <file>`, and `--list-candidates` takes `--agent <agent>` in place of `--job`:
 
 ```text
@@ -76,18 +78,17 @@ with failed output. Read launch controls from `settings.model` / `settings.effor
 the route from `executor` / `executor_config`, and decision provenance from
 `decision_model`; absent fields stay absent. `selection_required` supplies no launch.
 
-`--target-runtime` restricts catalog bindings; it never changes the caller adapter
-or creates a route. `--candidate` and `--thinking` are user pins, not a way for the
-orchestrator to bypass configured bounds. Reserve `--route-choice` for an explicit
-user-requested complete instance outside saved policy. Within a pool, `--model`
-may only confirm the selected candidate's registered ID.
+`--target-runtime` and `--target-provider` narrow model `bindings` (ordered declaration
+fallback applies when omitted); they never change the caller adapter or invent routes.
+`--candidate` and `--thinking` are user pins, not a way for the orchestrator to bypass
+configured bounds. Within a pool, `--model` may only confirm the selected candidate's
+registered ID.
 
 A user's model pin (an exclusion or restriction the user gave, such as "only local
-models") can leave an agent's pool with no eligible candidate. Do not widen the pool,
-drop the pin or use `--route-choice` on your own. Ask the user, naming the pool, the
-pin and the candidates it excludes. Or, only when the pin itself names the model or
-models to use, treat it as the explicit request `--route-choice` needs. Either way,
-record the pin and where the user gave it in the [decision report](report.md).
+models") can leave an agent's pool with no eligible candidate. Do not widen the pool
+or drop the pin on your own. Ask the user, naming the pool, the pin and the candidates
+it excludes (or ask which configured model or native default to use instead). Record
+the pin and where the user gave it in the [decision report](report.md).
 
 The [selection contract](../../schemas/selection.schema.json) is `candidate`, optional
 `thinking`, and a nonempty `reason`. Omitted thinking preserves the candidate's

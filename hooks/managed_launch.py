@@ -50,8 +50,10 @@ def settings(name, data, execution, receipt):
             options = target.get('options') or {}
             if isinstance(options, list):
                 options = {row['id']: row['value'] for row in options}
-            option = dispatch_state.native_settings.T3_OPTIONS[runtime]
-            dispatch_state.require(options.get(option) == expected['effort'], 'T3 thinking differs from resolved settings')
+            option = execution.get('t3_option') or dispatch_state.native_settings.t3_option(
+                expected.get('provider'), runtime)
+            dispatch_state.require(option and options.get(option) == expected['effort'],
+                                   'T3 thinking differs from resolved settings')
         if dispatch_state.agent_defs.load()['agents'][execution['agent']]['writes'] != 'none':
             dispatch_state.require(data.get('isolation') == 'worktree', 'T3 writers require worktree isolation')
         return
@@ -113,7 +115,7 @@ def check_event(event):
         card, execution_path = field(task, 'dispatch_card'), field(task, 'execution')
         dispatch_state.require(card and Path(card).resolve() in cards and execution_path and Path(execution_path).is_absolute(),
             'Managed worker needs dispatch_card: and execution: in its routed assignment packet; '
-            'complete agent_models.py --route --dispatch-card and dispatch_state.py plan first')
+            'complete agent_models.py --dispatch-card and dispatch_state.py plan first')
         execution = json.loads(Path(execution_path).read_text())
         receipt = execution.get('dispatch') or {}
         packet = receipt.get('packet')

@@ -5,7 +5,22 @@ import json
 import re
 from pathlib import Path
 
-T3_OPTIONS = dict(codex='reasoningEffort', claude='effort', pi='thinking', opencode='variant')
+DEFAULT_T3_PROVIDERS = dict(codex='codex', claude='claudeAgent', pi='pi', opencode='opencode')
+T3_OPTIONS = dict(codex='reasoningEffort', claude='effort', claudeAgent='effort',
+                  pi='thinking', opencode='variant',
+                  antigravity='thought_level', cursor='reasoning_effort')
+
+
+def t3_option(provider=None, runtime=None):
+    """The T3 model-option id for a provider instance or runtime, or None when unknown."""
+    for key in (provider, runtime):
+        if not key:
+            continue
+        if key in T3_OPTIONS:
+            return T3_OPTIONS[key]
+        if key.startswith('antigravity_'):
+            return T3_OPTIONS['antigravity']
+    return None
 
 
 def codex_task_name(attempt):
@@ -101,7 +116,7 @@ def packet_reply(path, runtime, session, attempt, *, parents=None, packet=''):
     return packet, False
 
 
-def observe(path, runtime, session, worktree):
+def observe(path, runtime, session, worktree, *, t3_option=None):
     """Return observed controls, cwd and source path; unknown controls stay absent. A `worktree` holds the
     record's directory to it; None (a native child's record names its orchestrator's directory, which moves) checks
     none."""
@@ -124,8 +139,9 @@ def observe(path, runtime, session, worktree):
                     or selection.get('instanceId') != observed['provider']
                     or selection.get('model') != observed['model']):
                 raise ValueError('T3 configuration does not belong to the registered thread and model')
+            known_options = set(T3_OPTIONS.values()) | ({t3_option} if t3_option else set())
             for option in selection.get('options') or []:
-                if option.get('id') in ('reasoningEffort', 'effort', 'thinking', 'variant'):
+                if option.get('id') in known_options:
                     observed['effort'] = option.get('value')
         return {'observed': observed, 'cwd': None, 'source': str(path)}
     if runtime == 'opencode':

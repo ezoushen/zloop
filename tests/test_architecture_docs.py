@@ -91,23 +91,17 @@ class ArchitectureDocs(unittest.TestCase):
                          ['skills/brief/SKILL.md', 'bootstrap.md'])
         self.assertFalse({'tests/test_architecture_docs.py', 'tests/test_import_direction.py'} & set(config['exclude']))
 
-    def test_a_runtime_doc_names_no_path_in_a_higher_layer_and_the_bash_contract_lives_in_runtime_config(self):
+    def test_a_runtime_doc_names_no_path_in_a_higher_layer_and_hosts_executors_list_only_supported_transports(self):
         higher = re.compile(r'`(?:hosts|skills|standards|agents)/[^`]*`')
         for path in sorted((ROOT / 'runtime').rglob('*.md')):
             self.assertEqual(higher.findall(path.read_text()), [], path)
-        contract = ROOT / 'runtime/config/bash-executor.md'
-        self.assertIn('assignment/result contract', contract.read_text())
-        self.assertFalse((ROOT / 'hosts/executors' / 'bash.md').exists())
-        self.assertIn('](../../runtime/config/bash-executor.md)', (ROOT / 'hosts/executors/README.md').read_text())
-
-    def test_the_skill_executor_contract_lives_in_runtime_config_and_config_docs_link_it(self):
-        contract = (ROOT / 'runtime/config/skill-executor.md').read_text()
-        self.assertIn('Resolve `executor_config.skill`', contract)
-        self.assertIn('treat it as non-composable', ' '.join(contract.split()))
-        self.assertNotIn('Resolve `executor_config.skill`', (ROOT / 'hosts/executors/skill.md').read_text())
-        self.assertIn('](../../runtime/config/skill-executor.md)', (ROOT / 'hosts/executors/skill.md').read_text())
-        for name in ('catalog.md', 'executors.md'):
-            self.assertIn('](skill-executor.md)', (ROOT / 'runtime/config' / name).read_text(), name)
+        for parts in (('runtime', 'config', 'bash-executor.md'), ('runtime', 'config', 'skill-executor.md'),
+                      ('runtime', 'workers', 'legacy-preferences.md'), ('hosts', 'executors', 'bash.md'),
+                      ('hosts', 'executors', 'skill.md')):
+            self.assertFalse(ROOT.joinpath(*parts).exists(), '/'.join(parts))
+        readme = (ROOT / 'hosts/executors/README.md').read_text()
+        for link in ('(subagent.md)', '(../herdr.md)', '(../t3.md)'):
+            self.assertIn(link, readme)
 
     def test_the_dispatch_reference_sends_no_reader_up_to_a_skill(self):
         self.assertNotIn('pipeline skill', (ROOT / 'skills/dispatch/reference.md').read_text())

@@ -23,8 +23,9 @@ LIFECYCLE = ROOT / 'scripts' / 'worker_lifecycle.py'
 TICKETS = ROOT / 'scripts' / 'next_tickets.py'
 
 
-NO_CODEX_REVIEWER = {'models': {'local': {'description': 'Local reviewer', 'runtimes': {'pi': {'id': 'local/reviewer'}}}},
-                     'runtimes': {'pi': {'executors': {'pi': {'type': 'subagent'}}}},
+NO_CODEX_REVIEWER = {'models': {'local': {'description': 'Local reviewer',
+                                          'bindings': [{'runtime': 'pi', 'id': 'local/reviewer'}]}},
+                     'transports': {'pi': ['subagent']},
                      'agents': {'reviewer': {'model': 'local'}}}
 
 
@@ -34,7 +35,7 @@ class ReviewHold(GateRepo):
         self.report = self.repo / '.scratch/reviews/feature-abc/review.md'
         self.report.parent.mkdir(parents=True)
         self.state = self.report.with_name('workers.sqlite')
-        self.command = f'python3 {ROOT}/scripts/agent_models.py --repo {self.repo} --host codex --route --job diff-review'
+        self.command = f'python3 {ROOT}/scripts/agent_models.py --repo {self.repo} --host codex --job diff-review'
         self.binding = self.report.with_name('review.json')
         self.binding.write_text(json.dumps(dict(pane='w1:p1', sessions=['host-1'], report=str(self.report),
                                                 state=str(self.state), route={'status': 'resolved', 'reason': 'configured reviewer'},
@@ -245,8 +246,9 @@ class ReviewHold(GateRepo):
         self.assertEqual(len(gaps), 1)
         self.assertIn('review_by: local cannot be judged, the router failed: ', gaps[0])
         # Review (Sonnet): under Herdr a reviewer on another runtime is a route too, asked with the review's reports folder.
-        config.write_text(json.dumps({'models': {'cx': {'description': 'Codex reviewer', 'runtimes': {'codex': {'id': 'gpt-x'}}}},
-                                      'runtimes': {'codex': {'executors': {'codex': {'type': 'subagent'}}}},
+        config.write_text(json.dumps({'models': {'cx': {'description': 'Codex reviewer',
+                                                        'bindings': [{'runtime': 'codex', 'id': 'gpt-x'}]}},
+                                      'transports': {'codex': ['subagent']},
                                       'agents': {'reviewer': {'model': 'cx'}}}))
         self.binding.write_text(json.dumps(dict(binding, route={'status': 'no_route', 'reason': 'none then'}, host='pi')))
         gaps = self.check(session='host-1', env=dict(env, HERDR_ENV='1'))
@@ -255,8 +257,11 @@ class ReviewHold(GateRepo):
                       'launch that reviewer and name its attempt in review_by', gaps[0])
         self.binding.write_text(json.dumps(dict(binding, route={'status': 'no_route', 'reason': 'none then'}, host='codex')))
         # Review (Codex): a pool of reviewers that needs a choice is a reviewer to choose, not "None" to launch.
-        config.write_text(json.dumps({'agents': {'reviewer': {'candidates': {
-            'first': {'executor': {'type': 'subagent'}}, 'second': {'executor': {'type': 'subagent'}}}}}}))
+        config.write_text(json.dumps({
+            'models': {name: {'description': name, 'bindings': [{'runtime': 'codex', 'id': name}]}
+                       for name in ('first', 'second')},
+            'transports': {'codex': ['subagent']},
+            'agents': {'reviewer': {'candidates': ['first', 'second']}}}))
         gaps = self.check(session='host-1', env=env)
         self.assertEqual(len(gaps), 1)
         self.assertIn('review_by: local, but the router has reviewers for codex to choose from (first, second): choose '

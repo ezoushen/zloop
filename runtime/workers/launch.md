@@ -11,17 +11,14 @@ Contents:
 - [Assignment and outcome](#assignment-and-outcome)
 - [Fan-out](#fan-out)
 
-Core owns assignments, scope, capacity, worktrees and acceptance gates. A worker provider owns invocation: it
-starts the worker of the target runtime in the assigned worktree with the resolved launch controls, leaves a
-native record the worker lifecycle reads, ends in the lifecycle's wait and closes when retired; the lifecycle
-checks each step. Herdr is the built-in provider (`herdr`; its procedure is the Herdr guide the bootstrap names):
-in a Herdr session every runtime is reachable through it with no configuration. T3 Code is the second built-in
-(`t3`; its procedure is the T3 guide), selected by configuration and preflighted at resolution, per its guide.
-The adapters `subagent`, `skill`
-and `bash` cover the others (JSON Schemas in `schemas/executors/`; instances in runtime launch routes or directly
-in `agents`).
-User-defined `executor_types` wrap skill usage and expand to the skill adapter.
-Definitions are configuration data: resolution never loads user-supplied code or schemas.
+Core owns assignments, scope, capacity, worktrees and acceptance gates. A transport
+owns invocation: it starts the worker in the assigned worktree with the resolved
+launch controls, leaves a native record the worker lifecycle reads, ends in the
+lifecycle's wait and closes when retired; the lifecycle checks each step. Three
+transports exist: native `subagent` (host child agent), built-in `herdr` (available
+in every `HERDR_ENV=1` session), and built-in `t3` (T3 Code threads, preflighted
+before launch). Definitions are configuration data: resolution never loads
+user-supplied code or custom schemas.
 
 ## Host selection
 
@@ -29,29 +26,35 @@ Claude and Codex startup hooks and Pi's bootstrap extension name the current hos
 Without that hint, select the host explicitly under the runtime bootstrap; OpenCode
 always needs it.
 
-Top-level `agents` defines shared pools for `builder`, `reviewer`, `verifier` and `researcher`, or
-fixed instances. `router` selects host judgment (default), a routing skill, a System One
-decision model or a sparse named profile
-([routers and sparse profiles](../config/routers.md#routers-and-sparse-profiles)). A
-profile key such as `builder.codex` addresses the worker runtime, even on a Claude host.
+Model definitions under `models` declare `bindings`, optional bounded `thinking`, and
+optional `roles` (agent or job names that automatically form default pools). Top-level
+`agents` (`builder`, `reviewer`, `verifier`, `researcher`) and `jobs` can override
+role-derived pools with explicit `candidates` pools, single `model` pins, or `null`
+(masking lower layers to restore native defaults). `router` selects host judgment
+(default), a routing skill, a System One decision model, or a flat named profile
+([routers and sparse profiles](../config/routers.md#routers-and-sparse-profiles)).
 Shared [decisions and calibration](../config/decision-backend.md) configure a backend
-and explicit phase opt-ins; a decision-model router may use it, skill and profile
-routers keep their own policy.
+and explicit phase opt-ins; a decision-model router reads `decisions.backend`, while
+skill and profile routers keep their own policy.
 
 The routing profile is `--config-profile <name>`, else `ZLOOP_PROFILE`, else the
 configured router; no router means host judgment. A profile name neither establishes
-Herdr nor selects the host. Caller-specific native routes win over a Herdr bridge when available,
-except for a Pi caller, which tries Herdr first, and a configured native Claude route with explicit effort,
-which uses Herdr to control it independently of the session. Herdr routes need `HERDR_ENV=1` and runtime preflight. One profile can hold preferences
-for several worker runtimes without duplicating models, pools or routes. The separate
-`--profile` flag renders a native Claude worker settings file, only after selection.
+Herdr nor selects the host. Ordered `transports.<runtime>` entries pick the transport:
+`subagent` wins for same-host work when listed before `herdr` (or a caller-specific
+`subagent` entry lists `callers`), while inside `HERDR_ENV=1`, `herdr` is available as
+a transport (and a configured native Claude route with explicit effort switches to Herdr
+so it can set reasoning independently). Herdr routes need `HERDR_ENV=1` and runtime
+preflight; direct `transport: "t3"` model bindings resolve directly to T3 Code. One
+flat profile (`profiles.<name>.<agentOrJob>`) works across transports without duplicating
+pools. The separate `--profile` flag renders a native Claude worker settings file after
+selection.
 
 ## Resolution and models
 
 Before every worker launch, the orchestrator runs:
 
 ```sh
-"<python>" "<plugin_root>/scripts/agent_models.py" --repo "<canonical-main-checkout>" --host <host> --job <job> --route
+"<python>" "<plugin_root>/scripts/agent_models.py" --repo "<canonical-main-checkout>" --host <host> --job <job>
 ```
 
 The job selects its agent. Supply `--job` for a launch route and `--agent <agent>`
@@ -68,36 +71,23 @@ active host adapter. Resolution never launches a worker. Only an explicit
 `--assignment` (compact routing text) may call the decision backend and update
 calibration monitoring. Only explicit session save or reset changes the session configuration.
 
-Agent precedence: **one-run choice → session → project → user → existing native**.
-Agent entries replace in full. A top-level `jobs.<job>` entry has the same shape and,
-within one layer, replaces its agent's entry for that job only; a higher layer's agent
-entry still beats a lower layer's job entry. Model, runtime, routing profile and
-executor-type definitions merge by name user → project → session, each replacing the
-lower definition whole; `router` and `decisions` each replace the lower object whole.
-References expand after the merge. Profiles override only the candidate and thinking
-fields they name, after worker runtime selection. The result records sources, target
-runtime and caller context. A shared agent set to `null` masks lower entries and
-restores native behavior, saved native model preferences included; deleting it reveals
-the lower layer. A native executor with inherit bypasses legacy preferences. The session
-layer needs a root session ID ([session scope](../config/session.md)).
-`--route-choice '<JSON agent instance>'` picks a complete one-run instance without
-saving it. Relative argv paths refer to the assigned worktree, not the config file.
+Scope precedence is **session → project → user → native defaults**.
+Model definitions, `transports`, `agents`, `jobs`, and `profiles` merge by name across
+scopes (each higher-layer key replacing the lower key); `router` and `decisions` replace
+the lower object whole. A job entry overrides its mapped agent's entry at runtime; an
+agent or job set to `null` masks lower layers and restores native behavior (deleting it
+reveals the lower layer). The session layer needs a root session ID
+([session scope](../config/session.md)). Flat profile overrides apply `candidate` and
+bounded `thinking` fields when present; explicit `--candidate`, `--model`, and
+`--thinking` pins override profile choices.
 
-With `candidate_pool`, follow [selection](../routing/choose.md) before launch: the router
-recommends model and thinking together and the resolver enforces bounds. Adapters map
-the returned settings to native controls and never choose models or add agent defaults;
-with no override the destination's native settings stay. Ticket `model: standard|deep`
-and legacy `sonnet|opus` describe workload only and never select or promote a model.
-
-Omitted `models` on a configured agent means `{"mode":"inherit"}`:
-
-- **inherit** keeps the destination's model and reasoning: no overrides sent, no zloop
-  model preferences read, no promotion by workload. A bridge that discards destination
-  settings cannot claim it. Override fields and task flags are rejected.
-- **override** uses only `models.model`/`models.thinking`, then explicit task
-  `--model`/`--thinking`; omitted fields keep destination defaults and task value
-  `native` drops the override for this launch. New instances never merge the older
-  models.json files.
+When an agent or job has no configured pool/pin (or resolves via native fallback), the
+host delegates natively and inherits destination settings (`mode: "inherit"`), with no
+zloop model/thinking overrides sent (and `native` task flags clearing any override).
+With a pool or model pin, follow [selection](../routing/choose.md) before launch: the
+resolver emits the binding's model ID and bounded thinking (`mode: "override"`), and
+adapters apply those controls directly. Ticket `model: standard|deep` and legacy
+`sonnet|opus` describe workload only and never select or promote a model.
 
 ## Assignment and outcome
 

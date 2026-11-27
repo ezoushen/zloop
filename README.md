@@ -58,8 +58,8 @@ Codex and Pi list it.
   API docs are contracts, so their correctness is a hard gate, and every added test
   is checked for being [tautological](standards/kinds/tautological-tests.md).
 - **Workers and routing.** No configuration is needed. `setup` chooses each agent's
-  executor (native sub-agent, a skill such as Herdr, or a Bash program), model,
-  thinking level, pools and routers; see [configuring workers](docs/configuration.md).
+  executor (native sub-agent, Herdr, or T3 Code), model, thinking level, pools, roles,
+  and routers; see [configuring workers](docs/configuration.md).
 - **Hooks.** SessionStart loads `bootstrap.md` and the host's session part. In Claude,
   PreToolUse checks require each Agent call to name a model and carry its job's inputs
   (`hooks/agent_model.py`), let `gh pr create|edit` publish only a linted body
@@ -79,7 +79,7 @@ Codex and Pi list it.
 | `agents/` | The builder, reviewer, verifier and researcher agents; Claude loads them natively |
 | `standards/` | What good looks like: engineering judgment, test-first development, module design, PR descriptions, code comments, documentation and the remediation kinds |
 | `hosts/claude/`, `hosts/codex/`, `hosts/pi/`, `hosts/opencode/` | Each host's session part and worker part; OpenCode covers model settings and the yield gate's plugin |
-| `hosts/herdr.md`, `hosts/executors/` | Herdr guidance; Bash, sub-agent and skill executors |
+| `hosts/herdr.md`, `hosts/executors/` | Herdr guidance and native sub-agent executor |
 | `runtime/interview/`, `board/`, `workers/`, `checks/`, `routing/`, `resources/`, `decisions/`, `config/`, `ask/`, `domain/` | Shared docs commands and agents read, each small enough for one read: the interview (authority, question filter, ledger record) and board procedures no command owns, then worker, check, routing, resource and decision rules; `config/` holds the configuration format; `ask/` how to ask the user and re-pitch what lost them; `domain/` the glossary and ADR rules |
 | `scripts/`, `hooks/`, `schemas/` | Scheduler, resolution, checks and hooks; configuration and decision contracts |
 | `benchmarks/` | Synthetic decision calibration examples |

@@ -26,24 +26,23 @@ class LaunchControls(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.user = self.root / 'executors.json'
-        herdr = {'type': 'skill', 'config': {'skill': 'herdr', 'instruction': 'Run one worker.'}}
-        self.data = {'runtimes': {runtime: {'executors': {'herdr': herdr, runtime: {'type': 'subagent'}}}
-                                  for runtime in ('claude', 'codex', 'opencode', 'pi')},
+        self.data = {'transports': {runtime: ['subagent', 'herdr'] for runtime in ('claude', 'codex', 'pi')}
+                     | {'opencode': ['herdr']},
                      'models': {}, 'agents': {}}
         for name, runtime, model in (('opus', 'claude', 'claude-opus-5-5'), ('sol', 'codex', 'gpt-6.1-sol'),
                                      ('flash', 'opencode', 'opencode/deepseek-v4.1-flash-free'),
                                      ('glm', 'pi', 'dgx/glm-5.3-flash')):
-            self.data['models'][name] = {'description': name, 'runtimes': {runtime: {
-                'id': model, 'thinking': {'default': 'high', 'allowed': ['high']}}}}
+            self.data['models'][name] = {'description': name,
+                                         'thinking': {'default': 'high', 'allowed': ['high']},
+                                         'bindings': [{'runtime': runtime, 'id': model}]}
 
     def route(self, model, job, host='claude', *options, code=0):
-        """The --route output for a job whose agent uses this model, from a host Herdr bridges to it (stderr when
+        """Resolved output for a job whose agent uses this model, from a host Herdr bridges to it (stderr when
         the resolver refuses)."""
         self.data['agents'] = {'builder': {'model': model}, 'reviewer': {'model': model}}
         self.user.write_text(json.dumps(self.data))
         process = subprocess.run([sys.executable, '-B', str(SCRIPT), '--repo', str(self.root), '--host', host,
-                                  '--job', job, '--route', '--user-executors', str(self.user),
-                                  '--user-config', str(self.root / 'absent.json'), *options],
+                                  '--job', job, '--user-executors', str(self.user), *options],
                                  capture_output=True, text=True,
                                  env=support.isolated_env(self.root, HERDR_ENV='1', ZLOOP_PROFILE='',
                                                           ZLOOP_SESSION=''))

@@ -1,24 +1,15 @@
 # Automatic thinking adjustments
 
-Prefer `thinking: {"default":"medium","allowed":["medium","high"]}` for bounded
-choices. This form grants adjustment within the set and cannot be combined with
-`allow_thinking_override`. The default must belong to the set; a single value locks
-thinking. See [selection](../routing/choose.md) for joint model/effort decisions and examples.
+Configure bounded choices with `thinking: {"default":"medium","allowed":["medium","high"]}`
+at the model level or per binding (or set `thinking: null` on a binding whose runtime
+should keep its native default). The `default` must belong to the non-empty, unique
+`allowed` list; a single value locks thinking. See [selection](../routing/choose.md) for
+joint model/effort decisions and examples.
 
-For string thinking settings, `models.allow_thinking_override` defaults to `false`.
-In override mode, set it to `true` to let the orchestrator adjust thinking, for example raising
-medium to high for a complex repair. It grants no permission to change the model,
-executor or saved configuration. To retain destination defaults while allowing
-adjustments, use `{"mode":"override","allow_thinking_override":true}` without
-model/thinking fields. Strict inherit mode continues to send no overrides.
-
-Resolve an agent-chosen adjustment with `--route --adaptive-thinking <label>`.
-The resolver rejects it unless the selected agent opts in, and enforces any allowed
-set. Reserve `--thinking`
-and complete `--route-choice` overrides for explicit user choices; never use them
-to bypass this permission. A user-specified thinking level takes precedence over
-adaptation. With a string setting it works even when automatic adjustment is
-disabled; with bounded thinking it must belong to the allowed set.
+Resolve an agent-chosen adjustment with `--adaptive-thinking <label>`.
+The resolver rejects it unless the chosen binding has bounded `allowed` thinking, and
+enforces membership in `allowed`. Reserve `--thinking <label>` for explicit user
+choices within `allowed`; it takes precedence over adaptation and respects the same bounds.
 
 Choose a supported level based on the assignment's complexity and record the
 reason, baseline (or inherited), and effective setting in its existing report.
@@ -36,12 +27,11 @@ normalizes it to internal `settings.effort` for existing adapters. The destinati
 must support the requested model/label pair; do not substitute a prompt instruction
 or approximate label. Settings are requested, not confirmed, until native metadata
 establishes them. Do not infer the destination from model names or skill prose alone:
-inspect the installed invocation contract. Catalog `target_runtime` is the requested
-destination; verify the bridge actually uses it. Named bridges, skills and programs
-retain `native_dispatch: false` rather than claiming native execution. Complete instances can
-still delegate without a catalog binding when their installed contract owns routing.
+inspect the installed invocation contract. Resolved `target_runtime` and `target_provider`
+record the chosen destination. Named sub-agent bridges, Herdr workers, and T3 workers
+retain `native_dispatch: false` rather than claiming default native execution.
 
-`native_dispatch: true` uses the existing host worker and permits native profile
-rendering. Named sub-agents retain their selected profile and its own controls;
-Bash/Skill workers use their executor's controls. Never also spawn a native worker
-or re-resolve saved preferences after selecting an executor.
+`native_dispatch: true` uses the caller's default native sub-agent (`executor_type: "subagent"`
+with empty `executor_config`) and permits native profile rendering. Named sub-agents,
+Herdr workers, and T3 workers use their transport's controls. Never also spawn a
+default native worker after selecting another transport or binding.

@@ -79,7 +79,7 @@ assert.equal(await labels("remediate", "tautological-tests src/ "), null);
 // remediate quotes a free-form goal, so an unquoted word is a path: no other scope is offered after it.
 assert.equal(await labels("remediate", "tests/ --p"), null);
 assert.deepEqual(await labels("setup", "--config-profile calibration "), ["show", "set", "reset", "calibrate",
-  "calibration", "check", "retro", "replay", "--scope", "--route", "host=claude", "host=codex", "host=pi",
+  "calibration", "check", "retro", "replay", "--scope", "host=claude", "host=codex", "host=pi",
   "host=opencode", "--candidate", "thinking="]);
 assert.equal(await labels("setup", "thinking=high th"), null);
 // A mode word comes before the free text after it in the hint; flags may come anywhere.
@@ -90,7 +90,7 @@ assert.equal(await labels("remediate", '"make tests clearer" tests/ '), null);
 assert.deepEqual(await labels("remediate", '"make tests clearer" '), ["--base", "--project"]);
 // A word is a literal only where the hint allows that literal: elsewhere it is free text.
 assert.deepEqual(await labels("review", "draft --comments "), ["draft", "confirm", "post"]);
-assert.deepEqual(await labels("setup", "why calibration "), ["--scope", "--route", "--config-profile", "host=claude",
+assert.deepEqual(await labels("setup", "why calibration "), ["--scope", "--config-profile", "host=claude",
   "host=codex", "host=pi", "host=opencode", "--candidate", "thinking="]);
 
 // Every hint lists only real flags and modes as bare words, placeholders in <>, so a blank argument offers exactly
@@ -101,7 +101,7 @@ const START = {
   dispatch: ["--effort", "--dispatch-effort", "--review-effort", "--autofix"], explain: null, huh: null, pr: ["--auto-merge"], prototype: null, refine: null,
   remediate: ["tautological-tests", "misleading-comments", "--base", "--project"], research: null,
   review: ["walkthrough", "--effort", "--autofix", "--comments", "--base"],
-  setup: ["show", "set", "reset", "calibrate", "calibration", "check", "retro", "replay", "--scope", "--route",
+  setup: ["show", "set", "reset", "calibrate", "calibration", "check", "retro", "replay", "--scope",
     "--config-profile", "host=claude", "host=codex", "host=pi", "host=opencode", "--candidate",
     "thinking="],
   tdd: null,

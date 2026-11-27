@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Candidate selection and session isolation, without personal configuration or model calls."""
+"""Candidate selection, role pools, and session isolation, without personal configuration or model calls."""
 
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,10 +16,12 @@ import support
 models = support.load_script('agent_models.py', 'models')
 
 
-def worker(model, default='medium', allowed=('medium', 'high'), executor=None):
-    return {'executor': executor or {'type': 'subagent'},
-            'models': {'mode': 'override', 'model': model,
-                       'thinking': {'default': default, 'allowed': list(allowed)}}}
+def model_def(model_id, default='medium', allowed=('medium', 'high'), *, runtime='codex', thinking=True):
+    entry = {'description': f'{model_id} worker.',
+             'bindings': [{'runtime': runtime, 'id': model_id}]}
+    if thinking:
+        entry['thinking'] = {'default': default, 'allowed': list(allowed)}
+    return entry
 
 
 class Pools(unittest.TestCase):
@@ -31,25 +32,29 @@ class Pools(unittest.TestCase):
         self.env = patch.dict(os.environ, {'ZLOOP_PROFILE': '', 'HERDR_ENV': '',
                                           'ZLOOP_SESSION': '',
                                           'XDG_STATE_HOME': str(self.root / 'state'),
-                                     'CODEX_HOME': str(self.root / 'codex-home')})
+                                          'CODEX_HOME': str(self.root / 'codex-home')})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.user = self.root / 'user.json'
         self.project = self.root / '.zloop/executors.json'
         self.project.parent.mkdir()
-        self.pool = {'candidates': {
-            'luna': worker('luna', 'xhigh', ('xhigh', 'max')),
-            'sol': worker('sol'),
-            'local': {'description': 'Local model through an installed Pi delegate.',
-                      'executor': {'type': 'subagent', 'config': {'agent': 'local-pi'}},
-                      'models': {'mode': 'inherit'}}}}
-        self.project.write_text(json.dumps({'agents': {'builder': self.pool}}))
+        self.models = {
+            'luna': model_def('luna', 'xhigh', ('xhigh', 'max')),
+            'sol': model_def('sol'),
+            'local': model_def('local/pi', runtime='pi', thinking=False),
+        }
+        self.transports = {
+            'codex': ['subagent'],
+            'pi': [{'type': 'subagent', 'agent': 'local-pi', 'callers': ['codex', 'pi']}],
+        }
+        self.pool = {'candidates': ['luna', 'sol', 'local']}
+        self.project.write_text(json.dumps({
+            'models': self.models, 'transports': self.transports, 'agents': {'builder': self.pool}}))
 
     def resolve(self, task=None, **kwargs):
-        return models.resolve_execution(self.root, self.root / 'absent-models.json', self.user,
-                                        'codex', 'builder', task or {}, **kwargs)
+        return models.resolve_execution(self.root, self.user, 'codex', 'builder', task or {}, **kwargs)
 
-    def test_joint_choice_and_native_inheritance(self):
+    def test_joint_choice_and_named_transport(self):
         result = self.resolve(candidate='luna')
         self.assertEqual(result['candidate'], 'luna')
         self.assertEqual(result['settings'], {'model': 'luna', 'effort': 'xhigh'})
@@ -59,7 +64,7 @@ class Pools(unittest.TestCase):
         self.assertEqual(result['selection_source'], 'selector')
         result = self.resolve(candidate='local')
         self.assertEqual(result['executor_config'], {'agent': 'local-pi'})
-        self.assertEqual(result['settings'], {})
+        self.assertEqual(result['settings'], {'model': 'local/pi'})
         self.assertEqual(result['host'], 'codex')
         self.assertFalse(result['native_dispatch'])
         self.assertNotIn(support.RETIRED_HOST_WORD, result)
@@ -92,7 +97,8 @@ class Pools(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.resolve(eligible_candidates=[])
         self.pool['fallback'] = False
-        self.project.write_text(json.dumps({'agents': {'builder': self.pool}}))
+        self.project.write_text(json.dumps({
+            'models': self.models, 'transports': self.transports, 'agents': {'builder': self.pool}}))
         with self.assertRaises(ValueError):
             self.resolve(selection={'candidate': 'luna', 'reason': 'Chosen before outage.'}, eligible_candidates=['sol'])
 
@@ -105,95 +111,82 @@ class Pools(unittest.TestCase):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.resolve(candidate='luna', **options)
         self.assertEqual(self.resolve(candidate='luna', adaptive_thinking='max')['settings']['effort'], 'max')
-        self.assertEqual(self.resolve(choice=worker('explicit'))['settings']['model'], 'explicit')
-        with self.assertRaises(ValueError):
-            self.resolve(choice=worker('explicit'), task={'model': 'different'})
 
-    def test_fixed_labels_and_model_only_candidates(self):
-        self.pool['candidates']['fixed'] = {'executor': {'type': 'subagent'},
-                                           'models': {'mode': 'override', 'thinking': 'high'}}
-        self.pool['candidates']['model-only'] = {'executor': {'type': 'skill', 'config': {
-            'skill': 'local-runner', 'instruction': 'Use the registered local worker.'}},
-            'models': {'mode': 'override', 'model': 'local/model'}}
-        self.project.write_text(json.dumps({'agents': {'builder': self.pool}}))
-        result = self.resolve(selection={'candidate': 'fixed', 'thinking': 'high', 'reason': 'Pinned setting fits.'})
-        self.assertEqual(result['settings'], {'effort': 'high'})
+    def test_locked_thinking_and_unbounded_models(self):
+        self.models['locked'] = model_def('locked-id', 'high', ('high',))
+        self.models['model-only'] = model_def('local/model', runtime='pi', thinking=False)
+        self.pool = {'candidates': ['luna', 'sol', 'local', 'locked', 'model-only']}
+        self.project.write_text(json.dumps({
+            'models': self.models, 'transports': self.transports, 'agents': {'builder': self.pool}}))
+        result = self.resolve(selection={'candidate': 'locked', 'thinking': 'high', 'reason': 'Pinned setting fits.'})
+        self.assertEqual(result['settings'], {'model': 'locked-id', 'effort': 'high'})
         self.assertEqual(self.resolve(candidate='model-only')['settings'], {'model': 'local/model'})
         result = self.resolve(selection={'candidate': 'model-only', 'thinking': 'max', 'reason': 'Guess'})
         self.assertIn('selection_error', result)
 
     def test_profile_pool_and_session_null_mask(self):
         self.project.write_text(json.dumps({
+            'models': self.models, 'transports': self.transports,
             'agents': {'builder': self.pool},
-            'profiles': {'balanced': {'builder': {'codex': {'candidate': 'luna'}}}}}))
+            'profiles': {'balanced': {'builder': {'candidate': 'luna'}}}}))
         self.assertEqual(self.resolve()['status'], 'selection_required')
         models.save_session(self.root, 'run', {'agents': {'builder': None}})
         result = self.resolve(session_id='run', config_profile='balanced')
-        self.assertEqual(result['model_mode'], 'existing')
+        self.assertEqual(result['executor'], 'native')
+        self.assertTrue(result['native_dispatch'])
         models.reset_session(self.root, 'run')
         result = self.resolve(session_id='run', config_profile='balanced', selection={
             'candidate': 'sol', 'reason': 'The assignment needs a native Codex worker.'})
         self.assertEqual(result['candidate'], 'luna')
 
-    def test_frozen_bash_assignment_keeps_settings_after_session_edit(self):
-        script = self.root / 'worker.py'
-        script.write_text('''import json, sys
-request = json.load(sys.stdin)
-print(json.dumps({'assignment_id': request['assignment']['assignment_id'],
-                  'status': 'completed', 'report': json.dumps(request['models'])}))
-''')
-        executor = {'type': 'bash', 'config': {'argv': [sys.executable, str(script)]}}
-        models.save_session(self.root, 'run', {'agents': {'builder': worker('before', executor=executor)}})
-        frozen = self.root / 'resolved.json'
-        reports = self.root.parent / (self.root.name + '-reports')
-        reports.mkdir(exist_ok=True)
-        self.addCleanup(shutil.rmtree, reports, ignore_errors=True)
-        frozen.write_text(json.dumps(self.resolve(session_id='run', reports=str(reports))))
-        models.save_session(self.root, 'run', {'agents': {'builder': worker('after', executor=executor)}})
-        assignment = self.root / 'assignment.json'
-        assignment.write_text(json.dumps({'assignment_id': 'frozen-1', 'worktree': str(self.root),
-                                          'agent_file': str(models.ROOT / 'agents/builder.md'),
-                                          'job_file': str(models.ROOT / 'skills/dispatch/jobs/ticket.md'),
-                                          'head': 'fixture-head', 'prompt': 'Return received settings.'}))
-        result = subprocess.run([sys.executable, '-B', str(models.ROOT / 'scripts/bash_executor.py'),
-                                 '--execution', str(frozen), '--assignment', str(assignment)],
-                                text=True, capture_output=True, check=True)
-        report = json.loads(json.loads(result.stdout)['report'])
-        self.assertEqual(report, {'mode': 'override', 'model': 'before', 'thinking': 'medium'})
-        self.assertEqual(self.resolve(session_id='run')['settings']['model'], 'after')
+    def test_frozen_route_keeps_settings_after_session_edit(self):
+        models.save_session(self.root, 'run', {
+            'models': {'before': model_def('before-id'), 'after': model_def('after-id')},
+            'agents': {'builder': {'model': 'before'}}})
+        frozen = self.resolve(session_id='run')
+        models.save_session(self.root, 'run', {
+            'models': {'before': model_def('before-id'), 'after': model_def('after-id')},
+            'agents': {'builder': {'model': 'after'}}})
+        self.assertEqual(frozen['settings']['model'], 'before-id')
+        self.assertEqual(self.resolve(session_id='run')['settings']['model'], 'after-id')
 
     def test_validation_and_whole_entry_precedence(self):
-        bad = [dict(self.pool, default='missing'), dict(self.pool, candidates={}),
-               dict(self.pool, executor={'type': 'subagent'})]
-        for thinking in ({'default': 'low', 'allowed': ['high']},
-                         {'default': 'high', 'allowed': []},
-                         {'default': 'high', 'allowed': ['high', 'high']}):
-            value = worker('model')
-            value['models']['thinking'] = thinking
-            bad.append(value)
-        value = worker('model')
-        value['models']['allow_thinking_override'] = True
-        bad.append(value)
+        bad = [
+            {'agents': {'builder': dict(self.pool, default='missing')}},
+            {'agents': {'builder': {'candidates': []}}},
+            {'agents': {'builder': dict(self.pool, executor={'type': 'subagent'})}},
+            {'models': {'m': {'description': 'd', 'thinking': {'default': 'low', 'allowed': ['high']},
+                              'bindings': [{'runtime': 'codex', 'id': 'x'}]}}},
+            {'models': {'m': {'description': 'd', 'thinking': {'default': 'high', 'allowed': []},
+                              'bindings': [{'runtime': 'codex', 'id': 'x'}]}}},
+            {'models': {'m': {'description': 'd', 'thinking': {'default': 'high', 'allowed': ['high', 'high']},
+                              'bindings': [{'runtime': 'codex', 'id': 'x'}]}}},
+            {'models': {'m': {'description': 'd', 'bindings': [{'runtime': 'codex', 'id': 'x',
+                                                                'allow_thinking_override': True}]}}},
+        ]
         for value in bad:
             with self.subTest(value=value), self.assertRaises(ValueError):
-                models.validate_execution_config({'agents': {'builder': value}}, 'test')
-        self.user.write_text(json.dumps({'agents': {'builder': self.pool}}))
-        self.project.write_text(json.dumps({'agents': {'builder': worker('project')}}))
+                models.validate_execution_config(value, 'test')
+        self.user.write_text(json.dumps({'models': self.models, 'transports': self.transports,
+                                         'agents': {'builder': self.pool}}))
+        self.project.write_text(json.dumps({
+            'models': {'proj': model_def('project')},
+            'agents': {'builder': {'model': 'proj'}}}))
         self.assertEqual(self.resolve()['settings']['model'], 'project')
         with self.assertRaises(ValueError):
             self.resolve(candidate='sol')
 
     def test_session_resume_isolation_and_child_host(self):
         project_before = self.project.read_bytes()
-        config = {'agents': {'builder': worker('session-model')}}
+        config = {'models': {'sm': model_def('session-model', runtime='codex')},
+                  'agents': {'builder': {'model': 'sm'}}}
         missing = self.resolve(session_id='first')
         self.assertFalse(Path(missing['session']['path']).exists())
         models.save_session(self.root, 'first', config)
         frozen = self.resolve(session_id='first')
         self.assertEqual(frozen['settings']['model'], 'session-model')
         with patch.dict(os.environ, {'HERDR_ENV': '1'}):
-            child = models.resolve_execution(self.root, self.root / 'absent.json', self.user,
-                                             'claude', 'builder', {}, session_id='first')
+            child = models.resolve_execution(self.root, self.user, 'claude', 'builder', {}, session_id='first')
         self.assertEqual(child['settings']['model'], 'session-model')
         self.assertEqual(self.resolve(session_id='second')['status'], 'selection_required')
         other = self.root / 'another-repo'
@@ -202,8 +195,8 @@ print(json.dumps({'assignment_id': request['assignment']['assignment_id'],
         with patch.dict(os.environ, {'ZLOOP_SESSION': 'first'}):
             self.assertEqual(self.resolve()['settings']['model'], 'session-model')
             self.assertEqual(self.resolve(session_id='second')['status'], 'selection_required')
-        self.assertEqual(self.resolve(session_id='first', choice=worker('pin'))['settings']['model'], 'pin')
-        models.save_session(self.root, 'first', {'agents': {'builder': worker('updated')}})
+        models.save_session(self.root, 'first', {'models': {'sm': model_def('updated', runtime='codex')},
+                                                'agents': {'builder': {'model': 'sm'}}})
         self.assertEqual(self.resolve(session_id='first')['settings']['model'], 'updated')
         self.assertEqual(frozen['settings']['model'], 'session-model')
         models.reset_session(self.root, 'first')
@@ -231,7 +224,7 @@ print(json.dumps({'assignment_id': request['assignment']['assignment_id'],
     def test_cli_inspection_and_session_write(self):
         args = [sys.executable, '-B', str(models.ROOT / 'scripts/agent_models.py'),
                 '--repo', str(self.root), '--host', 'codex', '--job', 'ticket',
-                '--user-executors', str(self.user), '--route']
+                '--user-executors', str(self.user)]
         def cli(*extra, ok=True):
             result = subprocess.run(args + list(extra), capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
@@ -242,17 +235,13 @@ print(json.dumps({'assignment_id': request['assignment']['assignment_id'],
         cli('--candidate', 'outside', ok=False)
         cli('--eligible-candidates', '', ok=False)
         config = self.root / 'session.json'
-        config.write_text(json.dumps({'agents': {'builder': worker('session-model')}}))
+        config.write_text(json.dumps({'models': {'sm': model_def('session-model', runtime='codex')},
+                                      'agents': {'builder': {'model': 'sm'}}}))
         cli('--session', 'run', '--save-session', str(config))
         self.assertEqual(cli('--session', 'run')['settings']['model'], 'session-model')
         cli('--session', 'run', '--reset-session')
         self.assertEqual(cli('--session', 'run')['status'], 'selection_required')
         cli('--save-session', str(config), ok=False)
-        cli('--list-candidates', '--profile', ok=False)
-        selected = cli('--selection', json.dumps({'candidate': 'sol', 'thinking': 'high', 'reason': 'Task fit.'}))
-        self.assertEqual(selected['settings'], {'model': 'sol', 'effort': 'high'})
-        self.assertEqual(cli('--candidate', 'sol', '--selection', 'malformed')['candidate'], 'sol')
-        self.assertTrue(cli('--selection', '{malformed')['selection_error'])
 
 
 if __name__ == '__main__':

@@ -350,7 +350,7 @@ class WorkstreamSpend(unittest.TestCase):
             f"cat > /t/n.md <<'EOF'\nthe worker's report\nEOF\npython3 {lifecycle} record --input /t/r.json",
             f"python3 - <<'EOF'\nprint(x.decode().strip())\nEOF\npython3 {lifecycle} retire --input /t/r.json",
             "cat > /t/a.txt <<'EOF'\nport the fork's cache\nEOF\n"
-            '.venv/bin/python -B scripts/agent_models.py --job ticket --route --assignment /t/a.txt',
+            '.venv/bin/python -B scripts/agent_models.py --job ticket --assignment /t/a.txt',
             f'python3 {lifecycle} --help 2>&1 | head -5',
             'case "$x" in\n  a) echo one ;;\n  *) gh pr list ;;\nesac',
             'for f in a.proto \\\n  b.proto; do curl -sO "$f"; done',

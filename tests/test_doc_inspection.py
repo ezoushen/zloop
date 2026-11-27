@@ -75,7 +75,8 @@ class Inspection(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout)['reason'], 'home')
         preflight = support.load_script('t3_preflight.py')
         for runtime, option in [('codex', 'reasoningEffort'), ('claude', 'effort'),
-                                ('pi', 'thinking'), ('opencode', 'variant')]:
+                                ('pi', 'thinking'), ('opencode', 'variant'),
+                                ('antigravity', 'thought_level'), ('cursor', 'reasoning_effort')]:
             execution = dict(executor_type='t3', job='ticket', target_runtime=runtime,
                              settings=dict(provider='provider-id', model='exact-model', effort='high'))
             request = preflight.launch_arguments(execution)

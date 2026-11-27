@@ -1,10 +1,10 @@
 """Seatbelt (macOS) write-scope profiles for zloop workers whose host runtime cannot restrict permissions.
 
-The bash executor wraps its configured worker argv with a generated profile (zloop owns that subprocess); the
-profile permits writes only inside the scope (temp files, the reports directory, and for the worktree scope the
-assigned worktree). Native children need no profile: their tool profile already denies write tools, and the
-read-only worktree check at collection covers what their shell writes. Herdr workers use each CLI's
-built-in sandbox flags through launch args; T3 workers run under provider defaults (documented in hosts/t3.md).
+OpenCode Herdr servers and standalone wrapped worker commands run under a generated profile that permits writes only
+inside the scope (temp files, the reports directory, and for the worktree scope the assigned worktree and git commit
+machinery). Native children need no profile: their tool profile already denies write tools, and the read-only worktree
+check at collection covers what their shell writes. Herdr workers use each CLI's built-in sandbox flags through launch
+args; T3 workers run under provider defaults (documented in hosts/t3.md).
 The preflight probe checks that sandbox-exec both exists and enforces — an inside-scope write must succeed AND
 an outside-scope write must fail — and its failure selects the tool-allowlist fallback with a recorded reason,
 never silently. Non-macOS hosts never wrap.

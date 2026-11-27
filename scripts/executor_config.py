@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import tempfile
 
+import native_settings
+
 ROOT = Path(__file__).resolve().parents[1]
 EFFORTS = ('none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
 
@@ -23,53 +25,26 @@ def validate_settings(settings, location, *, runtime_labels=False):
 
 def validate_execution_config(data, location):
     """Validate only bundled schemas; configuration never loads code or remote schemas."""
-    if isinstance(data, dict) and ({'routes', 'executors'} & data.keys()):
-        raise ValueError(f'{location}: legacy executor packages/routes require explicit migration '
-                         'to agents.<agent>.executor.type/config; see runtime/config/troubleshooting.md')
-    if isinstance(data, dict) and isinstance(data.get('models'), dict):
-        for name, definition in data['models'].items():
-            if isinstance(definition, dict) and ({'model', 'executors'} & definition.keys()):
-                raise ValueError(f'{location}: models.{name} requires runtime bindings; move the model ID '
-                                 f'to models.{name}.runtimes.<runtime>.id and launch routes to top-level runtimes; '
-                                 'see runtime/config/catalog.md')
-    if isinstance(data, dict):
-        profiles = data.get('profiles', {})
-        agents = data.get('agents', {})
-        if isinstance(profiles, dict) and any(isinstance(profile, dict) and 'agents' in profile
-                                             for profile in profiles.values()):
-            raise ValueError(f'{location}: migrate profile agents to shared agents; profiles now contain '
-                             'profiles.<name>.<agent>.<worker-runtime>.candidate/thinking')
-        if isinstance(agents, dict) and any(isinstance(entry, dict) and 'candidates' in entry and 'default' in entry
-                                           for entry in agents.values()):
-            raise ValueError(f'{location}: migrate pool defaults to sparse routing profiles; '
-                             'agents define candidates only; see runtime/config/troubleshooting.md')
     validate_schema(data, location, 'executors.schema.json')
     calibration = data.get('decisions', {}).get('calibration')
     if calibration and Path(calibration['suite']).resolve() == Path(calibration['baseline']).resolve():
         raise ValueError(f'{location}: calibration suite and baseline must be different files')
-    groups = [data.get('agents', {}), data.get('jobs', {})]
-    policies = [binding for definition in data.get('models', {}).values()
-                for binding in definition['runtimes'].values()]
-    for runtime, definition in data.get('runtimes', {}).items():
-        for caller, executor in definition['executors'].items():
-            if (executor['type'] == 'subagent' and not executor.get('config', {}).get('agent')
-                    and caller != runtime):
-                raise ValueError(f'{location}: runtime {runtime!r} requires a named bridge or external '
-                                 f'executor from {caller!r}; an unnamed subagent runs in its caller')
-    for agents in groups:
-        for agent, entry in agents.items():
-            if entry is None:
-                continue
-            if 'candidates' in entry:
-                instances = entry['candidates'].values() if isinstance(entry['candidates'], dict) else []
-            else:
-                instances = [entry]
-            for instance in instances:
-                policies.append(instance.get('models', {}))
-    for policy in policies:
-        thinking = policy.get('thinking')
-        if isinstance(thinking, dict) and thinking['default'] not in thinking['allowed']:
-            raise ValueError(f'{location}: default thinking must belong to allowed')
+    for entry in data.get('transports', {}).get('opencode', ()):
+        if entry == 'subagent' or (isinstance(entry, dict) and entry['type'] == 'subagent'):
+            raise ValueError(f'{location}: transports.opencode: native OpenCode dispatch is not supported; '
+                             'use the Herdr route in hosts/opencode/workers.md (top-level workers)')
+    for name, definition in data.get('models', {}).items():
+        model_thinking = definition.get('thinking')
+        if isinstance(model_thinking, dict) and model_thinking['default'] not in model_thinking['allowed']:
+            raise ValueError(f'{location}: models.{name}.thinking default must belong to allowed')
+        for index, binding in enumerate(definition['bindings']):
+            thinking = binding['thinking'] if 'thinking' in binding else model_thinking
+            if isinstance(thinking, dict) and thinking['default'] not in thinking['allowed']:
+                raise ValueError(f'{location}: models.{name}.bindings[{index}].thinking default must belong to allowed')
+            if binding.get('transport') == 't3' and thinking is not None:
+                if not (binding.get('thinking_option') or native_settings.t3_option(binding['provider'])):
+                    raise ValueError(f'{location}: models.{name}.bindings[{index}] needs thinking_option for T3 '
+                                     f'provider {binding["provider"]!r}')
 
 
 def validate_schema(data, location, name):
