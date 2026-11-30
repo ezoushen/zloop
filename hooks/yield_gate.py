@@ -20,9 +20,9 @@ every ticket done and delivery failing, until it is finished (branch deleted, re
 main or on the remote's main, E2E passed at a head in main). A session is also held while a
 confirmed autopilot run card (.scratch/<slug>/autopilot.md) naming it lacks one terminal state or its
 evidence, or records delivered, delivered-local or merged while its workstream is not delivered on its local board
-(another workstream's problems hold nothing; a workstream the autofix hold also names is named only here), and,
-whatever its terminal state, while its `confirmed:` is not a value `autopilot_card.py confirm` writes or its phase is
-dispatch or pr without a passing publish probe. A review binding beside a standalone or workstream report holds its session until the report names a
+(another workstream's problems hold nothing; a workstream the autofix hold also names is named only here), and, for a
+legacy card (not adopted under managed control) whatever its terminal state, while its `confirmed:` is not a value
+`autopilot_card.py confirm` writes or its phase is dispatch or pr without a passing publish probe. A review binding beside a standalone or workstream report holds its session until the report names a
 completed collected diff-review attempt at review_head, names local review, or records a blocker while every launched
 diff-review attempt in its state settled at review_head failed, blocked or cancelled; local review and a blocker without
 a reviewer count only where review_target.py found no reviewer route for the recorded host and the router, asked
@@ -389,11 +389,12 @@ def unfinished_runs(root, session, named):
         state = state_fields(control['card_text']) if control else life.card_state(path)
         if not (session in life.card_sessions(state) and life.confirmed(state)):
             continue
-        # Before the terminal shortcut: a run that wrote its confirmation or phase by hand can also end itself by hand.
+        # Before the terminal shortcut: a run that wrote its confirmation or phase by hand can also end itself by hand. A
+        # managed card's State is held to its canonical record instead, where neither named command could clear it.
         cards = script('autopilot_card')
         missing += [f'{path}: {problem}' for problem in [
             cards.confirmed_problem(path, state),
-            state.get('phase') in ('dispatch', 'pr') and cards.publish_problem(path, state)] if problem]
+            state.get('phase') in ('dispatch', 'pr') and cards.publish_problem(path, state)] if problem and not control]
         if control and not state.get('terminal'):
             try:
                 missing += [Required(f'{path}: {gap}') for gap in script('dispatch_state').gaps(path)]

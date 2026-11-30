@@ -2346,22 +2346,32 @@ class AutopilotCardHold(GateRepo):
         argv = shlex.split(re.search(r'`(python3 [^`]+)`', gap)[1])
         return [sys.executable, '-B', *argv[1:]]
 
-    def test_a_confirmation_confirm_could_not_have_written_holds_the_stop_until_confirm_records_it(self):
-        # Rule: a card this session owns reads as confirmed only through `confirm`; a `confirmed:` line in a shape the
-        # card scripts never write holds the stop, even behind a terminal state with evidence, and the command the gap
-        # names clears it. Live (2026-12-01): a weaker model wrote `confirmed: by rule, command ...` and
-        # `terminal: waiting-on-user` by hand, and the stop went through.
+    def test_a_legacy_confirmation_confirm_could_not_have_written_holds_the_stop_until_confirm_records_it(self):
+        # Rule: a legacy card this session owns reads as confirmed only through `confirm`; a `confirmed:` line in a
+        # shape the card scripts never write holds the stop, even behind a terminal state with evidence, and the command
+        # the gap names clears it. A managed card is held to its canonical record instead, where `confirm` cannot reach.
+        # Live (2026-12-01): a weaker model wrote `confirmed: by rule, command ...` and `terminal: waiting-on-user` by
+        # hand, and the stop went through.
+        control = support.load_script('run_control.py')
         levels = {'dispatch-effort': 'medium', 'review-effort': 'low'}
         hand = 'by rule, command /zloop:autopilot --assume add retries'
         for confirmed in (hand, 'yes', '2026-12-01', '2026-12-01 "go" and more', '2026-12-01 by rule ""',
                           '2026-12-01  "go"', '2026-12-01 "go  on"', 'by rule "go"'):
-            with self.subTest(confirmed=confirmed):
-                path = self.card(confirmed=confirmed, mode='assume', terminal='waiting-on-user', evidence='asked',
-                                 board='https://linear.app/team/project/x', **levels)
-                gaps = self.check(session='host-1')
-                self.assertEqual(len(gaps), 1, gaps)
-                self.assertTrue(gaps[0].startswith(f'{path}: '), gaps[0])
-                self.assertEqual(self.check(session='host-2'), [])
+            for managed in (False, True):
+                with self.subTest(confirmed=confirmed, managed=managed):
+                    path = self.card(confirmed=confirmed, mode='assume', terminal='waiting-on-user', evidence='asked',
+                                     board='https://linear.app/team/project/x', **levels)
+                    control.location(path).unlink(missing_ok=True)
+                    if managed:
+                        control.adopt(path, 'confirmed run')
+                    gaps = self.check(session='host-1')
+                    if managed:
+                        self.assertEqual(gaps, [])
+                    else:
+                        self.assertEqual(len(gaps), 1, gaps)
+                        self.assertTrue(gaps[0].startswith(f'{path}: '), gaps[0])
+                    self.assertEqual(self.check(session='host-2'), [])
+        control.location(path).unlink()
         for session in ('', 'unknown'):  # A card that names no session holds nobody.
             with self.subTest(session=session):
                 self.card(confirmed=hand, mode='assume', session=session)
@@ -2375,10 +2385,11 @@ class AutopilotCardHold(GateRepo):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.check(session='host-1'), [])
 
-    def test_a_run_in_dispatch_or_pr_without_a_passing_publish_probe_holds_the_stop_until_the_probe_passes(self):
-        # Rule: a card this session owns reaches dispatch or pr only through `phase`, which demands a passing publish
-        # probe; one in either phase without it holds the stop, legacy or managed, even behind a terminal state with
-        # evidence, and the probe the gap names clears it. Live (2026-12-01): `phase: pr` written by hand, no probe.
+    def test_a_legacy_run_in_dispatch_or_pr_without_a_passing_publish_probe_holds_the_stop_until_the_probe_passes(self):
+        # Rule: a legacy card this session owns reaches dispatch or pr only through `phase`, which demands a passing
+        # publish probe; one in either phase without it holds the stop, even behind a terminal state with evidence, and
+        # the probe the gap names clears it. A managed card is held to its canonical record instead, where an ended run
+        # refuses both `phase` and the probe. Live (2026-12-01): `phase: pr` written by hand, no probe.
         control = support.load_script('run_control.py')
         tracker, path = 'https://linear.app/team/project/x', self.repo / '.scratch/run/autopilot.md'
         ok, failed = 'ok 2026-11-27T09:00:00Z acme/widgets', 'failed 2026-11-27T09:00:00Z no write permission'
@@ -2392,7 +2403,7 @@ class AutopilotCardHold(GateRepo):
                         if managed:
                             control.adopt(path, 'confirmed run')
                         gaps = self.check(session='host-1')
-                        if probe == ok:
+                        if probe == ok or managed:
                             self.assertEqual(gaps, [])
                         else:
                             self.assertEqual(len(gaps), 1, gaps)
