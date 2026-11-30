@@ -7,10 +7,10 @@ For each unresolved choice:
 2. **Reversible engineering choice within the mandate:** decide using the simplest
    adequate existing mechanism. Record a material assumption and what would
    invalidate it; routine helper placement needs no interview or ledger ceremony.
-3. **Material fork:** ask only if plausible answers change the goal, accepted
-   behavior, compatibility, scope, cost/resource boundary, an irreversible action,
-   or a user-reserved choice. State the consequence and your recommendation.
-   Missing context matters only when it changes such a decision.
+   <!-- rule-ref: ask.reserved-decisions -->
+3. **Material fork:** ask only if plausible answers change the goal or another
+   [reserved decision](../ask/reserved.md). State the consequence and your
+   recommendation. Missing context matters only when it changes such a decision.
 
 After filtering the questions above, run the configured
 [`mandate` checkpoint](../decisions/checkpoint-command.md)

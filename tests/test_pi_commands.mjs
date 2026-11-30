@@ -37,8 +37,8 @@ assert.deepEqual(sent, [
 // Typing arguments offers the flags and modes the skill's argument-hint declares, matching what is typed; picking one
 // replaces the arguments typed so far. Each item shows the whole hint beside it.
 const complete = (name, typed) => commands.get(`zloop:${name}`).getArgumentCompletions(typed);
-const AUTOPILOT = "<goal> [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] | --take-over [--auto-merge] [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] | --pause";
-assert.deepEqual(await complete("autopilot", ""), ["--effort", "--dispatch-effort", "--review-effort", "--take-over", "--pause"]
+const AUTOPILOT = "<goal> [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] [--assume] | --take-over [--auto-merge] [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] | --pause";
+assert.deepEqual(await complete("autopilot", ""), ["--effort", "--dispatch-effort", "--review-effort", "--assume", "--take-over", "--pause"]
   .map((label) => ({ value: `${label} `, label, description: AUTOPILOT })));
 assert.deepEqual(await complete("autopilot", "--t"), [
   { value: "--take-over ", label: "--take-over", description: AUTOPILOT },
@@ -75,7 +75,7 @@ assert.deepEqual(await labels("remediate", "--base main "), ["tautological-tests
 
 // A word no literal names fills the hint's next open placeholder, ruling out the branches that placeholder excludes;
 // a flag's value is never read as a mode; a key= argument already given is not offered again.
-assert.deepEqual(await labels("autopilot", "build a greeting tool "), ["--effort", "--dispatch-effort", "--review-effort"]);
+assert.deepEqual(await labels("autopilot", "build a greeting tool "), ["--effort", "--dispatch-effort", "--review-effort", "--assume"]);
 assert.equal(await labels("brief", "my-workstream "), null);
 assert.equal(await labels("remediate", "tautological-tests src/ "), null);
 // remediate quotes a free-form goal, so an unquoted word is a path: no other scope is offered after it.
@@ -98,7 +98,7 @@ assert.deepEqual(await labels("setup", "why calibration "), ["--scope", "--confi
 // Every hint lists only real flags and modes as bare words, placeholders in <>, so a blank argument offers exactly
 // these and never a word of prose.
 const START = {
-  align: ["--interactive"], autopilot: ["--effort", "--dispatch-effort", "--review-effort", "--take-over", "--pause"],
+  align: ["--interactive"], autopilot: ["--effort", "--dispatch-effort", "--review-effort", "--assume", "--take-over", "--pause"],
   brief: ["map"], diagnose: null,
   dispatch: ["--effort", "--dispatch-effort", "--review-effort", "--autofix"], explain: null, huh: null, pr: ["--auto-merge"], prototype: null, refine: null,
   remediate: ["tautological-tests", "misleading-comments", "--base", "--project"], research: null,

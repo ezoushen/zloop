@@ -109,12 +109,17 @@ def required_checks(repo, base):
     return sorted(checks)
 
 
-def require_merge_authority(confirmed_by):
-    """Keep a relayed mandate PR-only even when the operator has a human item."""
+def require_merge_authority(values):
+    """Keep a relayed mandate and an assume run, by the card's State `values`, PR-only even when the operator has a
+    human item."""
+    confirmed_by = values.get('confirmed-by')
     if confirmed_by is not None:
         state_files.validate_confirmation_source(confirmed_by)
         if confirmed_by != 'human':
             raise WaitingOnUser('relayed confirmation cannot authorize auto-merge')
+    if values.get('mode') == 'assume':
+        raise WaitingOnUser('an assume run delivers its PR for the user to merge: auto-merge takes a full run the user '
+                            'confirmed')
 
 
 def requested_target(base=None, pr=None):

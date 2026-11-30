@@ -316,6 +316,35 @@ print(json.dumps(reply))
         self.assertEqual(status.returncode, 0, status.stderr)
         self.assertEqual((json.loads(status.stdout)['terminal'], json.loads(status.stdout)['revision']), ('', 2))
 
+    def test_a_managed_takeover_gives_an_assume_card_no_merge_grant(self):
+        # Rule: the user never saw an assume run's mandate, so the run delivers its PR for the user to merge. A take-over
+        # adds no merge grant to it, by rule or after a human confirmation: the card's mode alone decides.
+        native = self.root / 'native.jsonl'
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        native.write_text('\n'.join(map(json.dumps, [
+            {'type': 'session_meta', 'payload': {'id': 'host-1'}},
+            {'type': 'response_item', 'timestamp': stamp, 'payload': {
+                'role': 'user', 'content': 'autopilot --take-over --auto-merge'}},
+        ])))
+        for name, authority in (('by-rule', {'confirmed': '2026-12-01 by rule "ship it --assume"'}),
+                                ('human', {'confirmed-by': 'human', 'intent-thread': 'host-1'})):
+            with self.subTest(confirmation=name):
+                card = support.run_card(self.root / name / 'autopilot.md', phase='pr', mode='assume',
+                                        delivery='pr-only', **authority)
+                adopted = self.run_cli('run_control.py', 'adopt', str(card), '--source', 'assume run')
+                self.assertEqual(adopted.returncode, 0, adopted.stderr)
+                record = card.with_name('autopilot-control.json')
+                before = (card.read_bytes(), record.read_bytes())
+                for target in (('--merge-pr', '12'), ('--merge-base', BASE)):
+                    result = self.run_cli('run_control.py', 'resume', str(card), '--native', str(native), '--runtime',
+                                          'codex', '--expect', '1', '--request-id', 'resume', '--reason',
+                                          'user decision', *target)
+                    self.assertEqual((result.returncode, result.stderr.strip()),
+                                     (2, 'waiting-on-user: an assume run delivers its PR for the user to merge: '
+                                         'auto-merge takes a full run the user confirmed'))
+                    self.assertEqual((card.read_bytes(), record.read_bytes()), before)
+        self.assertFalse(self.calls.exists())
+
     def test_managed_takeover_does_not_upgrade_relayed_authority_to_a_merge_grant(self):
         self.replies[f'api --hostname github.com {BRANCH}'] = {
             'name': BASE, 'protected': True, 'protection': {'enabled': True,

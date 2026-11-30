@@ -102,8 +102,8 @@ Goal: every selected ticket accepted and integrated, or blocked with the attempt
    diagnose defects under [diagnosis](../diagnose/SKILL.md), decide engineering choices within the constraints, or
    return design errors to align/refine. Apply [escalation checkpoints](../../runtime/workers/escalation.md) before a
    retry and report the retain or replacement decision. Before asking the user for a resource, check what is available and name what you checked when you
-   [ask with context](../../runtime/ask/ask.md), only for missing context, product choices or real
-   permission boundaries. Record failed commands verbatim. Resolved → ready. Replacing a criterion's `Verify`
+   [ask with context](../../runtime/ask/ask.md), only for missing context or a
+   [reserved decision](../../runtime/ask/reserved.md). Record failed commands verbatim. Resolved → ready. Replacing a criterion's `Verify`
    method with a weaker one is the user's decision. Two failed attempts at the same ticket → split it around one deterministic Verify per criterion; never an unchanged third attempt; the new tickets wait for the user's check.
    An agent's permission limit is not a human-only task. Separate missing authorization, access, capability
    and unresolved user choices; within the user's authorization and native permissions, do it, but a genuine

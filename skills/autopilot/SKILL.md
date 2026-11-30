@@ -1,8 +1,8 @@
 ---
 name: autopilot
-description: "Run the loop hands-off: interview and confirm a run card (a small change skips both), then refine, dispatch with autofix, review and open the PR; --pause takes control, --take-over returns it."
+description: "Run the loop hands-off: interview and confirm a run card (a small change skips both, --assume at any size), then refine, dispatch with autofix, review and open the PR; --pause takes control, --take-over returns it."
 disable-model-invocation: true
-argument-hint: "<goal> [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] | --take-over [--auto-merge] [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] | --pause"
+argument-hint: "<goal> [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] [--assume] | --take-over [--auto-merge] [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] | --pause"
 ---
 
 # autopilot
@@ -24,6 +24,8 @@ types the command; a message that mentions it is not one. Never widens native pe
 
 - **`autopilot <goal>`:** one or two tickets take the [direct path](run-card.md), which skips only the interview and confirmation; otherwise run [align](../align/SKILL.md) with its interview, settling what later phases would ask: goal, principles, acceptance criteria with
   Verify lines that tell success from failure, and what the user reserves.
+- **`autopilot <goal> --assume`:** the [assume path](run-card.md) at any size: no interview and no confirmation;
+  align settles what it would have asked as assumptions.
 - **`autopilot --take-over`:** start from the session's current state. It reuses accepted decisions, tickets and reports,
   and asks only the align questions still unsettled; a phase already finished is not redone. With an existing card, continue from its State.
   A confirmed card whose goal, criteria and grants are unchanged is not reconfirmed.
@@ -83,11 +85,10 @@ After confirmation, decide every question instead of asking: look up facts, appl
 and record its basis and reversibility in the ledger. The run ends `blocked` when no
 option fits the principles and criteria, or when its split tickets also fail twice.
 
-The pause list is never decided: a login or permission prompt, credentials, spending
-money, deleting data, a production change, merging without `--auto-merge`, a missing
-approval under the [approval path](../../runtime/board/approval-path.md),
-weakening an acceptance criterion's Verify, narrowing a decision the user made, and any other
-action the card leaves ungranted. A relayed mandate reserves expansion of its goal, scope, criteria
+<!-- rule-ref: ask.reserved-decisions -->
+The pause list is never decided: each grant-only
+[reserved decision](../../runtime/ask/reserved.md), with merging without `--auto-merge` and a missing
+approval under the [approval path](../../runtime/board/approval-path.md) among them. A relayed mandate reserves expansion of its goal, scope, criteria
 or grants for direct human confirmation. End `waiting-on-user`, leave the native prompt pending and
 record what is needed and the resume command on the card.
 
@@ -112,4 +113,4 @@ Record exactly one terminal state, with its evidence, in the card's State:
 - `paused-by-user`: the user took control with `--pause`.
 - `blocked`: no option fits the principles, or split tickets failed again.
 
-The final report, in the conversation, leads with the open assumptions, then the terminal state, PR or branch, decisive evidence and the user's next action.
+The final report, in the conversation, leads with the open assumptions, the most consequential first, then the terminal state, PR or branch, the decisive evidence with what its checks did not prove, and the user's next action.

@@ -14,14 +14,25 @@ from support import prose
 
 ROOT = support.ROOT
 card = support.load_script('autopilot_card.py', 'autopilot_card')
+pr_safety = support.load_script('pr_safety.py', 'pr_safety')
 review_target = support.load_script('review_target.py', 'review_target')
 SKILL = ROOT / 'skills/autopilot/SKILL.md'
 CARD = ROOT / 'skills/autopilot/run-card.md'
-# The terminal states and the pause list agreed in .scratch/autopilot/alignment.md (WHAT 4) and ledger U1.
+RESERVED = ROOT / 'runtime/ask/reserved.md'
+# The terminal states and the pause list agreed in .scratch/autopilot/alignment.md (WHAT 4) and ledger U1. The pause
+# list is the grant-only kind of the reserved decisions, which that doc owns for every hands-off run (PAUSES);
+# autopilot's own text keeps the two that are its own (OWN_PAUSES).
 STATES = ('`delivered`', '`delivered-local`', '`merged`', '`waiting-on-user`', '`paused-allowance`', '`paused-by-user`',
           '`blocked`')
 PAUSES = ('login or permission prompt', 'credentials', 'spending money', 'deleting data', 'production change',
-          'merging without `--auto-merge`', 'missing approval')
+          'a merge', 'missing approval', 'an acceptance criterion or its Verify', 'a decision the user made',
+          'any action the mandate leaves ungranted')
+OWN_PAUSES = ('merging without `--auto-merge`', 'missing approval')
+
+
+def grant_only():
+    """The grant-only kind of the reserved decisions, as its owner states it."""
+    return prose(RESERVED).split('**Grant-only:**', 1)[1].split('Research can replace', 1)[0]
 
 
 class RunCard(unittest.TestCase):
@@ -96,8 +107,11 @@ class ComposedPhases(unittest.TestCase):
     def test_the_card_links_to_the_canonical_pause_list(self):
         self.assertIn('[pause list](SKILL.md#decide-without-asking)', prose(CARD))
         pauses = prose(SKILL).split('## Decide without asking', 1)[1].split('## While paused', 1)[0]
-        for pause in PAUSES:
+        self.assertIn('each grant-only [reserved decision](../../runtime/ask/reserved.md)', pauses)
+        for pause in OWN_PAUSES:
             self.assertIn(pause, pauses)
+        for pause in PAUSES:
+            self.assertIn(pause, grant_only())
 
     def test_a_workstream_run_directly_on_main_ends_at_local_delivery(self):
         local = next(line for line in SKILL.read_text().split('## Stop', 1)[1].split('\n- ') if line.startswith('`delivered-local`'))
@@ -106,8 +120,9 @@ class ComposedPhases(unittest.TestCase):
     def test_choices_reserved_to_the_user_by_the_phases_are_never_decided(self):
         text = prose(SKILL)
         self.assertIn('The pause list is never decided', text)
-        self.assertIn("weakening an acceptance criterion's Verify", text)
-        self.assertIn('narrowing a decision the user made', text)
+        # Changing what was agreed is grant-only: a weaker Verify or a narrowed decision is the user's ruling.
+        self.assertIn('it changes what was agreed', grant_only())
+        self.assertIn('an acceptance criterion or its Verify, a decision the user made', grant_only())
 
 
 class StopCondition(unittest.TestCase):
@@ -122,10 +137,12 @@ class StopCondition(unittest.TestCase):
 
     def test_a_pause_list_action_ends_the_run_waiting_on_the_user_instead_of_being_decided(self):
         text = prose(SKILL)
-        for pause in PAUSES:
+        for pause in OWN_PAUSES:
             self.assertIn(pause, text)
         pauses = text.split('## Decide without asking', 1)[1].split('## While paused', 1)[0]
         self.assertIn('End `waiting-on-user`', pauses)
+        # The owner says the same of any hands-off run: a grant-only decision is waited on, never taken.
+        self.assertIn("wait for the user's grant or ruling", prose(RESERVED))
 
     def test_low_allowance_pauses_after_the_step_in_progress(self):
         text = prose(SKILL)
@@ -355,6 +372,15 @@ class Registration(unittest.TestCase):
         self.assertIn('`--dispatch-effort` and `--review-effort` per step', readme)
         self.assertIn('[terminal-state rule](SKILL.md#stop)', prose(CARD))
 
+    def test_assume_is_listed_where_users_see_the_command(self):
+        # Rule: `--assume` belongs to a start, never to a take-over, and shows wherever the command's flags do.
+        hint = re.search(r'^argument-hint: (.+)$', SKILL.read_text().split('---', 2)[1], re.M).group(1)
+        self.assertIn('[--assume] | --take-over', hint)
+        self.assertEqual(hint.count('--assume'), 1, hint)
+        self.assertIn('--assume', (ROOT / 'skills/autopilot/agents/openai.yaml').read_text())
+        readme = next(l for l in (ROOT / 'README.md').read_text().splitlines() if l.startswith('| `autopilot` |'))
+        self.assertIn('`--assume` to skip both at any size', readme)
+
     def test_the_command_is_listed_where_users_and_the_doc_checker_look(self):
         self.assertRegex((ROOT / 'README.md').read_text(), r'(?m)^\| `autopilot` \|')
         self.assertIn('[`/zloop:autopilot`](../autopilot/SKILL.md)', (ROOT / 'skills/brief/pipeline.md').read_text())
@@ -418,8 +444,8 @@ class TakeOverCommand(unittest.TestCase):
         autopilot = glossary.split('**Autopilot**:\n', 1)[1].split('\n_Avoid_', 1)[0]
         run_card = glossary.split('**Run card**:\n', 1)[1].split('\n_Avoid_', 1)[0]
         self.assertIn('without further questions', autopilot)
-        self.assertIn('an interview (skipped for a small change)', autopilot)
-        self.assertIn('user-confirmed or by rule (direct path)', run_card)
+        self.assertIn('an interview (skipped for a small change, or by `--assume`)', autopilot)
+        self.assertIn('user-confirmed or by rule (direct or assume path)', run_card)
         readme = next(l for l in (ROOT / 'README.md').read_text().splitlines() if l.startswith('| `autopilot` |'))
         self.assertIn('a small change skips both', readme)
 
@@ -473,6 +499,34 @@ class RuleContracts(unittest.TestCase):
             self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
             self.assertIn('\ndelivery: pr-only\n', relay.read_text())
             self.assertIn('\nauto-merge: no\n', relay.read_text())
+
+    def test_the_reserved_decisions_have_one_owner_and_an_assume_card_stays_pr_only(self):
+        # Rule: one doc owns what is reserved for the user; the interview's filter, the design hold and autopilot's
+        # pause list restate it only under a marker that links it.
+        self.assertEqual(support.rule_owners('ask.reserved-decisions'), [(RESERVED, None)])
+        for reader in ('runtime/interview/question-filter.md', 'runtime/workers/design-hold.md', 'skills/autopilot/SKILL.md'):
+            with self.subTest(reader=reader):
+                refs = [found for _, markers in support.check_docs.marked_blocks(ROOT / reader)
+                        for kind, found, _, _ in markers if kind == 'rule-ref']
+                self.assertIn('ask.reserved-decisions', refs)
+        # Rule: an assume card is confirmed by rule with the command the user typed, delivers PR-only and takes no
+        # merge grant.
+        self.assertEqual(support.rule_owners('autopilot.assume-delivers-pr-only'), [(CARD, None)])
+        with tempfile.TemporaryDirectory() as tmp:
+            assume = support.run_card(Path(tmp) / '.scratch/run/autopilot.md', confirmed='no', mode='assume',
+                                      **{'dispatch-effort': 'medium', 'review-effort': 'high'})
+            env = dict(support.without_host_sessions(), PI_SESSION_ID='pi-1')
+            for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
+                env.pop(name, None)
+            confirmed = subprocess.run([sys.executable, '-B', str(support.script('autopilot_card.py')), 'confirm',
+                                        str(assume), '--words', 'ship it --assume'],
+                                       env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
+            state = card.state_fields(assume.read_text())
+            self.assertRegex(state['confirmed'], r'^\S+ by rule "ship it --assume"$')
+            self.assertEqual((state['delivery'], state['auto-merge']), ('pr-only', 'no'))
+            with self.assertRaisesRegex(pr_safety.WaitingOnUser, 'an assume run delivers its PR for the user to merge'):
+                pr_safety.require_merge_authority(state)
 
     def test_the_probe_refusal_has_one_owner_and_phase_enforces_it(self):
         # Rule: a card without an ok publish probe enters neither dispatch nor pr.

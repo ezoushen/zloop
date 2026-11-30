@@ -202,7 +202,7 @@ def adopt(card, reference, allow_resume=False):
         if re.match(r'no\b|$', values.get('confirmed', ''), re.I):
             raise ValueError('Only a confirmed card can be adopted')
         if values.get('auto-merge') == 'yes':
-            pr_safety.require_merge_authority(values.get('confirmed-by'))
+            pr_safety.require_merge_authority(values)
             raise human_intent.WaitingOnUser('an older run card cannot supply a verified merge grant')
         now, run = time.time(), uuid.uuid4().hex
         state = dict(schema=1, run_id=run, revision=1, created_at=now, allow_resume=bool(allow_resume),
@@ -339,7 +339,7 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             target = None
             words = 'autopilot --take-over'
             if grant_merge:
-                pr_safety.require_merge_authority(values.get('confirmed-by'))
+                pr_safety.require_merge_authority(values)
                 target = pr_safety.requested_target(merge_base, merge_pr)
                 words += ' --auto-merge'
             if updates:
@@ -396,7 +396,7 @@ def used_items(state):
 
 def require_grant(card, state, values):
     """Load a grant only from the matching authorization in this run's event history."""
-    pr_safety.require_merge_authority(values.get('confirmed-by'))
+    pr_safety.require_merge_authority(values)
     grant = state.get('merge_grant')
     if values.get('auto-merge') != 'yes' or not isinstance(grant, dict):
         raise human_intent.WaitingOnUser('obtain a new verified merge grant for this managed run')

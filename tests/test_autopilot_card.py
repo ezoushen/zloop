@@ -297,6 +297,30 @@ class Confirm(unittest.TestCase):
         odd = DRAFT.replace('mode: full', 'mode: both')
         self.assertIn('`mode:`', self.confirm('--words', 'go', card=odd, sessions={'PI_SESSION_ID': 'pi-1'}, code=1)[1])
 
+    def test_an_assume_card_is_confirmed_by_rule_from_the_typed_command_and_delivers_pr_only(self):
+        # Rule: the user's `--assume` replaces the interview and the confirmation at any size, so the card is confirmed
+        # by rule with the command the user typed, with no human-intent round (this shell has no T3 to ask); a run
+        # nobody confirmed publishes only a PR.
+        today = datetime.date.today().isoformat()
+        assume = DRAFT.replace('mode: full', 'mode: assume')
+        text, _ = self.confirm('--words', 'add retries to uploads --assume', card=assume, sessions={'PI_SESSION_ID': 'pi-1'})
+        self.assertEqual(text, assume.replace('confirmed: no', f'confirmed: {today} by rule "add retries to uploads --assume"')
+                         .replace(UNNAMED, 'session: pi-1') + 'delivery: pr-only\n')
+        self.assertTrue(life.confirmed(life.state_fields(text)))
+
+    def test_an_assume_card_is_refused_unless_the_recorded_command_carries_the_flag(self):
+        # Rule: only the user's flag chooses the assume path. An agent that sized the work itself has the direct path
+        # or the interview, so words that are not the command the user typed are refused and the card is left alone.
+        assume = DRAFT.replace('mode: full', 'mode: assume')
+        refusal = ('an assume card is confirmed with the command the user typed, `--assume` included: when the user '
+                   'did not type the flag, set `mode: direct` for one or two tickets or `mode: full` and run the '
+                   'interview\n')
+        # A word that merely contains the flag is not the flag.
+        for words in ('add retries to uploads', 'explain the --assume-role handling'):
+            with self.subTest(words=words):
+                self.assertEqual(self.confirm('--words', words, card=assume, sessions={'PI_SESSION_ID': 'pi-1'}, code=1),
+                                 (assume, refusal))
+
     def test_confirming_refuses_a_card_missing_a_state_line_empty_words_or_no_host_session(self):
         # Live (jose, Pi): its State held only phase, terminal and history. The lines expected are the run-card format's.
         run_card = COMMAND.resolve().parents[1] / 'skills/autopilot/run-card.md'
@@ -574,6 +598,21 @@ class Phase(unittest.TestCase):
         self.card.write_text(DRAFT.replace('confirmed: no', 'confirmed: 2026-11-06 "go"').replace('resume:', f'{OK_PROBE}\nresume:'))
         self.assertEqual(subprocess.run([sys.executable, '-B', str(COMMAND), 'phase', str(self.card), 'dispatch'],
                                         capture_output=True, text=True, timeout=30).returncode, 0)
+
+    def test_an_assume_card_moves_to_dispatch_and_pr_with_more_than_two_tickets(self):
+        # Rule: the user's flag, not the size of the work, chose the assume path, so neither the direct path's ticket
+        # cap nor the refusal of a full card confirmed by rule applies to it.
+        self.card.parent.mkdir(exist_ok=True)
+        for number in ('01', '02', '03'):
+            self.ticket(number)
+        text = DRAFT.replace('mode: full', 'mode: assume').replace('confirmed: no', 'confirmed: 2026-12-01 by rule "go --assume"')
+        self.card.write_text(text.replace(UNNAMED, f'session: host-1\n{OK_PROBE}'))
+        for phase in ('dispatch', 'pr'):
+            with self.subTest(phase=phase):
+                result = subprocess.run([sys.executable, '-B', str(COMMAND), 'phase', str(self.card), phase],
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'\nphase: {phase}\n', self.card.read_text())
 
     def human_confirm(self, words):
         env = dict(support.without_host_sessions(), PI_SESSION_ID='host-1')

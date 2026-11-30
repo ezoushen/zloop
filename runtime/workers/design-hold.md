@@ -58,9 +58,11 @@ settled contract requires no new hold or user confirmation.
 Complete the brief before adjudication: governing requirement, current evidence,
 alternatives, compatibility/user effects, recommendation and the decision owner. A
 brief that goes to the user [asks with context](../ask/ask.md).
+<!-- rule-ref: ask.reserved-decisions -->
 Use a separate fresh assignment for independent adjudication. Routine reversible
-engineering stays with the orchestrator; user-reserved product/API choices need
-the user's ruling. Model strength does not transfer that authority.
+engineering stays with the orchestrator; a grant-only
+[reserved decision](../ask/reserved.md) needs the user's ruling. Model strength does
+not transfer that authority.
 
 Record `ruling` only after the brief exists and the actual authority has decided:
 include `authority` (`host`, `human` or `user`), `decision`, the held canonical

@@ -16,6 +16,15 @@ confirmation round, keeping required checks and independent review.
 Record the original goal with `confirm`; a material question or pause-list action
 requires the full path.
 
+<!-- rule: autopilot.assume-delivers-pr-only -->
+An assume run is one the user started with `--assume`, at any size. It differs from a
+direct run in two ways. Align settles each
+[reserved decision](../../runtime/ask/reserved.md) it would have asked as a hands-off
+run does: an assumable one becomes a ledger assumption listed under the card's
+Assumptions, and a grant-only one ends the run `waiting-on-user`. And the run publishes
+only a PR and takes no merge grant: set `mode: assume` and confirm with the command the
+user typed, `--assume` included, and `confirm` records `by rule` and `delivery: pr-only`.
+
 Use the skill's [pause list](SKILL.md#decide-without-asking) and
 [terminal-state rule](SKILL.md#stop). Record mandate-specific restrictions on the card.
 Set `delivery: pr-only` when the mandate requires a PR. For network restrictions,
@@ -43,13 +52,13 @@ The phases and external actions granted for this run, including any authorized r
 The applicable autopilot pause list and this mandate's reserved actions.
 
 ## Assumptions
-Decisions made without the user are rows in `.scratch/<slug>/ledger.md`; open ones listed here.
+Decisions made without the user are rows in `.scratch/<slug>/ledger.md`; open ones listed here, the most consequential first.
 
 ## State
 confirmed: no | <date> "<the user's words>"
 session: <bound host session IDs, comma-separated>
 auto-merge: no
-mode: full | direct   (`direct`: one or two tickets, no interview; `confirm` records `by rule` with the goal the user typed)
+mode: full | direct | assume   (`direct`: one or two tickets, no interview; `assume`: the user's `--assume`, no interview; `confirm` records both `by rule` with what the user typed)
 board: local | <the tracker's URL>
 dispatch-effort: medium
 review-effort: high   (`low` on a direct card unless a level flag sets another)

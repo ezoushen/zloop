@@ -6,9 +6,10 @@ words>"`, `autopilot_card.py phase <card> <align|refine|dispatch|pr>`, or `autop
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
-A confirmation records its verified human, relayed, or direct-by-rule source and the words on `confirmed:`
-(on a `mode: direct` card, as `by rule` with
-the goal the user typed, since a direct run asks nothing). `session:` records routing IDs for the panel and stop hold.
+A confirmation records its verified human, relayed, or by-rule source and the words on `confirmed:`
+(on a `mode: direct` or `mode: assume` card, as `by rule` with
+what the user typed, since such a run asks nothing). An assume card is refused words without `--assume`, is written
+`delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
 `intent-thread:` records the T3 conversation for later human decisions. A direct card whose local board holds more
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
 refused dispatch and pr until `confirm --words` records the user's words.
@@ -49,7 +50,8 @@ RUN_CARD = Path(__file__).resolve().parents[1] / 'skills' / 'autopilot' / 'run-c
 PHASES = ('align', 'refine', 'dispatch', 'pr')
 TICKETS = Path(__file__).resolve().parent / 'next_tickets.py'
 PUBLISH_PROBE = Path(__file__).resolve().parent / 'publish_probe.py'
-MODES = ('full', 'direct')
+MODES = ('full', 'direct', 'assume')
+BY_RULE = ('direct', 'assume')  # Confirmed by the rule that chose the path, not by the user's words.
 DIRECT_TICKETS = 2  # A direct run finishes at most this many tickets; more is the full path.
 
 
@@ -192,10 +194,13 @@ def confirm(card, text, words, sessions, today, confirmed_by=None):
     words = ' '.join((words or '').split())  # On one line, so no word can become a State line.
     if not words:
         sys.exit("confirm takes --words: the user's words that confirmed this card")
+    if mode == 'assume' and confirmed_by is None and '--assume' not in words.split():
+        sys.exit('an assume card is confirmed with the command the user typed, `--assume` included: when the user did '
+                 'not type the flag, set `mode: direct` for one or two tickets or `mode: full` and run the interview')
     problem = crew_problem(card)
     if problem:
         sys.exit(problem)
-    by_rule = ' by rule' if mode == 'direct' and confirmed_by is None else ''
+    by_rule = ' by rule' if mode in BY_RULE and confirmed_by is None else ''
     lines = set_field(set_field(state[0], 'confirmed', f'{today}{by_rule} "{words}"'), 'session', ', '.join(sessions))
     if confirmed_by is not None:
         state_files.validate_confirmation_source(confirmed_by)
@@ -280,17 +285,17 @@ def main():
                 raise ValueError('Host session IDs must fit one line')
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
             if args.command == 'confirm':
-                direct = values.get('mode') == 'direct' and source is None
+                by_rule = values.get('mode') in BY_RULE and source is None
                 initial = re.match(r'no\b|$', values.get('confirmed', ''), re.I)
                 candidate_thread = bound_thread or (thread if initial else None)
                 proposed = confirm(args.card, original, args.words, sessions, today,
-                                   source if direct or relayed else 'human')
-                if (direct or relayed) and not sessions:
+                                   source if by_rule or relayed else 'human')
+                if (by_rule or relayed) and not sessions:
                     sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): confirm from the '
                              'shell of the host session that runs this autopilot')
-                if relayed:
+                if relayed or values.get('mode') == 'assume':
                     proposed = run_control.fields(proposed, {'delivery': 'pr-only'})
-                elif not direct:
+                if not (relayed or by_rule):
                     old_source = values.get('confirmed-by', '')
                     if old_source.startswith('relayed('):
                         raise human_intent.WaitingOnUser('the relayed mandate stays PR-only')

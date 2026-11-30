@@ -107,11 +107,11 @@ A user instruction in the ledger governing later work and decisions.
 _Avoid_: none
 
 **Autopilot**:
-The hands-off workstream command, without further questions: an interview (skipped for a small change), a confirmed run card, refine, dispatch with autofix, review, PR.
+The hands-off workstream command, without further questions: an interview (skipped for a small change, or by `--assume`), a confirmed run card, refine, dispatch with autofix, review, PR.
 _Avoid_: none
 
 **Run card**:
-An autopilot run's agreement, user-confirmed or by rule (direct path): scope, stop, reserved actions.
+An autopilot run's agreement, user-confirmed or by rule (direct or assume path): scope, stop, reserved actions.
 _Avoid_: none
 
 **Run**:
