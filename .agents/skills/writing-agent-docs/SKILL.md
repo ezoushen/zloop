@@ -34,8 +34,8 @@ Other hosts rely on the Git hooks: enable them once per clone with
 `git config core.hooksPath .githooks`.
 
 [config.json](config.json) says which files are agent docs, which files' links
-count, where code names doc paths, the byte budget, the recorded debt and the `glossary` whose
-`_Avoid_` phrases agent docs must not use.
+count, where code names doc paths, the byte budget, the recorded debt and the `glossary` files, one
+vocabulary split by context, whose `_Avoid_` phrases agent docs must not use.
 
 A rule an agent doc owns carries `<!-- rule: <id> -->`, or `<!-- rule: <id> = <value> -->`, on the line
 before its paragraph or list item; the ID is `module.kebab-name`, unique repo-wide. Another agent doc that

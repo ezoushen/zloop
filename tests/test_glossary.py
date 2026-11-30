@@ -14,12 +14,20 @@ CHECKER = ROOT / '.agents/skills/writing-agent-docs'
 sys.path.insert(0, str(CHECKER))
 import check_docs  # noqa: E402
 GLOSSARY = ROOT / 'runtime/domain/glossary.md'
+MAP = ROOT / 'GLOSSARY-MAP.md'
+# zloop's vocabulary is split by reader: the workflow's terms at the root, routing's beside the routing docs.
+GLOSSARIES = [ROOT / name for name in json.loads((CHECKER / 'config.json').read_text())['glossary']]
+
+
+def vocabulary():
+    """[(term, body)] of every glossary, in the order the checker reads them."""
+    return [entry for glossary in GLOSSARIES
+            for entry in re.findall(r'^\*\*([^*\n]+)\*\*:\n(.*?)(?=^\*\*|^#|\Z)', glossary.read_text(), re.M | re.S)]
 
 
 class ZloopGlossary(unittest.TestCase):
     def test_effort_is_model_reasoning_and_maps_to_routing_thinking(self):
-        text = (ROOT / 'GLOSSARY.md').read_text()
-        entries = dict(re.findall(r'^\*\*([^*\n]+)\*\*:\n(.*?)(?=^\*\*|^#|\Z)', text, re.M | re.S))
+        entries = dict(vocabulary())
         definition = ' '.join(entries['Effort'].partition('_Avoid_:')[0].split())
         for meaning in ("model's reasoning effort", 'routing configuration', '`thinking`'):
             with self.subTest(meaning=meaning):
@@ -54,8 +62,7 @@ class ZloopGlossary(unittest.TestCase):
                 self.assertIn('_Avoid_:', entries[term])
 
     def test_each_domain_concept_has_one_definition_and_avoid_list(self):
-        text = (ROOT / 'GLOSSARY.md').read_text()
-        entries = re.findall(r'^\*\*([^*\n]+)\*\*:\n(.*?)(?=^\*\*|^#|\Z)', text, re.M | re.S)
+        entries = vocabulary()
         terms = [term for term, _ in entries]
         required = {
             'Workstream', 'Ticket', 'Assignment', 'Attempt', 'Job', 'Agent',
@@ -73,6 +80,7 @@ class ZloopGlossary(unittest.TestCase):
             'Branch', 'PR', 'Project', 'Milestone', 'Issue', 'Focus', 'Depth',
             'Scope', 'Comment policy', 'Standing directive', 'Stop condition',
             'Autopilot', 'Autofix', 'Walkthrough', 'Review layer',
+            'Reserved decision', 'Assumption', 'Escalation',
         }
         self.assertFalse(required - set(terms), f'missing terms: {sorted(required - set(terms))}')
         self.assertEqual(len(terms), len({term.casefold() for term in terms}),
@@ -150,14 +158,24 @@ class Glossary(unittest.TestCase):
     def test_the_doc_checker_reads_the_glossary_and_avoids_the_words_it_lists(self):
         # Rule: the checker is configured with GLOSSARY.md; "effort" and "run" are terms too, so only the longer
         # phrases and "harness" are matched.
-        self.assertEqual(json.loads((CHECKER / 'config.json').read_text())['glossary'], 'GLOSSARY.md')
-        avoided = dict(check_docs.avoided_words(ROOT / 'GLOSSARY.md'))
+        self.assertEqual(GLOSSARIES, [ROOT / 'GLOSSARY.md', ROOT / 'runtime/routing/GLOSSARY.md'])
+        avoided = {phrase: term for phrase, term, _ in check_docs.avoided_words(GLOSSARIES)}
         self.assertEqual(avoided['harness'], 'Host')
         self.assertEqual({phrase: avoided[phrase] for phrase in ('effort branch', 'effort worktree', 'effort slug',
                                                                   'effort spend')}, {
             'effort branch': 'Workstream', 'effort worktree': 'Workstream',
             'effort slug': 'Workstream', 'effort spend': 'Workstream'})
         self.assertFalse({'effort', 'run', 'none'} & set(avoided))
+
+    def test_the_map_lists_each_glossary_and_each_fits_one_read(self):
+        # Rule: with several contexts, the map at the root lists each context's glossary (the glossary doc's own
+        # convention), and each glossary stays within the size every agent doc is held to.
+        limit = json.loads((CHECKER / 'config.json').read_text())['max_bytes']
+        listed = re.findall(r'\]\(([^)]*GLOSSARY\.md)\)', MAP.read_text())
+        self.assertEqual([MAP.parent / name for name in listed], GLOSSARIES)
+        for glossary in GLOSSARIES:
+            with self.subTest(glossary=glossary.name):
+                self.assertLessEqual(len(glossary.read_bytes()), limit)
 
     def test_no_doc_names_the_old_glossary_file(self):
         found = subprocess.run(

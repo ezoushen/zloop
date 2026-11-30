@@ -86,17 +86,19 @@ def prose(path, front=False):
             yield number, line
 
 
-def avoided_words(glossary):
-    """[(phrase, term)] for each `_Avoid_` phrase of the glossary's entries. A phrase that is also another
-    entry's term is skipped, since the glossary uses that word for another concept and a match could not tell
-    the senses apart; list a longer phrase ("effort branch") to avoid one sense of it."""
-    entries = re.findall(r'^\*\*([^*\n]+)\*\*:\n(.*?)(?=^\*\*|^#|\Z)', glossary.read_text(), re.M | re.S)
-    terms = {term.casefold() for term, _ in entries}
+def avoided_words(glossaries):
+    """[(phrase, term, glossary)] for each `_Avoid_` phrase of the entries of the glossaries, which are one
+    vocabulary split by context. A phrase that is also another entry's term, in any of them, is skipped, since the
+    vocabulary uses that word for another concept and a match could not tell the senses apart; list a longer
+    phrase ("effort branch") to avoid one sense of it."""
+    entries = [(term, body, glossary) for glossary in glossaries for term, body in
+               re.findall(r'^\*\*([^*\n]+)\*\*:\n(.*?)(?=^\*\*|^#|\Z)', glossary.read_text(), re.M | re.S)]
+    terms = {term.casefold() for term, _, _ in entries}
     avoided = []
-    for term, body in entries:
+    for term, body, glossary in entries:
         for line in re.findall(r'^_Avoid_:(.*)$', body, re.M):
             phrases = [phrase.strip() for phrase in line.split(',')]
-            avoided += [(phrase, term) for phrase in phrases
+            avoided += [(phrase, term, glossary) for phrase in phrases
                         if phrase and phrase.casefold() != 'none' and phrase.casefold() not in terms]
     return avoided
 
@@ -111,17 +113,17 @@ def read_text(line):
     return keep(match) if (match := REFERENCE.match(line)) else INLINE_LINK.sub(keep, line)
 
 
-def avoided_findings(path, rel, glossary, avoided):
+def avoided_findings(path, rel, glossaries, avoided):
     """Findings for each avoided phrase in a doc's prose. Matching is by whole phrase, ignoring case, with
     an optional plural, across a line wrap or a hyphen. Inline code, fenced code and the targets of inline
     links and reference definitions quote a phrase without using it; a link's title is text, and frontmatter
-    values count as prose; the glossary's own `_Avoid_` lines are its definitions. A phrase
+    values count as prose; a glossary's own `_Avoid_` lines are its definitions. A phrase
     used twice on a line is one finding for that line."""
     if not avoided:
         return []
     text, starts, previous = '', [], None
     for number, line in prose(path, front=True):
-        if not line.strip() or path == glossary and line.startswith('_Avoid_:'):
+        if not line.strip() or path in glossaries and line.startswith('_Avoid_:'):
             continue
         line = read_text(line)
         text += '\n' if previous == number - 1 else '\0'  # a gap in the lines breaks a phrase
@@ -130,7 +132,7 @@ def avoided_findings(path, rel, glossary, avoided):
         previous = number
     offsets = [offset for offset, _ in starts]
     findings, reported = [], set()
-    for phrase, term in avoided:
+    for phrase, term, glossary in avoided:
         pattern = r'(?<!\w)' + r'(?:\s+|-)'.join(map(re.escape, phrase.split())) + r'(?:e?s)?(?!\w)'
         for match in re.finditer(pattern, text, re.I):
             number = starts[bisect_right(offsets, match.start()) - 1][1]
@@ -450,10 +452,11 @@ def check(root, config, changed=None, architecture=None):
     skills = expand(root, config['skill_files'])
     entry = set(expand(root, config.get('entry_points', [])))
     in_scope = (lambda path: True) if changed is None else (lambda path: path in changed)
-    glossary = root / config['glossary'] if config.get('glossary') else None
-    if glossary and not glossary.is_file():
-        raise InputError(f'glossary {config["glossary"]} does not exist')
-    avoided = avoided_words(glossary) if glossary else []
+    glossaries = [root / name for name in config.get('glossary', [])]
+    for glossary in glossaries:
+        if not glossary.is_file():
+            raise InputError(f'glossary {rel(glossary)} does not exist')
+    avoided = avoided_words(glossaries)
     basenames = tracked_names(root) | set(config.get('known_names', []))
 
     # Size in every checked doc, since agents read people's docs too; contents and per-line smells in agent docs.
@@ -491,7 +494,7 @@ def check(root, config, changed=None, architecture=None):
             elif listed != sections:
                 findings.append(Finding(rel(path), 1, 'error', 'contents',
                                         'a long multi-section doc starts with "Contents:" listing every ## section in order'))
-        findings.extend(avoided_findings(path, rel, glossary, avoided))
+        findings.extend(avoided_findings(path, rel, glossaries, avoided))
         for number, line in prose(path):
             text = strip_code(line)
             if DATED.search(text):

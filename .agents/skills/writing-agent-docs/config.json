@@ -1,5 +1,8 @@
 {
-  "glossary": "GLOSSARY.md",
+  "glossary": [
+    "GLOSSARY.md",
+    "runtime/routing/GLOSSARY.md"
+  ],
   "docs": [
     "GLOSSARY.md",
     "skills/**/*.md",
@@ -12,6 +15,7 @@
   ],
   "linking": [
     "README.md",
+    "GLOSSARY-MAP.md",
     "docs/**/*.md"
   ],
   "code": [

@@ -347,7 +347,7 @@ class AvoidedWords(Fixture):
 
     def setUp(self):
         super().setUp()
-        self.config['glossary'] = 'GLOSSARY.md'
+        self.config['glossary'] = ['GLOSSARY.md']
         self.config['docs'] = [*CONFIG['docs'], 'GLOSSARY.md']
         self.config['entry_points'] = [*CONFIG['entry_points'], 'GLOSSARY.md']
         self.write('GLOSSARY.md', GLOSSARY)
@@ -426,6 +426,19 @@ class AvoidedWords(Fixture):
         self.assertEqual(self.avoided(), [(
             'GLOSSARY.md', 6, '"gadget" is an _Avoid_ word in GLOSSARY.md; write Host')])
 
+    def test_several_glossaries_are_one_vocabulary(self):
+        # Rule: a project may split its glossary by context. A term of one glossary keeps the phrase another glossary
+        # avoids from being matched alone, each avoided phrase names the glossary that lists it, and each glossary's
+        # own `_Avoid_` lines are definitions, not uses.
+        self.config['glossary'] = ['GLOSSARY.md', 'shared/GLOSSARY.md']
+        self.write('GLOSSARY.md', GLOSSARY.replace("**Effort**:\nThe model's reasoning effort.\n_Avoid_: none\n\n", ''))
+        self.write('shared/GLOSSARY.md', "# Routing\n\n## Language\n\n**Effort**:\nThe model's reasoning effort.\n"
+                   '_Avoid_: brainpower\n')
+        self.write('shared/guide.md', GUIDE + '\nMore effort and brainpower on the effort branch.\n')
+        self.assertEqual(self.avoided(), [
+            ('shared/guide.md', 7, '"brainpower" is an _Avoid_ word in shared/GLOSSARY.md; write Effort'),
+            ('shared/guide.md', 7, '"effort branch" is an _Avoid_ word in GLOSSARY.md; write Workstream')])
+
     def test_a_peoples_doc_may_use_an_avoided_word(self):
         # Rule: only the configured agent docs are held to the glossary; README and docs/ (ADRs included) are not.
         self.write('README.md', '# Project\n\nSee [tool](skills/tool/SKILL.md) for the effort branch.\n')
@@ -435,7 +448,7 @@ class AvoidedWords(Fixture):
         self.write('shared/guide.md', GUIDE + '\nOpen the effort branch.\n')
         del self.config['glossary']
         self.assertEqual(self.avoided(), [])
-        self.config['glossary'] = 'MISSING.md'
+        self.config['glossary'] = ['MISSING.md']
         config = Path(self.config_dir.name) / 'checker.json'
         config.write_text(json.dumps(self.config))
         result = subprocess.run([sys.executable, str(CHECKER), '--root', str(self.root), '--config', str(config)],
