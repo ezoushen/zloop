@@ -191,8 +191,9 @@ def confirmed_problem(card, fields):
     if CONFIRMED.fullmatch(fields.get('confirmed', '')):
         return None
     command = shlex.join(['python3', str(Path(__file__).resolve()), 'confirm', str(card)])
-    return (f"the `confirmed:` line of {card.parent.name} was not written by `confirm`: record the user's words with "
-            f'`{command} --words "<the user\'s words>"`')
+    return (f"the `confirmed:` line of {card.parent.name} was not written by `confirm`: run "
+            f'`{command} --words "<the words the user typed>"`, or, when `confirm` refuses because the user has not '
+            'confirmed this card, set `confirmed: no` and ask the user')
 
 
 def confirm(card, text, words, sessions, today, confirmed_by=None):

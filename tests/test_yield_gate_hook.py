@@ -2385,34 +2385,38 @@ class AutopilotCardHold(GateRepo):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.check(session='host-1'), [])
 
-    def test_a_legacy_run_in_dispatch_or_pr_without_a_passing_publish_probe_holds_the_stop_until_the_probe_passes(self):
+    def test_a_live_legacy_run_in_dispatch_or_pr_without_a_passing_publish_probe_holds_the_stop_until_the_probe_passes(self):
         # Rule: a legacy card this session owns reaches dispatch or pr only through `phase`, which demands a passing
-        # publish probe; one in either phase without it holds the stop, even behind a terminal state with evidence, and
-        # the probe the gap names clears it. A managed card is held to its canonical record instead, where an ended run
-        # refuses both `phase` and the probe. Live (2026-12-01): `phase: pr` written by hand, no probe.
+        # publish probe; while the run has no terminal state, one in either phase without it holds the stop, and the
+        # probe the gap names clears it. An ended run is not held to it: it may have ended before the rule existed, or
+        # ended `blocked` on a failed probe, and the probe cannot change an ended run. A managed card is held to its
+        # canonical record instead. Live (2026-12-01): `phase: pr` written by hand, no probe.
         control = support.load_script('run_control.py')
         tracker, path = 'https://linear.app/team/project/x', self.repo / '.scratch/run/autopilot.md'
         ok, failed = 'ok 2026-11-27T09:00:00Z acme/widgets', 'failed 2026-11-27T09:00:00Z no write permission'
         for phase in ('dispatch', 'pr'):
-            for managed in (False, True):
-                for probe in (None, '', failed, ok):
-                    with self.subTest(phase=phase, managed=managed, probe=probe):
-                        control.location(path).unlink(missing_ok=True)
-                        support.run_card(path, phase=phase, terminal='waiting-on-user', evidence='asked', board=tracker,
-                                         **({} if probe is None else {'publish-probe': probe}))
-                        if managed:
-                            control.adopt(path, 'confirmed run')
-                        gaps = self.check(session='host-1')
-                        if probe == ok or managed:
-                            self.assertEqual(gaps, [])
-                        else:
-                            self.assertEqual(len(gaps), 1, gaps)
-                            self.assertTrue(gaps[0].startswith(f'{path}: '), gaps[0])
-                        self.assertEqual(self.check(session='host-2'), [])
-        control.location(path).unlink()
+            for probe in (None, '', failed, ok):
+                lines = {} if probe is None else {'publish-probe': probe}
+                with self.subTest(phase=phase, probe=probe, terminal=''):
+                    support.run_card(path, phase=phase, board=tracker, **lines)
+                    gaps = self.check(session='host-1')  # A live run is also held for its missing terminal state.
+                    self.assertIn(self.gap(path), gaps)
+                    held = [gap for gap in gaps if gap != self.gap(path)]
+                    self.assertEqual(len(held), probe != ok, gaps)
+                    self.assertTrue(all(gap.startswith(f'{path}: ') for gap in held), gaps)
+                    self.assertEqual(self.check(session='host-2'), [])
+                for terminal in ('waiting-on-user', 'blocked', 'delivered'):
+                    with self.subTest(phase=phase, probe=probe, terminal=terminal):
+                        support.run_card(path, phase=phase, terminal=terminal, evidence='x', board=tracker, **lines)
+                        self.assertEqual(self.check(session='host-1'), [])
+                with self.subTest(phase=phase, probe=probe, managed=True):
+                    support.run_card(path, phase=phase, terminal='waiting-on-user', evidence='x', board=tracker, **lines)
+                    control.adopt(path, 'confirmed run')
+                    self.assertEqual(self.check(session='host-1'), [])
+                    control.location(path).unlink()
         for phase in ('align', 'refine'):  # The probe is first demanded at dispatch.
-            support.run_card(path, phase=phase, terminal='waiting-on-user', evidence='asked', board=tracker)
-            self.assertEqual(self.check(session='host-1'), [], phase)
+            support.run_card(path, phase=phase, board=tracker)
+            self.assertEqual(self.check(session='host-1'), [self.gap(path)], phase)
         # The probe the gap names, against a GitHub origin whose pushes go to a local bare repository and a `gh` that
         # grants write: no network is reached.
         remote, git = self.repo.parent / 'remote.git', ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
@@ -2424,13 +2428,14 @@ class AutopilotCardHold(GateRepo):
         gh = self.bin / 'gh'
         gh.write_text('#!/bin/sh\necho \'{"permissions": {"push": true}}\'\n')
         gh.chmod(0o755)
-        support.run_card(path, phase='pr', terminal='waiting-on-user', evidence='asked', board=tracker)
-        command = self.named_command(self.check(session='host-1')[0])
+        support.run_card(path, phase='pr', board=tracker)
+        held = [gap for gap in self.check(session='host-1') if gap != self.gap(path)]
+        command = self.named_command(held[0])
         self.assertEqual(command[2:], [str(ROOT / 'scripts/publish_probe.py'), str(path)])
         done = subprocess.run(command, capture_output=True, text=True, timeout=60,
                               env=self.env(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1'))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(self.check(session='host-1'), [])
+        self.assertEqual(self.check(session='host-1'), [self.gap(path)])
 
     def test_malformed_authority_holds_the_owning_sessions_stop(self):
         path = self.card(**{'confirmed-by': 'relayed()'})
