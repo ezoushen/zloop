@@ -267,7 +267,7 @@ _Avoid_: none
 
 **Effort level**:
 The thoroughness a step runs at, from `low` to `max`: a review's reviewers, findings and verification, and a dispatch's checks beyond the project's required checks.
-Not Effort, the model's reasoning effort.
+Not Effort, the model's reasoning effort, a routing term.
 _Avoid_: none
 
 **Review layer**:

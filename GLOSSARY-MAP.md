@@ -8,5 +8,5 @@ one of them.
 | Workflow | [GLOSSARY.md](GLOSSARY.md) | a workstream's language from an agreed goal through implementation, review and delivery |
 | Routing | [runtime/routing/GLOSSARY.md](runtime/routing/GLOSSARY.md) | how a worker's executor, model and thinking are chosen and configured |
 
-Workflow is upstream: routing uses its terms, such as worker, assignment and host, and the
-workflow reads a ticket, a review or a run card without any routing term.
+Workflow is upstream: routing uses its terms, such as worker, assignment and host. A
+workflow entry names a routing term only to set its own term apart.

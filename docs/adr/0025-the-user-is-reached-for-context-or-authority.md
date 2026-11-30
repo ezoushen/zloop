@@ -5,5 +5,5 @@ An agent reaches the user only for context or authority it lacks, never for reas
 ## Considered Options
 
 - A ladder of authority tiers, with a "yolo" mode at the top: a ladder bundles choices that vary independently (no questions but no merge; an interview plus auto-merge), and the name already means a host's permission bypass, which decides whether a tool call can run, not whose decision something is.
-- Escalating on missing context alone (the rule of 2026-10-26): the docs already reserved decisions an agent could decide with full context, such as a merge or a change to accepted behavior, because someone else bears the consequence.
+- Escalating on missing context alone, the rule this replaces: the docs already reserved decisions an agent could decide with full context, such as a merge or a change to accepted behavior, because someone else bears the consequence.
 - Escalating on a model's confidence: a self-assessment is worth less than a check the agent can run.
