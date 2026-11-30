@@ -60,9 +60,9 @@ alternatives, compatibility/user effects, recommendation and the decision owner.
 brief that goes to the user [asks with context](../ask/ask.md).
 <!-- rule-ref: ask.reserved-decisions -->
 Use a separate fresh assignment for independent adjudication. Routine reversible
-engineering stays with the orchestrator; a grant-only
-[reserved decision](../ask/reserved.md) needs the user's ruling. Model strength does
-not transfer that authority.
+engineering stays with the orchestrator; a
+[reserved decision](../ask/reserved.md) follows its kind, and a grant-only one needs
+the user's ruling. Model strength does not transfer that authority.
 
 Record `ruling` only after the brief exists and the actual authority has decided:
 include `authority` (`host`, `human` or `user`), `decision`, the held canonical

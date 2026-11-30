@@ -8,8 +8,8 @@ A phase of dispatch or pr needs the tickets of the board the card names on `boar
 
 A confirmation records its verified human, relayed, or by-rule source and the words on `confirmed:`
 (on a `mode: direct` or `mode: assume` card, as `by rule` with
-what the user typed, since such a run asks nothing). An assume card is refused words without `--assume`, is written
-`delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
+what the user typed, since such a run asks nothing). An assume card confirmed by rule is refused words without
+`--assume`, and a direct card words with it; an assume card is written `delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
 `intent-thread:` records the T3 conversation for later human decisions. A direct card whose local board holds more
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
 refused dispatch and pr until `confirm --words` records the user's words.
@@ -194,9 +194,12 @@ def confirm(card, text, words, sessions, today, confirmed_by=None):
     words = ' '.join((words or '').split())  # On one line, so no word can become a State line.
     if not words:
         sys.exit("confirm takes --words: the user's words that confirmed this card")
-    if mode == 'assume' and confirmed_by is None and '--assume' not in words.split():
+    flagged = '--assume' in words.split()
+    if mode == 'assume' and confirmed_by is None and not flagged:
         sys.exit('an assume card is confirmed with the command the user typed, `--assume` included: when the user did '
                  'not type the flag, set `mode: direct` for one or two tickets or `mode: full` and run the interview')
+    if mode == 'direct' and confirmed_by is None and flagged:
+        sys.exit('the user typed `--assume`: set `mode: assume`, then confirm')
     problem = crew_problem(card)
     if problem:
         sys.exit(problem)

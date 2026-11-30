@@ -25,8 +25,8 @@ RESERVED = ROOT / 'runtime/ask/reserved.md'
 STATES = ('`delivered`', '`delivered-local`', '`merged`', '`waiting-on-user`', '`paused-allowance`', '`paused-by-user`',
           '`blocked`')
 PAUSES = ('login or permission prompt', 'credentials', 'spending money', 'deleting data', 'production change',
-          'a merge', 'missing approval', 'an acceptance criterion or its Verify', 'a decision the user made',
-          'any action the mandate leaves ungranted')
+          'a merge', 'missing approval', 'weakens an acceptance criterion or its Verify',
+          'narrows a decision the user made', 'any action the mandate or run card leaves ungranted')
 OWN_PAUSES = ('merging without `--auto-merge`', 'missing approval')
 
 
@@ -120,9 +120,11 @@ class ComposedPhases(unittest.TestCase):
     def test_choices_reserved_to_the_user_by_the_phases_are_never_decided(self):
         text = prose(SKILL)
         self.assertIn('The pause list is never decided', text)
-        # Changing what was agreed is grant-only: a weaker Verify or a narrowed decision is the user's ruling.
-        self.assertIn('it changes what was agreed', grant_only())
-        self.assertIn('an acceptance criterion or its Verify, a decision the user made', grant_only())
+        # A change to what was agreed, even a possible one, a weaker Verify and a narrowed decision are the user's
+        # ruling. Only weakening and narrowing: a split ticket's new Verify lines are not reserved.
+        for reserved in ('it changes, or may change, what was agreed', 'weakens an acceptance criterion or its Verify',
+                         'narrows a decision the user made'):
+            self.assertIn(reserved, grant_only())
 
 
 class StopCondition(unittest.TestCase):
@@ -434,7 +436,7 @@ class TakeOverCommand(unittest.TestCase):
         description = re.search(r'^description: (.+)$', text.split('---', 2)[1], re.M).group(1)
         self.assertIn('a small change skips both', description)
         skill = prose(SKILL)
-        self.assertIn('the direct path has neither', skill)
+        self.assertIn('the direct and assume paths have neither', skill)
         self.assertIn('the full path asks the user to confirm it once', skill)
         card = ' '.join(CARD.read_text().split())
         self.assertIn('A direct run still writes `alignment.md` (the brief with its Crew rows) and runs refine; '

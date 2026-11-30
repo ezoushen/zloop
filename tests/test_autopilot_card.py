@@ -320,6 +320,21 @@ class Confirm(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertEqual(self.confirm('--words', words, card=assume, sessions={'PI_SESSION_ID': 'pi-1'}, code=1),
                                  (assume, refusal))
+        # The flag is the typed command's, so a relay confirming in its own words needs none; its card stays PR-only.
+        text, _ = self.confirm('--words', 'go', '--confirmed-by', 'relayed(Grok Bot)', card=assume,
+                               sessions={'PI_SESSION_ID': 'pi-1'})
+        self.assertIn('\nconfirmed-by: relayed(Grok Bot)\n', text)
+        self.assertTrue(text.endswith('delivery: pr-only\n'), text)
+
+    def test_a_typed_assume_command_is_refused_on_a_card_of_another_mode(self):
+        # Rule: the flag and the mode go together. A direct card recording a command with `--assume` would skip the
+        # questions without the PR-only delivery and the merge refusal that make skipping them safe.
+        direct = DRAFT.replace('mode: full', 'mode: direct')
+        self.assertEqual(self.confirm('--words', 'fix the typo --assume', card=direct, sessions={'PI_SESSION_ID': 'pi-1'}, code=1),
+                         (direct, 'the user typed `--assume`: set `mode: assume`, then confirm\n'))
+        # The goal alone still confirms a direct card.
+        self.assertIn('by rule "fix the typo"',
+                      self.confirm('--words', 'fix the typo', card=direct, sessions={'PI_SESSION_ID': 'pi-1'})[0])
 
     def test_confirming_refuses_a_card_missing_a_state_line_empty_words_or_no_host_session(self):
         # Live (jose, Pi): its State held only phase, terminal and history. The lines expected are the run-card format's.

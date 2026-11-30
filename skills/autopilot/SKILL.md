@@ -16,7 +16,7 @@ Contents:
 
 First read: the runtime bootstrap (`../../bootstrap.md`), the host session part, [engineering judgment](../../standards/engineering.md).
 
-Goal: questions only in align's one interview and the user's one confirmation of the run card (the direct path has neither), then the rest of the loop with no
+Goal: questions only in align's one interview and the user's one confirmation of the run card (the direct and assume paths have neither), then the rest of the loop with no
 questions, ending in exactly one terminal state, with its evidence. Starts only when the user
 types the command; a message that mentions it is not one. Never widens native permissions.
 
@@ -80,7 +80,7 @@ Candidate ADRs the user has not approved are not written; the final report lists
 
 ## Decide without asking
 
-After confirmation, decide every question instead of asking: look up facts, apply the ledger's principles and
+After confirmation, or from the start with `--assume`, decide every question instead of asking: look up facts, apply the ledger's principles and
 [engineering judgment](../../standards/engineering.md), prefer the reversible direction,
 and record its basis and reversibility in the ledger. The run ends `blocked` when no
 option fits the principles and criteria, or when its split tickets also fail twice.
