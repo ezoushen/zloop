@@ -9,3 +9,6 @@ journals/
 
 # Claude Code writes engine type declarations into the plugin on each load.
 .claude-plugin/types/
+
+# claude-mem keeps a project's work lists here.
+.claude-mem/
