@@ -39,6 +39,7 @@
    "research",
    "prototype",
    "explain",
+   "system-design",
    "tdd"
   ],
   [
@@ -187,6 +188,11 @@
   "research": {
    "docs": [
     "skills/research/**/*.md"
+   ]
+  },
+  "system-design": {
+   "docs": [
+    "skills/system-design/**/*.md"
    ]
   },
   "agents": {

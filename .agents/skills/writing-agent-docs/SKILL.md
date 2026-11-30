@@ -137,10 +137,10 @@ tests after each addition ([check tiers](../../../runtime/checks/accept.md)).
   A skill the agent loads itself by its trigger does the same and sets
   `user-invocable: false`; add one only when its trigger must fire outside the commands
   (as `housekeeping` does). A skill both the user types and the agent loads by its trigger
-  (`diagnose`, `research`, `prototype`, `explain`, `tdd`) sets neither that nor
+  (`diagnose`, `research`, `prototype`, `explain`, `system-design`, `tdd`) sets neither that nor
   `disable-model-invocation`, and `allow_implicit_invocation: true` in `agents/openai.yaml`;
   its description is its trigger. Text agents read by link, or a runtime doc needs, is a
   `runtime/` module or a standard, named in an agent's `core_skills` when every job needs it;
   a procedure the user may also run alone is a skill at a lower level than those that read it.
-  A skill that launches nothing (`huh`, `explain`) skips the bootstrap; `huh`, which only
+  A skill that launches nothing (`huh`, `explain`, `system-design`) skips the bootstrap; `huh`, which only
   re-pitches the conversation, also skips the procedure size floor; keep its trigger short.

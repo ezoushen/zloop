@@ -25,9 +25,10 @@ modes the command takes, and `$zloop:<name>` in Codex. Each command's procedure 
 | `research` | Answer a question from primary sources, citing every claim |
 | `prototype` | Settle one design question with throwaway code and report the verdict |
 | `explain` | Explain code, a change or a design in layers |
+| `system-design` | Choose a service architecture from workload and failure evidence, and define how to verify it |
 | `tdd` | Build or fix test-first, one business rule at a time |
 
-The last five can be typed, and the agent also loads them itself when a request matches
+The last six can be typed, and the agent also loads them itself when a request matches
 their description. It loads one more skill only by itself, housekeeping, to keep the
 repository clean at any time; Claude Code keeps that one out of its command menu, and
 Codex and Pi list it.
@@ -90,7 +91,7 @@ The Markdown is layered so a reader follows links in one direction. Hooks and
 `bootstrap.md` sit on top: the session-start hook injects the bootstrap's path, so docs name
 it instead of linking it. Below them come the skills, what the user types or the agent loads
 (`skills/<command>/`: brief and huh; autopilot; dispatch and remediate; pr; review; housekeeping; align,
-refine and setup; diagnose, research, prototype, explain and tdd). Under them sit the internal
+refine and setup; diagnose, research, prototype, explain, system-design and tdd). Under them sit the internal
 layers, `agents/`, `standards/`, `hosts/` and the `runtime/` modules
 (interview, board, workers, checks, routing, resources, decisions, config, ask, domain), and
 nothing below the skills links one. A doc links only its own module or a lower one, so a

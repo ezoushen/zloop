@@ -59,7 +59,9 @@ contradicts one proposes a superseding ADR. Then prepare one concise WHAT / WHY 
 - **WHY:** the concrete problem and why existing behavior/mechanisms are inadequate.
 - **HOW:** the smallest adequate approach, responsibilities, interfaces and material
   tradeoffs. Apply [module design](../../standards/design.md) when interface/ownership
-  decisions need scrutiny.
+  decisions need scrutiny. Use [system design](../system-design/SKILL.md) when peak
+  load, failure tolerance or data guarantees could change the service architecture.
+  Bring the deciding evidence and its verification into the brief.
 
 Choose depth by uncertainty: context for system boundaries, modules for changing
 responsibilities, behavior for flows, state and ordering; include only the views that

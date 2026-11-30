@@ -10,17 +10,12 @@ Contents:
 - [Left to the human](#left-to-the-human)
 - [Delivery composition](#delivery-composition)
 
-The zloop plugin: ten commands, five of them in loop order (align, refine,
-dispatch, review, pr) plus [`/zloop:autopilot`](../autopilot/SKILL.md), which runs that loop hands-off after
-one interview and a confirmed run card, and remediate, setup, brief and huh, and five skills the user
-types or the agent loads when a request matches (diagnose, research, prototype,
-explain, tdd); one artefact directory
-`.scratch/<slug>/`; one principle: the
-principal answers **steering** questions (goal, principles, constraints) and
-**context** questions (what the machine cannot know); the agent decides everything
-else and records consequential choices as a ledger row — number, decision, hinge, rejected
-alternatives — the principal can veto. Align and refine append to one
-`ledger.md`.
+The loop runs align, refine, dispatch, review and pr. [`/zloop:autopilot`](../autopilot/SKILL.md)
+runs it hands-off after alignment and run-card confirmation. Workstream artefacts live in
+`.scratch/<slug>/`. The principal answers **steering** questions (goal, principles,
+constraints) and **context** questions (what the machine cannot know). The agent decides
+the rest. Align and refine share one `ledger.md` for consequential choices the principal
+can veto. Each row records the number, decision, hinge and rejected alternatives.
 
 | Phase | Command | Owns | Writes | Hands on |
 |---|---|---|---|---|
@@ -119,6 +114,7 @@ folder; commands read the shared interview and board procedures and the other ru
 - [Diagnose](../diagnose/SKILL.md): a defect's cause and reproducer, for the user, review's reproduce job and blocked tickets.
 - [Research](../research/SKILL.md): cited facts from primary sources, for the user, align, review and blocked tickets.
 - [Prototype](../prototype/SKILL.md): a verdict from throwaway code, for the user and align's prototype job.
+- [System design](../system-design/SKILL.md) compares service architectures and supplies a workload or failure case for verification.
 - [TDD](../tdd/SKILL.md): test-first work with the user in place of a ticket.
 - [Explain](../explain/SKILL.md): telling in layers and the views, shared by briefings, the walkthrough, the setup tour and `/zloop:huh`, a sibling command this map names without a link.
 - [Ask with context](../../runtime/ask/ask.md): the context and the re-pitch every question to the user carries.

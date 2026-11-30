@@ -4,6 +4,7 @@ procedures no command owns (interview, board) are runtime modules below their us
 shape are the doc checker's rules; this checks what lives where."""
 import re
 import unittest
+from pathlib import Path
 
 import support
 
@@ -101,8 +102,14 @@ class Flows(unittest.TestCase):
         linked = {target.parts[:2] for target in targets(SKILLS / 'brief/pipeline.md') if target.parts[0] in ('runtime', 'skills')}
         expected = {('runtime', name) for name in SHARED}
         expected |= {('skills', command) for command in COMMANDS if command != 'brief'}
-        expected |= {('skills', skill) for skill in ('diagnose', 'research', 'prototype', 'explain', 'tdd')}
+        expected |= {('skills', skill) for skill in ('diagnose', 'research', 'prototype', 'explain', 'system-design', 'tdd')}
         self.assertLessEqual(expected, linked)
+
+    def test_system_design_is_reachable_when_selecting_and_reviewing_an_architecture(self):
+        procedure = Path('skills/system-design/SKILL.md')
+        for entry in ('align/SKILL.md', 'review/layers.md'):
+            with self.subTest(entry=entry):
+                self.assertIn(procedure, list(targets(SKILLS / entry)))
 
 if __name__ == '__main__':
     unittest.main()

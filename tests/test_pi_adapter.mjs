@@ -41,7 +41,7 @@ try {
     // Pi's own loader registers a /zloop:<skill> command for each skill the user types, and the extension
     // adds /zloop-panel, which opens or closes the progress panel.
     assert.deepEqual([...extension.commands.keys()].sort(), ["align", "autopilot", "brief", "diagnose", "dispatch",
-      "explain", "huh", "pr", "prototype", "refine", "remediate", "research", "review", "setup", "tdd"]
+      "explain", "huh", "pr", "prototype", "refine", "remediate", "research", "review", "setup", "system-design", "tdd"]
       .map((skill) => `zloop:${skill}`).concat("zloop-panel").sort(), pass);
     assert.deepEqual([...extension.handlers.keys()],
       ["before_agent_start", "agent_before_settle", "tool_call", "tool_result",
@@ -143,8 +143,8 @@ try {
       (skill) => realpathSync(skill.filePath).startsWith(`${root}/skills/`),
     );
     assert.deepEqual(discovered.map((skill) => skill.name).sort(), readdirSync(join(root, "skills")).sort());
-    // The agent may load housekeeping and the five skills the user can also type; the rest are commands only.
-    const agentLoaded = new Set(["housekeeping", "diagnose", "research", "prototype", "explain", "tdd"]);
+    // The agent may load housekeeping and the skills the user can also type; the rest are commands only.
+    const agentLoaded = new Set(["housekeeping", "diagnose", "research", "prototype", "explain", "system-design", "tdd"]);
     for (const skill of discovered) {
       assert.equal(skill.disableModelInvocation, !agentLoaded.has(skill.name), skill.name);
     }

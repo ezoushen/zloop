@@ -165,7 +165,7 @@ class CrossHost(unittest.TestCase):
         # skills both can start.
         commands = {'align', 'refine', 'dispatch', 'review', 'pr', 'autopilot', 'remediate', 'setup', 'brief', 'huh'}
         implicit_skills = {'housekeeping'}
-        both = {'diagnose', 'research', 'prototype', 'explain', 'tdd'}
+        both = {'diagnose', 'research', 'prototype', 'explain', 'system-design', 'tdd'}
         assert {path.parent.name for path in (PLUGIN / 'skills').glob('*/SKILL.md')} == commands | implicit_skills | both
         for path in (PLUGIN / 'skills').glob('*/SKILL.md'):
             name = path.parent.name
@@ -176,7 +176,7 @@ class CrossHost(unittest.TestCase):
             if name != 'huh':
                 assert len(text.encode()) >= 2500, f'{path}: a skill holds its procedure'
             first_read = re.search(r'^First read:.*?(?:\n\n|\Z)', text, re.M | re.S).group(0)
-            if name in {'huh', 'explain'}:
+            if name in {'huh', 'explain', 'system-design'}:
                 # They launch nothing, so they skip the bootstrap the session hook points to.
                 assert 'Skip the runtime bootstrap and the host session part' in ' '.join(first_read.split()), path
             elif name not in implicit_skills:

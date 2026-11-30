@@ -20,16 +20,18 @@ const pi = {
 // Every user-typed skill, and not housekeeping, which only the agent loads; and /zloop-panel, as in Claude Code.
 assert.deepEqual([...commands.keys()].sort(), [
   "align", "autopilot", "brief", "diagnose", "dispatch", "explain", "huh", "pr", "prototype", "refine", "remediate",
-  "research", "review", "setup", "tdd",
+  "research", "review", "setup", "system-design", "tdd",
 ].map((skill) => `zloop:${skill}`).concat("zloop-panel").sort());
 assert.equal(commands.get("zloop-panel").description, "Open or close the zloop panel");
 
 // Running one types its skill command, which Pi expands as the skill; one typed while Pi works waits its turn.
 await commands.get("zloop:autopilot").handler("--take-over --auto-merge", {});
 await commands.get("zloop:brief").handler("", {});
+await commands.get("zloop:system-design").handler("handle a traffic spike", {});
 assert.deepEqual(sent, [
   ["/skill:autopilot --take-over --auto-merge", { deliverAs: "followUp", expandPromptTemplates: true }],
   ["/skill:brief", { deliverAs: "followUp", expandPromptTemplates: true }],
+  ["/skill:system-design handle a traffic spike", { deliverAs: "followUp", expandPromptTemplates: true }],
 ]);
 
 // Typing arguments offers the flags and modes the skill's argument-hint declares, matching what is typed; picking one
@@ -104,7 +106,7 @@ const START = {
   setup: ["show", "set", "reset", "calibrate", "calibration", "check", "retro", "replay", "--scope",
     "--config-profile", "host=claude", "host=codex", "host=pi", "host=opencode", "--candidate",
     "thinking="],
-  tdd: null,
+  "system-design": null, tdd: null,
 };
 for (const [name, expected] of Object.entries(START)) assert.deepEqual(await labels(name, ""), expected, name);
 

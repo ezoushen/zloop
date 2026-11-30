@@ -13,6 +13,10 @@ For a foreign PR, establish direction from the issue, author discussion, code an
 project standards; PR prose describes intent, not human approval. For our own
 implementation, reuse accepted alignment and inspect for drift. Reopen a settled
 decision only for new conflicting evidence or user direction.
+When a change depends on capacity, consistency or failure recovery, use
+[system design](../system-design/SKILL.md) to compare the accepted promise with the
+evidence for the affected path. Trace a representative peak or failure to the caller's
+observed result. Record a missing observation as a verification gap.
 Security, testability, integrity and maintainability are cross-cutting lenses on
 each relevant layer, not additional whole-PR passes, except that at `xhigh` and `max`
 each lens is an angle with its own reviewer. Record inapplicability briefly

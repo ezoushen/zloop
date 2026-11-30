@@ -47,7 +47,7 @@ class ArchitectureDocs(unittest.TestCase):
 
     def test_the_readme_says_only_skills_face_the_user_and_nothing_below_them_links_one(self):
         section = ' '.join(README.split('## Architecture', 1)[1].split('\n## ', 1)[0].split())
-        self.assertIn('diagnose, research, prototype, explain and tdd', section)
+        self.assertIn('diagnose, research, prototype, explain, system-design and tdd', section)
         self.assertIn('nothing below the skills links one', section)
 
     def test_the_readme_command_table_lists_every_skill_the_user_types(self):
@@ -70,7 +70,7 @@ class ArchitectureDocs(unittest.TestCase):
         flat = ' '.join(section.split())
         self.assertIn('A skill both the user types and the agent loads by its trigger', flat)
         self.assertIn('nothing below the skills links one', flat)
-        self.assertIn('A skill that launches nothing (`huh`, `explain`) skips the bootstrap', flat)
+        self.assertIn('A skill that launches nothing (`huh`, `explain`, `system-design`) skips the bootstrap', flat)
 
     def test_the_skill_contents_list_the_new_section(self):
         self.assertIn('- [Extend the architecture](#extend-the-architecture)', SKILL)

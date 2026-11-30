@@ -49,6 +49,8 @@ operation stops with its input kept (see [Explicit phase composition](#explicit-
    - Story: one sentence from the actor's side.
    - Criteria: observable Given/When/Then outcomes, each with a `Verify` line naming the
      command or test and who observes it (`code`, `agent` or `user`). Name behaviours and commands, never files or code.
+     For an accepted system design decision, carry the deciding workload or failure
+     case and its pass condition into the affected ticket's Verify.
    - **Seams:** the public interfaces its tests reach, existing and higher ones first, as few as will do; the ticket check approves them.
    - Each Verify must fail when its criterion is broken and survive normal variation: start from existing
      baseline observations, and replace an unstable measurement with a discriminating invariant or a justified

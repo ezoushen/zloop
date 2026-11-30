@@ -1,0 +1,5 @@
+interface:
+  short_description: "Choose a service design and the check that proves it"
+  default_prompt: "Use $zloop:system-design to compare designs for this operation and identify what would change the choice."
+policy:
+  allow_implicit_invocation: true
