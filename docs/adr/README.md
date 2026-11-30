@@ -28,6 +28,7 @@ The binding decisions of this repository, newest last. Format, statuses and supe
 - [0022](0022-opencode-workers-run-inside-an-os-sandbox.md) OpenCode workers run inside an OS sandbox: the server runs under `sandbox-exec` with the route's writable paths, and a launch whose sandbox cannot be proven enforced is refused.
 - [0023](0023-worker-transports-follow-the-same-framework-rules.md) Worker transports follow the same framework rules: every transport registers, submits, waits for, collects and retires a worker by the same rules and differs only in the means; a difference stands only where a transport lacks the means, and the code says so.
 - [0024](0024-the-control-record-owns-the-managed-run-card.md) The control record owns the managed run card: readers use its projection across interrupted publication, and unrelated view edits require reconciliation against a reviewed hash.
+- [0025](0025-the-user-is-reached-for-context-or-authority.md) The user is reached for context or authority, and assume replaces authority tiers: a reserved decision is assumable or grant-only; `autopilot --assume` records assumptions instead of asking and delivers only a PR, with no merge grant.
 
 ## Superseded
 

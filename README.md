@@ -35,7 +35,7 @@ Codex and Pi list it.
 
 ## Concepts
 
-- **One vocabulary.** [GLOSSARY.md](GLOSSARY.md) defines each concept once, with the
+- **One vocabulary.** [GLOSSARY.md](GLOSSARY.md), with routing's terms in the glossary its [map](GLOSSARY-MAP.md) lists, defines each concept once, with the
   word to avoid where a drifted name exists, and every command, agent and host uses
   those names.
 - **Mandate and ledger.** The user owns the goal, principles, constraints and any
@@ -107,4 +107,5 @@ executor, agent, job, kind, standard, runtime module or command, follow
 
 - [Installation](docs/installation.md): requirements and the Claude, Codex, Pi and OpenCode setups.
 - [Configuring workers](docs/configuration.md): executors, models, pools, routers and decisions.
-- [Development](docs/development.md): the suite, Git hooks, native checks, rehearsals and usage tools.
+- [Development](docs/development.md): the binding decisions, the suite, Git hooks, native checks and rehearsals.
+- [Tools](docs/tools.md): the usage and spend reports and the local Markdown board's scheduler.
