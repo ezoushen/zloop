@@ -76,5 +76,9 @@ resume: `autopilot --take-over` after <what the user must do>
 `<ok|failed> <UTC time> <remote or reason>`; `autopilot_card.py phase` enforces the
 [PR standard's rule](../../standards/pr.md#probe-the-publish-route-first) on it.
 
+Never write `confirmed:` or `phase:` by hand. The stop hook holds the session a card names
+while its `confirmed:` is not a value `confirm` writes, or its phase is dispatch or pr
+without a passing probe, even once `terminal:` is set.
+
 To request a fresh merge grant at resume, follow the
 [managed take-over procedure](../../runtime/workers/control.md#verify-human-intent).

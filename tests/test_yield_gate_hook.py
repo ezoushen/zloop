@@ -1492,7 +1492,8 @@ class DeliveryHold(GateRepo):
 
     def test_a_workstream_the_card_and_the_autofix_binding_both_hold_is_named_once(self):
         self.bind(pane='w1:p1', autofix=True, CLAUDE_CODE_SESSION_ID='host-1')
-        card = support.run_card(self.repo / '.scratch/fix/autopilot.md', phase='pr', terminal='merged', evidence='merged')
+        card = support.run_card(self.repo / '.scratch/fix/autopilot.md', phase='pr', terminal='merged', evidence='merged',
+                                **{'publish-probe': 'ok 2026-11-27T09:00:00Z acme/widgets'})
         gaps = self.check(pane='w1:p1', session='host-1')
         self.assertEqual(len(gaps), 1, gaps)
         self.assertTrue(gaps[0].startswith(f"{card}: this session's autopilot run records `terminal: merged` while its "
@@ -2324,6 +2325,8 @@ class AutopilotCardHold(GateRepo):
               'blocked')
 
     def card(self, slug='run', phase='refine', **fields):
+        """A card of `slug` whose publish probe passed, as `phase` demands of dispatch and pr."""
+        fields = {'publish-probe': 'ok 2026-11-27T09:00:00Z acme/widgets', **fields}
         return support.run_card(self.repo / f'.scratch/{slug}/autopilot.md', slug, phase=phase, **fields)
 
     def gap(self, path):
@@ -2337,6 +2340,86 @@ class AutopilotCardHold(GateRepo):
         """The card's delivery gap for a refused ticket file, including its repair advice."""
         return [f"{path}: this session's autopilot run records `terminal: merged` while its workstream is not "
                 f"delivered: it cannot be checked: {problem}; finish what it names, or record the terminal state that fits"]
+
+    def named_command(self, gap):
+        """The command a gap names in backticks, as argv run by this interpreter."""
+        argv = shlex.split(re.search(r'`(python3 [^`]+)`', gap)[1])
+        return [sys.executable, '-B', *argv[1:]]
+
+    def test_a_confirmation_confirm_could_not_have_written_holds_the_stop_until_confirm_records_it(self):
+        # Rule: a card this session owns reads as confirmed only through `confirm`; a `confirmed:` line in a shape the
+        # card scripts never write holds the stop, even behind a terminal state with evidence, and the command the gap
+        # names clears it. Live (2026-12-01): a weaker model wrote `confirmed: by rule, command ...` and
+        # `terminal: waiting-on-user` by hand, and the stop went through.
+        levels = {'dispatch-effort': 'medium', 'review-effort': 'low'}
+        hand = 'by rule, command /zloop:autopilot --assume add retries'
+        for confirmed in (hand, 'yes', '2026-12-01', '2026-12-01 "go" and more', '2026-12-01 by rule ""',
+                          '2026-12-01  "go"', '2026-12-01 "go  on"', 'by rule "go"'):
+            with self.subTest(confirmed=confirmed):
+                path = self.card(confirmed=confirmed, mode='assume', terminal='waiting-on-user', evidence='asked',
+                                 board='https://linear.app/team/project/x', **levels)
+                gaps = self.check(session='host-1')
+                self.assertEqual(len(gaps), 1, gaps)
+                self.assertTrue(gaps[0].startswith(f'{path}: '), gaps[0])
+                self.assertEqual(self.check(session='host-2'), [])
+        for session in ('', 'unknown'):  # A card that names no session holds nobody.
+            with self.subTest(session=session):
+                self.card(confirmed=hand, mode='assume', session=session)
+                self.assertEqual(self.check(session='host-1'), [])
+        path = self.card(confirmed=hand, mode='assume', terminal='waiting-on-user', evidence='asked',
+                         board='https://linear.app/team/project/x', **levels)
+        command = self.named_command(self.check(session='host-1')[0])
+        self.assertEqual(command[2:5], [str(ROOT / 'scripts/autopilot_card.py'), 'confirm', str(path)])
+        done = subprocess.run([*command[:-1], '/zloop:autopilot --assume add retries'], capture_output=True, text=True,
+                              timeout=30, env=self.env(PI_SESSION_ID='host-1'))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.check(session='host-1'), [])
+
+    def test_a_run_in_dispatch_or_pr_without_a_passing_publish_probe_holds_the_stop_until_the_probe_passes(self):
+        # Rule: a card this session owns reaches dispatch or pr only through `phase`, which demands a passing publish
+        # probe; one in either phase without it holds the stop, legacy or managed, even behind a terminal state with
+        # evidence, and the probe the gap names clears it. Live (2026-12-01): `phase: pr` written by hand, no probe.
+        control = support.load_script('run_control.py')
+        tracker, path = 'https://linear.app/team/project/x', self.repo / '.scratch/run/autopilot.md'
+        ok, failed = 'ok 2026-11-27T09:00:00Z acme/widgets', 'failed 2026-11-27T09:00:00Z no write permission'
+        for phase in ('dispatch', 'pr'):
+            for managed in (False, True):
+                for probe in (None, '', failed, ok):
+                    with self.subTest(phase=phase, managed=managed, probe=probe):
+                        control.location(path).unlink(missing_ok=True)
+                        support.run_card(path, phase=phase, terminal='waiting-on-user', evidence='asked', board=tracker,
+                                         **({} if probe is None else {'publish-probe': probe}))
+                        if managed:
+                            control.adopt(path, 'confirmed run')
+                        gaps = self.check(session='host-1')
+                        if probe == ok:
+                            self.assertEqual(gaps, [])
+                        else:
+                            self.assertEqual(len(gaps), 1, gaps)
+                            self.assertTrue(gaps[0].startswith(f'{path}: '), gaps[0])
+                        self.assertEqual(self.check(session='host-2'), [])
+        control.location(path).unlink()
+        for phase in ('align', 'refine'):  # The probe is first demanded at dispatch.
+            support.run_card(path, phase=phase, terminal='waiting-on-user', evidence='asked', board=tracker)
+            self.assertEqual(self.check(session='host-1'), [], phase)
+        # The probe the gap names, against a GitHub origin whose pushes go to a local bare repository and a `gh` that
+        # grants write: no network is reached.
+        remote, git = self.repo.parent / 'remote.git', ['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
+        subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
+        for args in (['commit', '-q', '--allow-empty', '-m', 'one'],
+                     ['remote', 'add', 'origin', 'https://github.com/acme/widgets.git'],
+                     ['config', 'remote.origin.pushurl', str(remote)]):
+            subprocess.run([*git, *args], check=True)
+        gh = self.bin / 'gh'
+        gh.write_text('#!/bin/sh\necho \'{"permissions": {"push": true}}\'\n')
+        gh.chmod(0o755)
+        support.run_card(path, phase='pr', terminal='waiting-on-user', evidence='asked', board=tracker)
+        command = self.named_command(self.check(session='host-1')[0])
+        self.assertEqual(command[2:], [str(ROOT / 'scripts/publish_probe.py'), str(path)])
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60,
+                              env=self.env(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1'))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.check(session='host-1'), [])
 
     def test_malformed_authority_holds_the_owning_sessions_stop(self):
         path = self.card(**{'confirmed-by': 'relayed()'})

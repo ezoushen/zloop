@@ -30,7 +30,7 @@ class PRWatch(unittest.TestCase):
         self.commit()
         self.head = self.git('rev-parse', 'HEAD')
         self.card = support.run_card(self.root / '.scratch/watch/autopilot.md', phase='pr',
-                                     **{'intent-thread': THREAD})
+                                     **{'intent-thread': THREAD, 'publish-probe': 'ok 2026-11-27T09:00:00Z acme/widgets'})
         support.ticket_file(self.root, 'watch/01', status='done')
         adopted = self.github.run_cli('run_control.py', 'adopt', self.card, '--source', 'existing confirmation')
         self.assertEqual(adopted.returncode, 0, adopted.stderr)

@@ -263,6 +263,18 @@ class Confirm(unittest.TestCase):
         self.assertEqual(text, confirmed.replace('session: pi-1', 'confirmed-by: relayed(Grok Bot)\nsession: pi-1')
                          + 'delivery: pr-only\n')
 
+    def test_every_confirmation_confirm_writes_is_one_the_stop_hook_takes_as_written_by_it(self):
+        # Rule: `confirm` is the only writer of `confirmed:`, so what it writes for the user, a relay or the rule,
+        # whatever the words, has the shape the stop hook accepts from it.
+        words = 'go "now",\n  then\tship'
+        for mode, args in (('full', ()), ('full', ('--confirmed-by', 'relayed(Grok Bot)')), ('direct', ()),
+                           ('assume', ())):
+            with self.subTest(mode=mode, args=args):
+                said = words + (' --assume' if mode == 'assume' else '')
+                text, _ = self.confirm('--words', said, *args, card=DRAFT.replace('mode: full', f'mode: {mode}'),
+                                       sessions={'PI_SESSION_ID': 'pi-1'})
+                self.assertIsNone(card.confirmed_problem(Path('.scratch/run/autopilot.md'), life.state_fields(text)))
+
     def test_confirmation_rejects_malformed_present_authority_fields_without_rewriting(self):
         session = {'PI_SESSION_ID': 'pi-1'}
         for field, reason in (

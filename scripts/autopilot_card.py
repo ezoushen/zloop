@@ -134,10 +134,10 @@ def board_problem(card, state):
     return None
 
 
-def publish_problem(card, state):
-    """Why the run of `card` cannot enter dispatch or pr yet, or None: its `publish-probe:` line is missing or does not
-    say `ok`."""
-    if state_fields(state).get('publish-probe', '').split(' ')[0] == 'ok':
+def publish_problem(card, fields):
+    """Why the run of `card`, whose State reads as `fields`, cannot enter dispatch or pr yet, or None: its
+    `publish-probe:` line is missing or does not say `ok`."""
+    if fields.get('publish-probe', '').split(' ')[0] == 'ok':
         return None
     probe = shlex.join(['python3', str(PUBLISH_PROBE), str(card)])
     return (f'the publish probe of {card.parent.name} is missing or failed: run `{probe}` and fix what it reports, '
@@ -157,7 +157,7 @@ def phase(card, text, value):
     (`publish_problem`)."""
     state = state_section(text)
     problem = value in ('dispatch', 'pr') and (board_problem(card, state[0]) or lag_problem(card)
-                                               or publish_problem(card, state[0]))
+                                               or publish_problem(card, state_fields(state[0])))
     if problem:
         sys.exit(problem)
     lines = state[0]
@@ -179,6 +179,20 @@ def crew_problem(card):
         return None
     return (f"{brief}'s `## Crew` section does not name {profile}: take the rows of the areas it covers from it and "
             "write its `From` line (align's Crew template), then confirm")
+
+
+# What `confirm` writes on `confirmed:`, its only writer: the date, ` by rule` without a recorded source, and the words
+# on one line.
+CONFIRMED = re.compile(r'\d{4}-\d\d-\d\d(?: by rule)? "\S+(?: \S+)*"')
+
+
+def confirmed_problem(card, fields):
+    """Why the `confirmed:` of `card`, whose State reads as `fields`, is not a value `confirm` writes, or None."""
+    if CONFIRMED.fullmatch(fields.get('confirmed', '')):
+        return None
+    command = shlex.join(['python3', str(Path(__file__).resolve()), 'confirm', str(card)])
+    return (f"the `confirmed:` line of {card.parent.name} was not written by `confirm`: record the user's words with "
+            f'`{command} --words "<the user\'s words>"`')
 
 
 def confirm(card, text, words, sessions, today, confirmed_by=None):
