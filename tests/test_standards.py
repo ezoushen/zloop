@@ -50,10 +50,10 @@ class Standards(unittest.TestCase):
         self.assertEqual(support.rule_owners('kinds.comment-candidates'), [(kind, None)])
         text = ' '.join(kind.read_text().split())
         signal = text[text.index('## Signal'):text.index('## Proof')]
-        # Detection reads each file in its own language, counts a line inside an existing block comment and
-        # takes in untracked files.
+        # Detection reads each file in its own language, counts a line inside an existing block comment and,
+        # on a working-tree diff, takes in untracked files.
         for phrase in ('git diff -U0', "in each file's language", 'reading each added line in its file',
-                       'Untracked files are outside the diff', 'tokenizer or AST'):
+                       'untracked files are outside it', 'tokenizer or AST'):
             self.assertIn(phrase, signal)
         self.assertIn('](../../../standards/kinds/misleading-comments.md)',
                       (ROOT / 'skills/review/jobs/diff-review.md').read_text())

@@ -13,8 +13,9 @@ each against the code it describes.
 On a diff, list the added lines with `git diff -U0 <base> [<head>] -- [paths]` and
 identify the added and changed comments, doc comments included, in each file's
 language, reading each added line in its file so a line inside an existing block
-comment counts. Untracked files are outside the diff: add them with `git add -N` or
-list them with `git ls-files --others --exclude-standard`. On a paths or whole-project
+comment counts. When the diff runs against the working tree, untracked files are
+outside it: add them with `git add -N` or list them with
+`git ls-files --others --exclude-standard`. On a paths or whole-project
 scan, inventory the existing comments and docstrings from the source, with a language
 tokenizer or AST where available, otherwise by careful reading. Retain the list as
 evidence; an entry is a candidate, not proof.
@@ -28,7 +29,8 @@ parameter; concurrency or runtime guarantees require evidence that actually deci
 that guarantee. Code alone does not settle intended behavior when it conflicts
 with the contract: report unresolved intent or a suspected bug.
 
-For narration, show what the comment restates and why it adds neither an interface
+For narration, show what the comment restates, or an executable encoding of the
+constraint it states, and why it adds neither an interface
 contract nor a constraint that cannot be encoded as a type, assertion, test or lint
 rule, subject to project convention. A preference for fewer words is insufficient.
 Record counter-evidence; drop accurate, useful comments. Missing contract or deciding
