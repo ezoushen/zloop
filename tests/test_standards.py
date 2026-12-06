@@ -58,6 +58,20 @@ class Standards(unittest.TestCase):
         self.assertIn('](../../../standards/kinds/misleading-comments.md)',
                       (ROOT / 'skills/review/jobs/diff-review.md').read_text())
 
+    def test_the_comment_standard_keeps_the_users_own_comment_rules(self):
+        # A deletion guard: these rules are the user's, kept whatever a short trial measures.
+        text = ' '.join((STANDARDS / 'code-comments.md').read_text().split())
+        for rule in ("Follow the project's documented comment and documentation conventions first",
+                     'keep function/interface docs',
+                     'only for a constraint that cannot be encoded as a type, assertion, test or lint rule',
+                     'Never narrate code or record history',
+                     'ADR/ticket/PR identifiers belong in commit messages',
+                     'rather than invent a guarantee or weaken the docs to excuse a bug',
+                     'Preserve machine-consumed syntax',
+                     'The zloop reviewer owns the documentation gate',
+                     'Leave unrelated problems as scoped follow-ups'):
+            self.assertIn(rule, text)
+
     def test_a_scan_counts_its_items_and_asks_before_it_samples(self):
         # A per-item proof too large for the workers is the user's cost decision, not a silent sample.
         remediate = ' '.join((ROOT / 'skills/remediate/SKILL.md').read_text().split())
