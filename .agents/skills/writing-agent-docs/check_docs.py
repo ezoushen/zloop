@@ -422,7 +422,7 @@ def rule_findings(docs, rel):
     for path, rule, value, number, block in references:
         if rule not in owners:
             findings.append(Finding(rel(path), number, 'error', 'rule-unowned',
-                                    f'no doc owns {rule}; mark its owner with rule: {rule}'))
+                                    f'no doc owns {rule}; correct the ID, or mark its owner with rule: {rule}'))
         elif len(owners[rule]) == 1:
             owner, line, owned, _ = owners[rule][0]
             if value is not None and value != owned:
@@ -495,7 +495,7 @@ def check(root, config, changed=None, architecture=None):
             if listed == sections and debt.get('contents'):
                 findings.append(Finding(rel(path), 1, 'warning', 'stale-debt', 'contents list present; remove its recorded debt'))
             elif listed != sections and debt.get('contents'):
-                findings.append(Finding(rel(path), 1, 'warning', 'debt', 'recorded debt: contents list missing or stale'))
+                findings.append(Finding(rel(path), 1, 'warning', 'debt', 'recorded debt: contents list missing or stale; add or update the list when you touch the doc'))
             elif listed != sections:
                 findings.append(Finding(rel(path), 1, 'error', 'contents',
                                         'a long multi-section doc starts with "Contents:" listing every ## section in order'))
@@ -515,7 +515,8 @@ def check(root, config, changed=None, architecture=None):
                     exists = name in basenames
                 if not exists:
                     findings.append(Finding(rel(path), number, 'warning', 'stale-name',
-                                            f'{name} names no file in this repository; link the doc that holds it'))
+                                            f'{name} names no file in this repository; link the doc that holds it, '
+                                        'or list a generic name in known_names'))
             label_points_away = any(POSITIONAL.search(label) and target.split('#')[0]
                                     for label, target in links(line) if '://' not in target)
             added_reference = changed is not None and number in changed[path] and POSITIONAL_REFERENCE.search(text)
@@ -643,7 +644,8 @@ def check(root, config, changed=None, architecture=None):
             outside = {src for src in sources if (m := architecture.module(src)) is not None and (m != owner or isolated)}
             if len(outside) >= limit:
                 findings.append(Finding(target, 1, 'error', 'shared-section',
-                                        f'#{anchor} is linked from {len(outside)} files in other modules; make it its own file'))
+                                        f'#{anchor} is linked from {len(outside)} files in other modules; '
+                                        'make it its own file, or link the whole file'))
         findings.extend(first_read(root, architecture, rel))
         findings.extend(host_shape(root, architecture))
     return sorted(findings, key=lambda f: (f['path'], f['line'], f['code'], f['message']))

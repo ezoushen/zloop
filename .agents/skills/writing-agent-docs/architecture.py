@@ -31,7 +31,7 @@ def glob_regex(pattern):
     return re.compile(out + r'\Z')
 
 
-MOVE_DOWN = 'move what both need into a lower module, or invert the dependency'
+MOVE_DOWN = 'move what both need into a lower module'
 
 
 class Architecture:
@@ -67,7 +67,7 @@ class Architecture:
         if self.modules[dst_module].get('unlinked'):
             return f'{dst_module} is injected by path, never linked; name its path rather than link it'
         if self.level[dst_module] < self.level[src_module]:
-            return f'{src_module} may not depend on {dst_module}, which sits above it; {MOVE_DOWN}'
+            return f'{src_module} may not depend on {dst_module}, which sits above it; {MOVE_DOWN}, or invert the dependency'
         if self.level[dst_module] == self.level[src_module]:
             return f'{src_module} may not depend on {dst_module}, its sibling; {MOVE_DOWN}'
         return None
@@ -104,7 +104,7 @@ class Architecture:
             bigger = [r for r in recorded if cycle <= r]
             if not bigger:
                 findings.append((src, line, 'error', 'cycle', f'modules depend on each other in a cycle: {names}; '
-                                 'break it at the link a direction error names'))
+                                 'remove one of the links between them'))
             elif cycle not in recorded:
                 findings.append((src, line, 'warning', 'debt',
                                  f'cycle {names} is smaller than its recorded debt; record the smaller cycle'))

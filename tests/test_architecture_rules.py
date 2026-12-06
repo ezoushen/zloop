@@ -54,6 +54,8 @@ class ArchitectureRules(Fixture):
         [(_, _, message)] = self.messages('direction')
         self.assertIn('skills/other/SKILL.md', message)
         self.assertIn('skills/tool/SKILL.md', message)
+        self.assertIn('move what both need into a lower module', message)
+        self.assertNotIn('invert', message)
 
     def test_modules_in_the_same_level_are_siblings_and_may_not_link_each_other(self):
         self.architecture['levels'] = [['skills'], ['flows', 'peer'], ['runtime']]
@@ -67,7 +69,8 @@ class ArchitectureRules(Fixture):
         self.assertEqual(self.check(), {('flows/a/one.md', 3, 'direction', 'error')})
         [(_, _, message)] = self.messages('direction')
         self.assertIn('sibling', message)
-        self.assertIn('move what both need into a lower module, or invert the dependency', message)
+        self.assertIn('move what both need into a lower module', message)
+        self.assertNotIn('invert', message)
 
     def test_a_doc_path_named_in_text_is_a_dependency_like_a_link(self):
         self.write('flows/a/one.md', '# One\n')
@@ -145,7 +148,7 @@ class ArchitectureRules(Fixture):
         [(_, _, message)] = self.messages('cycle')
         self.assertIn('flows', message)
         self.assertIn('runtime', message)
-        self.assertIn('break it at the link a direction error names', message)
+        self.assertIn('remove one of the links between them', message)
 
     def test_recorded_debt_is_tolerated_and_stale_debt_is_flagged(self):
         self.write('shared/guide.md', '# Guide\n\nUp: [one](../flows/a/one.md).\n')
@@ -351,6 +354,8 @@ class ArchitectureRules(Fixture):
         self.write('skills/tool/SKILL.md', SKILL.format(name='tool', description='Runs the tool.')
                    + ''.join(f'[{n}](../../flows/{n}/f.md) ' for n in 'abc') + '\n')
         self.assertEqual(self.check(), {('shared/guide.md', 1, 'shared-section', 'error')})
+        [(_, _, message)] = self.messages('shared-section')
+        self.assertIn('make it its own file, or link the whole file', message)
         self.write('flows/c/f.md', '# F\n\nSee [guide](../../shared/guide.md).\n')
         self.assertEqual(self.check(), set())
         self.write('shared/other.md', '# Other\n\nSee [steps](guide.md#steps).\n')

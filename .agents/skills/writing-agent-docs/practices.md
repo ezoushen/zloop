@@ -43,7 +43,8 @@ host reads files, waits or launches workers belongs in `hosts/<host>/`: `session
 (read at session start) and `workers.md` (read when launching).
 
 **Write skill descriptions as triggers.** The checker holds the frontmatter format.
-- Say what the skill does and when to use it, front-loading the trigger words.
+- Say in the third person what the skill does and when to use it, front-loading the
+  trigger words.
 - Codex fits its initial skill list into 2% of the context window (8,000 characters
   when the window is unknown; `skills.max_context_tokens` raises it to at most
   10,000 tokens) and shortens descriptions first when over. Every installed skill

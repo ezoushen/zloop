@@ -232,6 +232,7 @@ class DocChecker(Fixture):
         self.assertEqual(self.check(), {('shared/guide.md', 1, 'contents', 'error')})
         self.config['debt'] = {'shared/guide.md': {'contents': True}}
         self.assertEqual(self.check(), {('shared/guide.md', 1, 'debt', 'warning')})
+        self.assertIn('add or update the list when you touch the doc', self.message('debt'))
         self.config['debt'] = {}
         contents = 'Contents:\n- [Part 1](#part-1)\n- [Part 3](#part-3)\n- [Part 2](#part-2)\n\n'
         self.write('shared/guide.md', '# Guide\n\n' + contents + sections)
@@ -314,6 +315,8 @@ class DocChecker(Fixture):
         self.assertEqual(self.check(), {('shared/guide.md', 7, 'stale-name', 'warning'),
                                         ('shared/guide.md', 9, 'stale-name', 'warning'),
                                         ('shared/guide.md', 10, 'stale-name', 'warning')})
+        for finding in self.check_full():
+            self.assertIn('link the doc that holds it, or list a generic name in known_names', finding['message'])
 
     def test_dates_and_backslash_paths_are_flagged_but_plain_numbers_are_not(self):
         self.write('shared/guide.md', GUIDE + '\nBefore August 2025, use the old API.\nRun scripts\\helper.py first.\n'
@@ -509,6 +512,7 @@ class RuleOwnership(Fixture):
                                         ('shared/drift.md', 12, 'rule-unlinked', 'error'),
                                         ('shared/drift.md', 15, 'rule-restated', 'error')})
         self.assertIn("restate the owner's value, or change the owner", self.message('rule-conflict'))
+        self.assertIn('correct the ID, or mark its owner', self.message('rule-unowned'))
 
     def test_a_copy_is_sought_past_link_targets_but_not_for_a_short_rule_or_in_a_marked_restatement(self):
         # Rule: a copy is the text a person reads, so a link to another path still copies; an owned rule under
