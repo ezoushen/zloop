@@ -78,16 +78,10 @@ with cited evidence. Report a finding only with that kind's cited proof.
 A flag you would dismiss is disputed: send it to a [reproduce](reproduce.md) job, given
 your contrary evidence and the flagged shape.
 
-For added comments, list the added lines of the pinned reviewed diff with
-`git diff -U0 <diff_base> <head>` in the worktree, identify the comments among them
-in each file's language, reading each added line in its file so a line inside an
-existing block comment counts, and retain that list as evidence. Its entries are
-candidates, not verdicts. Apply code-comments and the
-project's documented convention: function/interface docs are allowed; other
-comments require a constraint that cannot be encoded as a type, assertion, test
-or lint rule after trying to encode it. For each violation, cite the exact added
-comment, applicable rule and proof (for example, the statements it merely narrates
-or an executable encoding of its constraint). A listed comment alone is not proof.
+Check added and changed comments on the pinned diff (`<diff_base>` to `<head>`, in
+the worktree) with [misleading-comments](../../../standards/kinds/misleading-comments.md):
+its Signal lists the candidates, which you retain as evidence, and a finding carries
+its Proof.
 
 Report only proven violations of these test/comment rules as findings. Drop
 unproven candidates from findings, recording the dropped count and reason;

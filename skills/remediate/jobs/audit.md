@@ -26,9 +26,7 @@ Everything in the inventory is in scope, including code that predates any change
 existing defects of the kind are the target, not follow-ups. Read the kind's Signal,
 Proof and Not a finding sections and apply them to every item they cover: when the
 kind's Proof has steps for every test, run them for every test in the inventory, not
-only suspected ones. Discover comments and docstrings by inventorying the source
-(language tokenizer/AST where available, otherwise careful reading); the comment
-audit lists only added lines and is not a scan.
+only suspected ones. List comments and docstrings as the kind's Signal says for a scan.
 
 Record each candidate with an ID, file/line, the precise disputed assertion or
 claim, its contract source and the counter-evidence considered. Prove it as the

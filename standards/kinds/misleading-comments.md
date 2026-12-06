@@ -7,8 +7,17 @@ provide, describe a removed path, contradict the accepted contract, or narrate c
 without adding a caller contract or necessary constraint. Check renamed symbols,
 units, ownership, ordering and failure behavior against relevant callers and tests.
 Numbers, counts and absolute words (all, every, only, never) go stale first: check
-each against the code it describes. A list of added comments is a discovery aid, not
-proof.
+each against the code it describes.
+
+<!-- rule: kinds.comment-candidates -->
+On a diff, list the added lines with `git diff -U0 <base> [<head>] -- [paths]` and
+identify the added and changed comments, doc comments included, in each file's
+language, reading each added line in its file so a line inside an existing block
+comment counts. Untracked files are outside the diff: add them with `git add -N` or
+list them with `git ls-files --others --exclude-standard`. On a paths or whole-project
+scan, inventory the existing comments and docstrings from the source, with a language
+tokenizer or AST where available, otherwise by careful reading. Retain the list as
+evidence; an entry is a candidate, not proof.
 
 ## Proof
 

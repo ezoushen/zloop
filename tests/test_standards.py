@@ -43,15 +43,20 @@ class Standards(unittest.TestCase):
                 self.assertNotIn('comment_audit', text)
         self.assertFalse((ROOT / 'scripts/comment_audit.py').exists())
 
-    def test_comment_detection_reads_the_diff_in_each_files_language(self):
-        for name in ('skills/remediate/SKILL.md', 'skills/review/jobs/diff-review.md'):
-            text = ' '.join((ROOT / name).read_text().split())
-            with self.subTest(doc=name):
-                self.assertIn('git diff -U0', text)
-                self.assertIn("in each file's language", text)
-                self.assertIn('reading each added line in its file', text)
-        remediate = ' '.join((ROOT / 'skills/remediate/SKILL.md').read_text().split())
-        self.assertIn('untracked files are outside the diff', remediate)
+    def test_the_comment_kind_alone_says_how_comment_candidates_are_found(self):
+        # Rule: comment detection has one owner, the misleading-comments Signal; diff review links it, and the
+        # doc checker's rule-restated refuses a sentence of it copied into another doc.
+        kind = STANDARDS / 'kinds/misleading-comments.md'
+        self.assertEqual(support.rule_owners('kinds.comment-candidates'), [(kind, None)])
+        text = ' '.join(kind.read_text().split())
+        signal = text[text.index('## Signal'):text.index('## Proof')]
+        # Detection reads each file in its own language, counts a line inside an existing block comment and
+        # takes in untracked files.
+        for phrase in ('git diff -U0', "in each file's language", 'reading each added line in its file',
+                       'Untracked files are outside the diff', 'tokenizer or AST'):
+            self.assertIn(phrase, signal)
+        self.assertIn('](../../../standards/kinds/misleading-comments.md)',
+                      (ROOT / 'skills/review/jobs/diff-review.md').read_text())
 
     def test_a_scan_counts_its_items_and_asks_before_it_samples(self):
         # A per-item proof too large for the workers is the user's cost decision, not a silent sample.
