@@ -83,7 +83,7 @@ place host-runtime or direct T3 entries in its ordered `bindings` array. Top-lev
 caller-specific delegates, use
 [caller-specific routes](../../runtime/config/catalog.md#caller-specific-routes).
 Update only the requested transport or binding and preserve sibling entries when saving.
-Use `subagent` transports for same-runtime work (including Pi), named `subagent`
+Use `subagent` transports for same-runtime work (including Pi; OpenCode workers use `herdr` or `t3`, never `subagent`), named `subagent`
 entries with `callers` or `herdr`/`t3` transports for cross-runtime work, or direct T3
 bindings for T3 provider models. Herdr transports require a real managed environment.
 Provider connections stay in the host runtime or T3. Keep agent pools shared;

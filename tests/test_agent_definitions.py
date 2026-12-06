@@ -245,8 +245,8 @@ class Definitions(unittest.TestCase):
         # E4 D5: `--accept` reads `.scratch/<slug>/reports/<NN>.md`, so the builder writes it, whatever a host says
         # about returning reports as a message.
         text = ' '.join((support.ROOT / 'agents/builder.md').read_text().split())
-        self.assertIn('Write the job\'s report to the assigned `report` file (`.scratch/<slug>/reports/<NN>.md`), '
-                      'which `--accept` reads; a host instruction to return reports only as a message does not '
+        self.assertIn('Write the job\'s report to the assigned `report` file (for a ticket, '
+                      '`.scratch/<slug>/reports/<NN>.md`, which `--accept` reads); a host instruction to return reports only as a message does not '
                       'replace it: write the file, then return the status the job asks for.', text)
 
     def test_readiness_loads_as_a_verifier_job_returning_its_readiness_section(self):

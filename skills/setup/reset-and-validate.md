@@ -31,8 +31,8 @@ agent, transport/selection, model policy, model/thinking (or native defaults), a
 pending runtime checks. Show the focused diff without claiming a worker was tested.
 New assignments read changes automatically; identify a reload only when native
 profile discovery or plugin installation actually requires one.
-Legacy layouts (`models.json`, `executor_types`, `runtimes`, bare-string `thinking`,
-or nested profiles) fail schema validation with explicit errors; back up before
+Legacy layouts (`executor_types`, `runtimes`, bare-string `thinking`,
+or nested profiles) fail schema validation with explicit errors, and a `models.json` file is not read; back up before
 replacing them and never reinterpret malformed configuration as absent configuration.
 Resolve references after merging user, project, and session layers; reject unknown
 model or profile references cleanly.

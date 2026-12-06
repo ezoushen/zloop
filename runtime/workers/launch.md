@@ -22,9 +22,8 @@ user-supplied code or custom schemas.
 
 ## Host selection
 
-Claude and Codex startup hooks and Pi's bootstrap extension name the current host.
-Without that hint, select the host explicitly under the runtime bootstrap; OpenCode
-always needs it.
+Claude and Codex startup hooks, Pi's bootstrap extension and OpenCode's plugin name the
+current host. Without that hint, select the host explicitly under the runtime bootstrap.
 
 Model definitions under `models` declare `bindings`, optional bounded `thinking`, and
 optional `roles` (agent or job names that automatically form default pools). Top-level
@@ -86,8 +85,8 @@ host delegates natively and inherits destination settings (`mode: "inherit"`), w
 zloop model/thinking overrides sent (and `native` task flags clearing any override).
 With a pool or model pin, follow [selection](../routing/choose.md) before launch: the
 resolver emits the binding's model ID and bounded thinking (`mode: "override"`), and
-adapters apply those controls directly. Ticket `model: standard|deep` and legacy
-`sonnet|opus` describe workload only and never select or promote a model.
+adapters apply those controls directly. Ticket `model: standard|deep`
+describes workload only and never selects or promotes a model.
 
 ## Assignment and outcome
 

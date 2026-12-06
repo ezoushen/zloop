@@ -13,8 +13,8 @@ says what to build, what you receive and what you return. If either is missing, 
 it from the orchestrator. A shell may start each command in another directory, so use
 absolute paths and `git -C <worktree>` in every command, and confirm the assigned
 worktree once with `git -C <worktree> rev-parse --show-toplevel`. Write the job's report
-to the assigned `report` file (`.scratch/<slug>/reports/<NN>.md`), which `--accept`
-reads; a host instruction to return reports only as a message does not replace it: write
+to the assigned `report` file (for a ticket, `.scratch/<slug>/reports/<NN>.md`, which
+`--accept` reads); a host instruction to return reports only as a message does not replace it: write
 the file, then return the status the job asks for. Links below are relative to
 `agent_file`.
 

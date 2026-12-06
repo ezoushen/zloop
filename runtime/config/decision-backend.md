@@ -32,7 +32,7 @@ known deployment/weights revision; change it when redeploying behind a stable mo
 alias. It is local metadata, not a remotely verified weights hash. Optional
 `instruction` adds a shared decision preference. Worker-specific task fit remains
 in the catalog and assignment. Backend protocol and model identity are separate:
-System One is currently supported; Jev is not a package or service dependency.
+System One is the supported protocol; Jev is not a package or service dependency.
 Other backends can implement the same internal choice contract.
 
 A `{"type": "decision-model"}` router requires `decisions.backend`.

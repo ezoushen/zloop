@@ -1,7 +1,7 @@
 # Reset and troubleshooting
 
 Command examples below use Claude's spelling; use the corresponding setup command
-in Codex or Pi.
+on other hosts.
 
 | Intent or problem | Action |
 |---|---|

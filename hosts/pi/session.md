@@ -7,7 +7,7 @@ shared skills recursively through the development symlink. The extension registe
 Preserve `disable-model-invocation`.
 Claude profiles and Codex metadata do not register Pi workers.
 
-Panel: [the panel doc](../../runtime/workers/panel.md).
+Panel: [the panel doc](../../runtime/workers/panel.md); `/zloop-panel` toggles the widget; Ctrl+Alt+W expands extra rows.
 
 The extension also guards against loops: a tool call that returned the same result
 three times in a row is blocked when repeated, with a reason telling the agent to

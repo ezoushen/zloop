@@ -16,6 +16,7 @@ confirmation round, keeping required checks and independent review.
 Record the original goal with `confirm`; a material question or pause-list action
 requires the full path.
 
+<!-- rule-ref: ask.reserved-decisions -->
 <!-- rule: autopilot.assume-delivers-pr-only -->
 An assume run is one the user started with `--assume`, at any size. It differs from a
 direct run in two ways. Align settles each

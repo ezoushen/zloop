@@ -3,7 +3,8 @@
 Retire after final collection and an acceptance decision. Use `collect` with
 `disposition.kind: retire`, or `worker_lifecycle.py retire --state <state> --attempt
 <attempt> --input <retire.json>` for an already collected attempt. Herdr inputs name
-`session`, `pane` and `jobs_evidence`; pane-less native children supply `evidence`.
+`session`, `pane` and `jobs_evidence`. A pane-less native child supplies `evidence` in the `collect`
+disposition; when it was already collected, collect again with the same result and that disposition.
 A ticket still awaiting its acceptance decision includes `acceptance` in this input.
 
 Reconcile the worker's owned jobs and verify creation ownership first. Those remain

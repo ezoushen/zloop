@@ -6,7 +6,7 @@ SessionStart selects this adapter; invoke skills with `/zloop:<phase>`.
 Read shared docs with the Read tool, not `cat`, `sed` or `head`: Bash output over 30 KB is saved to a file instead
 of shown, and a guessed range can cut a section short. Each doc under `skills/`, `runtime/`, `standards/` and `hosts/` fits one read.
 
-Panel: [the panel doc](../../runtime/workers/panel.md).
+Panel: [the panel doc](../../runtime/workers/panel.md); `/zloop-panel` toggles its pane; the extra-row button or `m` expands it. A person's closed pane stays closed until another workstream becomes live.
 
 zloop does not block Git commands; the orchestrator performs authorized publication
 and cleanup directly, and workers retain their own permissions.
