@@ -7,6 +7,12 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const root = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../..");
 
+// The host and the plugin root, as the Claude and Codex SessionStart hooks and Pi's extension supply them. OpenCode's read
+// tool does not follow the skill's `../../bootstrap.md` through the symlinked install, so the skills reach their
+// bootstrap by these absolute paths.
+const HOST = `zloop host: opencode. When using a zloop skill, first read ${root}/bootstrap.md and ${root}/hosts/opencode/session.md. `
+  + `Plugin root: ${root}. Load only this host session part; pass its absolute path, the agent file and the job file to workers.`;
+
 // The yield gate's check for one session: its gaps, whether to hold the stop, and the hold's message, as the Stop hooks
 // word it.
 async function check(cwd, session) {
@@ -112,11 +118,17 @@ export default {
         // The launch goes unlogged; the stop check still lists live agents nobody registered.
       }
     });
+    // OpenCode sets the plugin up once per directory and every setup's hook sees every session's model calls: the line
+    // goes in once.
+    const context = await ctx.session.hook("context", (event) => {
+      if (!event.system.some((part) => part.text === HOST)) event.system.push({ type: "text", text: HOST });
+    });
     return async () => {
       stop.abort();
       // The turns this setup held may end unseen once it is gone, so its replacement checks them again.
       for (const sessionID of held.keys()) release(sessionID);
       await launches.dispose();
+      await context.dispose();
     };
   },
 };

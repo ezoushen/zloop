@@ -62,6 +62,9 @@ async function load(gaps, parents = {}, admission = 0, written = {}) {
   // Set to refuse, or to admit after another delay, the prompts sent from then on.
   const control = { refuse: false, admission: undefined };
   const hooks = {};
+  // The context hooks the plugin's setups registered, and how many were disposed.
+  const contexts = [];
+  let disposed = 0;
   const ctx = {
     location: { directory: repo },
     event: {
@@ -79,6 +82,10 @@ async function load(gaps, parents = {}, admission = 0, written = {}) {
       }),
     },
     session: {
+      hook: async (name, callback) => {
+        if (name === "context") contexts.push(callback);
+        return { dispose: async () => { disposed += 1; } };
+      },
       get: async ({ sessionID }) => ({
         id: sessionID, location: { directory: (written[sessionID] ?? "{repo}").replace("{repo}", repo) }, parentID: parents[sessionID],
       }),
@@ -124,7 +131,33 @@ async function load(gaps, parents = {}, admission = 0, written = {}) {
       return ctx.session.get(input);
     } },
   });
-  return { repo, end, sent, hooks, push, holds, holding, settle, cleanup, elsewhere, control, stopped: () => stopped };
+  // What OpenCode's context hook hands the plugin for a model call of `sessionID`: the system text so far, appended to.
+  const system = (sessionID = "ses_ctx", already = []) => {
+    const event = { sessionID, agent: "orchestrator", system: already.map((text) => ({ type: "text", text })), tools: {}, options: {} };
+    for (const callback of contexts) callback(event);
+    return event.system.map((part) => part.text);
+  };
+  return { repo, end, sent, hooks, system, disposed: () => disposed, push, holds, holding, settle, cleanup, elsewhere, control, stopped: () => stopped };
+}
+
+{
+  // A session's model call carries the host and the plugin root as absolute paths, as Pi's extension and the Claude and
+  // Codex SessionStart hooks supply them: OpenCode's read tool cannot follow the skill's `../../bootstrap.md` through the
+  // symlinked install, so the skills reach their bootstrap by the path the line gives. Every setup of a server that serves
+  // several directories adds it, and the model call carries it once.
+  const root = resolve(dirname(plugin), "../..");
+  const host = await load([]);
+  const other = await host.elsewhere();
+  const text = host.system();
+  assert.equal(text.filter((part) => part.startsWith("zloop host: opencode.")).length, 1);
+  assert.equal(text.find((part) => part.startsWith("zloop host: opencode.")),
+    `zloop host: opencode. When using a zloop skill, first read ${root}/bootstrap.md and ${root}/hosts/opencode/session.md. `
+    + `Plugin root: ${root}. Load only this host session part; pass its absolute path, the agent file and the job file to workers.`);
+  assert.equal(host.system("ses_ctx", ["Keep it short."]).length, 2, "the model call's own system text stays");
+  await other();
+  assert.equal(host.disposed(), 1, "a stopped setup removes its context hook");
+  await host.cleanup();
+  assert.equal(host.disposed(), 2);
 }
 
 {

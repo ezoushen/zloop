@@ -89,8 +89,8 @@ build or approved hooks. A new session and its native discovery checks remain re
 
 There is no zloop OpenCode bootstrap extension
 ([OpenCode settings](../hosts/opencode/session.md)); OpenCode loads the shared skills
-through its native discovery and the yield gate's plugin from its plugins folder, so the
-development installation is two links:
+through its native discovery, and the plugin from its plugins folder supplies the host and
+the plugin root and runs the yield gate, so the development installation is two links:
 
 ```sh
 mkdir -p ~/.config/opencode/skills ~/.config/opencode/plugins
@@ -116,7 +116,7 @@ present. The native check is
 `ZLOOP_NATIVE=1 .venv/bin/python -B tests/test_cross_host.py NativeHosts`.
 
 The server log shows `loading plugin` for `zloop.js` once the plugin link is read. This
-covers model settings, skill discovery and the yield gate; OpenCode still has no native
+covers model settings, skill discovery, the host line and the yield gate; OpenCode still has no native
 dispatch lifecycle ([workers](../hosts/opencode/workers.md)).
 
 ## Pi
