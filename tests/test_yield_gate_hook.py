@@ -1610,8 +1610,8 @@ class DeliveryHold(GateRepo):
                 self.assertIn('agent_models.py', (root / 'stub.log').read_text())
 
     def test_a_router_that_never_answers_costs_one_wait_per_host_within_the_stop_budget(self):
-        # A router that never answers costs up to 5 s per wait, and the hosts' Stop hook budget is 20 s, so a stop waits
-        # once per host however many of its checks ask that host's router.
+        # A router that never answers costs one 5 s wait, and the hosts' Stop hook budget is 20 s, so a stop waits for it
+        # once however many hosts and checks ask.
         home = Path(self.tmp.name) / 'home'
         (home / '.config/zloop').mkdir(parents=True)
         os.mkfifo(home / '.config/zloop/executors.json')  # The router opens it and waits for a writer that never comes.
@@ -1623,7 +1623,7 @@ class DeliveryHold(GateRepo):
             'state': str(self.report.with_name('workers.sqlite')), 'host': 'codex',
             'route': {'status': 'no_route', 'reason': 'none then'}, 'next_commands': {'route': 'the route command'}}))
         support.run_card(self.repo / '.scratch/fix/autopilot.md', phase='pr', terminal='merged', evidence='x')
-        # Standalone reviews in their own folders, of other hosts, are asked once per host too.
+        # Standalone reviews in their own folders, of other hosts, wait no longer: they get the same unanswered result.
         for name, host in (('one', 'pi'), ('two', 'opencode')):
             report = self.repo / f'.scratch/reviews/{name}/review.md'
             report.parent.mkdir(parents=True)
