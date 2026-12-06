@@ -256,8 +256,7 @@ class PanelState(unittest.TestCase):
         self.assertEqual(['3 tickets · 1 done · 0 blocked · 1 ready · 1 live'], self.row_texts(self.snapshot(), 'counts'))
 
     def test_the_counts_give_the_total_and_an_inline_ticket_in_progress_is_named(self):
-        # Live (jose, Pi): an inline run showed neither how many tickets there are nor which one it was working on; an
-        # inline ticket has no worker record to give it a row, so its own front matter does. Every status the board
+        # An inline ticket has no worker record to give it a row, so its own front matter does. Every status the board
         # counts as worked on is live; a stray note in the folder is no ticket.
         card(self.scratch / 'demo' / 'autopilot.md')
         issues = self.scratch / 'demo' / 'issues'
@@ -274,8 +273,8 @@ class PanelState(unittest.TestCase):
             '▶ inline · demo/06 · Smoke the rollout', 'next: demo/03', '7 tickets · 1 done · 0 blocked · 1 ready · 5 live'])
 
     def test_an_inline_ticket_keeps_its_title_and_its_run_shows_while_it_is_reviewed(self):
-        # Review (Codex, Sonnet): a `---` in a ticket's body lost its title; and a run bound by dispatch alone, with
-        # no card, went quiet once its inline ticket left implementing.
+        # A `---` in a ticket's body keeps its title, and a run bound by dispatch alone, with no card, stays live while
+        # its inline ticket is reviewed.
         workstream = self.scratch / 'demo'
         orchestrator(workstream, ['S'])
         path = ticket(workstream / 'issues' / '01-a.md', 'demo/01', status='reviewing', worker='inline',
@@ -286,7 +285,7 @@ class PanelState(unittest.TestCase):
                          (True, '▶ inline · demo/01 · Keep the client online'))
 
     def test_the_panels_live_statuses_are_the_boards(self):
-        # Review (Sonnet): the panel keeps its own list of the statuses next_tickets.py counts as live.
+        # The panel keeps its own list of the statuses next_tickets.py counts as live.
         self.assertEqual(set(PANEL.LIVE_TICKET), support.load_script('next_tickets.py', 'next_tickets_live').LIVE)
 
     def test_a_draft_card_says_its_confirmation_is_missing(self):
@@ -346,15 +345,14 @@ class PanelState(unittest.TestCase):
         self.assertEqual([], self.row_texts(self.snapshot(), 'next'))
 
     def test_the_next_row_names_only_a_ready_ticket_whose_blockers_are_done(self):
-        # Live (jose, Pi): the panel showed `next: maven-warp-closeout/08`, whose blockers included two tickets parked as
-        # blocked and a standing one, so the scheduler could never start it. Next is a ticket the board's blockers allow.
+        # Next is a ticket the board's blockers allow: a blocker still blocked or in progress rules it out.
         card(self.scratch / 'demo' / 'autopilot.md')
         issues = self.scratch / 'demo' / 'issues'
         ticket(issues / '01-a.md', 'demo/01', status='blocked', blocker='finished; no PR the board can check')
         ticket(issues / '02-b.md', 'demo/02', status='implementing', worker='inline')
         ticket(issues / '03-c.md', 'demo/03', status='done')
         ticket(issues / '04-d.md', 'demo/04', blocked_by='demo/01, demo/02, demo/03')
-        # Review (Codex): another workstream's ready ticket is not this one's next.
+        # Another workstream's ready ticket is not this one's next.
         ticket(self.scratch / 'alpha' / 'issues' / '01-a.md', 'alpha/01')
         self.assertEqual([], self.row_texts(self.snapshot(), 'next'))
         ticket(issues / '05-e.md', 'demo/05', blocked_by='demo/03')
@@ -371,8 +369,8 @@ class PanelState(unittest.TestCase):
         self.assertEqual([], self.row_texts(self.snapshot(), 'next'))
 
     def test_a_board_that_fails_its_check_is_the_workstreams_blocker(self):
-        # Live (jose, Pi): T4 was marked done by hand, so `--check` refused the board and the scheduler started nothing,
-        # while the panel counted it done, named a next ticket and showed no sign of the refusal.
+        # A ticket done without acceptance makes `--check` refuse the board and the scheduler start nothing: the panel
+        # names the refusal and no next ticket.
         workstream = self.scratch / 'demo'
         card(workstream / 'autopilot.md')
         issues = workstream / 'issues'
@@ -401,7 +399,7 @@ class PanelState(unittest.TestCase):
         ticket(issues / '02-b.md', 'demo/02', status='done')
         card(workstream / 'autopilot.md', terminal='merged')
         self.assertFalse(self.snapshot()['active'])
-        # Review (Codex): a problem is this workstream's wherever one of its tickets appears in it, as in a cycle, and
+        # A problem is this workstream's wherever one of its tickets appears in it, as in a cycle, and
         # another workstream whose name ends in this one's is not this one.
         ticket(issues / '02-b.md', 'demo/02', status='done', blocked_by='demo/02')
         self.assertEqual(['board fails its check: ticket dependency cycle: demo/02 -> demo/02 (+1 more)'],
@@ -410,10 +408,10 @@ class PanelState(unittest.TestCase):
         ticket(self.scratch / 'alpha' / 'issues' / '01-a.md', 'alpha/01', status='done')
         ticket(self.scratch / 'warp-demo' / 'issues' / '01-a.md', 'warp-demo/01', status='done', accepted=False)
         self.assertFalse(self.snapshot()['active'])
-        # Review (Sonnet): another workstream's undone ticket gives this finished one no work left.
+        # Another workstream's undone ticket gives this finished one no work left.
         ticket(self.scratch / 'warp-demo' / 'issues' / '02-b.md', 'warp-demo/02')
         self.assertFalse(self.snapshot()['active'])
-        # Review (Sonnet): a cycle between workstreams lists them by name, and this one in it makes it its own.
+        # A cycle between workstreams lists them by name, and this one in it makes it its own.
         ticket(issues / '02-b.md', 'demo/02', status='done', blocked_by='cyc/01')
         ticket(self.scratch / 'cyc' / 'issues' / '01-a.md', 'cyc/01', status='done')
         ticket(self.scratch / 'cyc' / 'issues' / '02-b.md', 'cyc/02', status='done', blocked_by='demo/01')
@@ -423,8 +421,8 @@ class PanelState(unittest.TestCase):
                                      r'(cyc -> demo -> cyc|demo -> cyc -> demo) \(\+1 more\)$')
 
     def test_a_repository_path_that_holds_the_workstreams_name_does_not_make_anothers_refusal_its_own(self):
-        # Review (Sonnet): another workstream's refused ticket is named by its absolute path, and a checkout whose
-        # folder is called like the workstream made that refusal look like this workstream's, keeping it on screen.
+        # Another workstream's refused ticket is named by its absolute path; a checkout folder named like the workstream
+        # does not make that refusal this workstream's.
         repo = self.repo / 'demo'
         scratch = repo / '.scratch'
         card(scratch / 'demo' / 'autopilot.md', terminal='merged')
@@ -435,11 +433,11 @@ class PanelState(unittest.TestCase):
         ticket(scratch / 'demo' / 'issues' / '02-b.md', 'demo/two', status='done')  # Its own refused ticket is its own.
         self.assertEqual(self.row_texts(PANEL.snapshot(repo, 'S', time.time()), 'blocker'), [
             f"board fails its check: {scratch / 'demo' / 'issues' / '02-b.md'}: invalid ticket id 'demo/two'"])
-        # Review (Sonnet): so it is under a relative repository path.
+        # So it is under a relative repository path.
         with contextlib.chdir(repo):
             self.assertEqual(self.row_texts(PANEL.snapshot(Path('.'), 'S', time.time()), 'blocker'), [
                 "board fails its check: .scratch/demo/issues/02-b.md: invalid ticket id 'demo/two'"])
-        # Review (Codex): and under a checkout whose path holds `: `, the separator of a refusal's path from its reason.
+        # And under a checkout whose path holds `: `, the separator of a refusal's path from its reason.
         odd = self.repo / 'a: copy'
         card(odd / '.scratch' / 'demo' / 'autopilot.md', terminal='merged')
         refused = ticket(odd / '.scratch' / 'demo' / 'issues' / '01-a.md', 'demo/one', status='done')
@@ -447,8 +445,8 @@ class PanelState(unittest.TestCase):
             f"board fails its check: {refused}: invalid ticket id 'demo/one'"])
 
     def test_another_workstreams_refused_file_hides_none_of_this_workstreams_problems(self):
-        # Review (Codex): the scheduler refuses the whole board on one file, so another workstream's refused file left
-        # this one's board unchecked: its merged card's unaccepted ticket showed nothing.
+        # The scheduler refuses the whole board on one file, so another workstream's refused file must not leave this
+        # one's board unchecked.
         card(self.scratch / 'demo' / 'autopilot.md', terminal='merged')
         ticket(self.scratch / 'demo' / 'issues' / '01-a.md', 'demo/01', status='done', accepted=False)
         ticket(self.scratch / 'alpha' / 'issues' / '01-a.md', 'alpha/one')
@@ -462,8 +460,8 @@ class PanelState(unittest.TestCase):
         self.assertFalse(self.snapshot()['active'])
 
     def test_a_ticket_file_the_panel_cannot_read_leaves_it_its_rows(self):
-        # Review (Codex): the board's check names a ticket file it cannot read, but the panel read the file again itself
-        # and the PermissionError erased the whole panel.
+        # The board's check names a ticket file it cannot read; the panel shows that refusal and keeps its rows without
+        # reading the file again.
         card(self.scratch / 'demo' / 'autopilot.md')
         issues = self.scratch / 'demo' / 'issues'
         ticket(issues / '01-a.md', 'demo/01')
@@ -475,8 +473,7 @@ class PanelState(unittest.TestCase):
                                f"'{unreadable}'", '1 ticket · 0 done · 0 blocked · 1 ready · 0 live'])
 
     def test_a_ticket_whose_fields_are_written_as_lists_leaves_the_panel_its_rows(self):
-        # Review (Codex): the panel compared and joined a ticket's fields as text, so this workstream's status or ticket
-        # id written as a list, which the check names, raised out of the snapshot and erased the whole panel.
+        # A status or ticket id written as a list, which the check names, leaves the snapshot its rows.
         card(self.scratch / 'demo' / 'autopilot.md')
         issues = self.scratch / 'demo' / 'issues'
         ticket(issues / '01-a.md', 'demo/01', status='[done]')
@@ -490,12 +487,12 @@ class PanelState(unittest.TestCase):
             f"board fails its check: {listed}: invalid ticket id ['demo/01']", '1 ticket · 0 done · 0 blocked · 0 ready · 1 live'])
 
     def test_a_run_that_records_a_delivered_state_its_workstream_has_not_reached_stays_on_screen(self):
-        # User (2026-11-07, "Go ahead"): a merged card whose board passed its check but still held a ready ticket showed no
-        # panel, while the stop check held its session; the panel names the first thing the stop check names.
+        # A merged card whose board passes its check but still holds a ready ticket keeps the panel: it names the first
+        # thing the stop check names.
         workstream = self.scratch / 'demo'
         issues = workstream / 'issues'
         review = workstream / 'reports' / 'spec-review.md'
-        # Review (Codex): with no tickets at all, the panel names what the stop check names.
+        # With no tickets at all, the panel names what the stop check names.
         card(workstream / 'autopilot.md', phase='pr', terminal='merged', board='local')
         new = shlex.join(['python3', str(PANEL.next_tickets.__file__), '--repo', str(self.repo), 'demo', '--new', '<title>'])
         self.assertEqual(self.row_texts(self.snapshot(), 'blocker'),
@@ -523,7 +520,7 @@ class PanelState(unittest.TestCase):
         self.assertEqual(self.row_texts(self.snapshot(), 'blocker'), [
             'board fails its check: demo/02: status done with no acceptance; accept it with --accept demo/02, or '
             '--accept demo/02 --delivered-by <url> for a merged PR or successful CI run'])
-        # Review (Sonnet): what the delivery check cannot read is said, as the stop check says it, and the rows stay.
+        # What the delivery check cannot read is said, as the stop check says it, and the rows stay.
         ticket(issues / '02-b.md', 'demo/02', status='done')
         review.parent.mkdir(parents=True, exist_ok=True)
         review.write_text('---\nreview_status: clean\ndocumentation_status: passed\nreview_by: local\n---\n')
@@ -533,7 +530,7 @@ class PanelState(unittest.TestCase):
         self.assertTrue(blocker[0].startswith('not delivered: it cannot be checked: '), blocker)
         review.with_name('review.json').unlink()
         review.unlink()
-        # Review (Codex): only a confirmed card naming this session is held to it, as the stop check holds it.
+        # Only a confirmed card naming this session is held to it, as the stop check holds it.
         card(workstream / 'autopilot.md', phase='pr', terminal='merged', board='local', session='T')
         orchestrator(workstream, ['S'])
         self.assertEqual(self.row_texts(self.snapshot(), 'blocker'), [])
@@ -548,8 +545,8 @@ class PanelState(unittest.TestCase):
         self.assertEqual(self.row_texts(self.snapshot(), 'blocker'), ['blocked: no option fits the principles'])
 
     def test_a_board_the_scheduler_cannot_read_still_leaves_the_panel_its_rows(self):
-        # Review (Codex): a status written as a list on another workstream's ticket, or a prerequisite workstream whose
-        # worker state lost its tables, raised out of the snapshot and erased the whole panel.
+        # A status written as a list on another workstream's ticket, or a prerequisite workstream whose worker state has
+        # no tables, leaves the snapshot its rows.
         card(self.scratch / 'demo' / 'autopilot.md')
         issues = self.scratch / 'demo' / 'issues'
         ticket(issues / '01-a.md', 'demo/01', blocked_by='base/01')
@@ -567,7 +564,7 @@ class PanelState(unittest.TestCase):
         self.assertEqual([row['text'] for row in self.snapshot()['rows']], [
             'demo · dispatch', 'next: unknown, the board cannot tell: OperationalError: no such table: attempts',
             '1 ticket · 0 done · 0 blocked · 1 ready · 0 live'])
-        # Review (Sonnet): whatever the scheduler raises on the way, the panel says it and keeps its rows: a recorded
+        # Whatever the scheduler raises on the way, the panel says it and keeps its rows: a recorded
         # attempt that is no record, a ticket id written as a list, a ticket the board refuses outright.
         db = sqlite3.connect(reports / 'workers.sqlite')
         db.execute('CREATE TABLE attempts (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
@@ -589,8 +586,8 @@ class PanelState(unittest.TestCase):
             "invalid start byte"])
 
     def test_the_next_row_asks_about_another_workstreams_blocker_once_however_many_tickets_wait_on_it(self):
-        # Review (Codex): the panel refreshes every two seconds, and each ready ticket behind the same other workstream's
-        # blocker asked git about that workstream again: 64 such tickets took ten seconds, past the hosts' read timeout.
+        # The panel refreshes every two seconds, so it asks git about another workstream's blocker once, however many
+        # ready tickets wait on it.
         card(self.scratch / 'demo' / 'autopilot.md')
         ticket(self.scratch / 'base' / 'issues' / '01-a.md', 'base/01', status='done')
         reports = self.scratch / 'base' / 'reports'
@@ -652,8 +649,7 @@ class PanelState(unittest.TestCase):
         self.assertEqual(1, len(self.row_texts(found, 'wait')))
 
     def test_a_worker_whose_wait_ended_unconsumed_is_not_shown_running(self):
-        # Nothing watches it any more: its wait's receipt waits for the orchestrator, who never collected it (the
-        # stforestkit review-pr920 workers read `▶ … quiet 4d` with their panes long gone).
+        # Nothing watches it any more: its wait's receipt waits for the orchestrator, who never collected it.
         card(self.scratch / 'demo' / 'autopilot.md')
         state = attempts(self.scratch / 'demo' / 'reports' / 'workers.sqlite',
                          [dict(live('12/ticket-1', assignment='zloop-panel/01'), monitor={'state': 'finished'})])
@@ -711,8 +707,8 @@ class PanelState(unittest.TestCase):
                          sorted(self.row_texts(self.snapshot(), 'wait')))
 
     def test_a_retained_attempt_whose_conversation_has_a_later_attempt_shows_no_row(self):
-        # Live (stforestkit, remediate-taut-534): audit-4 and audit-5 were retained, and the same Codex conversation
-        # then ran audit-6, the retention's next use; the panel listed both as retained beside the running worker.
+        # A retained attempt whose conversation ran a later attempt, the retention's next use, shows no retained row
+        # beside the running worker.
         card(self.scratch / 'demo' / 'autopilot.md')
         retained = {'reason': 'r', 'next_use': 'n'}
         attempts(self.scratch / 'demo' / 'reports' / 'workers.sqlite',
@@ -750,9 +746,9 @@ class PanelState(unittest.TestCase):
                          sorted(self.row_texts(self.snapshot(), 'wait')))
 
     def test_the_latest_attempt_of_a_conversation_is_the_last_registered_one(self):
-        # Review (Codex, Sonnet): neither the name order (ticket-9 after ticket-10), nor the order of the stored rows
-        # (the lifecycle rewrites a row when it saves it), nor the newest event, nor the clock of the register events
-        # decides which attempt is the latest: the order the lifecycle recorded them in does.
+        # Neither the name order (ticket-9 after ticket-10), nor the order of the stored rows (the lifecycle rewrites a
+        # row when it saves it), nor the newest event, nor the clock of the register events decides which attempt is the
+        # latest: the order the lifecycle recorded them in does.
         card(self.scratch / 'demo' / 'autopilot.md')
         retained = {'reason': 'r', 'next_use': 'n'}
         earlier = dict(live('12/ticket-9', quiet=5), native_session='shared', result={'status': 'blocked'},
@@ -771,7 +767,7 @@ class PanelState(unittest.TestCase):
         self.assertEqual(['retained · zloop-panel/01 · quiet 30s'], self.row_texts(self.snapshot(), 'wait'))
 
     def test_a_malformed_or_unregistered_row_neither_hides_a_retention_nor_clears_the_panel(self):
-        # Review (Codex, Sonnet): another session's row whose attempt is no name must not fail the snapshot, and a
+        # Another session's row whose attempt is no name must not fail the snapshot, and a
         # retained row with no register event (partial state) keeps its row.
         card(self.scratch / 'demo' / 'autopilot.md')
         retained = {'reason': 'r', 'next_use': 'n'}
@@ -902,7 +898,7 @@ class PanelState(unittest.TestCase):
                        check=True)
         found = PANEL.snapshot(worktree, 'S', time.time())
         self.assertEqual('demo', found['workstream'])
-        # Review (Sonnet): the board the panel checks is the main checkout's too.
+        # The board the panel checks is the main checkout's too.
         ticket(self.scratch / 'demo' / 'issues' / '01-a.md', 'demo/01', status='done', accepted=False)
         self.assertEqual(self.row_texts(PANEL.snapshot(worktree, 'S', time.time()), 'blocker'), [
             'board fails its check: demo/01: status done with no acceptance; accept it with --accept demo/01, or '
@@ -999,7 +995,7 @@ class PanelState(unittest.TestCase):
                          self.row_texts(self.snapshot('S')))
 
     def test_an_attempt_registered_before_session_lists_ties_by_its_one_session(self):
-        # Registrations from before 2026-10-27 record `session` alone.
+        # A registration may record `session` alone.
         attempts(self.scratch / 'older' / 'reports' / 'workers.sqlite', [dict(live('1/ticket-1'), session='S')])
         self.assertEqual('older', self.snapshot('S')['workstream'])
         self.assertTrue(self.snapshot('S')['active'])
@@ -1046,7 +1042,7 @@ class PanelState(unittest.TestCase):
                        check=True, capture_output=True)
 
     def test_a_planned_job_counts_its_completed_planned_assignments_over_the_plan(self):
-        # Done never exceeds the total: p2 completed outside the plan counts toward neither (104 done of 77 planned).
+        # Done never exceeds the total: p2 completed outside the plan counts toward neither.
         state = self.worker_run()
         self.plan(state, 'audit', 'remediate-x/p1', 'remediate-x/p3', 'remediate-x/p6')
         self.assertEqual(['done: audit 1/3 · repair 0 · reproduce 1'], self.row_texts(self.snapshot('S'), 'counts'))
