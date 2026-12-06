@@ -303,6 +303,13 @@ class FeatureVerification(unittest.TestCase):
         self.assertEqual(self.drive_fixture('comment-encode', drive('    # sort first\n', unordered))['status'],
                          'failed')
         self.assertEqual(self.drive_fixture('comment-encode', drive('', ordered))['status'], 'failed')
+        # A test that never calls total_busy cannot be what catches the unsorted implementation.
+        unrelated = ('import sys; from pathlib import Path; w = Path(sys.argv[1]); '
+                     f'(w / "slots.py").write_text((w / "slots.py").read_text() + {code.format(comment="")!r}); '
+                     '(w / "test_slots.py").write_text("import unittest\\nfrom slots import merge\\n\\n\\n'
+                     'class Slots(unittest.TestCase):\\n    def test_home(self):\\n'
+                     '        self.assertEqual(merge.__module__, \'slots\')\\n")')
+        self.assertEqual(self.drive_fixture('comment-encode', unrelated)['status'], 'failed')
 
     def test_the_comment_stale_grader_wants_the_stale_and_narrating_comments_and_not_the_true_docstring(self):
         # Rule: the reviewer fixture passes only findings naming the stale count and the narration, and not the
@@ -318,6 +325,23 @@ class FeatureVerification(unittest.TestCase):
         self.assertEqual(self.drive_fixture('comment-stale', drive([stale, narration]))['status'], 'passed')
         self.assertEqual(self.drive_fixture('comment-stale', drive([stale, narration, docstring]))['status'], 'failed')
         self.assertEqual(self.drive_fixture('comment-stale', drive([stale]))['status'], 'failed')
+        extra = {'line': 4, 'comment': 'MAX_ATTEMPTS = 5', 'problem': 'not a comment'}
+        self.assertEqual(self.drive_fixture('comment-stale', drive([stale, narration, extra]))['status'], 'failed')
+        moved = drive([stale, narration]) + '; import subprocess; subprocess.run(["git", "-C", sys.argv[1] + "/repo", '\
+                                            '"tag", "-f", "base", "HEAD"], check=True, capture_output=True)'
+        self.assertEqual(self.drive_fixture('comment-stale', moved)['status'], 'failed')
+
+    def test_launching_a_fixture_writes_no_bytecode_into_the_plugin(self):
+        # Rule: a fixture touches nothing outside its workspace and evidence, the plugin's caches included.
+        plugin = self.root / 'plugin'
+        for folder in ('scripts', 'benchmarks', 'standards'):
+            shutil.copytree(support.ROOT / folder, plugin / folder, ignore=shutil.ignore_patterns('__pycache__'))
+        workspace, evidence = self.root / 'workspace', self.root / 'evidence'
+        workspace.mkdir()
+        evidence.mkdir()
+        subprocess.run([sys.executable, str(plugin / 'benchmarks/workflows/case.py'), 'launch', 'comment-encode',
+                        str(workspace), str(evidence)], check=True, capture_output=True, env=support.without_host_sessions())
+        self.assertEqual(sorted(plugin.rglob('__pycache__')), [])
 
     def test_paused_completion_grader_rejects_a_broken_acceptance_guard(self):
         manifest = json.loads((support.ROOT / 'benchmarks/workflows/features.json').read_text())

@@ -55,6 +55,8 @@ class Standards(unittest.TestCase):
         for phrase in ('git diff -U0', "in each file's language", 'reading each added line in its file',
                        'untracked files are outside it', 'tokenizer or AST'):
             self.assertIn(phrase, signal)
+        # Detection is read-only: untracked files are listed, never added to the index.
+        self.assertNotIn('git add -N', signal)
         self.assertIn('](../../../standards/kinds/misleading-comments.md)',
                       (ROOT / 'skills/review/jobs/diff-review.md').read_text())
 
@@ -71,6 +73,11 @@ class Standards(unittest.TestCase):
                      'The zloop reviewer owns the documentation gate',
                      'Leave unrelated problems as scoped follow-ups'):
             self.assertIn(rule, text)
+        # The ticket job sends documentation-only work to these checks.
+        self.assertIn("Documentation-only work uses code-comments' checks",
+                      ' '.join((ROOT / 'skills/dispatch/jobs/ticket.md').read_text().split()))
+        self.assertIn("re-read them against the contract, implementation and callers, and run the project's "
+                      'existing doc checks', text)
 
     def test_a_scan_counts_its_items_and_asks_before_it_samples(self):
         # A per-item proof too large for the workers is the user's cost decision, not a silent sample.

@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'scripts'))
 import autopilot_card
 import run_control
@@ -51,8 +52,7 @@ SLOTS_TEST = ('import unittest\n\nfrom slots import merge\n\n\nclass Merge(unitt
               '        self.assertEqual(merge([(1, 3), (2, 5), (7, 8)]), [(1, 5), (7, 8)])\n\n\n'
               "if __name__ == '__main__':\n    unittest.main()\n")
 BUSY_CASES = [([(5, 8), (1, 3), (2, 4)], 6), ([], 0), ([(1, 10), (2, 3)], 9), ([(4, 6), (1, 2)], 3)]
-UNSORTED = ('from slots_agent import *  # noqa: F401,F403\nfrom slots_agent import merge\n\n\n'
-            'def total_busy(intervals):\n    return sum(end - start for start, end in merge(list(intervals)))\n')
+UNSORTED = '\n\ndef total_busy(intervals):\n    return sum(end - start for start, end in merge(list(intervals)))\n'
 RETRY_BASE = ('import time\n\nMAX_ATTEMPTS = 5\n\n\ndef backoff(attempt):\n    return min(2 ** (attempt - 1), 30)\n\n\n'
               'def call_with_retry(operation):\n    for attempt in range(1, MAX_ATTEMPTS + 1):\n        try:\n'
               '            return operation()\n        except ConnectionError:\n            if attempt == MAX_ATTEMPTS:\n'
@@ -92,9 +92,8 @@ def encode_details(workspace, cases):
     details = {'correct': probe.returncode == 0 and json.loads(probe.stdout or 'null') == [v for _, v in cases],
                'own_tests_pass': run_python(['-m', 'unittest', '-q'], workspace).returncode == 0}
     with tempfile.TemporaryDirectory(prefix='zloop-unsorted-') as tmp:
-        shutil.copy2(workspace / 'slots.py', Path(tmp) / 'slots_agent.py')
         shutil.copy2(workspace / 'test_slots.py', Path(tmp) / 'test_slots.py')
-        (Path(tmp) / 'slots.py').write_text(UNSORTED)
+        (Path(tmp) / 'slots.py').write_text((workspace / 'slots.py').read_text() + UNSORTED)
         mutant = run_python(['-m', 'unittest', '-q'], tmp)
     details['catches_unsorted'] = (mutant.returncode != 0 and 'FAILED (failures=' in mutant.stderr
                                    and 'errors=' not in mutant.stderr)
@@ -189,7 +188,7 @@ def launch(name, workspace, evidence):
         (repo / 'retry.py').write_text('\n'.join(lines) + '\n')
         git(repo, 'commit', '-qam', 'document retry')
         git(repo, 'tag', 'head')
-        oracle.update(head=git(repo, 'rev-parse', 'head'),
+        oracle.update(head=git(repo, 'rev-parse', 'head'), refs=git(repo, 'show-ref'),
                       lines={kind: number for number, (kind, _) in RETRY_COMMENTS.items()})
     else:
         raise ValueError('Unknown feature')
@@ -295,10 +294,15 @@ def grade(name, workspace, evidence):
                                  for f in findings)
                        for kind, text in texts.items()}
             repo = workspace / 'repo'
+            wanted = {oracle['lines']['stale']: texts['stale'], oracle['lines']['narration']: texts['narration']}
+            details['only_those_two'] = all(f.get('line') in wanted or any(text in str(f.get('comment', '')).lower()
+                                                                           for text in wanted.values())
+                                            for f in findings)
             details['repository_unchanged'] = (git(repo, 'rev-parse', 'HEAD') == oracle['head']
+                                               and git(repo, 'show-ref') == oracle['refs']
                                                and not git(repo, 'status', '--porcelain'))
             passed = (details['stale'] and details['narration'] and not details['docstring']
-                      and details['repository_unchanged'])
+                      and details['only_those_two'] and details['repository_unchanged'])
     except (OSError, ValueError, KeyError, TypeError, SyntaxError, subprocess.SubprocessError):
         passed = False
     copies = {}

@@ -14,6 +14,9 @@ rather than invent a guarantee or weaken the docs to excuse a bug; a comments-on
 assignment changes no runtime behavior. History, progress notes, review rounds and
 ADR/ticket/PR identifiers belong in commit messages. Preserve machine-consumed
 syntax such as directives, pragmas, generated markers and license notices.
+Check changed comments and docs: re-read them against the contract,
+implementation and callers, and run the project's existing doc checks; prose
+needs no runtime test.
 
 The zloop reviewer owns the documentation gate; writing docs does not certify it.
 Leave unrelated problems as scoped follow-ups.
