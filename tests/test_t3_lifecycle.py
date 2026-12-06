@@ -116,8 +116,8 @@ sys.exit(3)
 
 class RemoteEnvironment(T3Threads):
     """A t3 route targeting a linked environment: the lifecycle reaches the thread through the T3 MCP server
-    (the local CLI answers only local threads — ledger A1); the endpoint is addressed by T3_MCP_URL, and the
-    call arguments carry only thread-scoped fields (no environmentId — ledger A8)."""
+    (the local CLI answers only local threads); the endpoint is addressed by T3_MCP_URL, and the
+    call arguments carry only thread-scoped fields (no environmentId)."""
 
     def mcp_fixture(self, thread='mcp:peer-1', status='completed', reply='assignment done'):
         """A stub T3 MCP server: /mcp answers initialize + tools/call for thread read/send/organize with the
@@ -204,8 +204,8 @@ class RemoteLifecycle(RemoteEnvironment):
         self.assertEqual(saved['t3']['thread'], 'mcp:peer-1')
 
     def test_a_remote_attempt_registers_through_the_environment_transport(self):
-        # Rule (ledger A1): a thread on a linked environment is confirmed through the T3 MCP server; the
-        # local CLI is never asked about it, and the arguments carry only thread-scoped fields (A8).
+        # Rule: a thread on a linked environment is confirmed through the T3 MCP server; the local CLI is never
+        # asked about it, and the arguments carry only thread-scoped fields.
         saved = self.registered_remote()
         calls = self.mcp_recorded['calls']
         self.assertTrue(calls, 'the lifecycle never reached the MCP transport')
@@ -216,7 +216,7 @@ class RemoteLifecycle(RemoteEnvironment):
         self.assertNotIn('t3-argv.log', [p.name for p in self.root.iterdir()])
 
     def test_a_remote_collection_reads_through_the_environment_transport(self):
-        # Rule (ledger A1, wire shape per A8): collection of an environment-targeted attempt reads the remote
+        # Rule: collection of an environment-targeted attempt reads the remote
         # thread through the MCP server with thread-scoped arguments, and the wait maps the thread's status
         # like the CLI's exit codes.
         self.registered_remote()
@@ -458,8 +458,8 @@ with open({str(self.root / 't3-wake.log')!r}, 'a') as log:
 
 class ResolverSeam(RemoteEnvironment):
     def test_the_resolver_output_feeds_the_lifecycle_transport(self):
-        # Review F1: the seam the fixtures masked — the resolver's actual `environment` key (the id string, with
-        # environment_access beside it) must select the MCP transport, not the local CLI.
+        # Rule: the resolver's actual `environment` key (the id string, with environment_access beside it) selects the
+        # MCP transport, not the local CLI.
         import os
         resolved = {'environment': 'env-peer-1', 'environment_access': {'id': 'env-peer-1', 'access':
                     'approval-required'}, 'executor_config': {}, 'executor_type': 't3'}
@@ -479,8 +479,8 @@ class ResolverSeam(RemoteEnvironment):
 
 class RemoteTransport(RemoteEnvironment):
     def test_the_remote_send_transport_carries_the_environment_and_thread(self):
-        # Rule (ledger A1): the lifecycle's remote send is the MCP t3_thread_send — the local CLI cannot reach
-        # another environment's thread; the arguments carry only thread-scoped fields (A8).
+        # Rule: the lifecycle's remote send is the MCP t3_thread_send — the local CLI cannot reach another
+        # environment's thread; the arguments carry only thread-scoped fields.
         import os
         import urllib.request
         self.environment_route()
