@@ -95,14 +95,14 @@ class ReviewHold(GateRepo):
             self.assertIn(self.command, decision['reason'])
 
     def test_a_completed_reviewer_releases_a_blocked_report(self):
-        # Review (Codex): a blocker beside a completed collected reviewer at the report's head is that review's evidence;
+        # A blocker beside a completed collected reviewer at the report's head is that review's evidence;
         # the router's reason for a local review is not asked of it.
         self.review(review_by='review/1', blocker='the staging device is offline')
         self.collected()
         self.assertEqual(self.check(session='host-1'), [])
 
     def test_the_router_is_asked_for_each_host_once_and_answers_for_that_host_alone(self):
-        # Review (Codex): one stop asks the router once per host; Codex finding no reviewer must not speak for Pi.
+        # One stop asks the router once per host; Codex finding no reviewer must not speak for Pi.
         home = Path(self.tmp.name) / 'home'
         home.mkdir()
         config = self.repo / '.zloop/executors.json'
@@ -152,8 +152,9 @@ class ReviewHold(GateRepo):
         self.assertEqual(self.check(session='host-1'), [])
 
     def test_a_blocker_releases_with_a_recorded_no_route_only_while_the_router_still_finds_no_reviewer(self):
-        # Review (Sonnet): a blocker with a hand-written no_route record released the hold without asking the router.
-        # The router's answers themselves are pinned by the local-review matrix above; this pins the blocker's call site.
+        # The router's answers themselves are pinned by
+        # test_local_review_releases_only_while_the_router_still_finds_no_reviewer_for_its_host; this pins the
+        # blocker's call site.
         home = Path(self.tmp.name) / 'home'
         home.mkdir()
         env = {'HOME': str(home)}
@@ -216,9 +217,8 @@ class ReviewHold(GateRepo):
                 self.assertIn(self.command, review_gap)
 
     def test_local_review_releases_only_while_the_router_still_finds_no_reviewer_for_its_host(self):
-        # User (2026-11-07, "re-ask the router, but would prefer the same host"): Pi reviewed its own work and wrote the
-        # no_route record by hand while the router routed it a reviewer; a review the orchestrator did itself counts
-        # only while the router, asked again for the host the review started from, still finds none.
+        # A review the orchestrator did itself counts only while the router, asked again for the host the review
+        # started from, still finds none.
         home = Path(self.tmp.name) / 'home'  # No user routing configuration.
         home.mkdir()
         env = {'HOME': str(home)}
@@ -245,7 +245,7 @@ class ReviewHold(GateRepo):
         gaps = self.check(session='host-1', env=env)
         self.assertEqual(len(gaps), 1)
         self.assertIn('review_by: local cannot be judged, the router failed: ', gaps[0])
-        # Review (Sonnet): under Herdr a reviewer on another runtime is a route too, asked with the review's reports folder.
+        # Under Herdr a reviewer on another runtime is a route too, asked with the review's reports folder.
         config.write_text(json.dumps({'models': {'cx': {'description': 'Codex reviewer',
                                                         'bindings': [{'runtime': 'codex', 'id': 'gpt-x'}]}},
                                       'transports': {'codex': ['subagent']},
@@ -256,7 +256,7 @@ class ReviewHold(GateRepo):
         self.assertIn('review_by: local, but the router now routes diff-review from pi to codex (gpt-x) through herdr: '
                       'launch that reviewer and name its attempt in review_by', gaps[0])
         self.binding.write_text(json.dumps(dict(binding, route={'status': 'no_route', 'reason': 'none then'}, host='codex')))
-        # Review (Codex): a pool of reviewers that needs a choice is a reviewer to choose, not "None" to launch.
+        # A pool of reviewers that needs a choice is a reviewer to choose, not "None" to launch.
         config.write_text(json.dumps({
             'models': {name: {'description': name, 'bindings': [{'runtime': 'codex', 'id': name}]}
                        for name in ('first', 'second')},
@@ -369,7 +369,7 @@ class YieldGateHook(GateRepo):
         self.assertEqual(self.check(pane=None, session='host-2'), [])
 
     def test_a_line_with_malformed_fields_is_named_like_an_unreadable_one(self):
-        # Re-review 3: valid JSON whose fields have the wrong shape (the probe's empty orchestrator, a bad time, a
+        # Valid JSON whose fields have the wrong shape (the probe's empty orchestrator, a bad time, a
         # number for a name or cwd, a dismissal without its host session) is named and ignored for matching.
         log = self.repo / '.scratch/herdr-launches.jsonl'
         self.launch('herdr agent start builder-1 --kind codex --pane w1:p5')
@@ -381,8 +381,9 @@ class YieldGateHook(GateRepo):
                {'time': at, 'dismissed': {'pane': 'w1:p5'}, 'by': {'pane': 'w1:p1'}, 'reason': 'probe'}]
         with log.open('a') as stream:
             stream.writelines(json.dumps(record) + '\n' for record in bad)
-        # The line with the empty orchestrator, like the other three of pane w1:p9, names no session or pane that
-        # launched it, so only the session in the pane its text names is held.
+        # The line with the empty orchestrator names no session or pane that launched it, only pane w1:p9, so only
+        # the session in that pane is held for it; the other three lines of pane w1:p9 also name their launching
+        # pane w1:p1.
         self.assertEqual(self.check(session='host-1'), [
             f'{self.state}: ticket-1/1: no armed wait', self.gap('builder-1', 'w1:p5'),
             *(f'{log}: launch log line {number} is unreadable; fix or remove it' for number in range(3, 7))])
@@ -398,7 +399,8 @@ class YieldGateHook(GateRepo):
 
     def test_malformed_attempt_rows_are_named_only_to_their_workstreams_orchestrator_and_break_no_check(self):
         # Rule: a run state written by hand (a demo or fixture) may hold rows the lifecycle never writes. Each is left
-        # out of every check and named only to the session bound to its workstream, so it neither breaks nor holds another
+        # out of every check and named only to the session bound to its workstream or the session the row itself
+        # records, so it neither breaks nor holds another
         # session's check; a row with no worktree but otherwise whole is an ordinary attempt.
         other = self.repo / '.scratch/demo/reports/workers.sqlite'
         other.parent.mkdir(parents=True)
@@ -434,7 +436,7 @@ class YieldGateHook(GateRepo):
         self.assertEqual(self.stop(host='codex', active=True)['decision'], 'block')
 
     def test_a_worker_this_session_registered_is_judged_however_old_its_state(self):
-        # Gap 22 (gate half), audit A8: attribution, not the state's age, decides for an attributed attempt.
+        # Attribution, not the state's age, decides for an attributed attempt.
         stale = time.time() - 2 * 24 * 3600
         os.utime(self.state, (stale, stale))
         self.assertEqual(self.stop()['decision'], 'block')
@@ -447,7 +449,7 @@ class YieldGateHook(GateRepo):
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js runs the Pi extension')
     def test_pi_continues_a_completed_run_while_the_gate_holds_then_says_it_gave_up(self):
-        # Gap 17 on Pi: the extension obeys the check, three holds of an identical gap set, then the notice; an abort is
+        # On Pi: the extension obeys the check, three holds of an identical gap set, then the notice; an abort is
         # never resumed, and the extension keeps no once-per-run guard of its own.
         results = self.pi("""
 const settle = async (outcome) => (await handlers.agent_before_settle(
@@ -496,7 +498,7 @@ class StopHolds(GateRepo):
         return bool(decision and decision.get('decision') == 'block')
 
     def test_claude_and_codex_hold_a_stop_three_times_while_its_gaps_stand_then_say_they_gave_up(self):
-        # Gap 17: stop_hook_active no longer means "allow"; the bound is three consecutive holds of an identical set.
+        # stop_hook_active does not mean "allow"; the bound is three consecutive holds of an identical set.
         for host, session in (('claude', 'host-1'), ('codex', 'host-2')):
             self.launch_gap(session=session)
             for round in range(3):
@@ -531,7 +533,7 @@ class StopHolds(GateRepo):
         records = sorted((self.repo / '.scratch/holds').glob('*.json'))
         self.assertEqual(len(records), 2, records)
         for record in records:
-            self.assertEqual(json.loads(record.read_text())['holds'], 3)  # Written whole: no temporary file is left.
+            self.assertEqual(json.loads(record.read_text())['holds'], 3)  # Written whole: each record parses.
 
     def test_concurrent_stops_of_one_session_are_counted_one_at_a_time(self):
         # Review 1: two stops that read the record before either wrote it counted one hold, giving four. The count is
@@ -620,7 +622,7 @@ class UnregisteredWorkers(GateRepo):
         self.assertNotIn(unnamed, self.check(pane='w1:p2', session='host-2'))
 
     def test_a_start_whose_name_or_pane_is_a_shell_expansion_is_not_logged_but_the_live_agent_still_is_named(self):
-        # Gap 14: `herdr agent start $name --pane $pane` in a function or script names no real agent or pane, so
+        # `herdr agent start $name --pane $pane` in a function or script names no real agent or pane, so
         # logging its text would demand a registration for a pane that does not exist; the live agent it started is
         # found by the live-agent scan.
         for command in ('spawn() { herdr agent start "$1" --pane "$2"; }; spawn w1 p1',
@@ -799,9 +801,9 @@ console.log(JSON.stringify([await call('bash', 'herdr agent start builder-1 --ki
         self.assertEqual(self.check(session='host-1'), [])
 
     def test_an_opencode_launch_logged_with_its_session_and_no_pane_is_cleared_by_that_sessions_registration(self):
-        # Gap 20: OpenCode exports no Herdr pane, so its launches are logged under the host session alone; the attempt
+        # OpenCode exports no Herdr pane, so its launches are logged under the host session alone; the attempt
         # its OPENCODE_SESSION_ID registration records (session and sessions, no orchestrator pane) clears them, and
-        # only that session's. Written against the record's shape, which T1's registration produces.
+        # only that session's. Written against the record's shape the registration produces.
         self.launch('herdr agent start oc-builder --kind codex --pane w1:p5', pane=None, session='oc-1')
         self.launch('herdr agent start oc-other --kind codex --pane w1:p6', pane=None, session='oc-2')
         self.assertEqual(self.logged()[0]['orchestrator'], {'pane': None, 'session': 'oc-1'})
@@ -813,7 +815,7 @@ console.log(JSON.stringify([await call('bash', 'herdr agent start builder-1 --ki
         self.assertEqual(self.check(pane=None, session='oc-2'), [self.gap('oc-other', 'w1:p6')])
 
     def test_a_dismissed_launch_whose_pane_is_still_open_holds_its_session_until_it_is_closed_or_kept(self):
-        # Gap 15: a probe or failed launch dismissed but left open is still a worker nobody accounts for; closing the
+        # A probe or failed launch dismissed but left open is still a worker nobody accounts for; closing the
         # pane or recording it kept on purpose (`--keep <reason>`) ends the hold, and only the dismissing session is held.
         open_pane = 'w1:p5: dismissed launch is still open; close it, or dismiss with --keep <reason>'
         self.launch('herdr agent start builder-1 --kind codex --pane w1:p5', pane=None, session='host-1')
@@ -859,7 +861,7 @@ console.log(JSON.stringify([await call('bash', 'herdr agent start builder-1 --ki
         self.assertEqual(self.check(pane=None, session='host-1'), [self.gap('builder-1', 'w1:p5')])
 
     def test_only_the_launching_pane_clears_a_herdr_launch(self):
-        # Re-review 2: a launch made inside Herdr is cleared only by an attempt whose recorded orchestrator is that
+        # A launch made inside Herdr is cleared only by an attempt whose recorded orchestrator is that
         # pane, whatever run it is in; one made outside Herdr by no attempt that recorded a pane.
         def run(slug):
             (self.repo / f'.scratch/{slug}/reports').mkdir(parents=True, exist_ok=True)
@@ -881,9 +883,9 @@ console.log(JSON.stringify([await call('bash', 'herdr agent start builder-1 --ki
         self.assertEqual(self.check(pane=None, session='host-1'), missing)
 
     def test_a_registration_from_another_host_session_does_not_clear_a_launch(self):
-        # Rule (T11): a registration records its host session, and where it and the launch's orchestrator both know
-        # one, the session alone decides whether it accounts for the launch, as for whose launch it is (T10). Review
-        # probes: a later registration from another session, in the launching pane or outside Herdr.
+        # A registration records its host session, and where it and the launch's orchestrator both know one, the
+        # session alone decides whether it accounts for the launch, as for whose launch it is. Probes: a later
+        # registration from another session, in the launching pane or outside Herdr.
         self.launch('herdr agent start builder-1 --kind codex --pane w1:p5', pane='w1:p1', session='host-1')
         self.launch('herdr agent start builder-2 --kind codex --pane w1:p6', pane=None, session='host-1')
         self.launch('herdr agent start builder-3 --kind codex --pane w1:p7', pane='w1:p17', session='host-1')
@@ -933,7 +935,7 @@ console.log(JSON.stringify([await call('bash', 'herdr agent start builder-1 --ki
         self.assertEqual(self.check(pane=None, session='host-1'), [self.gap('gamma', 'w1:p6')])
 
     def test_another_sessions_attempt_hides_a_live_agent_only_by_its_pane_or_its_logged_name_and_pane(self):
-        # Audit A3: a name is reused freely, so another session's registered `build-1` does not account for a different
+        # A name is reused freely, so another session's registered `build-1` does not account for a different
         # pane's `build-1`; this session's own attempt does by name, and the pane or the launch log ties a name to its pane.
         agents = [self.agent('build-1', 'w1:p9', self.worktree), self.agent('build-2', 'w1:p8', self.worktree),
                   self.agent('build-3', 'w1:p7', self.worktree), self.agent('build-4', 'w1:p6', self.worktree)]
@@ -972,8 +974,8 @@ console.log(JSON.stringify([await call('bash', 'herdr agent start builder-1 --ki
         self.assertEqual(self.check(pane=None), [])
 
     def test_a_reused_pane_with_another_host_session_inherits_no_launches(self):
-        # When the launch and the stopping session both carry a host session, it alone decides (T10, replacing
-        # pane and session both); the pane decides only when one side has no session (a restarted Herdr may reuse
+        # When the launch and the stopping session both carry a host session, it alone decides; the pane
+        # decides only when one side has no session (a restarted Herdr may reuse
         # pane ids, so another session in the reused pane inherits nothing).
         self.launch('herdr agent start builder-1 --kind codex --pane w1:p5', pane='w1:p1', session='old-1')
         self.launch('herdr agent start builder-2 --kind codex --pane w1:p5', pane='w1:p1', session=None)
@@ -985,7 +987,7 @@ console.log(JSON.stringify([await call('bash', 'herdr agent start builder-1 --ki
         self.assertEqual(self.check(pane='w1:p2', session='old-1'), [self.gap('builder-1', 'w1:p5')])
 
     def test_launches_and_registrations_count_however_long_ago_their_run_was_active(self):
-        # Rule 2: neither the launch log nor a run's registrations age out with the gate's one-day filter.
+        # Rule 2: neither the launch log nor a run's registrations age out: the gate reads them however old.
         log, stale = self.repo / '.scratch/herdr-launches.jsonl', time.time() - 2 * 24 * 3600
         self.launch('herdr agent start builder-1 --kind codex --pane w1:p5', pane=None)
         self.register('builder-1', 'ticket-1/1', pane=None, session='host-1')
@@ -1087,9 +1089,9 @@ console.log('null');
         self.assertEqual(self.check(), [])
 
     def test_a_live_agent_registered_by_any_host_session_is_accounted_for(self):
-        # Rule (T11 review): a live-agent gap is an agent nobody registered, so a registration from any session
-        # clears it; only a launch the orchestrator itself logged is scoped to its session. Review probes: the same
-        # pane's restarted session, and a second orchestrator's worker in the same workspace.
+        # A live-agent gap is an agent nobody registered, so a registration from any session clears it; only a launch
+        # the orchestrator itself logged is scoped to its session. Probes: the same pane's restarted session, and a
+        # second orchestrator's worker in the same workspace.
         other = self.repo / '.worktrees/ticket-2'
         other.mkdir()
         self.launch('herdr agent start builder-1 --kind codex --pane w1:p5', session='host-1')
@@ -1126,7 +1128,8 @@ console.log('null');
         self.assertEqual(self.check(session='host-1'), [])
 
     def test_a_name_another_session_once_launched_does_not_hide_a_new_agent_in_another_pane(self):
-        # Rule: another session's launch identifies its agent by pane, which Herdr never reuses; an agent name may be.
+        # Rule: another session's launch identifies its agent by pane, which a running Herdr server never reuses; an agent
+        # name may be.
         self.launch('herdr agent start builder --kind codex --pane w1:p5', pane='w1:p2', session='host-2')
         self.serve(agents=[self.agent('builder', 'w1:p9', self.worktree)])
         self.assertEqual(self.check(session='host-1'), [self.live('builder', 'w1:p9', self.worktree)])
@@ -1141,7 +1144,7 @@ console.log('null');
         self.assertEqual(self.check(session='host-1'), [f'{self.state}: ticket-1/1: no armed wait'])
 
     def test_a_state_that_cannot_be_read_is_named_only_to_the_sessions_it_can_be_attributed_to(self):
-        # Gap 10, audit A9: an unreadable state hides its owners' gaps, so it holds a session whose binding sits beside
+        # An unreadable state hides its owners' gaps, so it holds a session whose binding sits beside
         # it or whose pane or host session its bytes still record, however recent; any other session is not held.
         self.live_attempt('ticket-1/1', 'w1:p1', 'host-1')
         db = sqlite3.connect(self.state)
@@ -1229,8 +1232,8 @@ console.log('null');
         self.assertEqual(self.check(pane='w1:p2', session='host-2'), [])  # Another session in another pane, too.
 
     def test_an_unmarked_worker_in_its_registered_worktree_is_not_held_for_the_runs_lifecycle_gaps(self):
-        # Re-review 3 (main's rule, restored for the lifecycle gaps): a session whose cwd is inside a worktree an
-        # attempt registered is that worker, marked or not. Probe: a native worker outside Herdr, unmarked.
+        # A session that registered no attempt is not held for the run's lifecycle gaps, wherever its cwd. Probe: a
+        # native worker in its registered worktree, outside Herdr, unmarked.
         sibling = self.repo / '.worktrees/ticket-2'
         sibling.mkdir()
         for attempt, worktree in (('ticket-1/1', self.worktree), ('ticket-2/1', sibling)):
@@ -1466,8 +1469,8 @@ class DeliveryHold(GateRepo):
                 f'fix --delivery` passes, or record `blocker: <reason>` in {self.report}')
 
     def test_the_bound_orchestrator_stopping_with_delivery_failing_under_autofix_is_held_once(self):
-        # Rules 3 and 4: dispatch bound this Herdr pane. Its stop is held once on Claude and Codex, naming the failing
-        # fields and the command to continue; the hook's off switch still disables it; delivered, nothing holds it.
+        # Rules 3 and 4: dispatch bound this Herdr pane. Its stop is held on Claude and Codex, also once already continued, naming the
+        # failing fields and the command to continue; the hook's off switch still disables it; delivered, nothing holds it.
         self.bind(pane='w1:p1')
         self.assertEqual(self.check(pane='w1:p1'), [self.gap()])
         for host in ('claude', 'codex'):
@@ -1532,7 +1535,7 @@ class DeliveryHold(GateRepo):
         self.assertFalse((self.repo / '.scratch/fix/reports/orchestrator.json').exists())
 
     def test_no_other_session_is_held(self):
-        # Rule 4: when the binding and the stopping session both know a host session, it alone decides (T10), so the
+        # Rule 4: when the binding and the stopping session both know a host session, it alone decides, so the
         # bound pane now running another conversation (or a restarted Herdr's reused pane ID) is not held, while the
         # same host session in another pane is; with no session on one side the pane decides.
         self.bind(pane='w1:p1', CLAUDE_CODE_SESSION_ID='host-1')
@@ -1542,8 +1545,8 @@ class DeliveryHold(GateRepo):
             self.assertEqual(self.check(pane=pane, session=session), [], (pane, session))
 
     def test_another_workstreams_ticket_the_board_refuses_holds_no_orchestrator(self):
-        # Review (Codex): sessions share the checkout, and another workstream's malformed or unreadable ticket made the
-        # bound orchestrator's delivery uncheckable, holding it for a file not its own; its own still holds it, named.
+        # Sessions share the checkout, so another workstream's malformed or unreadable ticket holds no orchestrator for
+        # a file not its own; its own still holds it, named.
         self.bind(pane='w1:p1')
         other = self.repo / '.scratch/other/issues'
         other.mkdir(parents=True)
@@ -1558,8 +1561,8 @@ class DeliveryHold(GateRepo):
             'fix', f"it cannot be checked: {own}: invalid ticket id 'fix/two'")])
 
     def test_a_local_review_is_delivery_evidence_only_while_the_router_finds_no_reviewer(self):
-        # User (2026-11-07): Pi's maven-cache-split delivery passed on a review report Pi wrote itself, with a hand-written
-        # no_route record, while the router routed a Pi reviewer; --delivery and the stop check now ask the router again.
+        # --delivery and the stop check ask the router again: a local review with a no_route record is delivery evidence
+        # only while the router still finds no reviewer.
         home = Path(self.tmp.name) / 'home'
         home.mkdir()
         env = {'HOME': str(home)}
@@ -1607,8 +1610,8 @@ class DeliveryHold(GateRepo):
                 self.assertIn('agent_models.py', (root / 'stub.log').read_text())
 
     def test_a_router_that_never_answers_costs_one_wait_per_host_within_the_stop_budget(self):
-        # Review (Codex): each check asked the router again, ten seconds each: a stop holding a review, an autofix
-        # delivery and a delivered card of one host took thirty seconds, past the hosts' 20 s hook budget.
+        # A router that never answers costs up to 5 s per wait, and the hosts' Stop hook budget is 20 s, so a stop waits
+        # once per host however many of its checks ask that host's router.
         home = Path(self.tmp.name) / 'home'
         (home / '.config/zloop').mkdir(parents=True)
         os.mkfifo(home / '.config/zloop/executors.json')  # The router opens it and waits for a writer that never comes.
@@ -1620,7 +1623,7 @@ class DeliveryHold(GateRepo):
             'state': str(self.report.with_name('workers.sqlite')), 'host': 'codex',
             'route': {'status': 'no_route', 'reason': 'none then'}, 'next_commands': {'route': 'the route command'}}))
         support.run_card(self.repo / '.scratch/fix/autopilot.md', phase='pr', terminal='merged', evidence='x')
-        # Review (Codex): standalone reviews in their own folders, of other hosts, waited again each.
+        # Standalone reviews in their own folders, of other hosts, are asked once per host too.
         for name, host in (('one', 'pi'), ('two', 'opencode')):
             report = self.repo / f'.scratch/reviews/{name}/review.md'
             report.parent.mkdir(parents=True)
@@ -1707,8 +1710,8 @@ class DeliveryHold(GateRepo):
         self.assertEqual(self.check(pane='w1:p1'), [f'{self.state}: fix/01/1: wait process lost', self.gap()])
 
     def test_a_workstream_is_finished_only_when_merged_deleted_and_e2e_passed_at_a_head_in_main(self):
-        # Review 1, re-review F1: the board records a finished workstream as its branch gone, its reviewed head in main and
-        # a passing E2E at a head in main. Merged and deleted before E2E ran (the Pi run's report), it is still held;
+        # The board records a finished workstream as its branch gone, its reviewed head in main and
+        # a passing E2E at a head in main. Merged and deleted before E2E ran, it is still held;
         # so is a passing E2E at a head main lacks, and a reviewed head main lacks.
         self.bind(pane='w1:p1')
         self.git('update-ref', 'refs/heads/main', self.head)
@@ -1891,9 +1894,8 @@ class StaleTabs(HerdrWorkers):
                      evidence=['review finding F1'])
 
     def test_a_retained_worker_nothing_in_its_run_follows_is_named_until_its_run_or_a_hold_needs_it(self):
-        # Rules 1-2 (stforestkit R14, R15, R01: kept after their run was integrated and pushed, R14 still holding
-        # uncommitted repairs): retention keeps a worker for a next use. Once nothing of its run is unfinished and no
-        # design hold waits on the user for its assignment, the stop names it.
+        # Rules 1-2: retention keeps a worker for a next use. Once nothing of its run is unfinished and no design hold
+        # waits on the user for its assignment, the stop names it.
         child = self.state.parent / 'child-execution.json'
         child.write_text(json.dumps(dict(json.loads(self.execution.read_text()), native_dispatch=True)))
         self.register()
@@ -1927,13 +1929,13 @@ class StaleTabs(HerdrWorkers):
                             str(receipt['id'])], check=True, capture_output=True, env=self.env())
 
     def test_a_user_worker_is_never_reminded_to_be_retired(self):
-        # Review (Codex, Sonnet): an existing user worker (`owned: false`) is no cleanup target, so no reminder.
+        # An existing user worker (`owned: false`) is no cleanup target, so no reminder.
         self.register(owned=False)
         self.retain()
         self.assertEqual(self.check(pane='w1:p1'), [])
 
     def test_a_state_without_a_holds_table_still_has_its_open_tabs_named(self):
-        # Review (own): reading design holds must not cost a state its open-tab check; no table means no hold.
+        # Reading design holds must not cost a state its open-tab check; no table means no hold.
         self.register()
         self.collect()
         db = sqlite3.connect(self.state)
@@ -1974,8 +1976,8 @@ class StaleTabs(HerdrWorkers):
                          ['block', 'block', 'block', None])
 
     def test_the_tabs_of_the_server_the_callers_socket_names_are_listed_through_that_socket(self):
-        # Live (OpenCode on an isolated XDG_CONFIG_HOME): `--session default` found no socket under that config; the
-        # server HERDR_SOCKET_PATH names is asked through the socket, any other server by name.
+        # Under an isolated XDG_CONFIG_HOME, `--session default` finds no socket; the server HERDR_SOCKET_PATH names is
+        # asked through the socket, any other server by name.
         self.register()
         self.collect()
         for socket, expected in ((str(self.repo / '.config' / 'herdr' / 'herdr.sock'), 'tab list --workspace w1'),
@@ -2044,7 +2046,7 @@ class StaleTabs(HerdrWorkers):
         binding.write_text('["w1:p9"]')
         self.assertEqual(self.check(pane='w1:p9'), [gap])
         self.assertEqual(self.check(pane='w1:p1'), [self.gap()])
-        # Re-review F3: an ID is matched whole, so w1:p1 is not named by w1:p12, nor host-1 by host-12 or ghost-1.
+        # An ID is matched whole, so w1:p1 is not named by w1:p12, nor host-1 by host-12 or ghost-1.
         binding.write_text('{"pane": "w1:p12", "sessions": ["host-12", "ghost-1"')
         self.assertEqual(self.check(pane='w1:p1'), [self.gap()])
         self.assertEqual(self.check(pane=None, session='host-1'), [])
@@ -2269,8 +2271,7 @@ class RepairFindingsHold(GateRepo):
                        check=True, capture_output=True)
 
     def test_a_stop_is_held_for_planned_findings_no_repair_assignment_holds_once_nothing_runs(self):
-        # Live (stforestkit remediate-taut-534): every repair worker was done, 90 confirmed findings were never assigned,
-        # and Pi's stop passed. A session that registered a repair holding findings of the plan is held once no repair
+        # A session that registered a repair holding findings of the plan is held once no repair
         # runs anywhere in the run; what any session's attempts hold is held.
         self.execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': 'builder',
                                               'job': 'repair', 'settings': {'model': 'sonnet'}}))
@@ -2294,9 +2295,8 @@ class RepairFindingsHold(GateRepo):
         self.assertEqual(self.check(), [])
 
     def test_a_repair_registered_with_no_worker_behind_it_does_not_end_the_hold(self):
-        # Live (remediate-loopholes, Pi at 3f9444c): held for the unassigned P04-001, Pi registered r1/2 naming it on a
-        # native-child route with no worker behind it, and its stop passed. Every host's stop names that attempt until
-        # its startup is recorded (NativeProof pins that) or a cancelled result settling its findings is collected.
+        # A repair registered on a native-child route with no worker behind it is named by every host's stop until its
+        # startup is recorded (NativeProof pins that) or a cancelled result settling its findings is collected.
         self.execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': 'builder',
                                               'job': 'repair', 'settings': {'model': 'sonnet'}}))
         self.plan('P01-001', 'P04-001')
@@ -2350,8 +2350,6 @@ class AutopilotCardHold(GateRepo):
         # Rule: a legacy card this session owns reads as confirmed only through `confirm`; a `confirmed:` line in a
         # shape the card scripts never write holds the stop, even behind a terminal state with evidence, and the command
         # the gap names clears it. A managed card is held to its canonical record instead, where `confirm` cannot reach.
-        # Live (2026-12-01): a weaker model wrote `confirmed: by rule, command ...` and `terminal: waiting-on-user` by
-        # hand, and the stop went through.
         control = support.load_script('run_control.py')
         levels = {'dispatch-effort': 'medium', 'review-effort': 'low'}
         hand = 'by rule, command /zloop:autopilot --assume add retries'
@@ -2390,7 +2388,7 @@ class AutopilotCardHold(GateRepo):
         # publish probe; while the run has no terminal state, one in either phase without it holds the stop, and the
         # probe the gap names clears it. An ended run is not held to it: it may have ended before the rule existed, or
         # ended `blocked` on a failed probe, and the probe cannot change an ended run. A managed card is held to its
-        # canonical record instead. Live (2026-12-01): `phase: pr` written by hand, no probe.
+        # canonical record instead.
         control = support.load_script('run_control.py')
         tracker, path = 'https://linear.app/team/project/x', self.repo / '.scratch/run/autopilot.md'
         ok, failed = 'ok 2026-11-27T09:00:00Z acme/widgets', 'failed 2026-11-27T09:00:00Z no write permission'
@@ -2444,8 +2442,7 @@ class AutopilotCardHold(GateRepo):
         self.assertEqual(self.check(session='another-host'), [])
 
     def test_a_run_in_no_known_phase_or_working_without_its_boards_tickets_holds_the_stop(self):
-        # Live (jose, Pi): the card said `phase: dispatch (inline)`, set by hand with no ticket on any board, so the
-        # panel had nothing to count; a phase written by hand is held to what `autopilot_card.py phase` checks.
+        # A phase written by hand is held to what `autopilot_card.py phase` checks.
         path = self.card(phase='dispatch (inline)')
         setter = shlex.join(['python3', str(ROOT / 'scripts/autopilot_card.py'), 'phase', str(path), '<phase>'])
         self.assertEqual(self.check(session='host-1'), [
@@ -2467,13 +2464,13 @@ class AutopilotCardHold(GateRepo):
                     "tracker's URL in the card's State", self.gap(path)])
         self.card(phase='dispatch', board='https://linear.app/team/project/x')
         self.assertEqual(self.check(session='host-1'), [self.gap(path)])
-        # Review (Codex, Sonnet): only a ticket file is a ticket; notes beside them are not.
+        # Only a ticket file is a ticket; notes beside them are not.
         (path.parent / 'issues').mkdir()
         (path.parent / 'issues' / 'history.md').write_text('# T1 done\nticket: run/01, in the ledger\n')
         (path.parent / 'issues' / '00-draft.md').write_text('---\nticket: run/00\n')  # Never closed: no ticket.
         self.card(phase='pr')
         self.assertEqual(len(self.check(session='host-1')), 2)
-        # Review (Codex): a section after the State is not the State.
+        # A section after the State is not the State.
         self.card(phase='dispatch (inline)')
         path.write_text(path.read_text() + '\n## Notes\nphase: refine\n')
         self.assertIn("has phase 'dispatch (inline)'", self.check(session='host-1')[0])
@@ -2513,13 +2510,12 @@ class AutopilotCardHold(GateRepo):
         path = self.card(session='outer-1, host-1')
         self.assertEqual((self.check(session='host-1'), self.check(session='outer-1')), ([self.gap(path)], [self.gap(path)]))
         self.assertEqual((self.check(session='host-2'), self.check(session='host')), ([], []))
-        # Review (Codex): `confirm` takes a State heading with trailing spaces; the hold reads the same card.
+        # `confirm` takes a State heading with trailing spaces; the hold reads the same card.
         path.write_text(path.read_text().replace('\n## State\n', '\n## State  \n'))
         self.assertEqual(self.check(session='host-1'), [self.gap(path)])
 
     def test_a_delivered_terminal_state_holds_the_stop_while_its_workstream_is_not_delivered(self):
-        # User (2026-11-07, "Go ahead with all three"): Pi's jose card recorded `terminal: merged` while its board held a
-        # live ticket and the undone delivery report; delivered, delivered-local and merged are held to the workstream's
+        # Delivered, delivered-local and merged are held to the workstream's
         # delivery: its own check problems, its tickets done and the evidence `next_tickets.py --delivery` judges.
         new = shlex.join(['python3', str(ROOT / 'scripts/next_tickets.py'), '--repo', str(self.repo), 'run', '--new',
                           '<title>'])
@@ -2539,7 +2535,7 @@ class AutopilotCardHold(GateRepo):
                 self.card(terminal=terminal, evidence='PR 1 merged', phase='pr')
                 self.assertEqual(self.check(session='host-1'),
                                  held(f'tickets not done: run/01 (implementing); no review report at {review}', terminal))
-        # Review (Sonnet): a delivered card names its board, or nothing would hold it.
+        # A delivered card names its board, or nothing would hold it.
         for board in (None, 'jira', 'Local'):
             with self.subTest(board=board):
                 self.card(terminal='merged', evidence='x', phase='pr', board=board)
@@ -2574,7 +2570,7 @@ class AutopilotCardHold(GateRepo):
         (self.repo / '.scratch/run/reports/dispatch.md').write_text('## Candidate ADRs\n\nNone: a fixture run.\n')
         self.card(terminal='merged', evidence='PR 1 merged', phase='pr')
         self.assertEqual(self.check(session='host-1'), [])
-        # Review (Sonnet): another workstream's problem is not this session's to fix, so it holds nothing here; this
+        # Another workstream's problem is not this session's to fix, so it holds nothing here; this
         # workstream's own does.
         other = self.repo / '.scratch/other/issues'
         other.mkdir(parents=True)
@@ -2582,19 +2578,19 @@ class AutopilotCardHold(GateRepo):
         support.ticket_file(self.repo, 'other/02', 'implementing')
         support.ticket_file(self.repo, 'other/03', blocked_by='x')
         self.assertEqual(self.check(session='host-1'), [])
-        # Review (Codex): nor is another workstream's file that cannot be read, as text or at all.
+        # Nor is another workstream's file that cannot be read, as text or at all.
         (other / '04-task.md').write_bytes(b'---\nticket: other/04\nstatus: \xff\n---\n')
         unreadable = other / '05-task.md'
         unreadable.write_text('---\nticket: other/five\n---\n')
         unreadable.chmod(0)
         self.addCleanup(unreadable.chmod, 0o644)
         self.assertEqual(self.check(session='host-1'), [])
-        # Review (Codex): a ticket of it waiting on one in another workstream's refused file waits on a ticket the board
+        # A ticket of it waiting on one in another workstream's refused file waits on a ticket the board
         # cannot judge, not on one missing, so leaving that file out makes no problem of its own.
         ours = issues / '02-task.md'
         ours.write_text(accepted.replace('run/01', 'run/02').replace('blocked_by: []', 'blocked_by: [other/03, other/04]'))
         self.assertEqual(self.check(session='host-1'), [])
-        # Review (Codex): one it waits on that no file there holds is still missing.
+        # One it waits on that no file there holds is still missing.
         ours.write_text(accepted.replace('run/01', 'run/02').replace('blocked_by: []', 'blocked_by: [other/99]'))
         self.assertEqual(self.check(session='host-1'), held('run/02: blocked_by other/99 does not exist'))
         ours.unlink()
@@ -2608,14 +2604,14 @@ class AutopilotCardHold(GateRepo):
                                    r"(other -> run -> other|run -> other -> run); finish what it names")
         ours.unlink()
         support.ticket_file(self.repo, 'other/01', 'done')
-        # Review (Codex): the check names every cycle, so another workstream's cycle hides none of this one's.
+        # The check names every cycle, so another workstream's cycle hides none of this one's.
         for number, waits in (('01', '02'), ('02', '01')):
             support.ticket_file(self.repo, f'alpha/{number}', 'done', blocked_by=f'alpha/{waits}')
         ours.write_text(accepted.replace('run/01', 'run/02').replace('blocked_by: []', 'blocked_by: [run/02]'))
         cycle = self.check(session='host-1')
         self.assertEqual(len(cycle), 1)
         self.assertIn('while its workstream is not delivered: ticket dependency cycle: run/02 -> run/02; finish', cycle[0])
-        # Review (Codex): nor does a cycle sharing an edge with this one, as alpha/01 <- beta/01 <- alpha/01 shares
+        # Nor does a cycle sharing an edge with this one, as alpha/01 <- beta/01 <- alpha/01 shares
         # beta/01 <- alpha/01 with alpha/01 <- run/02 <- beta/01 <- alpha/01.
         for name, waits in (('alpha/01', 'beta/01, run/02'), ('alpha/02', ''), ('beta/01', 'alpha/01')):
             support.ticket_file(self.repo, name, 'done', blocked_by=waits)
