@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Seatbelt (macOS) profiles bound a worker's writes (and reads) to its scope: an OpenCode Herdr server or a wrapped
-worker command runs under a generated profile; the probe passes only when an inside-scope write succeeds AND an outside-scope write
-fails; a missing or unenforcing sandbox selects the tool-allowlist fallback with a recorded reason."""
+worker command runs under a generated profile; the probe passes only when an inside-scope write succeeds AND an
+outside-scope write fails; a missing or unenforcing sandbox selects the tool-allowlist fallback with a recorded reason."""
 
 import json
 import os
