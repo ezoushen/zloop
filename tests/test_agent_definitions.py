@@ -232,7 +232,7 @@ class Definitions(unittest.TestCase):
         self.assertIn('the worktree must match its state at registration, untracked files included', text)
 
     def test_every_agent_addresses_its_assigned_worktree_by_absolute_path(self):
-        # E4: a native worker starts in its orchestrator's directory and its shell may reset between commands, so a
+        # A native worker starts in its orchestrator's directory and its shell may reset between commands, so a
         # `cd` does not hold: each agent names the worktree in every command and confirms it once.
         for agent in ('builder', 'reviewer', 'verifier'):
             text = ' '.join((support.ROOT / f'agents/{agent}.md').read_text().split())
@@ -242,7 +242,7 @@ class Definitions(unittest.TestCase):
             self.assertNotIn('Your first action is `cd <worktree>`', text, agent)
 
     def test_the_builder_writes_the_report_file_acceptance_reads(self):
-        # E4 D5: `--accept` reads `.scratch/<slug>/reports/<NN>.md`, so the builder writes it, whatever a host says
+        # `--accept` reads `.scratch/<slug>/reports/<NN>.md`, so the builder writes it, whatever a host says
         # about returning reports as a message.
         text = ' '.join((support.ROOT / 'agents/builder.md').read_text().split())
         self.assertIn('Write the job\'s report to the assigned `report` file (for a ticket, '
@@ -250,7 +250,7 @@ class Definitions(unittest.TestCase):
                       'replace it: write the file, then return the status the job asks for.', text)
 
     def test_readiness_loads_as_a_verifier_job_returning_its_readiness_section(self):
-        # Rule: the readiness job is a verifier job that needs a `worktree` to confirm and a probe list, and returns `## Readiness`.
+        # Rule: the readiness job is a verifier job that needs a `worktree` to confirm, a `report` and the planned E2E `checks`, and returns `## Readiness`.
         job = agent_defs.load(support.ROOT)['jobs'].get('readiness')
         self.assertIsNotNone(job, 'no readiness job')
         self.assertEqual(job['agent'], 'verifier')

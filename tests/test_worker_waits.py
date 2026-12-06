@@ -98,7 +98,7 @@ class Waits(WorkerLifecycleCase):
         self.assertEqual(self.cli('gate', '--stage', 'yield'), {'complete': True, 'missing': []})
 
     def test_yield_gate_holds_a_process_worker_never_submitted_or_watched(self):
-        # Rule (stforestkit R06/R10, prompted outside `submit` and never watched): a worker started as its own process
+        # Rule: a worker started as its own process
         # can wake its host only through a wait, so one registered and never submitted holds the stop as a submitted
         # one does. A started native child keeps its native wake, and an assignment under a design hold waits for the
         # user.
@@ -125,7 +125,7 @@ class Waits(WorkerLifecycleCase):
         self.assertEqual(self.cli('gate', '--stage', 'yield', code=1)['missing'], ['ticket-3/1: no armed wait'])
 
     def test_a_wait_watches_submitted_work(self):
-        # Rule (stforestkit R06/R10, watched before any submission): a wait on a worker started as its own process
+        # Rule: a wait on a worker started as its own process
         # follows its submission; one never submitted is submitted first, or recorded `submitted` when it already has
         # the assignment. A native child got its assignment with its spawn, so it is watched as it is (Claude's
         # native_wait.py).
@@ -161,7 +161,7 @@ class Waits(WorkerLifecycleCase):
         self.completed(**result)
 
     def test_a_wait_after_an_unconfirmed_submission_names_what_settles_it(self):
-        # Review (Codex): a submission that failed cannot be sent again for its attempt, so the refusal names the
+        # Rule: a submission that failed cannot be sent again for its attempt, so the refusal names the
         # records that settle it rather than `submit`.
         execution = json.loads(self.execution.read_text())
         execution.update(native_dispatch=False, launch={'writes': 'worktree', 'verify': {'permission_mode': 'dontAsk'}})
@@ -195,8 +195,7 @@ class Waits(WorkerLifecycleCase):
         self.assertEqual(gate['missing'], ['ticket-1/1: no armed wait'])
 
     def test_yield_gate_names_a_delivered_receipt_the_host_has_not_consumed(self):
-        # The wake reached the host, which must consume it before it stops: it would otherwise never be told again
-        # (the stforestkit review-pr920 receipts sat four days with nothing after them).
+        # The wake reached the host, which must consume it before it stops: it would otherwise never be told again.
         self.register()
         self.ready()
         parent = self.root / 'parent.jsonl'

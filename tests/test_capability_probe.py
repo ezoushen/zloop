@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A worker's capability probe reports each capability with evidence, and never reports one it could not check."""
+"""A worker's capability probe reports each capability with evidence, and one it could not check as unknown, never available."""
 
 import json
 import os

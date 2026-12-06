@@ -373,7 +373,8 @@ class DecisionJournal(unittest.TestCase):
                          [None, None])
 
     def shadow_decisions(self, confidences, family='failure-cause'):
-        """Journal one hidden label per confidence; the fake backend always answers 'environment'."""
+        """Journal one hidden label per confidence; the fake backend answers the first option
+        ('environment' for failure-cause, 'working' for wake-triage)."""
         self.policy['enabled'] = [family]
         self.request = decisions.failure_request(self.failed_summary()) if family == 'failure-cause' else \
             decisions.wake_request(self.capture())

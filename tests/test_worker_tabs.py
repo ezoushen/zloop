@@ -333,7 +333,8 @@ class HerdrTabs(WorkerLifecycleCase):
 
     def test_registration_refuses_a_worker_that_shares_its_tab(self):
         # Rule: one worker per tab. A worker whose tab holds more than one pane is refused, naming the rule
-        # and the recipe; a tab holding only the worker's pane registers (the first test).
+        # and the recipe; a tab holding only the worker's pane registers
+        # (test_registration_records_where_herdr_itself_places_the_worker).
         self.herdr_route()
         self.herdr_fixture(tab_panes=2)
         error = self.register(worker='builder-1', herdr={'session': 'fixture-session'}, code=2)
@@ -413,7 +414,7 @@ class HerdrTabs(WorkerLifecycleCase):
         self.assertTrue(self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(request))['closed'])
 
     def test_an_attempt_with_no_recorded_tab_retires_on_the_pane_rule_alone(self):
-        # Rule: an attempt registered without a Herdr identity (before tabs were recorded) records closure on
+        # Rule: an attempt registered without a Herdr identity records closure on
         # pane_not_found alone, even though Herdr would say the pane's tab survives.
         self.register()
         request = self.collected()

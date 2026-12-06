@@ -81,7 +81,7 @@ class TakeOver(unittest.TestCase):
                                   f'history: waiting-on-user 2026-10-24; merged {today}'))
 
     def test_an_interrupted_take_over_leaves_the_card_whole(self):
-        # Audit A1: the card holds the unfinished run at stop; a write cut short must not leave it empty.
+        # Rule: the card holds the unfinished run at stop; a write cut short must not leave it empty.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / 'autopilot.md'
@@ -100,7 +100,7 @@ class TakeOver(unittest.TestCase):
         self.assertFalse(list(path.parent.glob('*.tmp')))
 
     def test_a_goal_that_quotes_state_lines_is_left_alone(self):
-        # Audit A10: the State section is the card's state; the same words in the Goal are prose, never edited.
+        # Rule: the State section is the card's state; the same words in the Goal are prose, never edited.
         example = ('Ship it. A take-over sets:\n```\nterminal: merged\nhistory: none\nauto-merge: yes\n'
                    'dispatch-effort: low\nreview-effort: high\n```\n')
         goal = CARD.replace('Ship it.\n', example)
@@ -109,7 +109,7 @@ class TakeOver(unittest.TestCase):
         self.assertIn('\nauto-merge: no\n', text.split('## State')[1])
 
     def test_a_card_with_state_lines_only_outside_the_state_section_is_refused(self):
-        # Audit A10: a line the State section lacks is not found in the Goal either.
+        # Rule: a line the State section lacks is not found in the Goal either.
         without = CARD.replace('## State', '## Notes')
         self.assertEqual(self.take_over(card=without, code=1, error='## State'), without)
 
@@ -161,12 +161,12 @@ class TakeOver(unittest.TestCase):
         self.assertIn(f'history: merged {today}\n', self.take_over(card=first))
 
     def test_a_take_over_from_a_shell_with_no_host_session_is_refused(self):
-        # Rule (card-confirm): a run nobody can tie to a session has no panel and no stop hold.
+        # Rule: a run nobody can tie to a session has no panel and no stop hold.
         self.assertEqual(self.take_over(sessions={}, code=2, error='no current T3 thread is bound'), CARD)
 
     def test_a_take_over_names_each_host_session_and_refuses_a_card_without_a_session_line(self):
-        # Review (Sonnet, card-confirm): a take-over wrote no session on a card that had no `session:` line, so the
-        # resumed run stayed untied; and a host started from another host's shell is both sessions'.
+        # Rule: a take-over names every host session the shell exports, a host started from another host's shell being
+        # both, and refuses a card with no `session:` line.
         text = self.take_over(sessions={'CLAUDE_CODE_SESSION_ID': 'claude-1', 'CODEX_SESSION_ID': 'codex-2'})
         self.assertIn('\nsession: claude-1, codex-2, host-1\n', text)
         without = CARD.replace('session: host-1\n', '')
@@ -231,7 +231,7 @@ class Confirm(unittest.TestCase):
         return path.read_text(), result.stderr
 
     def test_full_confirmation_records_the_verified_provenance_words_and_host_sessions(self):
-        # Live (jose, Pi): a hand-written card named no session, so neither the panel nor the stop hold found its run.
+        # Rule: confirming records the host session, so the panel and the stop hold find the run.
         today = datetime.date.today().isoformat()
         confirmed = DRAFT.replace('confirmed: no', f'confirmed: {today} "go ahead, inline"\nconfirmed-by: human')
         text, _ = self.confirm('--words', 'go ahead, inline', sessions={'PI_SESSION_ID': 'pi-1'})
@@ -242,7 +242,7 @@ class Confirm(unittest.TestCase):
                                sessions={'CODEX_SESSION_ID': 'codex-2', 'CLAUDE_CODE_SESSION_ID': 'claude-1'})
         self.assertEqual(text, confirmed.replace(UNNAMED, 'session: claude-1, codex-2')
                          + 'confirmation-item: fixture-item-1\nintent-thread: codex-2\n')
-        # Review (Sonnet): words on several lines wrote their own `session:` line into the State; they are one line.
+        # Rule: the words are recorded on one line, so they cannot write a State line of their own.
         text, _ = self.confirm('--words', 'go ahead,\n\nsession: mine\u2028  inline', sessions={'PI_SESSION_ID': 'pi-1'})
         self.assertEqual(text, DRAFT.replace('confirmed: no', f'confirmed: {today} "go ahead, session: mine inline"\nconfirmed-by: human')
                          .replace(UNNAMED, 'session: pi-1') + 'confirmation-item: fixture-item-1\nintent-thread: pi-1\n')
@@ -293,7 +293,7 @@ class Confirm(unittest.TestCase):
                          (DRAFT, 'Invalid confirmed-by: expected human or relayed(agent)\n'))
 
     def test_a_direct_card_is_confirmed_by_rule_from_the_goal_and_a_card_without_a_mode_line_is_refused(self):
-        # Rule (outcome B): a direct run asks nothing, so its confirmation is the rule applied to the goal the user typed.
+        # Rule: a direct run asks nothing, so its confirmation is the rule applied to the goal the user typed.
         today = datetime.date.today().isoformat()
         direct = DRAFT.replace('mode: full', 'mode: direct')
         text, _ = self.confirm('--words', 'fix the typo', card=direct, sessions={'PI_SESSION_ID': 'pi-1'})
@@ -349,7 +349,7 @@ class Confirm(unittest.TestCase):
                       self.confirm('--words', 'fix the typo', card=direct, sessions={'PI_SESSION_ID': 'pi-1'})[0])
 
     def test_confirming_refuses_a_card_missing_a_state_line_empty_words_or_no_host_session(self):
-        # Live (jose, Pi): its State held only phase, terminal and history. The lines expected are the run-card format's.
+        # Rule: confirming refuses a card whose State lacks any line of the run-card format.
         run_card = COMMAND.resolve().parents[1] / 'skills/autopilot/run-card.md'
         hand_written = '# maven-warp-closeout\n\n## Goal\nx\n\n## State\nphase: refine\nterminal:\nhistory:\n- 10:04 HOLD\n'
         text, error = self.confirm('--words', 'go', card=hand_written, sessions={'PI_SESSION_ID': 'pi-1'}, code=1)
@@ -517,17 +517,16 @@ class Phase(unittest.TestCase):
         support.ticket_file(self.repo, f'run/{number}', blocked_by=blocked_by, touches='')
 
     def test_a_phase_is_one_of_the_four_and_dispatch_needs_the_local_boards_tickets(self):
-        # Live (jose, Pi): the run set `phase: dispatch (inline)` by hand with no ticket on any board, so the panel
-        # had nothing to count. A phase is set by this command, and dispatch and pr only with tickets to work.
+        # Rule: a phase is one of the four, set by this command, and dispatch and pr only with tickets to work.
         text, _ = self.phase('align')
         self.assertIn('\nphase: align\n', text)
         self.assertEqual(self.phase('dispatch (inline)', code=2)[0], text.replace('phase: align', 'phase: refine'))
         new = shlex.join(['python3', str(COMMAND.resolve().parent / 'next_tickets.py'), '--repo', str(self.repo), 'run',
                           '--new', '<title>'])
-        # Review (Sonnet): a note in the board's folder is no ticket.
+        # A note in the board's folder is no ticket.
         (self.repo / '.scratch' / 'run' / 'issues').mkdir()
         (self.repo / '.scratch' / 'run' / 'issues' / 'README.md').write_text('# notes\nticket: none yet\n')
-        # Review (Codex): a front matter that never closes is no ticket either.
+        # A front matter that never closes is no ticket either.
         (self.repo / '.scratch' / 'run' / 'issues' / '00-draft.md').write_text('---\nticket: run/00\n')
         for phase in ('dispatch', 'pr'):
             with self.subTest(phase=phase):
@@ -535,7 +534,7 @@ class Phase(unittest.TestCase):
                 self.assertEqual(error.strip(), f'the local board of run has no tickets: write each with `{new}`, then '
                                  f'set the phase')
                 self.assertIn('\nphase: refine\n', text)
-        # Review (Codex, Sonnet): a ticket with a blank id is the board's fault to name, not a missing ticket.
+        # A ticket with a blank id is the board's fault to name, not a missing ticket.
         (self.repo / '.scratch' / 'run' / 'issues' / '00-blank.md').write_text('---\nticket:\nstatus: ready\n---\n')
         self.assertIn("00-blank.md: invalid ticket id ''", self.phase('dispatch', code=1)[1])
         for draft in ('00-draft.md', '00-blank.md'):
@@ -547,12 +546,12 @@ class Phase(unittest.TestCase):
                 self.assertIn('the local board of run fails its check: run/01: blocked_by run/09 does not exist', error)
         self.ticket('01')
         self.assertIn('\nphase: dispatch\n', self.phase('dispatch')[0])
-        # Review (Sonnet): the stop hook names this command for a card with no `phase:` line too, so it writes one.
+        # The stop hook names this command for a card with no `phase:` line too, so it writes one.
         text, _ = self.phase('align', phase_line=False)
         self.assertIn('\nreview-effort: high\nterminal:\nhistory:\nevidence:\ntimer:\nresume: `autopilot --take-over`\nphase: align\n', text)
 
     def test_dispatch_on_a_tracker_board_needs_no_local_tickets_and_a_card_names_its_board(self):
-        # Question tool (board-tools, "Card names its board"): a tracker holds its own tickets; the card says which.
+        # Rule: a tracker holds its own tickets; the card says which.
         self.assertIn('\nphase: dispatch\n', self.phase('dispatch', board='https://linear.app/team/project/x')[0])
         for board, refusal in ((None, 'the card has no `board:` line'),
                                ("<local | the tracker's URL>", "the card's `board:` is neither `local` nor a tracker's URL: ''"),
@@ -605,7 +604,7 @@ class Phase(unittest.TestCase):
                 self.assertEqual(self.card.read_text(), before.replace('phase: refine\n', f'phase: {value}\n'))
 
     def test_a_direct_card_moves_to_dispatch_with_two_local_tickets_and_is_refused_with_three(self):
-        # Rule (outcome B): above two tickets the work is the full path, with the user's confirmation.
+        # Rule: above two tickets the work is the full path, with the user's confirmation.
         self.card.parent.mkdir(exist_ok=True)
 
         def direct(phase):

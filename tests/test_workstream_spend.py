@@ -228,7 +228,7 @@ class WorkstreamSpend(unittest.TestCase):
         self.assertEqual(result['per_accepted_ticket']['output'], 280)
 
     def test_each_yield_gate_header_traces_its_turn_to_the_yield_hook(self):
-        # Decision 5: the Stop reason's header changed twice; a transcript holding any of them is a yield-hook turn.
+        # Rule: a transcript holding any of the yield gate's Stop headers below is a yield-hook turn.
         support.write_attempts(self.state, [])
         host = self.claude_host([
             'Stop hook feedback:\nThese lifecycle workers could finish without waking you:\n- t1/1',
