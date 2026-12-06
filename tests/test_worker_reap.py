@@ -56,10 +56,9 @@ class Reap(WorkerLifecycleCase):
                          self.closed()['evidence'])
 
     def test_a_collected_attempt_whose_pane_now_holds_another_conversation_is_closed_with_the_answer_as_evidence(self):
-        # Live (stforestkit, remediate-taut-534): the orchestrator started the next attempt's worker in the retained
-        # worker's pane, so the tab lived on and the retained rows never closed. Herdr's answer for the pane decides:
-        # another conversation there, by ID or by a record path other than the one the startup observed (an existing
-        # record or one that names no file), closes it.
+        # A retained worker's pane may host the next attempt's worker, so its tab lives on. Herdr's answer for the pane
+        # decides: another conversation there, by ID or by a record path other than the one the startup observed (an
+        # existing record or one that names no file), closes it.
         for kind, other in (('id', 'native-2'), ('path', 'other-session.jsonl'), ('path', '/elsewhere/other.jsonl')):
             with self.subTest(kind=kind, other=other):
                 self.setUp()
@@ -448,8 +447,8 @@ if 'tab' in sys.argv:
         self.assertGreater(len(again['closed']), 0)
 
     def test_the_pane_lookups_of_listed_tabs_stay_inside_the_budget(self):
-        # Review (Sonnet): each listed tab now also costs a pane lookup; one started late gets only the time left, so a
-        # pane answering after 4.5 s cannot carry the reap far past its 5 s.
+        # Each listed tab also costs a pane lookup; one started late gets only the time left, so a pane answering
+        # after 4.5 s cannot carry the reap far past its 5 s.
         self.listed_tabs("time.sleep(4.5); print(json.dumps({'result': {'pane': {}}}))")
         self.collected_on_slow_server(3)
         found, seconds = self.timed_reap()
@@ -458,7 +457,7 @@ if 'tab' in sys.argv:
                          (found['closed'], [row['attempt'] for row in found['open']]))
 
     def test_a_pane_lookup_with_no_answer_leaves_the_attempt_open_with_that_answer_and_silences_its_server(self):
-        # Review (Sonnet): the reason must name the pane lookup that failed, not the tab that was listed.
+        # The reason names the pane lookup that failed, not the tab that was listed.
         self.listed_tabs("print('not json'); sys.exit(1)")
         self.collected_on_slow_server(2)
         self.assertEqual({'closed': [], 'refused': [], 'open': [

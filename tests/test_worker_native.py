@@ -243,10 +243,9 @@ class NativeProof(WorkerLifecycleCase):
                     self.assertEqual(saved.get('observed_cwd'), str(expected.resolve()))
 
     def test_a_native_child_no_startup_shows_was_started_holds_the_yield_gate_on_every_runtime(self):
-        # Rule (live Pi check, remediate-loopholes: a repair attempt registered with a native-child route and no worker
-        # behind it ended the stop): a native child wakes its host natively only once its recorded startup shows it
-        # exists, so one with none holds the yield gate, whatever its runtime; a recorded startup, its settings
-        # verified or not, keeps the native wake, and an assignment under a design hold waits for the user.
+        # Rule: a native child wakes its host natively only once its recorded startup shows it exists, so one with
+        # none holds the yield gate, whatever its runtime; a recorded startup, its settings verified or not, keeps the
+        # native wake, and an assignment under a design hold waits for the user.
         self.native_env = dict(os.environ, CODEX_SESSION_ID='codex-host')
         for runtime in ('claude', 'codex', 'pi', 'opencode'):
             with self.subTest(runtime=runtime):
@@ -384,7 +383,7 @@ class NativeProof(WorkerLifecycleCase):
                 self.assertIn('send the worker its packet', error)
 
     def test_effort_levels_pi_run3_cannot_verify_a_claude_worker_without_its_record(self):
-        # The recorded failure had worker_seconds=0.294 and used the orchestrator's own spec-review.md.
+        # Observed settings and typed evidence alone cannot verify a worker's startup without its session record.
         self.execution.write_text(json.dumps({'host': 'pi', 'target_runtime': 'claude', 'native_dispatch': True,
             'agent': 'reviewer', 'job': 'diff-review', 'settings': {'model': 'sonnet', 'effort': 'high'}}))
         report = self.root / 'spec-review.md'

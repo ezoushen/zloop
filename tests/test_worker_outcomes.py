@@ -216,8 +216,8 @@ class Outcomes(WorkerLifecycleCase):
         self.record('declined', reason='report changed', evidence=['gate: retained report integrity'])
 
     def test_an_attempt_whose_report_changed_after_collection_closes_only_declined(self):
-        # Live E2E 2026-10-26: a worker's report changed after it returned; that attempt can never be accepted, and
-        # it must still be closable, as declined, so it does not stay open with no process behind it.
+        # An attempt whose report changed after it returned can never be accepted, and it must still be closable, as
+        # declined, so it does not stay open with no process behind it.
         report = self.settled()
         report.write_text(report.read_text() + 'changed after collection\n')
         error = self.record('closed', evidence=['native session exited'], code=2,

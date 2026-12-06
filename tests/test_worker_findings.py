@@ -25,8 +25,6 @@ class RepairFindings(WorkerLifecycleCase):
                              code=code)
 
     def test_a_repair_attempt_names_planned_findings_no_other_assignment_holds(self):
-        # Live (stforestkit remediate-taut-534): every repair packet's findings: read "the CONFIRMED candidates in the
-        # listed audit report(s)", so R03 and R08 both repaired P01, R04 and R06 both P05, and none took P04.
         self.repair('autofix/1', '/fixture/findings')  # With no findings planned, a repair names them as it likes.
         # What an attempt holds is read from its packet alone, and what became of it from the lifecycle's own records:
         # a register event that supplies them would fake totals, or a closure Herdr never confirmed.
@@ -71,7 +69,7 @@ class RepairFindings(WorkerLifecycleCase):
                               evidence=['checks.log@head-1'], **fields)
 
     def test_a_result_settles_each_finding_its_attempt_holds(self):
-        # The totals come from these results, not from a number someone writes (Pi's ledger said 551, then 453).
+        # The totals come from these results, not from a number someone writes.
         self.cli('plan', '--job', 'repair', '--finding', 'P01-001', '--finding', 'P01-002', '--finding', 'P05-001')
         self.repair('r1/1', 'P01-001 P01-002')
         self.ready('r1/1')
@@ -96,10 +94,9 @@ class RepairFindings(WorkerLifecycleCase):
         self.settle('r2/1', status='blocked', findings={'P05-001': 'open'})
 
     def test_an_attempt_nothing_shows_was_started_settles_its_findings_only_as_open(self):
-        # Review (Sonnet, native-startup): a repair registered with no worker behind it, then given the cancelled result
-        # the stop names as its way out, settled both its findings as repaired, and the totals counted them. With no
-        # recorded startup nothing shows a worker had them, whatever the result's status; once startup is recorded, its
-        # settings verified or not, a worker that stopped short settles what it did.
+        # With no recorded startup nothing shows a worker had the findings, whatever the result's status, so each
+        # settles only as open; once startup is recorded, its settings verified or not, a worker that stopped short
+        # settles what it did.
         self.cli('plan', '--job', 'repair', '--finding', 'P01-001', '--finding', 'P04-001')
         self.repair('r1/1', 'P01-001 P04-001')
         report = self.root / 'r1-1.md'
@@ -127,8 +124,7 @@ class RepairFindings(WorkerLifecycleCase):
                          {'repaired': 1, 'open': 1, 'runtime-bug': 0, 'pending': 0, 'unassigned': 0})
 
     def test_the_totals_put_each_planned_finding_in_one_bucket_from_the_recorded_results(self):
-        # Pi's ledger for 558 findings went 551 + 6 + 2 = 559, then 453 repaired with P05-F18-001 wrongly open: here
-        # the lifecycle counts, from the plan and the latest collected result naming each finding.
+        # The lifecycle counts each planned finding from the plan and the latest collected result naming it.
         self.cli('plan', '--job', 'repair', *[part for finding in ('P01-001', 'P01-002', 'P04-001', 'P05-001',
                                                                    'P05-002', 'P05-003') for part in ('--finding', finding)])
         self.repair('r1/9', 'P01-001 P01-002')
@@ -165,8 +161,7 @@ class RepairFindings(WorkerLifecycleCase):
             'open': [], 'runtime-bug': [], 'pending': [], 'unassigned': ['P04-001']})
 
     def test_a_run_with_nothing_left_running_is_held_for_planned_findings_no_assignment_holds(self):
-        # Live (stforestkit remediate-taut-534): with every repair worker done and P04, P08 and P15 never assigned,
-        # Pi's stop passed and it reported the repair round complete.
+        # Planned findings no repair assignment holds keep the yield gate open, even with no repair worker running.
         findings = [f'P{number:02}-001' for number in range(1, 8)]
         self.cli('plan', '--job', 'repair', *[part for finding in findings for part in ('--finding', finding)])
         command = (f'python3 {SCRIPT} plan --state {shlex.quote(str(self.state.resolve()))} --job repair --replace '
