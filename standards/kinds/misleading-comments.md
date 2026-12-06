@@ -13,11 +13,12 @@ each against the code it describes.
 On a diff, list the added lines with `git diff -U0 <base> [<head>] -- [paths]` and
 identify the added and changed comments, doc comments included, in each file's
 language, reading each added line in its file so a line inside an existing block
-comment counts. When the diff runs against the working tree, untracked files are
-outside it: list them with `git ls-files --others --exclude-standard`. On a paths
-or whole-project scan, inventory the existing comments and docstrings from the
-source, with a language tokenizer or AST where available, otherwise by careful
-reading. Retain the list as evidence; an entry is a candidate, not proof.
+comment counts. A diff against the working tree leaves out untracked files: list
+them with `git ls-files --others --exclude-standard` and count every comment in
+them as added. On a paths or whole-project scan, inventory the existing comments
+and docstrings from the source, with a language tokenizer or AST where available,
+otherwise by careful reading. Retain the list as evidence; an entry is a candidate,
+not proof.
 
 ## Proof
 

@@ -53,7 +53,7 @@ class Standards(unittest.TestCase):
         # Detection reads each file in its own language, counts a line inside an existing block comment and,
         # on a working-tree diff, takes in untracked files.
         for phrase in ('git diff -U0', "in each file's language", 'reading each added line in its file',
-                       'untracked files are outside it', 'tokenizer or AST'):
+                       'count every comment in them as added', 'tokenizer or AST'):
             self.assertIn(phrase, signal)
         # Detection is read-only: untracked files are listed, never added to the index.
         self.assertNotIn('git add -N', signal)
