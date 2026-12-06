@@ -64,7 +64,7 @@ class Bootstrap(unittest.TestCase):
 
     def test_the_hint_names_the_host_and_an_explicit_host_selects_its_session_part_when_the_hint_is_absent(self):
         text = ' '.join((ROOT / 'bootstrap.md').read_text().split())
-        self.assertIn('supplies `zloop host: claude|codex|pi`', text)
+        self.assertIn('supplies `zloop host: claude|codex|pi|opencode`', text)
         fallback = text[text.index('If the hint is absent'):].split('. Do not guess', 1)[0]
         self.assertEqual(re.findall(r'`host=(\w+)`', fallback), list(HOSTS))
         self.assertIn('selects `hosts/<host>/session.md`', fallback)

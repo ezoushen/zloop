@@ -1,7 +1,7 @@
 # Runtime bootstrap
 
-The registered Claude/Codex SessionStart hook or Pi bootstrap extension supplies
-`zloop host: claude|codex|pi`, the absolute plugin root, this bootstrap and the
+The registered Claude/Codex SessionStart hook, Pi bootstrap extension or OpenCode plugin supplies
+`zloop host: claude|codex|pi|opencode`, the absolute plugin root, this bootstrap and the
 active host's session part (`hosts/<host>/session.md`). Read this file and **only that
 host's session part** once per session before using a skill. Resolve shared files relative to the plugin
 root (two directories above this skill's `SKILL.md`), never the target repository.

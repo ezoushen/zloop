@@ -29,6 +29,12 @@ const ENDS = new Set(["session.execution.succeeded", "session.execution.failed",
 export default {
   id: "zloop",
   setup: async (ctx) => {
+    // Registered first: a setup that cannot register it fails before the gate's loop starts.
+    // OpenCode sets the plugin up once per directory and every setup's hook sees every session's model calls: the line
+    // goes in once.
+    const context = await ctx.session.hook("context", (event) => {
+      if (!event.system.some((part) => part.text === HOST)) event.system.push({ type: "text", text: HOST });
+    });
     const stop = new AbortController();
     // When each held session's hold was admitted, and by which setup: a turn end published before then is an older turn
     // the hold already covers, and the end of the turn it starts is checked like any other. Shared by the plugin's
@@ -117,11 +123,6 @@ export default {
       } catch {
         // The launch goes unlogged; the stop check still lists live agents nobody registered.
       }
-    });
-    // OpenCode sets the plugin up once per directory and every setup's hook sees every session's model calls: the line
-    // goes in once.
-    const context = await ctx.session.hook("context", (event) => {
-      if (!event.system.some((part) => part.text === HOST)) event.system.push({ type: "text", text: HOST });
     });
     return async () => {
       stop.abort();
