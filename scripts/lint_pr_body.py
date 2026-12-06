@@ -22,7 +22,7 @@ FENCE = re.compile(r'^```([^\s`]*).*$')
 
 
 def split_fences(lines):
-    """Yield (language, block lines) for fenced blocks and return prose line indexes."""
+    """Return (blocks, prose): (language, block lines) for each fenced block, and the prose line indexes."""
     blocks, prose, language, current = [], [], None, []
     for index, line in enumerate(lines):
         match = FENCE.match(line.strip())

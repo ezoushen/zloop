@@ -229,7 +229,7 @@ TRAINING = 'Model trains on prompts; this repository does not allow training end
 
 def shadow_selection(names, catalog, agent, job, seed, levels=None):
     """What a cost-aware policy would choose: per candidate, a Thompson sample of its acceptance rate in this
-    agent's recorded outcomes for this job, less the cost weight for subscription spend. It never changes the route."""
+    agent's recorded outcomes for this job, less the cost weight for subscription spend (an undeclared cost counts as subscription). It never changes the route."""
     try:
         counts = outcomes.summary(agent, job).get(agent, {}).get(job, {})
     except (OSError, ValueError, sqlite3.Error) as error:
@@ -572,7 +572,7 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
         return None
 
     def spent(name, runtime):
-        # Only a subscription model spends an allowance; free and local ones do not. A model names the reading it
+        # A subscription model, or one that declares no cost, spends an allowance; free and local ones do not. A model names the reading it
         # spends (`allowance`), else its worker runtime/provider does.
         definition = catalog[name][0]
         key = definition.get('allowance', ALLOWANCE_KEYS.get(runtime, runtime))

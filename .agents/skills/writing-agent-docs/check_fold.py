@@ -79,7 +79,7 @@ class Constants:
 
 
 def surface(root, fold):
-    """Feature-surface entries as (kind, text); file locations never appear, so moves are free."""
+    """Feature-surface entries as (kind, text); no path appears except a hooks file's folder name, which names its host, so other moves are free."""
     found = set()
     files = lambda key: check_docs.expand(root, fold.get(key, []))
     for path in files('skills'):

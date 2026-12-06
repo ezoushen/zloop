@@ -353,7 +353,7 @@ export default function (pi) {
 
   // Keep working while the yield gate says to hold the stop: a lifecycle worker could finish without waking this host, a
   // worker this session launched is unregistered, or a workstream it orchestrates is undelivered under autofix. The
-  // gate bounds its own repeats; a check that could not even run holds once.
+  // gate bounds its repeats, except for required gaps, which hold until cleared; a check that could not even run holds once.
   let failed = false;
   pi.on("agent_before_settle", (event, ctx) => {
     if (event.outcome !== "completed" || process.env.ZLOOP_YIELD_HOOK === "off") return undefined;

@@ -16,7 +16,7 @@ export type Snapshot = {
   active: boolean
   workstream: string | null
   rows: Row[]
-  /** The run rows `+N more` stands for; absent from a snapshot an earlier version stored. */
+  /** The run and wait rows `+N more` stands for; absent from a snapshot an earlier version stored. */
   more?: Row[]
   strip: string | null
 }

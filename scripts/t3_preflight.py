@@ -41,7 +41,8 @@ def home_dir(home=None):
 
 
 def list_threads(project, timeout=LOOKUP_SECONDS):
-    """(exit code, parsed body or None, stdout text) for `t3 thread list --json --project <project>`."""
+    """(exit code, parsed body or None, stdout text) for `t3 thread list --json --project <project>`;
+    (None, None, the error text) when t3 is missing or does not answer in time."""
     try:
         process = subprocess.run(['t3', 'thread', 'list', '--json', '--project', str(project)],
                                  capture_output=True, text=True, timeout=timeout)
@@ -57,7 +58,7 @@ def list_threads(project, timeout=LOOKUP_SECONDS):
 
 def verify(project, home=None):
     """{ok, reason, ...} for the environment a t3 route needs; reason names the failing layer: home, server or
-    project. Never runs `t3 status` or `doctor`."""
+    project, or body when the thread list answered something that is not a JSON array. Never runs `t3 status` or `doctor`."""
     resolved = home_dir(home)
     if not (resolved / 'userdata' / 'server-runtime.json').is_file():
         return {'ok': False, 'reason': 'home', 'home': str(resolved),

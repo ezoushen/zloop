@@ -38,7 +38,7 @@ from state_files import state_fields  # noqa: E402
 
 DEFINITIONS = agent_defs.load()
 TAB_RECIPE = 'start the worker in a tab of its own with the Herdr guide\'s start command, then register it'
-LOOKUP_SECONDS = 5  # Registration's wait on each Herdr call.
+LOOKUP_SECONDS = 5  # The wait on each Herdr or T3 lookup: registration's, a closure's state check, a T3 read.
 STARTUP_SECONDS = 45
 REAP_SECONDS = 5  # All a stop's reap may spend, inside the hosts' 20 s hook timeout, which the gate's other checks share.
 # The terminal states a run card may record: ENDED after which nothing of the run is used again,
@@ -437,7 +437,7 @@ def unassigned_findings(db, included, rows, closed):
     check (`included` None), or to a host that registered a repair holding findings of that plan."""
     try:
         planned = planned_findings(db)
-    except sqlite3.OperationalError:  # A state no lifecycle command has opened since findings were planned has none.
+    except sqlite3.OperationalError:  # A state no lifecycle command has opened lacks the findings table, so it plans none.
         return []
     held = {finding for row in rows for finding in row.get('findings', [])}
     unassigned = [finding for finding in planned if finding not in held]
@@ -1033,8 +1033,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
     if kind == 'result' and data.get('status') == 'completed':
         target_for_t3 = get(db, attempt)
         if target_for_t3.get('t3'):
-            # The T3 thread itself is the completion evidence: its turn must have settled and answered; the
-            # status maps to the lifecycle's vocabulary at this one read.
+            # The T3 thread itself is the completion evidence: its turn must have settled and answered.
             thread = target_for_t3['t3']['thread']
             code, response = t3_show(target_for_t3, thread)
             placed = response.get('thread') if isinstance(response, dict) and isinstance(response.get('thread'), dict) else response
@@ -1936,7 +1935,7 @@ def named_session(identity, runtime):
 
 
 def t3(*args, timeout=LOOKUP_SECONDS):
-    """(exit code, the JSON object the t3 CLI answered with, from stdout) for `t3 thread ...` on this machine's
+    """(exit code, the JSON object the t3 CLI answered with, from stdout else stderr) for `t3 thread ...` on this machine's
     environment; ValueError with the reason when the CLI is absent, does not answer within `timeout` seconds, or
     answers without a JSON document."""
     try:
@@ -1956,8 +1955,9 @@ def t3(*args, timeout=LOOKUP_SECONDS):
 
 
 def t3_environment(data):
-    """The linked environment a t3 attempt targets (ledger A1), or None for the local environment: the resolved
-    execution's top-level `environment` key (ledger A5) or the route's executor_config.environment."""
+    """The linked environment a t3 attempt targets, or None for the local environment: the attempt's own
+    `environment` key, else the resolved execution's top-level `environment` (its snapshot, or a registration's
+    execution object), else the route's executor_config.environment."""
     route = data.get('execution_snapshot') if isinstance(data.get('execution_snapshot'), dict) else None
     execution = data.get('execution') if isinstance(data.get('execution'), dict) else None
     for source in (data.get('environment'), (route or {}).get('environment'),
@@ -1970,8 +1970,7 @@ def t3_environment(data):
 
 def t3_mcp(data, tool, arguments, timeout=LOOKUP_SECONDS):
     """(0, the tool's structured result) through the T3 MCP server for an environment-targeted thread, or
-    (1, {'error': {...}}) on any failure; ValueError names the fix when the credential is missing or expired
-    (ledger A2)."""
+    (1, {'error': {...}}) on any failure; ValueError names the fix when the credential is missing or expired."""
     from t3_mcp import call
 
     url, token = os.environ.get('T3_MCP_URL', ''), os.environ.get('T3_MCP_BEARER_TOKEN', '')
@@ -1984,7 +1983,7 @@ def t3_mcp(data, tool, arguments, timeout=LOOKUP_SECONDS):
 
 def t3_show(data, thread, budget=None):
     """(exit code, the thread-state object) for a t3 attempt's thread: the local CLI on this machine's
-    environment, the MCP server for a linked one (ledger A1). `budget` is all the seconds a caller can spend on the
+    environment, the MCP server for a linked one. `budget` is all the seconds a caller can spend on the
     answer, which the MCP server gives in three requests."""
     environment = t3_environment(data)
     if not environment:
@@ -1993,7 +1992,7 @@ def t3_show(data, thread, budget=None):
                             timeout=budget / 3 if budget else LOOKUP_SECONDS)
     if code == 0:
         # The MCP read carries `items`; fold them into the CLI's thread-state shape (messages beside thread)
-        # so every consumer sees one shape (ledger A1).
+        # so every consumer sees one shape.
         if isinstance(response, dict) and 'messages' not in response and isinstance(response.get('items'), list):
             messages = []
             for item in response['items']:
@@ -2174,7 +2173,8 @@ def retire(db, state, attempt, request):
 
 def retire_worker(db, state, attempt, request):
     """End the attempt's native conversation once it is collected: close its owned Herdr pane and confirm the pane and
-    its tab gone, or, for a worker the orchestrator does not own, record its release and leave its pane alone."""
+    its tab gone; for an owned T3 worker, confirm its thread settled and record it archived or left idle; for a worker
+    the orchestrator does not own, record its release and leave its pane or thread alone."""
     saved = get(db, attempt)
     closure = closed_sessions(db).get((saved['runtime'], saved['native_session']))
     if closure:
@@ -2415,7 +2415,7 @@ def reap(db, state, include=lambda saved: True, budget=REAP_SECONDS):
     """Close, through `record`, each included attempt whose status is already decided: a collected worker whose Herdr
     pane and recorded tab its server confirms gone, or whose pane it shows holding another conversation, one whose T3
     thread T3 reports settled and archived, and a retained native subagent (no Herdr placement, no T3 thread) of a run
-    whose card ended delivered. Returns what it closed, what it left open for want of its transport's confirmation, and
+    whose card ended (delivered, delivered-local or merged). Returns what it closed, what it left open for want of its transport's confirmation, and
     what the lifecycle refused to close, with its refusal. It spends `budget` seconds in all, on the transports'
     answers; a locked state or an attempt it did not reach is left for the next stop."""
     deadline = time.monotonic() + budget
@@ -2458,7 +2458,7 @@ def reap(db, state, include=lambda saved: True, budget=REAP_SECONDS):
         # A completed attempt of a job that needs acceptance is closed with it deferred, not decided here.
         acceptance = ({'acceptance': {'decision': 'deferred', 'reason': f'closed by reap: {why}'}}
                       if unsettled(saved) else {})
-        # SQLite's own wait for a lock sleeps in whole seconds and overshoots the budget, so no closure waits on one.
+        # SQLite's own wait for a lock can overshoot the budget, so no closure waits on one.
         db.execute('PRAGMA busy_timeout = 0')
         try:
             record(db, dict(kind='closed', attempt=saved['attempt'], evidence=[evidence], **acceptance), waiting=0)

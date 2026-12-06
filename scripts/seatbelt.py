@@ -71,7 +71,8 @@ def profile(scope, worktree, reports, extra=()):
 
 
 def _probe_paths(worktree):
-    """(profile text, inside path, outside path) for the probe: the real profile shape, touching inside an allowed
+    """(profile text, inside path, outside path, the inside path's temporary parent directory, which the caller
+    removes) for the probe: the real profile shape, touching inside an allowed
     subpath and under the user's home outside every allowance."""
     outside = Path.home() / f'zloop-sandbox-probe-{os.getuid()}-{os.getpid()}'
     inside_parent = Path(tempfile.mkdtemp(prefix='zloop-sandbox-probe-in-'))
@@ -119,7 +120,7 @@ def available(worktree=None, reports=None):
 def wrap(argv, scope, worktree, reports, *, tag='worker'):
     """The bash executor's worker argv with a sandbox-exec profile in front, when the sandbox is available;
     otherwise the argv unchanged with the fallback reason recorded. The profile file persists under the reports
-    directory, named per scope and tag, so concurrent launches never overwrite one another."""
+    directory, named per scope and tag, so concurrent launches with distinct tags never overwrite one another."""
     probe = available(worktree=worktree, reports=reports)
     if not probe['available']:
         return {'argv': list(argv), 'fallback_reason': probe['fallback_reason']}

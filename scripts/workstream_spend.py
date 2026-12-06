@@ -190,8 +190,8 @@ def simple_commands(command):
 
 
 def script_index(segment, runs):
-    """Where a simple command runs a script: the script word, after only an interpreter, its options or a
-    variable. A script that is another program's argument, such as a file being read, is not run."""
+    """Where a simple command runs a script: the script word, after only an interpreter, its options, a
+    variable, an assignment, or a wrapper such as `timeout` or `env` with its duration. A script that is another program's argument, such as a file being read, is not run."""
     for index, token in enumerate(segment):
         if runs(index, token):
             prefix = segment[:index]

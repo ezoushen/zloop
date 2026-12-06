@@ -1290,7 +1290,8 @@ def read_ticket(fm):
 
 def write_fields(fm, fields, text):
     """Write each field to a ticket's front matter; None removes the field. Only status, blocker, start, accepted,
-    accepted_report and delivered_by may be added; another key must already be in the template."""
+    accepted_report and delivered_by may be added; another key must already be in the ticket's front matter, as the
+    template writes it."""
     path = ROOT / fm["path"]
     head = re.match(r"---\n.*?(?=\n---(?:\n|$))", text, re.S)[0]  # What front_matter.parse reads as the block.
     rest = text[len(head):]
