@@ -63,7 +63,8 @@ class Standards(unittest.TestCase):
     def test_the_comment_standard_keeps_the_users_own_comment_rules(self):
         # A deletion guard: these rules are the user's, kept whatever a short trial measures.
         text = ' '.join((STANDARDS / 'code-comments.md').read_text().split())
-        for rule in ("Follow the project's documented comment and documentation conventions first",
+        for rule in ("Follow the project's comment and documentation conventions first: the documented "
+                     'ones, or where none are documented, those evident in the surrounding code',
                      'keep function/interface docs',
                      'only for a constraint that cannot be encoded as a type, assertion, test or lint rule',
                      'Never narrate code or record history',

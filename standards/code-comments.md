@@ -1,6 +1,7 @@
 # Code comments
 
-Follow the project's documented comment and documentation conventions first.
+Follow the project's comment and documentation conventions first: the documented
+ones, or where none are documented, those evident in the surrounding code.
 Within that convention, keep function/interface docs. Add any other comment only
 for a constraint that cannot be encoded as a type, assertion, test or lint rule,
 after trying to encode it. Non-obvious reasoning, an opaque algorithm or a
