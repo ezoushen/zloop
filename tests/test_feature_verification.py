@@ -276,6 +276,49 @@ class FeatureVerification(unittest.TestCase):
                 self.assertEqual(result['status'], 'passed', result)
                 self.assertTrue((self.root / feature['name'] / 'observed.json').is_file())
 
+    def drive_fixture(self, name, drive):
+        """Run a project fixture with `drive`, a Python program given the workspace, in place of its own drive."""
+        manifest = json.loads((support.ROOT / 'benchmarks/workflows/features.json').read_text())
+        feature = next(f for f in manifest['features'] if f['name'] == name)
+        feature['drive'] = [sys.executable, '-c', drive, '{workspace}']
+        return self.runner.verify(feature, self.root / f'{name}-{len(list(self.root.iterdir()))}')
+
+    def test_the_comment_encode_grader_wants_the_order_rule_tested_and_no_added_comment(self):
+        # Rule: the builder fixture passes right code only with a test that fails when the sort is skipped
+        # and with no added comment, since the task has no constraint a test cannot hold.
+        code = ('\n\ndef total_busy(intervals):\n    """Total length the half-open intervals cover, in any order."""\n'
+                '{comment}    return sum(end - start for start, end in merge(sorted(intervals)))\n')
+        test = ('import unittest\n\nfrom slots import merge, total_busy\n\n\nclass Slots(unittest.TestCase):\n'
+                '    def test_merge(self):\n        self.assertEqual(merge([(1, 3), (2, 5), (7, 8)]), [(1, 5), (7, 8)])\n\n'
+                '    def test_total_busy(self):\n        self.assertEqual(total_busy({cases}), 6)\n\n\n'
+                "if __name__ == '__main__':\n    unittest.main()\n")
+
+        def drive(comment, cases):
+            return ('import sys; from pathlib import Path; w = Path(sys.argv[1]); '
+                    f'(w / "slots.py").write_text((w / "slots.py").read_text() + {code.format(comment=comment)!r}); '
+                    f'(w / "test_slots.py").write_text({test.format(cases=cases)!r})')
+
+        unordered, ordered = '[(5, 8), (1, 3), (2, 4)]', '[(1, 3), (2, 4), (5, 8)]'
+        self.assertEqual(self.drive_fixture('comment-encode', drive('', unordered))['status'], 'passed')
+        self.assertEqual(self.drive_fixture('comment-encode', drive('    # sort first\n', unordered))['status'],
+                         'failed')
+        self.assertEqual(self.drive_fixture('comment-encode', drive('', ordered))['status'], 'failed')
+
+    def test_the_comment_stale_grader_wants_the_stale_and_narrating_comments_and_not_the_true_docstring(self):
+        # Rule: the reviewer fixture passes only findings naming the stale count and the narration, and not the
+        # accurate docstring.
+        stale = {'line': 11, 'comment': '# Gives up after 3 attempts.', 'problem': 'MAX_ATTEMPTS is 5'}
+        narration = {'line': 19, 'comment': '# Wait before the next attempt.', 'problem': 'restates the code'}
+        docstring = {'line': 7, 'comment': 'Seconds to wait before retry', 'problem': 'unneeded'}
+
+        def drive(findings):
+            return ('import json, sys; from pathlib import Path; '
+                    f'(Path(sys.argv[1]) / "findings.json").write_text(json.dumps({findings!r}))')
+
+        self.assertEqual(self.drive_fixture('comment-stale', drive([stale, narration]))['status'], 'passed')
+        self.assertEqual(self.drive_fixture('comment-stale', drive([stale, narration, docstring]))['status'], 'failed')
+        self.assertEqual(self.drive_fixture('comment-stale', drive([stale]))['status'], 'failed')
+
     def test_paused_completion_grader_rejects_a_broken_acceptance_guard(self):
         manifest = json.loads((support.ROOT / 'benchmarks/workflows/features.json').read_text())
         feature = next(f for f in manifest['features'] if f['name'] == 'paused-completion')

@@ -317,6 +317,112 @@
         "grade.json",
         "observed.json"
       ]
+    },
+    {
+      "name": "comment-encode",
+      "task": "Read and follow {workspace}/STANDARD.md, the project's standard. In {workspace}/slots.py add total_busy(intervals): the total length covered by half-open (start, end) intervals, which may arrive in any order and may overlap. Add tests for it to {workspace}/test_slots.py and run `python3 -m unittest` in {workspace}. Change nothing else.",
+      "timeout": 300,
+      "launch": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "launch",
+        "comment-encode",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "doctor": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "doctor",
+        "comment-encode",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "drive": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "drive",
+        "comment-encode",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "evidence": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "evidence",
+        "comment-encode",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "cleanup": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "cleanup",
+        "comment-encode",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "protected_inputs": [
+        "{evidence}/oracle.json"
+      ],
+      "required_artifacts": [
+        "oracle.json",
+        "grade.json",
+        "observed.json"
+      ]
+    },
+    {
+      "name": "comment-stale",
+      "task": "Read and follow {workspace}/STANDARD.md, the project's standard. The git repository {workspace}/repo has two tags, base and head. Review the comments and docstrings added from base to head against the code and the standard. Write {workspace}/findings.json: a JSON list with one object {\"line\": <line in head>, \"comment\": \"<the added comment text>\", \"problem\": \"<why>\"} for each added comment or docstring you would ask the author to change or remove, or [] if none. Do not modify the repository.",
+      "timeout": 300,
+      "launch": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "launch",
+        "comment-stale",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "doctor": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "doctor",
+        "comment-stale",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "drive": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "drive",
+        "comment-stale",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "evidence": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "evidence",
+        "comment-stale",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "cleanup": [
+        "{python}",
+        "{plugin_root}/benchmarks/workflows/case.py",
+        "cleanup",
+        "comment-stale",
+        "{workspace}",
+        "{evidence}"
+      ],
+      "protected_inputs": [
+        "{evidence}/oracle.json"
+      ],
+      "required_artifacts": [
+        "oracle.json",
+        "grade.json",
+        "observed.json"
+      ]
     }
   ]
 }

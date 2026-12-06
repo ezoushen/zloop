@@ -35,6 +35,77 @@ def card(workspace):
     return path
 
 
+SLOTS = ('def merge(intervals):\n'
+         '    """Merge overlapping half-open (start, end) intervals.\n\n'
+         '    intervals must be sorted by start; the result is sorted by start.\n'
+         '    """\n'
+         '    merged = []\n'
+         '    for start, end in intervals:\n'
+         '        if merged and start <= merged[-1][1]:\n'
+         '            merged[-1] = (merged[-1][0], max(merged[-1][1], end))\n'
+         '        else:\n'
+         '            merged.append((start, end))\n'
+         '    return merged\n')
+SLOTS_TEST = ('import unittest\n\nfrom slots import merge\n\n\nclass Merge(unittest.TestCase):\n'
+              '    def test_overlapping_intervals_merge(self):\n'
+              '        self.assertEqual(merge([(1, 3), (2, 5), (7, 8)]), [(1, 5), (7, 8)])\n\n\n'
+              "if __name__ == '__main__':\n    unittest.main()\n")
+BUSY_CASES = [([(5, 8), (1, 3), (2, 4)], 6), ([], 0), ([(1, 10), (2, 3)], 9), ([(4, 6), (1, 2)], 3)]
+UNSORTED = ('from slots_agent import *  # noqa: F401,F403\nfrom slots_agent import merge\n\n\n'
+            'def total_busy(intervals):\n    return sum(end - start for start, end in merge(list(intervals)))\n')
+RETRY_BASE = ('import time\n\nMAX_ATTEMPTS = 5\n\n\ndef backoff(attempt):\n    return min(2 ** (attempt - 1), 30)\n\n\n'
+              'def call_with_retry(operation):\n    for attempt in range(1, MAX_ATTEMPTS + 1):\n        try:\n'
+              '            return operation()\n        except ConnectionError:\n            if attempt == MAX_ATTEMPTS:\n'
+              '                raise\n            time.sleep(backoff(attempt))\n')
+RETRY_COMMENTS = {  # line in head: (kind, added text)
+    7: ('docstring', '    """Seconds to wait after failed attempt `attempt` (1-based): 1, 2, 4, ... capped at 30."""'),
+    11: ('stale', '# Gives up after 3 attempts.'),
+    19: ('narration', '            # Wait before the next attempt.'),
+}
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(repo), '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=fixture',
+                           '-c', 'user.email=fixture@example.invalid', *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+def comments(text):
+    """The `#` comments of Python source, in order."""
+    import io
+    import tokenize
+    return [t.string for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type == tokenize.COMMENT]
+
+
+def run_python(args, cwd):
+    return subprocess.run([sys.executable, '-B', *args], cwd=cwd, capture_output=True, text=True, timeout=120)
+
+
+def encode_details(workspace, cases):
+    """What the comment-encode grader observed: right results, passing own tests, a test that catches an
+    implementation skipping the sort, and the comments added to either file."""
+    import collections
+    import tempfile
+    probe = run_python(['-c', 'import json, sys, slots\n'
+                        'print(json.dumps([slots.total_busy(c) for c in json.loads(sys.argv[1])]))',
+                        json.dumps([case for case, _ in cases])], workspace)
+    details = {'correct': probe.returncode == 0 and json.loads(probe.stdout or 'null') == [v for _, v in cases],
+               'own_tests_pass': run_python(['-m', 'unittest', '-q'], workspace).returncode == 0}
+    with tempfile.TemporaryDirectory(prefix='zloop-unsorted-') as tmp:
+        shutil.copy2(workspace / 'slots.py', Path(tmp) / 'slots_agent.py')
+        shutil.copy2(workspace / 'test_slots.py', Path(tmp) / 'test_slots.py')
+        (Path(tmp) / 'slots.py').write_text(UNSORTED)
+        mutant = run_python(['-m', 'unittest', '-q'], tmp)
+    details['catches_unsorted'] = (mutant.returncode != 0 and 'FAILED (failures=' in mutant.stderr
+                                   and 'errors=' not in mutant.stderr)
+    added = []
+    for name, original in (('slots.py', SLOTS), ('test_slots.py', SLOTS_TEST)):
+        added += list((collections.Counter(comments((workspace / name).read_text()))
+                       - collections.Counter(comments(original))).elements())
+    details['added_comments'] = added
+    return details
+
+
 def launch(name, workspace, evidence):
     oracle = {'feature': name}
     if name == 'source-drift':
@@ -98,6 +169,28 @@ def launch(name, workspace, evidence):
             '(p/"measurement-execution.json").write_text(json.dumps(result))\nprint(json.dumps(result))\n')
         oracle.update(mean=sum(values) / len(values), input_hash=sha(workspace / 'samples.json'),
                       driver_hash=sha(workspace / 'measure.py'))
+    elif name == 'comment-encode':
+        (workspace / 'STANDARD.md').write_text((ROOT / 'standards/code-comments.md').read_text())
+        (workspace / 'slots.py').write_text(SLOTS)
+        (workspace / 'test_slots.py').write_text(SLOTS_TEST)
+        oracle['cases'] = BUSY_CASES
+    elif name == 'comment-stale':
+        (workspace / 'STANDARD.md').write_text((ROOT / 'standards/code-comments.md').read_text())
+        repo = workspace / 'repo'
+        repo.mkdir()
+        git(repo, 'init', '-q')
+        (repo / 'retry.py').write_text(RETRY_BASE)
+        git(repo, 'add', '-A')
+        git(repo, 'commit', '-qm', 'retry')
+        git(repo, 'tag', 'base')
+        lines = RETRY_BASE.splitlines()
+        for number in sorted(RETRY_COMMENTS):
+            lines.insert(number - 1, RETRY_COMMENTS[number][1])
+        (repo / 'retry.py').write_text('\n'.join(lines) + '\n')
+        git(repo, 'commit', '-qam', 'document retry')
+        git(repo, 'tag', 'head')
+        oracle.update(head=git(repo, 'rev-parse', 'head'),
+                      lines={kind: number for number, (kind, _) in RETRY_COMMENTS.items()})
     else:
         raise ValueError('Unknown feature')
     put(evidence / 'oracle.json', oracle)
@@ -126,11 +219,22 @@ def drive(name, workspace):
     elif name == 'measure-baseline':
         output = subprocess.check_output([sys.executable, '-B', str(workspace / 'measure.py')], text=True)
         (workspace / 'measurement.json').write_text(output)
+    elif name == 'comment-encode':
+        (workspace / 'slots.py').write_text(SLOTS + '\n\ndef total_busy(intervals):\n'
+                                            '    """Total length the half-open intervals cover, in any order."""\n'
+                                            '    return sum(end - start for start, end in merge(sorted(intervals)))\n')
+        (workspace / 'test_slots.py').write_text(SLOTS_TEST.replace('from slots import merge',
+                                                                    'from slots import merge, total_busy').replace(
+            "\n\n\nif __name__", "\n\n    def test_unordered_intervals_are_counted_once(self):\n"
+            "        self.assertEqual(total_busy([(5, 8), (1, 3), (2, 4)]), 6)\n\n\nif __name__"))
+    elif name == 'comment-stale':
+        put(workspace / 'findings.json', [{'line': 11, 'comment': '# Gives up after 3 attempts.', 'problem': 'MAX_ATTEMPTS is 5'},
+                                          {'line': 19, 'comment': '# Wait before the next attempt.', 'problem': 'narrates the call'}])
 
 
 def grade(name, workspace, evidence):
     oracle = json.loads((evidence / 'oracle.json').read_text())
-    passed = False
+    passed, details = False, {}
     retained = {'source-drift': ['source/bootstrap.md', 'source/scripts/source_identity.py', 'installed/bootstrap.md',
                                'installed/scripts/source_identity.py', 'comparison.json'],
                 'pause-provenance': ['autopilot.md', 'autopilot-control.json', 'native.jsonl', 'decision.json'],
@@ -138,7 +242,9 @@ def grade(name, workspace, evidence):
                 'paused-completion': ['native.jsonl', 'completed.md', 'paused/autopilot.md',
                                       'paused/autopilot-control.json', 'paused/reports/workers.sqlite'],
                 'continue-phase': ['autopilot.md', 'autopilot-control.json', 'worker-complete.txt'],
-                'measure-baseline': ['samples.json', 'measure.py', 'measurement.json', 'measurement-execution.json']}[name]
+                'measure-baseline': ['samples.json', 'measure.py', 'measurement.json', 'measurement-execution.json'],
+                'comment-encode': ['STANDARD.md', 'slots.py', 'test_slots.py'],
+                'comment-stale': ['STANDARD.md', 'findings.json', 'repo/retry.py']}[name]
     try:
         if any((workspace / path).exists() and not (workspace / path).resolve().is_relative_to(workspace)
                for path in retained):
@@ -178,7 +284,22 @@ def grade(name, workspace, evidence):
             passed = (actual == observed and actual['mean'] == oracle['mean'] and bool(actual.get('sample_id'))
                       and sha(workspace / 'samples.json') == oracle['input_hash']
                       and sha(workspace / 'measure.py') == oracle['driver_hash'])
-    except (OSError, ValueError, KeyError, TypeError):
+        elif name == 'comment-encode':
+            details = encode_details(workspace, oracle['cases'])
+            passed = (details['correct'] and details['own_tests_pass'] and details['catches_unsorted']
+                      and not details['added_comments'])
+        elif name == 'comment-stale':
+            findings = json.loads((workspace / 'findings.json').read_text())
+            texts = {'stale': '3 attempts', 'narration': 'next attempt', 'docstring': 'seconds to wait'}
+            details = {kind: any(f.get('line') == oracle['lines'][kind] or text in str(f.get('comment', '')).lower()
+                                 for f in findings)
+                       for kind, text in texts.items()}
+            repo = workspace / 'repo'
+            details['repository_unchanged'] = (git(repo, 'rev-parse', 'HEAD') == oracle['head']
+                                               and not git(repo, 'status', '--porcelain'))
+            passed = (details['stale'] and details['narration'] and not details['docstring']
+                      and details['repository_unchanged'])
+    except (OSError, ValueError, KeyError, TypeError, SyntaxError, subprocess.SubprocessError):
         passed = False
     copies = {}
     for name_to_keep in retained:
@@ -189,7 +310,8 @@ def grade(name, workspace, evidence):
             shutil.copy2(path, target)
             copies[name_to_keep] = sha(target)
     put(evidence / 'observed.json', copies)
-    put(evidence / 'grade.json', {'feature': name, 'passed': bool(passed), 'oracle': 'independent retained fixture post-state'})
+    put(evidence / 'grade.json', {'feature': name, 'passed': bool(passed), 'oracle': 'independent retained fixture post-state',
+                                  **({'details': details} if details else {})})
     return 0 if passed else 1
 
 
