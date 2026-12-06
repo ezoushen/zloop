@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Seatbelt (macOS) profiles bound a worker's writes (and reads) to its scope: the bash executor wraps its worker
-argv with a generated profile; the probe passes only when an inside-scope write succeeds AND an outside-scope write
+"""Seatbelt (macOS) profiles bound a worker's writes (and reads) to its scope: an OpenCode Herdr server or a wrapped
+worker command runs under a generated profile; the probe passes only when an inside-scope write succeeds AND an outside-scope write
 fails; a missing or unenforcing sandbox selects the tool-allowlist fallback with a recorded reason."""
 
 import json
@@ -72,7 +72,6 @@ sys.exit(0)
 
 class ProfileGeneration(Machine):
     def test_a_read_only_scope_allows_temp_and_reports_but_never_the_worktree(self):
-        # Expected values from the verified profile skeleton this module's docstring cites.
         profile = sandbox.profile('none', worktree=str(self.worktree), reports=str(self.reports))
         self.assertIn('(deny default)', profile)
         self.assertIn('(subpath "/private/tmp")', profile)
