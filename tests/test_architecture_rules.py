@@ -45,6 +45,7 @@ class ArchitectureRules(Fixture):
         [(_, _, message)] = self.messages('direction')
         self.assertIn('runtime', message)
         self.assertIn('flows', message)
+        self.assertIn('move what both need into a lower module, or invert the dependency', message)
 
     def test_a_skill_linking_another_skill_is_reported_and_a_skill_may_link_what_it_owns_below(self):
         self.write('skills/other/SKILL.md', SKILL.format(name='other', description='Runs another tool.')
@@ -66,6 +67,7 @@ class ArchitectureRules(Fixture):
         self.assertEqual(self.check(), {('flows/a/one.md', 3, 'direction', 'error')})
         [(_, _, message)] = self.messages('direction')
         self.assertIn('sibling', message)
+        self.assertIn('move what both need into a lower module, or invert the dependency', message)
 
     def test_a_doc_path_named_in_text_is_a_dependency_like_a_link(self):
         self.write('flows/a/one.md', '# One\n')
@@ -120,6 +122,8 @@ class ArchitectureRules(Fixture):
         self.assertEqual(self.check(), set())
         self.write('scripts/run.py', "GUIDE = 'shared/guide.md'\n\ndef f():\n    import high\n")
         self.assertEqual(self.check(), {('scripts/run.py', 4, 'import-direction', 'error')})
+        [(_, _, message)] = self.messages('import-direction')
+        self.assertIn('move what both need into a lower module, or invert the dependency', message)
 
     def test_a_module_injected_by_path_may_not_be_linked(self):
         self.first_read_tree()
@@ -129,6 +133,7 @@ class ArchitectureRules(Fixture):
         self.assertIn(('flows/a/one.md', 3, 'direction', 'error'), self.check())
         [(_, _, message)] = self.messages('direction')
         self.assertIn('never linked', message)
+        self.assertIn('name its path rather than link it', message)
 
     def test_two_modules_linking_each_other_form_a_cycle_naming_both(self):
         self.write('flows/a/one.md', '# One\n\nDown: [guide](../../shared/guide.md).\n')
@@ -140,6 +145,7 @@ class ArchitectureRules(Fixture):
         [(_, _, message)] = self.messages('cycle')
         self.assertIn('flows', message)
         self.assertIn('runtime', message)
+        self.assertIn('break it at the link a direction error names', message)
 
     def test_recorded_debt_is_tolerated_and_stale_debt_is_flagged(self):
         self.write('shared/guide.md', '# Guide\n\nUp: [one](../flows/a/one.md).\n')
@@ -163,6 +169,8 @@ class ArchitectureRules(Fixture):
         self.write('extra/loose.md', '# Loose\n')
         self.write('README.md', '# Project\n\nSee [tool](skills/tool/SKILL.md) and [loose](extra/loose.md).\n')
         self.assertEqual(self.check(), {('extra/loose.md', 1, 'unmapped', 'error')})
+        [(_, _, message)] = self.messages('unmapped')
+        self.assertIn('add its path to the module that owns it', message)
 
     def test_an_anchored_link_to_a_doc_no_module_owns_is_not_a_crash(self):
         self.write('shared/guide.md', GUIDE)
@@ -222,6 +230,8 @@ class ArchitectureRules(Fixture):
         self.architecture['first_read']['budget'] = total
         path.write_text(text.replace('First read:', 'Start with:'))
         self.assertEqual(self.check(), {('skills/tool/SKILL.md', 1, 'first-read-line', 'error')})
+        [(_, _, message)] = self.messages('first-read-line')
+        self.assertIn('add a paragraph starting `First read:` that links them', message)
         extra = '\nSee [late](../../flows/a/late.md).\n'
         self.architecture['first_read']['budget'] = total + len(extra.encode())
         path.write_text(text.replace('# Tool\n', '# Tool\n' + extra, 1))
@@ -244,6 +254,7 @@ class ArchitectureRules(Fixture):
         self.assertEqual(self.check(), {('skills/tool/SKILL.md', 1, 'first-read', 'error')})
         [(_, _, message)] = self.messages('first-read')
         self.assertIn(str(total), message)
+        self.assertIn('move detail out of those docs or the bootstrap', message)
         self.architecture['debt'] = {'first_read': {'skills/tool/SKILL.md': total}}
         self.assertEqual(self.check(), set())
         self.architecture['debt'] = {'first_read': {'skills/tool/SKILL.md': total - 1}}
@@ -327,6 +338,8 @@ class ArchitectureRules(Fixture):
         self.assertEqual(self.host_findings(), set())
         self.write('hosts/pair/extra.md', '# Extra\n')
         self.assertEqual(self.host_findings(), {('hosts/pair', 'host-shape', 'error')})
+        [(_, _, message)] = self.messages('host-shape')
+        self.assertIn('move other text to the runtime doc that owns it', message)
         (self.root / 'hosts/pair/extra.md').unlink()
         (self.root / 'hosts/pair/workers.md').unlink()
         self.assertEqual(self.host_findings(), {('hosts/pair', 'host-shape', 'error')})

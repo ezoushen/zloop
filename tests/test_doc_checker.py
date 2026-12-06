@@ -70,6 +70,10 @@ class Fixture(unittest.TestCase):
         assert len(keys) == len(set(keys)), f'duplicate findings: {findings}'
         return set(keys)
 
+    def message(self, code):
+        [found] = [f['message'] for f in self.check_full() if f['code'] == code]
+        return found
+
     def commit(self):
         if not (self.root / '.git').exists():
             git(self.root, 'init', '-q')
@@ -154,6 +158,8 @@ class DocChecker(Fixture):
         self.assertEqual(self.check(), {('skills/tool/SKILL.md', 9, 'link', 'error'),
                                         ('skills/tool/SKILL.md', 10, 'anchor', 'error'),
                                         ('skills/tool/SKILL.md', 11, 'anchor', 'error')})
+        for finding in self.check_full():
+            self.assertIn('retarget it to the file and heading that hold the text', finding['message'])
 
     def test_github_heading_forms_give_the_anchors_github_gives(self):
         self.write('shared/guide.md', '# Guide\n\n## Steps ##\n\nSetup\n=====\n\n## Use _this_ way\n\n'
@@ -245,12 +251,14 @@ class DocChecker(Fixture):
         self.write('shared/lost.md', '# Lost\n')
         self.write('skills/other/SKILL.md', SKILL.format(name='other', description='Runs another tool.'))
         self.assertEqual(self.check(), {('shared/lost.md', 1, 'orphan', 'error')})
+        self.assertIn('link it where a reader needs it, or delete it', self.message('orphan'))
 
     def test_a_doc_path_named_in_code_must_exist_outside_excluded_fixtures(self):
         self.write('scripts/run.py', "GUIDE = 'shared/guide.md'\nOLD = 'shared/old-guide.md'\n")
         self.write('scripts/fixture.py', "FAKE = 'shared/fake.md'\n")
         self.config['exclude'] = ['scripts/fixture.py']
         self.assertEqual(self.check(), {('scripts/run.py', 2, 'code-path', 'error')})
+        self.assertIn('update the path in the code', self.message('code-path'))
 
     def test_positional_words_pointing_into_another_file_are_flagged(self):
         self.write('shared/guide.md', GUIDE + '\nApply the [limits below](../skills/tool/SKILL.md).\n'
@@ -500,6 +508,7 @@ class RuleOwnership(Fixture):
                                         ('shared/drift.md', 9, 'rule-conflict', 'error'),
                                         ('shared/drift.md', 12, 'rule-unlinked', 'error'),
                                         ('shared/drift.md', 15, 'rule-restated', 'error')})
+        self.assertIn("restate the owner's value, or change the owner", self.message('rule-conflict'))
 
     def test_a_copy_is_sought_past_link_targets_but_not_for_a_short_rule_or_in_a_marked_restatement(self):
         # Rule: a copy is the text a person reads, so a link to another path still copies; an owned rule under

@@ -31,6 +31,9 @@ def glob_regex(pattern):
     return re.compile(out + r'\Z')
 
 
+MOVE_DOWN = 'move what both need into a lower module, or invert the dependency'
+
+
 class Architecture:
     def __init__(self, data, name='architecture.json'):
         self.data = data
@@ -59,14 +62,14 @@ class Architecture:
         """Why a dependency breaks the architecture, or None when it is allowed."""
         if src_module == dst_module:
             if self.modules[src_module].get('isolated') and src != dst:
-                return f'{src_module} entries are independent of each other'
+                return f'{src_module} entries are independent of each other; {MOVE_DOWN}'
             return None
         if self.modules[dst_module].get('unlinked'):
-            return f'{dst_module} is injected by path, never linked'
+            return f'{dst_module} is injected by path, never linked; name its path rather than link it'
         if self.level[dst_module] < self.level[src_module]:
-            return f'{src_module} may not depend on {dst_module}, which sits above it'
+            return f'{src_module} may not depend on {dst_module}, which sits above it; {MOVE_DOWN}'
         if self.level[dst_module] == self.level[src_module]:
-            return f'{src_module} may not depend on {dst_module}, its sibling'
+            return f'{src_module} may not depend on {dst_module}, its sibling; {MOVE_DOWN}'
         return None
 
     def assess(self, edges, kind, code, debt_edges, debt_cycles):
@@ -100,7 +103,8 @@ class Architecture:
             src, line = min(site for a in cycle for b, site in graph[a].items() if b in cycle)
             bigger = [r for r in recorded if cycle <= r]
             if not bigger:
-                findings.append((src, line, 'error', 'cycle', f'modules depend on each other in a cycle: {names}'))
+                findings.append((src, line, 'error', 'cycle', f'modules depend on each other in a cycle: {names}; '
+                                 'break it at the link a direction error names'))
             elif cycle not in recorded:
                 findings.append((src, line, 'warning', 'debt',
                                  f'cycle {names} is smaller than its recorded debt; record the smaller cycle'))

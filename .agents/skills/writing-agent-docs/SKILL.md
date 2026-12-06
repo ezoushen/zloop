@@ -64,37 +64,10 @@ differs from the base; list deliberate edits in a JSON file passed with `--allow
 
 ## Fix what it reports
 
-| Code | Meaning | Fix |
-|---|---|---|
-| `size` | Doc over 12 KiB, README and `docs/` included | Split it by reader, not by line count |
-| `debt` | Over budget or missing contents, recorded in config | Shrink it when you touch it; lower the recorded size when the message says so; never raise it to make room |
-| `stale-debt` | A recorded debt no longer applies | Remove the entry |
-| `contents` | Over 100 lines with 3+ sections, no exact `Contents:` list | Add or update the list right after the title |
-| `skill-lines` | `SKILL.md` body over 500 lines | Move detail into files it links |
-| `frontmatter` | Name or description outside the skill format | Fix the field |
-| `link`, `anchor` | Target file or heading missing | Retarget to the file and section that hold the text |
-| `orphan` | No doc or code links it | Link it where a reader needs it, or delete it |
-| `code-path` | Code names a doc that does not exist | Update the path in the code |
-| `direction` | A link, or a doc path named in text or code, goes to a higher level, a sibling module or another project skill | Move the shared text into a lower module its users can link, or invert the link |
-| `import-direction` | A script or hook imports, or names the path of, one in a higher or sibling module | Move the shared code into a lower module |
-| `cycle` | Modules link each other in a loop | Break the loop at the link `direction` also reports |
-| `first-read` | Bootstrap, host session, skill and the docs its `First read:` paragraph links, over the budget | Move detail out of those docs or the bootstrap |
-| `first-read-line` | A `SKILL.md` has no line starting `First read:` | Add a paragraph starting `First read:` that links the docs the skill reads before acting |
-| `entry-doc` | A skill's folder is not its own module, or its `First read:` paragraph links a `<skill>.md` instead of the skill holding its procedure | Put the procedure in its `SKILL.md` and map `skills/<skill>/` as a module; a doc agents need without a trigger belongs in `runtime/` or `standards/`, not in a wrapper skill |
-| `host-shape` | A folder under `hosts/` that does not hold exactly `session.md` and `workers.md` | Move other text to the runtime doc that owns it |
-| `shared-section` | A section, other than a file's title or only section, linked from 3+ files in other modules | Make it its own file, or link the whole file |
-| `unmapped` | No module in architecture.json owns the doc | Add its path to the owning module |
-| `unowned` | An agent doc links or names a Markdown file no module owns, such as one in `docs/` | Move that file into the module that owns its subject |
-| `rule-duplicate` | Two markers own one rule ID | Keep one owner; mark the others `rule-ref` |
-| `rule-unowned` | A `rule-ref` names an ID no doc owns | Correct the ID, or mark the rule's owner |
-| `rule-conflict` | A `rule-ref` value differs from its owner's | Restate the owner's value, or change the owner |
-| `rule-unlinked` | The paragraph a `rule-ref` marks does not link the owner's file | Link the owner there |
-| `rule-restated` | Another agent doc copies a sentence of 40+ characters of an owned rule, compared without case, whitespace and Markdown, outside a `rule-ref` paragraph | Link the owner instead, or mark that paragraph `rule-ref` |
-| `positional` | `above` or `below` that may point at moved text | Link or name the target instead |
-| `stale-name` | Text names a `.md` file that exists nowhere | Link the doc that now holds it, or add a generic project name to `known_names` |
-| `avoided-word` | An agent doc uses a phrase the glossary lists under `_Avoid_`, as a whole phrase in any case, plural or line wrap, in frontmatter and link titles too | Write the term the error names; quote a phrase you must name in backticks or a fenced block (a link target is not a use, a link title is). A phrase that is also a glossary term (`effort`) is not matched alone: the glossary lists the longer phrase to avoid (`effort branch`) |
-| `dated`, `backslash`, `person` | Time-bound wording, Windows path, first/second-person description | Reword |
-| `description-budget` | Skill descriptions over the local budget in config | Shorten descriptions |
+Each finding prints its code and its fix; apply the fix. Judge warnings against the
+[practices](practices.md). Recorded debt only shrinks: never raise it to make room. To
+name an `_Avoid_` phrase rather than use it, quote it in backticks or a fenced block; a
+link target is not a use, a link title is.
 
 ## Extend the architecture
 

@@ -43,6 +43,7 @@ PERSON = re.compile(r"^(?:I|I'm|I'll|We|We'll|You|You'll)\b")
 RULE_MARKER = re.compile(r'\s*<!--\s*(rule|rule-ref):\s*([a-z][a-z0-9-]*\.[a-z0-9]+(?:-[a-z0-9]+)*)'
                          r'(?:\s*=\s*(.*?))?\s*-->\s*$')
 LIST_ITEM = re.compile(r'\s*(?:>\s*)*(?:[-*+]|\d+\.)\s')
+RETARGET = 'retarget it to the file and heading that hold the text'
 RULE_TEXT_MIN = 40  # plain characters; a shorter owned rule reads like a common phrase, so copies are not sought
 
 
@@ -292,7 +293,8 @@ def first_read(root, architecture, rel):
                 declared.append(line)
         if not declared:
             findings.append(Finding(rel(skill), 1, 'error', 'first-read-line',
-                                    'no `First read:` line declaring the docs this skill reads first'))
+                                    'no `First read:` line declaring the docs this skill reads first; '
+                                    'add a paragraph starting `First read:` that links them'))
             continue
         declared_docs = []
         for _, link in links(' '.join(declared)):
@@ -311,7 +313,8 @@ def first_read(root, architecture, rel):
                                         f'first reads total {total} bytes, over {limit}; lower the recorded size to {total}'))
         elif total > limit:
             findings.append(Finding(rel(skill), 1, 'error', 'first-read',
-                                    f'first reads total {total} bytes, over {limit}: bootstrap, host session, this skill and the docs its `First read:` paragraph links'))
+                                    f'first reads total {total} bytes, over {limit}: bootstrap, host session, this skill '
+                                    'and the docs its `First read:` paragraph links; move detail out of those docs or the bootstrap'))
     return findings
 
 
@@ -343,7 +346,8 @@ def host_shape(root, architecture):
             names = sorted(path.name for path in folder.rglob('*.md'))
             if names != sorted(settings['files']):
                 findings.append(Finding(f'{settings["root"]}/{folder.name}', 1, 'error', 'host-shape',
-                                        f'holds {", ".join(names) or "no docs"}; a host holds exactly {", ".join(settings["files"])}'))
+                                        f'holds {", ".join(names) or "no docs"}; a host holds exactly '
+                                        f'{", ".join(settings["files"])}; move other text to the runtime doc that owns it'))
     return findings
 
 
@@ -424,7 +428,8 @@ def rule_findings(docs, rel):
             if value is not None and value != owned:
                 findings.append(Finding(rel(path), number, 'error', 'rule-conflict',
                                         f'{rule} = {value} here, but its owner {rel(owner)}:{line} says '
-                                        f'{owned if owned is not None else "no value"}'))
+                                        f'{owned if owned is not None else "no value"}; '
+                                        "restate the owner's value, or change the owner"))
             targets = {link_target(path, link) for _, text in block for _, link in links(text)} - {None}
             if owner.resolve() not in {target for target, _ in targets}:
                 findings.append(Finding(rel(path), number, 'error', 'rule-unlinked',
@@ -557,7 +562,8 @@ def check(root, config, changed=None, architecture=None):
                     continue  # URL schemes: https:, mailto: and the like.
                 resolved, anchor = found
                 if not exists_exactly(resolved):
-                    findings.append(Finding(rel(path), number, 'error', 'link', f'{link} does not exist'))
+                    findings.append(Finding(rel(path), number, 'error', 'link',
+                                            f'{link} does not exist; {RETARGET}'))
                     continue
                 if resolved != path.resolve():
                     reached.add(resolved)
@@ -565,7 +571,8 @@ def check(root, config, changed=None, architecture=None):
                     if anchor:
                         anchored.setdefault((rel(resolved), anchor), set()).add(rel(path))
                 if anchor and resolved.suffix == '.md' and anchor not in outline(resolved)[0]:
-                    findings.append(Finding(rel(path), number, 'error', 'anchor', f'{link}: no such heading'))
+                    findings.append(Finding(rel(path), number, 'error', 'anchor',
+                                            f'{link}: no such heading; {RETARGET}'))
 
     # Doc paths named in text: a dependency like a link, wherever the doc names it.
     pattern = re.compile(config['code_doc_pattern'])
@@ -595,16 +602,20 @@ def check(root, config, changed=None, architecture=None):
                     reached.add((root / doc).resolve())
                     named.append((rel(path), number, doc))
                 else:
-                    findings.append(Finding(rel(path), number, 'error', 'code-path', f'{doc} does not exist'))
+                    findings.append(Finding(rel(path), number, 'error', 'code-path',
+                                            f'{doc} does not exist; update the path in the code'))
 
     findings.extend(rule_findings(docs, rel))
     for path in docs:
         if path not in entry and path.resolve() not in reached:
-            findings.append(Finding(rel(path), 1, 'error', 'orphan', 'no doc or code links it, so no agent reaches it'))
+            findings.append(Finding(rel(path), 1, 'error', 'orphan', 'no doc or code links it, so no agent reaches it; '
+                                    'link it where a reader needs it, or delete it'))
     if architecture:
         for path in docs:
             if architecture.module(rel(path)) is None:
-                findings.append(Finding(rel(path), 1, 'error', 'unmapped', 'no module in the architecture file owns this doc'))
+                findings.append(Finding(rel(path), 1, 'error', 'unmapped',
+                                        'no module in the architecture file owns this doc; '
+                                        'add its path to the module that owns it'))
         for src, number, doc in sorted(set(edges)):
             if doc.endswith('.md') and architecture.module(src) and architecture.module(doc) is None:
                 findings.append(Finding(src, number, 'error', 'unowned',

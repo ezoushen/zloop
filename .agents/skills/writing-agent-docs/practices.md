@@ -42,10 +42,8 @@ checks the structure.
 host reads files, waits or launches workers belongs in `hosts/<host>/`: `session.md`
 (read at session start) and `workers.md` (read when launching).
 
-**Write skill frontmatter to the format.**
-- `name`: at most 64 lowercase letters, digits and hyphens, without "anthropic" or "claude".
-- `description`: at most 1,024 characters, no XML tags, third person. Say what it
-  does and when to use it, front-loading the trigger words.
+**Write skill descriptions as triggers.** The checker holds the frontmatter format.
+- Say what the skill does and when to use it, front-loading the trigger words.
 - Codex fits its initial skill list into 2% of the context window (8,000 characters
   when the window is unknown; `skills.max_context_tokens` raises it to at most
   10,000 tokens) and shortens descriptions first when over. Every installed skill
@@ -62,6 +60,15 @@ in scripts that agents run, not prose they interpret.
 a batch of doc changes, observe how each host actually reads them: truncated
 outputs, guessed line ranges, links not followed. Compare with the previous commit
 on the same host.
+
+**Cut text that loads on every run only on measured results.** For the bootstrap, a
+host session part or an agent's core skills, run arms (full, cut, none) on a fixture in
+`benchmarks/workflows/` with `scripts/verify_features.py --driver <argv.json> --trials <n>`,
+the fixture's grader written before any run: outcome checks first, a blind judge only
+where no check exists, and the answers read as well as the scores. A null on a short
+task never drops a rule born from an observed slip; close that rule in a script first.
+A test that pins a doc's wording guards against deletion; it is not evidence the rule
+works.
 
 ## Sources
 

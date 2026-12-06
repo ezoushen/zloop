@@ -64,8 +64,8 @@ def main():
     where = '' if tree == root else f' in {tree}'
     for f in broken:
         print(f"{f['path']}:{f['line']} {f['code']}: {f['message']}", file=sys.stderr)
-    print(f'The tree{where} breaks the module architecture; fix it before going on '
-          '(.agents/skills/writing-agent-docs/SKILL.md, "Fix what it reports").', file=sys.stderr)
+    print(f'The tree{where} breaks the module architecture; apply the fix each line names before going on '
+          '(.agents/skills/writing-agent-docs/SKILL.md).', file=sys.stderr)
     return 2
 
 
