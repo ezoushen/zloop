@@ -72,6 +72,19 @@ class CapabilityProbe(unittest.TestCase):
                 self.assertEqual(stderr.getvalue(), 'usage: capability_probe.py\n')
                 self.assertEqual(stdout.getvalue(), '')
 
+    def test_help_does_not_create_bytecode_for_local_modules(self):
+        for source in (PROBE, PROBE.with_name('front_matter.py')):
+            shutil.copyfile(source, self.root / source.name)
+        run_script = ('import runpy, sys; sys.pycache_prefix = None; '
+                      'runpy.run_path(sys.argv.pop(1), run_name="__main__")')
+        result = subprocess.run(
+            [sys.executable, '-I', '-c', run_script, str(self.root / PROBE.name), '--help'],
+            capture_output=True, text=True, cwd=self.root,
+            env=dict(os.environ, PATH=str(self.bin), TMPDIR=str(self.root)),
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse((self.root / '__pycache__').exists())
+
     def test_a_probe_reports_each_capability_available_with_its_evidence(self):
         self.stub_all(True)
         report = self.probe()
