@@ -87,6 +87,18 @@ class PreCommit(HookRepo):
         self.assertEqual(encoded.returncode, 0, encoded.stdout + encoded.stderr)
 
 
+    def test_a_commit_adding_a_provenance_label_to_a_comment_is_rejected_naming_its_place(self):
+        # Rule: history goes in the commit message, so the hook refuses it in a comment before it is committed.
+        self.assertEqual(self.commit().returncode, 0)
+        run = self.root / 'scripts/run.py'
+        run.write_text("GUIDE = 'shared/guide.md'\n" + '# ' + 'Review (Codex): the guide path is fixed.\n')
+        rejected = self.commit()
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn('scripts/run.py:2: error provenance-label "Review (Codex):"', rejected.stdout + rejected.stderr)
+        run.write_text("GUIDE = 'shared/guide.md'\n" + '# ' + 'The guide path is fixed.\n')
+        accepted = self.commit()
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+
 class CommitMsg(HookRepo):
     """Rule (git's summary-line convention): a commit header is at most 72 characters, has a Conventional Commits
     type and no full stop; git's own and autosquash headers pass."""

@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""check_comments.py finds provenance labels in this repository's comments: each rule on a small fixture repository.
+
+Fixture comments are assembled from a marker and a body, so this file's own lines never read as labelled comments.
+"""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import support
+
+CHECKER = support.ROOT / '.agents/skills/writing-agent-docs/check_comments.py'
+FIX = 'state the rule the comment protects and put its history in the commit message (standards/code-comments.md)'
+
+
+def comment(marker, body):
+    return f'{marker} {body}\n'
+
+
+class Fixture(unittest.TestCase):
+    """A git repository whose tracked files the checker reads through its command line."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix='comment check ')
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+
+    def write(self, name, text, track=True):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if track:
+            subprocess.run(['git', '-C', str(self.root), 'add', name], check=True)
+
+    def check(self):
+        return subprocess.run([sys.executable, str(CHECKER), '--root', str(self.root)], capture_output=True, text=True)
+
+
+class Labels(Fixture):
+
+    def test_a_comment_opening_with_a_provenance_label_is_reported_with_its_place_and_fix(self):
+        # Rule: review rounds, live runs, incidents and attempt names are history, whatever the comment marker.
+        cases = {
+            'a.py': (comment('#', 'Review (Codex): a retried send keeps its id.'), 'Review (Codex):'),
+            'b.js': (comment('//', 'Audit A5: the report names its target.'), 'Audit A5:'),
+            'c.py': (comment('#', 'Re-review F1: the lock is held while reading.'), 'Re-review F1:'),
+            'd.sh': (comment('#', 'Live (jose, Pi): a ticket is one file.'), 'Live (jose, Pi):'),
+            'e.ts': (comment(' *', 'Codex review: the panel survives a restart.'), 'Codex review:'),
+            'f.py': ('"""' + 'Review 6, gap 10: the stop waits once."""\n', 'Review 6, gap 10:'),
+            'g.sql': (comment('--', 'Seen live: the index is rebuilt.'), 'Seen live:'),
+            'h.py': (comment('#', 'Follow-up 1 (host checks): the blocker holds.'), 'Follow-up 1 (host checks):'),
+            'i.py': (comment('#', 'Decision 2: the newest record wins.'), 'Decision 2:'),
+            'j.py': (comment('#', 'E4 claude builder 01: the branch stays.'), 'E4 claude builder 01:'),
+            'k.py': ('assert sent' + comment('  #', 'Review (Codex).'), 'Review (Codex).'),
+            'l.py': (comment('#', 'User (a dated note): the card stays.'), 'User (a dated note):'),
+            'm.py': (comment('#', "Re-review 3 (main's rule): the cwd decides."), "Re-review 3 (main's rule):"),
+            'n.py': (comment('#', 'Review 1, re-review F1: the branch is gone.'), 'Review 1, re-review F1:'),
+            'o.py': (comment('#', 'Gap 22 (gate half), audit A8: attribution decides.'),
+                     'Gap 22 (gate half), audit A8:'),
+            'p.py': (comment('#', 'Gap 17 on Pi: the extension obeys the check.'), 'Gap 17 on Pi:'),
+        }
+        for name, (text, _) in cases.items():
+            self.write(name, text)
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        for name, (_, label) in cases.items():
+            with self.subTest(name=name):
+                self.assertIn(f'{name}:1: error provenance-label "{label}": {FIX}', lines)
+        self.assertEqual(len(lines), len(cases), result.stdout)
+
+    def test_a_rule_tagged_with_its_origin_is_reported_and_one_naming_its_contract_stays(self):
+        # Rule: a review round, ledger row, run or card named in a rule's parentheses is history; a bare rule, a
+        # number or the contract it comes from is not (standards/code-comments.md keeps an ADR citation).
+        tagged = {'a.py': 'Rule (T15 review G7):', 'b.py': 'Rule (ledger A1):', 'c.py': 'Rule (card-confirm):',
+                  'd.py': 'Rule (T12.2):', 'e.py': 'Rule (live check):', 'f.py': 'Rule (outcome B):'}
+        kept = {'g.py': 'Rule: a header has a type.', 'h.py': 'Rule 2: the newest record wins.',
+                'i.py': 'Rule (standards/titles.md): a title names its outcome.',
+                'j.py': "Rule (git's summary-line convention): at most 72 characters.",
+                'k.py': 'Rule (ADR 0022): a sandbox is proven before launch.'}
+        for name, body in {**tagged, **kept}.items():
+            self.write(name, comment('#', body if body in kept.values() else body + ' the rule.'))
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'{name}:1: error provenance-label "{label}": {FIX}' for name, label in tagged.items()])
+
+    def test_provenance_inside_a_comment_is_reported_and_the_same_text_in_code_is_not(self):
+        # Rule: a date, a ledger row, a review attribution or an item number in a comment's text is history too; a
+        # string or code holding the same text is no comment.
+        found = {'a.py': (comment('#', 'Kept since 2026-11-07, when the runner moved.'), '2026-11-07'),
+                 'b.py': (comment('#', 'The order matters (ledger R17).'), 'ledger R17'),
+                 'c.js': (comment('//', 'A retry keeps its id (Codex review: lost ids).'), '(Codex review: lost ids)'),
+                 'd.py': (comment('#', 'The lock is held while reading (T10).'), '(T10)'),
+                 'd2.py': (comment('#', 'The session alone decides (T10, replacing the cwd).'), '(T10,'),
+                 'e.py': (comment('#', 'The pane closes first; Live (a run): the tab stayed.'), 'Live (a run):')}
+        for name, (text, _) in found.items():
+            self.write(name, text)
+        self.write('f.py', 'DATE = "2026-11-07"\nprint("Review (Codex): rerun")\nROW = "ledger R17 (T10)"\n')
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'{name}:1: error provenance-label "{label}": {FIX}' for name, (_, label) in found.items()])
+
+    def test_every_tracked_text_file_is_read_whatever_its_language_and_markdown_json_binaries_untracked_are_not(self):
+        # Rule: no language list decides what is read (a lexer for four languages was removed for skipping the
+        # rest); Markdown and JSON are check_docs.py's, and only what git tracks in the working tree is judged.
+        found = {'tool': '#!/bin/sh\n' + comment('#', 'Review (Codex): the flag is required.'),
+                 'src/lib.rs': comment('//', 'Audit A5: the buffer is bounded.'),
+                 'ci.yaml': comment('#', 'Live (a run): the cache is keyed by version.')}
+        for name, text in found.items():
+            self.write(name, text)
+        self.write('notes.md', comment('#', 'Review (Codex): a heading'))
+        self.write('data.json', '{"a": 1}' + comment(' #', 'Review (Codex): x'))
+        (self.root / 'blob.bin').write_bytes(b'\0\1\n' + comment('#', 'Review (Codex): x').encode())
+        subprocess.run(['git', '-C', str(self.root), 'add', 'blob.bin'], check=True)
+        self.write('draft.py', comment('#', 'Review (Codex): not added yet'), track=False)
+        self.write('gone.py', comment('#', 'Review (Codex): deleted on disk'))
+        (self.root / 'gone.py').unlink()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(sorted(line.split(':')[0] for line in result.stdout.splitlines()), sorted(found))
+        self.assertIn('tool:2: error provenance-label', result.stdout)
+
+    def test_a_comment_that_only_starts_with_a_label_word_is_not_a_label(self):
+        # Rule: the label shape is the word with an attribution, a number or nothing before its colon; a sentence
+        # that begins with the word is a comment's ordinary text.
+        for name, text in {'a.py': comment('#', 'Review target: the pinned base and head.'),
+                           'b.py': comment('#', 'User-facing text: what the panel prints.'),
+                           'c.py': comment('#', 'Live processes are listed first: newest at the top.'),
+                           'd.py': '"""Decision table: one row per state."""\n',
+                           'e.py': comment('#', 'Reviewer (any): the one that collected.'),
+                           'f.py': comment('#', 'the report goes back for') + comment('#', 'review.'),
+                           'g.py': comment('#', 'Users (several): each keeps a row.')}.items():
+            self.write(name, text)
+        result = self.check()
+        self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)
+
+
+    def test_a_root_outside_a_git_repository_is_invalid_input(self):
+        # Rule: the checker judges what git tracks, so without a repository it reports nothing and exits 2.
+        with tempfile.TemporaryDirectory(prefix='not a repo ') as other:
+            Path(other, 'a.py').write_text(comment('#', 'Review (Codex): x'))
+            result = subprocess.run([sys.executable, str(CHECKER), '--root', other], capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (2, ''), result.stderr)
+        self.assertIn('check_comments.py: not a git repository:', result.stderr)
+
+
+class Repository(unittest.TestCase):
+
+    def test_this_repository_s_comments_carry_no_provenance_label(self):
+        # Rule: the suite runs at each pushed commit and in CI, so a label committed past the pre-commit hook stops
+        # the push and fails the pull request.
+        result = subprocess.run([sys.executable, str(CHECKER), '--root', str(support.ROOT)], capture_output=True,
+                                text=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+
+if __name__ == '__main__':
+    unittest.main()
