@@ -4,8 +4,9 @@
 usage: check_comments.py [--root DIR]
 
 standards/code-comments.md puts history in commit messages; a comment states the rule it protects. Every tracked
-file is read from the working tree, whatever its language, through its comment markers; Markdown and JSON belong
-to check_docs.py. A finding exits 1; a root outside a git repository exits 2.
+file is read from the working tree, with no language list, through the common comment markers (#, //, /*, *, --
+and docstring quotes); Markdown and JSON belong to check_docs.py, and a symlink is read through its target. A
+finding exits 1; a root outside a git repository exits 2.
 """
 import argparse
 from pathlib import Path
@@ -14,24 +15,25 @@ import subprocess
 import sys
 
 FIX = 'state the rule the comment protects and put its history in the commit message (standards/code-comments.md)'
-# A comment's text: after a marker that opens the line, else after code and whitespace.
+# A comment's text: after a marker that opens the line, else after code and whitespace, string literals skipped.
 OPENER = re.compile(r'\s*(?:#(?!!)|//+|/\*+|\*(?!\*)|--(?=\s)|"""|\'\'\')\s*(.*)')
-INLINE = re.compile(r'\s(?:#|//)\s+(.*)')
-KEY = r'(?:Re-?review|Review|Live(?: checks?)?|Seen live|User|Audit|Incident|Retro|(?:Codex|Sonnet|Claude|Opus|Pi) review)'
+INLINE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\s(?:#|//)\s+(.*)')
+KEY = r'(?:Re-?review|Review|Live(?: checks?)?|Seen live|(?:Codex|Sonnet|Claude|Opus|Pi) review)'
+TAGGED = r'(?:User|Audit|Incident|Retro)'  # a label only with an attribution or number
 IDS = r'(?:,?\s+(?:[a-z][\w-]*\s+)?[A-Z]*\d[\w.\'/-]*)+'
 PAREN = r'\s*\([^)\n]{1,60}\)'
 SUFFIX = f'(?:{IDS}(?:{PAREN})?|{PAREN})'
 # Inside a rule's parentheses: a review round, ledger row, run, card or item number, or a run's own note.
 ORIGIN = r'(?i:\breview|\bledger\b|\blive\b|\bretro|\boutcome\b|\bcard-|\bcodex\b|\bsonnet\b|\bclaude\b|\bpi\b)|\b[TRGF]\d|:'
 LABEL = re.compile('|'.join((
-    KEY + '(?:' + SUFFIX + r'?\s*:|' + SUFFIX + r'\.?\s*$)',
+    f'{KEY}(?:{SUFFIX})?\\s*:|(?:{KEY}|{TAGGED}){SUFFIX}(?:\\s*:|\\.?\\s*$)',
     r'Rule\s*\((?=[^)\n]*?(?:' + ORIGIN + r'))(?:[^)\n]*\)\s*:|[^)\n:]*:)',
     r'(?:Decision|Gap|Finding|Follow-up) \d+\b[^:\n]{0,40}:',
     r'E\d+(?: D\d+)?(?:\s*:|(?: \w+)? (?:builder|reviewer|verifier)\b[^:\n]{0,20}:)',
 )))
 # Anywhere in a comment's text: a date, a ledger row, a review attribution, an item number, a live run.
 EMBEDDED = re.compile('|'.join((
-    r'\b20\d\d-[01]\d-[0-3]\d\b',
+    r'\b20\d\d-[01]\d-[0-3]\d(?!\d)',
     r'\bledger [A-Z]\d+\b',
     r'\((?:(?:Codex|Sonnet|Claude|Opus|Pi) review|Re-?review|Review\b)[^)\n]{0,40}\)?',
     r'\(T\d+(?:\.\d+)?[),]',
@@ -40,8 +42,10 @@ EMBEDDED = re.compile('|'.join((
 
 
 def comment_text(line):
-    match = OPENER.match(line) or INLINE.search(line)
-    return match.group(1) if match else None
+    match = OPENER.match(line)
+    if match:
+        return match.group(1)
+    return next((token.group(1) for token in INLINE.finditer(line) if token.group(1) is not None), None)
 
 
 def labels(text):
@@ -64,7 +68,7 @@ def main():
     found = 0
     for name in sorted(listed.stdout.decode().split('\0')):
         path = root / name
-        if not name or path.suffix in ('.md', '.json') or not path.is_file():
+        if not name or path.suffix in ('.md', '.json') or path.is_symlink() or not path.is_file():
             continue
         data = path.read_bytes()
         if b'\0' in data:  # binary

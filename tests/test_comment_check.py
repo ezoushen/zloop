@@ -90,8 +90,9 @@ class Labels(Fixture):
 
     def test_provenance_inside_a_comment_is_reported_and_the_same_text_in_code_is_not(self):
         # Rule: a date, a ledger row, a review attribution or an item number in a comment's text is history too; a
-        # string or code holding the same text is no comment.
+        # string or code holding the same text is no comment, though a comment follows it on the line.
         found = {'a.py': (comment('#', 'Kept since 2026-11-07, when the runner moved.'), '2026-11-07'),
+                 'a2.py': (comment('#', 'Seen at 2026-11-07T10:00Z on the runner.'), '2026-11-07'),
                  'b.py': (comment('#', 'The order matters (ledger R17).'), 'ledger R17'),
                  'c.js': (comment('//', 'A retry keeps its id (Codex review: lost ids).'), '(Codex review: lost ids)'),
                  'd.py': (comment('#', 'The lock is held while reading (T10).'), '(T10)'),
@@ -99,7 +100,10 @@ class Labels(Fixture):
                  'e.py': (comment('#', 'The pane closes first; Live (a run): the tab stayed.'), 'Live (a run):')}
         for name, (text, _) in found.items():
             self.write(name, text)
-        self.write('f.py', 'DATE = "2026-11-07"\nprint("Review (Codex): rerun")\nROW = "ledger R17 (T10)"\n')
+        self.write('f.py', 'DATE = "2026-11-07"\nprint("Review (Codex): rerun")\nROW = "ledger R17 (T10)"\n'
+                   'MSG = "see # Review (Codex): x"\nPATH = \'a // 2026-11-07 here\'\n')
+        found['g.py'] = ('print("it\'s")' + comment('  #', 'Review (Codex): the quote is closed.'), 'Review (Codex):')
+        self.write('g.py', found['g.py'][0])
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(result.stdout.splitlines(),
@@ -107,7 +111,8 @@ class Labels(Fixture):
 
     def test_every_tracked_text_file_is_read_whatever_its_language_and_markdown_json_binaries_untracked_are_not(self):
         # Rule: no language list decides what is read (a lexer for four languages was removed for skipping the
-        # rest); Markdown and JSON are check_docs.py's, and only what git tracks in the working tree is judged.
+        # rest); Markdown and JSON are check_docs.py's, only what git tracks in the working tree is judged, and a
+        # symlink is read through its target alone.
         found = {'tool': '#!/bin/sh\n' + comment('#', 'Review (Codex): the flag is required.'),
                  'src/lib.rs': comment('//', 'Audit A5: the buffer is bounded.'),
                  'ci.yaml': comment('#', 'Live (a run): the cache is keyed by version.')}
@@ -118,6 +123,8 @@ class Labels(Fixture):
         (self.root / 'blob.bin').write_bytes(b'\0\1\n' + comment('#', 'Review (Codex): x').encode())
         subprocess.run(['git', '-C', str(self.root), 'add', 'blob.bin'], check=True)
         self.write('draft.py', comment('#', 'Review (Codex): not added yet'), track=False)
+        (self.root / 'alias.rs').symlink_to('src/lib.rs')
+        subprocess.run(['git', '-C', str(self.root), 'add', 'alias.rs'], check=True)
         self.write('gone.py', comment('#', 'Review (Codex): deleted on disk'))
         (self.root / 'gone.py').unlink()
         result = self.check()
@@ -126,15 +133,18 @@ class Labels(Fixture):
         self.assertIn('tool:2: error provenance-label', result.stdout)
 
     def test_a_comment_that_only_starts_with_a_label_word_is_not_a_label(self):
-        # Rule: the label shape is the word with an attribution, a number or nothing before its colon; a sentence
-        # that begins with the word is a comment's ordinary text.
+        # Rule: the label shape is the word with an attribution, a number or nothing before its colon (User,
+        # Incident, Audit and Retro need an attribution or number); a sentence that begins with the word is a
+        # comment's ordinary text.
         for name, text in {'a.py': comment('#', 'Review target: the pinned base and head.'),
                            'b.py': comment('#', 'User-facing text: what the panel prints.'),
                            'c.py': comment('#', 'Live processes are listed first: newest at the top.'),
                            'd.py': '"""Decision table: one row per state."""\n',
                            'e.py': comment('#', 'Reviewer (any): the one that collected.'),
                            'f.py': comment('#', 'the report goes back for') + comment('#', 'review.'),
-                           'g.py': comment('#', 'Users (several): each keeps a row.')}.items():
+                           'g.py': comment('#', 'Users (several): each keeps a row.'),
+                           'h.py': comment('#', 'User: the account that owns the token.'),
+                           'i.py': comment('#', 'Incident: the pager rota for the service.')}.items():
             self.write(name, text)
         result = self.check()
         self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)
