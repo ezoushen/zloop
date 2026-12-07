@@ -33,6 +33,10 @@ whole-repository check on each pushed commit, as does `tests/test_cross_host.py`
 Other hosts rely on the Git hooks: enable them once per clone with
 `git config core.hooksPath .githooks`.
 
+Comments outside Markdown and JSON are held by [check_comments.py](check_comments.py): the pre-commit hook and the
+suite refuse provenance labels (review rounds, runs, dates) in them. [audit_scope.py](audit_scope.py) lists what the
+periodic doc re-audit (`docs/doc-audit.md`) reads.
+
 [config.json](config.json) says which files are agent docs, which files' links
 count, where code names doc paths, the byte budget, the recorded debt and the `glossary` files, one
 vocabulary split by context, whose `_Avoid_` phrases agent docs must not use.

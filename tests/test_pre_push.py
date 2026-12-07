@@ -127,5 +127,55 @@ class PrePush(HookRepo):
         self.assertNotIn('checking', deleted.stderr)
 
 
+    def test_a_push_says_a_doc_reaudit_is_due_once_25_files_changed_since_the_audit_tag(self):
+        # Rule: a re-audit reads what changed since the last audited head (docs/doc-audit.md), so the push names it
+        # once 25 files changed; the notice never stops a push, and no audit tag means no notice.
+        self.assertEqual(self.commit().returncode, 0)
+        untagged = self.push('main')
+        self.assertEqual(untagged.returncode, 0, untagged.stdout + untagged.stderr)
+        self.assertNotIn('re-audit', untagged.stderr)
+        git(self.root, *IDENTITY, 'tag', '-a', 'audit/docs-2026-01-02', '-m', 'audited')
+        for index in range(22):
+            (self.root / f'data/{index}.txt').parent.mkdir(exist_ok=True)
+            (self.root / f'data/{index}.txt').write_text('x\n')
+        self.assertEqual(self.commit().returncode, 0)
+        # A move counts as its old and its new path, as audit_scope.py counts it: 22 + 2 = 24, one short.
+        git(self.root, 'mv', 'scripts/run.py', 'scripts/go.py')
+        self.assertEqual(self.commit().returncode, 0)
+        below = self.push('main')
+        self.assertEqual(below.returncode, 0, below.stdout + below.stderr)
+        self.assertNotIn('re-audit', below.stderr)
+        (self.root / 'data/last.txt').write_text('x\n')
+        self.assertEqual(self.commit().returncode, 0)
+        git(self.root, *IDENTITY, 'tag', '-a', 'v1', '-m', 'a release')  # a later tag of another kind is not an audit
+        due = self.push('main')
+        self.assertEqual(due.returncode, 0, due.stdout + due.stderr)
+        self.assertIn('pre-push: 25 files changed since audit/docs-2026-01-02; a doc re-audit is due '
+                      '(docs/doc-audit.md)', due.stderr)
+        again = self.push('main')  # nothing new to push, so nothing is measured
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertNotIn('re-audit', again.stderr)
+
+    def test_the_reaudit_notice_judges_every_pushed_ref_whatever_their_order(self):
+        # Rule: a push of several refs is due when any of them is, whichever git lists first or last; a lightweight
+        # audit tag counts as well.
+        self.assertEqual(self.commit().returncode, 0)
+        git(self.root, *IDENTITY, 'tag', 'audit/docs-2026-01-02')
+        git(self.root, 'checkout', '-q', '-b', 'wide')
+        for index in range(25):
+            (self.root / f'data/{index}.txt').parent.mkdir(exist_ok=True)
+            (self.root / f'data/{index}.txt').write_text('x\n')
+        self.assertEqual(self.commit().returncode, 0)
+        for turn, order in enumerate((('wide', 'main'), ('main', 'wide'))):
+            with self.subTest(order=order):
+                for branch in ('wide', 'main'):  # a new commit on each, so both are pushed again
+                    git(self.root, 'checkout', '-q', branch)
+                    (self.root / f'{branch}-{turn}.txt').write_text('x\n')
+                    self.assertEqual(self.commit().returncode, 0)
+                result = self.push(*order)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'pre-push: {26 + turn} files changed since audit/docs-2026-01-02; a doc re-audit is '
+                              'due', result.stderr)
+
 if __name__ == '__main__':
     unittest.main()

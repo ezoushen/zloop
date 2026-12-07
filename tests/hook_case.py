@@ -12,7 +12,7 @@ import unittest
 import support
 from test_doc_checker import CHECKER, CONFIG, GUIDE, SKILL, git
 
-IDENTITY = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
+IDENTITY = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false']
 
 
 class HookRepo(unittest.TestCase):
@@ -39,7 +39,7 @@ class HookRepo(unittest.TestCase):
         self.addCleanup(self.stop_stragglers)
         skill = self.root / '.agents/skills/writing-agent-docs'
         skill.mkdir(parents=True)
-        for module in ('check_docs.py', 'architecture.py'):
+        for module in ('check_docs.py', 'architecture.py', 'check_comments.py'):
             (skill / module).write_text((CHECKER.parent / module).read_text())
         (skill / 'config.json').write_text(json.dumps(CONFIG))
         for hook in ('pre-commit', 'pre-push'):
