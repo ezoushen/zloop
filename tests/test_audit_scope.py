@@ -24,7 +24,9 @@ class Fixture(unittest.TestCase):
                     'docs/guide.md': '# Guide\n\nRun `scripts/send.py` to send.\n',
                     'tests/test_send.py': '# send.py keeps the order.\n',
                     'docs/other.md': '# Other\n\nNothing about sending.\n',
-                    'tools/resend.py': '# resend.py and data_send.py are other files.\n'})
+                    'tools/resend.py': '# resend.py and data_send.py are other files.\n',
+                    'notes/run.md': 'python3 "<plugin_root>/scripts/send.py"\n',
+                    'tools/links.py': '# docs/other.md lists the rest.\n'})
         self.commit()
         self.git('tag', '-a', 'audit/docs-2026-01-01', '-m', 'audited')
 
@@ -56,9 +58,28 @@ class Scope(Fixture):
         result = self.scope()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
-                         ['audit/docs-2026-01-01: 1 changed, 3 to read',
+                         ['audit/docs-2026-01-01: 1 changed, 4 to read',
                           'source: scripts/send.py tests/test_send.py',
-                          'markdown: docs/guide.md'])
+                          'markdown: docs/guide.md notes/run.md'])
+
+    def test_nothing_changed_since_the_tag_lists_nothing(self):
+        # Rule: with no changed file there is no name to look for, so nothing else is read either.
+        result = self.scope()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['audit/docs-2026-01-01: 0 changed, 0 to read', 'source:',
+                                                      'markdown:'])
+
+    def test_a_path_with_a_space_or_a_non_ascii_letter_is_listed_whole_and_quoted(self):
+        # Rule: git quotes such paths in its plain output; they are read and printed whole, quoted for a shell.
+        self.files({'tools/sp ace.py': 'x = 1\n', 'docs/\u00e9t\u00e9.md': '# Summer\n\nSee tools/sp ace.py.\n'})
+        self.commit()
+        self.git('tag', '-a', 'audit/docs-2026-02-01', '-m', 'audited')
+        self.files({'tools/sp ace.py': 'x = 2\n'})
+        self.commit()
+        result = self.scope()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['audit/docs-2026-02-01: 1 changed, 2 to read',
+                                                      "source: 'tools/sp ace.py'", "markdown: 'docs/\u00e9t\u00e9.md'"])
 
 
     def test_a_renamed_or_deleted_file_s_old_path_still_finds_the_files_naming_it(self):
@@ -69,9 +90,9 @@ class Scope(Fixture):
         result = self.scope()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
-                         ['audit/docs-2026-01-01: 3 changed, 3 to read',
-                          'source: scripts/post.py tests/test_send.py',
-                          'markdown: docs/guide.md'])
+                         ['audit/docs-2026-01-01: 3 changed, 5 to read',
+                          'source: scripts/post.py tests/test_send.py tools/links.py',
+                          'markdown: docs/guide.md notes/run.md'])
 
     def test_a_basename_several_tracked_files_share_matches_only_by_its_full_path(self):
         # Rule: a shared name such as SKILL.md says nothing about which file is meant, so only the path counts.
@@ -88,7 +109,8 @@ class Scope(Fixture):
                           'markdown: docs/map.md guides/a/SKILL.md'])
 
     def test_records_are_not_read_again_even_when_they_name_or_are_a_changed_file(self):
-        # Rule: ADRs and rehearsals record what was decided or seen then; an audit reads them but never rewrites them.
+        # Rule: ADRs and rehearsals record what was decided or seen then and are never rewritten, so a re-audit
+        # leaves them out.
         self.files({'docs/adr/0001-send.md': '# Send retries\n\nscripts/send.py retries.\n',
                     'docs/rehearsals/first.md': '# First\n\nsend.py ran.\n'})
         self.commit()
@@ -99,8 +121,8 @@ class Scope(Fixture):
         result = self.scope()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
-                         ['audit/docs-2026-02-01: 2 changed, 3 to read',
-                          'source: scripts/send.py tests/test_send.py', 'markdown: docs/guide.md'])
+                         ['audit/docs-2026-02-01: 2 changed, 4 to read',
+                          'source: scripts/send.py tests/test_send.py', 'markdown: docs/guide.md notes/run.md'])
 
     def test_only_regular_files_on_disk_are_read(self):
         # Rule: a tracked symlink, to a folder or to a file, is read through its target alone, and a file deleted on
@@ -114,8 +136,8 @@ class Scope(Fixture):
         result = self.scope()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
-                         ['audit/docs-2026-01-01: 3 changed, 3 to read',
-                          'source: scripts/send.py tests/test_send.py', 'markdown: docs/guide.md'])
+                         ['audit/docs-2026-01-01: 3 changed, 4 to read',
+                          'source: scripts/send.py tests/test_send.py', 'markdown: docs/guide.md notes/run.md'])
 
     def test_without_an_audit_tag_the_whole_project_is_audited_instead(self):
         # Rule: with no audited head there is nothing to diff against, so the listing refuses and says what to run.
@@ -124,6 +146,22 @@ class Scope(Fixture):
         self.assertEqual((result.returncode, result.stdout), (2, ''), result.stderr)
         self.assertEqual(result.stderr.strip(), 'audit_scope.py: no audit/docs-* tag before HEAD; audit the whole '
                                                 'project instead (/zloop:remediate --project)')
+
+    def test_a_relative_markdown_link_names_its_target_and_a_longer_name_does_not(self):
+        # Rule: a link such as ../SKILL.md names the file it resolves to, even under a shared basename; a path that
+        # continues into a longer name (SKILL.md.bak) names another file.
+        self.files({'guides/a/SKILL.md': '# A\n', 'guides/a/jobs/run.md': 'Back to [the skill](../SKILL.md).\n',
+                    'guides/b/SKILL.md': '# B\n', 'guides/b/jobs/x.md': 'Back to [the skill](../SKILL.md).\n',
+                    'notes/bak.md': 'An old copy: guides/a/SKILL.md.bak\n'})
+        self.commit()
+        self.git('tag', '-a', 'audit/docs-2026-02-01', '-m', 'audited')
+        self.files({'guides/a/SKILL.md': '# A, changed\n'})
+        self.commit()
+        result = self.scope()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['audit/docs-2026-02-01: 1 changed, 2 to read', 'source:',
+                                                      'markdown: guides/a/SKILL.md guides/a/jobs/run.md'])
+
 
 if __name__ == '__main__':
     unittest.main()

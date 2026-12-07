@@ -17,14 +17,14 @@ import sys
 FIX = 'state the rule the comment protects and put its history in the commit message (standards/code-comments.md)'
 # A comment's text: after a marker that opens the line, else after code and whitespace, string literals skipped.
 OPENER = re.compile(r'\s*(?:#(?!!)|//+|/\*+|\*(?!\*)|--(?=\s)|"""|\'\'\')\s*(.*)')
-INLINE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\s(?:#|//)\s+(.*)')
+INLINE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`|\s(?:#|//|/\*)\s*(.*)')
 KEY = r'(?:Re-?review|Review|Live(?: checks?)?|Seen live|(?:Codex|Sonnet|Claude|Opus|Pi) review)'
 TAGGED = r'(?:User|Audit|Incident|Retro)'  # a label only with an attribution or number
 IDS = r'(?:,?\s+(?:[a-z][\w-]*\s+)?[A-Z]*\d[\w.\'/-]*)+'
 PAREN = r'\s*\([^)\n]{1,60}\)'
 SUFFIX = f'(?:{IDS}(?:{PAREN})?|{PAREN})'
-# Inside a rule's parentheses: a review round, ledger row, run, card or item number, or a run's own note.
-ORIGIN = r'(?i:\breview|\bledger\b|\blive\b|\bretro|\boutcome\b|\bcard-|\bcodex\b|\bsonnet\b|\bclaude\b|\bpi\b)|\b[TRGF]\d|:'
+# Inside a rule's parentheses: a review round, ledger row, run, card or item number, or a run's own note ("x: ...").
+ORIGIN = r'(?i:\breview|\bledger\b|\blive\b|\bretro|\boutcome\b|\bcard-|\bcodex\b|\bsonnet\b|\bclaude\b|\bpi\b)|\b[TRGF]\d|:(?=\s)'
 LABEL = re.compile('|'.join((
     f'{KEY}(?:{SUFFIX})?\\s*:|(?:{KEY}|{TAGGED}){SUFFIX}(?:\\s*:|\\.?\\s*$)',
     r'Rule\s*\((?=[^)\n]*?(?:' + ORIGIN + r'))(?:[^)\n]*\)\s*:|[^)\n:]*:)',

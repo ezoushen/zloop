@@ -1,31 +1,32 @@
 # Doc audit
 
-The newest `audit/docs-<date>` tag marks the last commit at which every comment block, docstring and Markdown doc
-was read against [code comments](../standards/code-comments.md) and the
+The last `audit/docs-<date>` tag on `main`'s history marks the last commit at which every comment block, docstring
+and Markdown doc was read against [code comments](../standards/code-comments.md) and the
 [agent-doc practices](../.agents/skills/writing-agent-docs/practices.md). Between audits the pre-commit hook refuses
 history labels in comments ([development](development.md)); a claim that went stale when other code changed is
 found only by reading, so the audit is repeated over what changed.
 
 ## When
 
-`pre-push` prints that a re-audit is due once 25 files changed since the tag. Audit the whole project
-(`/zloop:remediate --project`, with the Markdown goal below for the docs) instead when no tag exists or when
-`standards/code-comments.md` or the practices changed, since they judge every file.
+`pre-push` prints that a re-audit is due once 25 files changed since the tag. Audit the whole project instead
+(`/zloop:remediate misleading-comments --project`, and the Markdown goal below with `--project`) when no tag exists
+or when `standards/code-comments.md` or the practices changed, since they judge every file.
 
 ## Run
 
-1. List the scope on `main`:
+1. On `main`, note the commit (`git rev-parse HEAD`) and list the scope:
    `python3 .agents/skills/writing-agent-docs/audit_scope.py`. It prints the files changed since the tag and every
    tracked file that names one by its path or by a basename no other file shares. Renamed and deleted paths are
-   searched too, and ADRs and rehearsals are left out, since they are read but never rewritten. It prints source
-   and Markdown files on separate lines. A 26-file window listed 96 files, about a third of a full audit's items:
-   18% in the changed files and 15% in the files naming them.
+   searched too. ADRs and rehearsals are left out: they record what was decided or seen then and are never
+   rewritten. Source and Markdown files are printed on separate lines, quoted for a shell. The files naming a
+   central script can outnumber the changed files, so expect the scope to be several times the change.
 2. `/zloop:remediate misleading-comments <source files>`. Its paths scope reads every comment in those files,
    not only changed lines.
 3. `/zloop:remediate "<the Markdown goal below>" <Markdown files>`.
-4. Once the repairs are merged and every listed file's items have a verdict, tag the merged head and push the tag:
-   `git tag -a audit/docs-<date> <head> -m "<what was read and repaired>"`. A partial run gets no tag, since the
-   next scope starts from it.
+4. Once the repairs are merged and every listed file's items have a verdict, tag the commit noted in step 1, not
+   the merged head, since a change that landed meanwhile was not read, and push the tag:
+   `git tag -a audit/docs-<date> <noted commit> -m "<what was read and repaired>"`. The repairs' own files come back
+   in the next scope. A partial run gets no tag, since the next scope starts from it.
 
 ## The Markdown goal
 

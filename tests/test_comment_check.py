@@ -61,6 +61,8 @@ class Labels(Fixture):
             'o.py': (comment('#', 'Gap 22 (gate half), audit A8: attribution decides.'),
                      'Gap 22 (gate half), audit A8:'),
             'p.py': (comment('#', 'Gap 17 on Pi: the extension obeys the check.'), 'Gap 17 on Pi:'),
+            'q.py': ('x = 1 ' + '#' + 'Review (Codex): no space after the marker.\n', 'Review (Codex):'),
+            'r.js': ('run();' + comment(' /*', 'Review (Codex): a block comment after code. */'), 'Review (Codex):'),
         }
         for name, (text, _) in cases.items():
             self.write(name, text)
@@ -80,7 +82,8 @@ class Labels(Fixture):
         kept = {'g.py': 'Rule: a header has a type.', 'h.py': 'Rule 2: the newest record wins.',
                 'i.py': 'Rule (standards/titles.md): a title names its outcome.',
                 'j.py': "Rule (git's summary-line convention): at most 72 characters.",
-                'k.py': 'Rule (ADR 0022): a sandbox is proven before launch.'}
+                'k.py': 'Rule (ADR 0022): a sandbox is proven before launch.',
+                'l.py': 'Rule (https://example.org/spec#retries): three retries.'}
         for name, body in {**tagged, **kept}.items():
             self.write(name, comment('#', body if body in kept.values() else body + ' the rule.'))
         result = self.check()
@@ -102,6 +105,7 @@ class Labels(Fixture):
             self.write(name, text)
         self.write('f.py', 'DATE = "2026-11-07"\nprint("Review (Codex): rerun")\nROW = "ledger R17 (T10)"\n'
                    'MSG = "see # Review (Codex): x"\nPATH = \'a // 2026-11-07 here\'\n')
+        self.write('h.js', 'const x = `see // Review (Codex): an example`;\n')
         found['g.py'] = ('print("it\'s")' + comment('  #', 'Review (Codex): the quote is closed.'), 'Review (Codex):')
         self.write('g.py', found['g.py'][0])
         result = self.check()
@@ -110,8 +114,8 @@ class Labels(Fixture):
                          [f'{name}:1: error provenance-label "{label}": {FIX}' for name, (_, label) in found.items()])
 
     def test_every_tracked_text_file_is_read_whatever_its_language_and_markdown_json_binaries_untracked_are_not(self):
-        # Rule: no language list decides what is read (a lexer for four languages was removed for skipping the
-        # rest); Markdown and JSON are check_docs.py's, only what git tracks in the working tree is judged, and a
+        # Rule: no language list decides what is read, since a list silently skips every language it lacks;
+        # Markdown and JSON are check_docs.py's, only what git tracks in the working tree is judged, and a
         # symlink is read through its target alone.
         found = {'tool': '#!/bin/sh\n' + comment('#', 'Review (Codex): the flag is required.'),
                  'src/lib.rs': comment('//', 'Audit A5: the buffer is bounded.'),
@@ -144,7 +148,8 @@ class Labels(Fixture):
                            'f.py': comment('#', 'the report goes back for') + comment('#', 'review.'),
                            'g.py': comment('#', 'Users (several): each keeps a row.'),
                            'h.py': comment('#', 'User: the account that owns the token.'),
-                           'i.py': comment('#', 'Incident: the pager rota for the service.')}.items():
+                           'i.py': comment('#', 'Incident: the pager rota for the service.'),
+                           'j.py': comment('#', 'Audit: the log keeps every write.')}.items():
             self.write(name, text)
         result = self.check()
         self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)

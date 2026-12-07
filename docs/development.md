@@ -106,7 +106,7 @@ Enable the Git hooks once per clone with `git config core.hooksPath .githooks`:
   broken rule.
 - `pre-push` checks out each pushed commit into a temporary worktree and runs the
   whole-repo doc check and the suite there, so the result is the pushed code's. Once 25 files changed since the
-  newest `audit/docs-*` tag it also prints that a [doc re-audit](doc-audit.md) is due; that notice never stops a push.
+  last `audit/docs-*` tag it also prints that a [doc re-audit](doc-audit.md) is due; that notice never stops a push.
   Commits the remote already has are not rerun; an older commit without the checker
   or suite is pushed with a warning. The checks run in a session of their own, without
   a terminal: Ctrl-C or any signal to the hook reaches them once, as the same signal,
