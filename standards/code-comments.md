@@ -13,7 +13,8 @@ units, boundaries, failures, ownership or lifecycle), each claim supported by th
 accepted contract and code. When code and docs disagree, report the mismatch
 rather than invent a guarantee or weaken the docs to excuse a bug; a comments-only
 assignment changes no runtime behavior. History, progress notes, review rounds and
-ADR/ticket/PR identifiers belong in commit messages. Preserve machine-consumed
+ADR/ticket/PR identifiers belong in commit messages; an ADR identifier that names
+the contract the code or test checks is a citation and stays. Preserve machine-consumed
 syntax such as directives, pragmas, generated markers and license notices.
 Check changed comments and docs: re-read them against the contract,
 implementation and callers, and run the project's existing doc checks; prose
