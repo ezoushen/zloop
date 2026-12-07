@@ -143,6 +143,8 @@ def observe(path, runtime, session, worktree, *, t3_option=None):
             for option in selection.get('options') or []:
                 if option.get('id') in known_options:
                     observed['effort'] = option.get('value')
+        observed = {key: value for key, value in observed.items()
+                    if isinstance(value, str) and value.strip()}
         return {'observed': observed, 'cwd': None, 'source': str(path)}
     if runtime == 'opencode':
         exported = json.loads(path.read_bytes())

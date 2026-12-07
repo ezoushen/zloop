@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from lifecycle_case import WorkerLifecycleCase, SCRIPT
+from journal_store import execution_status
 import dispatch_state
 import support
 import worker_lifecycle as worker_lifecycle_module
@@ -785,6 +786,25 @@ else:
         self.record('startup', attempt='pi-pi/1', native=str(native))
         self.assertFalse(self.cli('status', '--attempt', 'pi-pi/1')['attempts'][0]['verified'])
         self.assertFalse(self.cli('gate', '--stage', 'work', '--attempt', 'pi-pi/1', code=1)['complete'])
+
+    def test_startup_omits_unknown_t3_controls(self):
+        thread = self.resolved_route('pi', 'pi', effort='high')
+        attempt = f'{thread}/1'
+        self.register(attempt, assignment=thread, session=thread, worker=thread,
+                      runtime='t3', t3={'thread': thread})
+        native = self.snapshot(thread)
+        record = json.loads(native.read_text())
+        del record['thread']['model']
+        record['thread']['status'] = ' '
+        record['configuration'] = {'threadId': thread, 'modelSelection': {
+            'instanceId': 'pi', 'options': [{'id': 'thinking'}]}}
+        native.write_text(json.dumps(record))
+
+        self.record('startup', attempt=attempt, native=str(native))
+        saved = self.cli('status', '--attempt', attempt)['attempts'][0]
+        self.assertEqual(execution_status(saved), 'unverified')
+        self.assertEqual(saved['observed'], {'runtime': 't3', 'provider': 'pi'})
+        self.assertFalse(saved['verified'])
 
     def test_t3_configuration_proves_requested_thinking_for_each_provider(self):
         options = {'claude': 'effort', 'codex': 'reasoningEffort', 'pi': 'thinking', 'opencode': 'variant'}
