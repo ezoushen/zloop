@@ -63,6 +63,7 @@ class CapabilityProbe(unittest.TestCase):
             '    if event in ("subprocess.Popen", "tempfile.mkstemp"):\n'
             '        raise AssertionError(event)\n'
             'sys.pycache_prefix = None\n'
+            'sys.dont_write_bytecode = False\n'
             'sys.argv = sys.argv[1:]\n'
             'sys.addaudithook(reject_probe)\n'
             'runpy.run_path(sys.argv[0], run_name="__main__")\n'
@@ -78,6 +79,26 @@ class CapabilityProbe(unittest.TestCase):
                 self.assertEqual(result.stdout, '')
                 self.assertEqual(result.stderr, 'usage: capability_probe.py\n')
                 self.assertEqual(sorted(self.root.rglob('*')), before)
+
+    def test_ticket_needs_keeps_its_parser_when_the_import_path_is_restored(self):
+        ticket = self.root / 'ticket.md'
+        ticket.write_text('---\nneeds: [network, docker]\n---\n')
+        run_script = (
+            'import importlib.util, json, sys\n'
+            'source, ticket = sys.argv[1:]\n'
+            'spec = importlib.util.spec_from_file_location("capability_probe", source)\n'
+            'probe = importlib.util.module_from_spec(spec)\n'
+            'path = sys.path.copy()\n'
+            'spec.loader.exec_module(probe)\n'
+            'sys.path[:] = path\n'
+            'print(json.dumps(probe.ticket_needs(ticket)))\n'
+        )
+        result = subprocess.run(
+            [sys.executable, '-I', '-B', '-c', run_script, str(PROBE), str(ticket)],
+            capture_output=True, text=True, cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout), ['network', 'docker'])
 
     def test_a_probe_reports_each_capability_available_with_its_evidence(self):
         self.stub_all(True)
