@@ -127,5 +127,24 @@ class PrePush(HookRepo):
         self.assertNotIn('checking', deleted.stderr)
 
 
+    def test_a_push_says_a_doc_reaudit_is_due_once_25_files_changed_since_the_audit_tag(self):
+        # Rule: a re-audit reads what changed since the last audited head (docs/doc-audit.md), so the push names it
+        # once 25 files changed; the notice never stops a push, and no audit tag means no notice.
+        self.assertEqual(self.commit().returncode, 0)
+        untagged = self.push('main')
+        self.assertEqual(untagged.returncode, 0, untagged.stdout + untagged.stderr)
+        self.assertNotIn('re-audit', untagged.stderr)
+        git(self.root, *IDENTITY, 'tag', '-a', 'audit/docs-2026-01-02', '-m', 'audited')
+        for count, due in ((24, False), (1, True)):
+            for index in range(count):
+                (self.root / f'data/{due}-{index}.txt').parent.mkdir(exist_ok=True)
+                (self.root / f'data/{due}-{index}.txt').write_text('x\n')
+            self.assertEqual(self.commit().returncode, 0)
+            result = self.push('main')
+            with self.subTest(changed=24 + due):
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                notice = 'pre-push: 25 files changed since audit/docs-2026-01-02; a doc re-audit is due (docs/doc-audit.md)'
+                self.assertEqual(notice in result.stderr, due, result.stderr)
+
 if __name__ == '__main__':
     unittest.main()

@@ -130,4 +130,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
   tested="$tested$commit "
 done
+# Comments and docs were last read whole at the newest audit/docs-* tag; past 25 changed files a re-audit is due.
+if [ "$tested" != ' ' ] && audit=$(git describe --tags --abbrev=0 --match 'audit/docs-*' "$commit" 2>/dev/null </dev/null); then
+  changed=$(git diff --name-only "$audit" "$commit" </dev/null | wc -l | tr -d ' ')
+  [ "$changed" -ge 25 ] && echo "pre-push: $changed files changed since $audit; a doc re-audit is due (docs/doc-audit.md)" >&2
+fi
 exit 0
