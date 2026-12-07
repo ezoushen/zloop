@@ -99,6 +99,22 @@ class PreCommit(HookRepo):
         accepted = self.commit()
         self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
 
+    def test_the_label_check_judges_what_the_commit_records_not_the_working_tree(self):
+        # Rule: a label on disk but not staged does not block a commit, and one in a file the commit takes from
+        # disk (a path argument, -a) is refused, since git hands the hook the index it is about to record.
+        self.assertEqual(self.commit().returncode, 0)
+        (self.root / 'scripts/run.py').write_text("GUIDE = 'shared/guide.md'\n" + '# ' + 'Review (Codex): on disk.\n')
+        (self.root / 'scripts/other.py').write_text('x = 1\n')
+        git(self.root, 'add', 'scripts/other.py')
+        commit = ['git', '-C', str(self.root), *IDENTITY, 'commit', '-qm', 'change']
+        staged = subprocess.run(commit, capture_output=True, text=True, env=self.env)
+        self.assertEqual(staged.returncode, 0, staged.stdout + staged.stderr)
+        for flags in (['scripts/run.py'], ['-a']):
+            with self.subTest(flags=flags):
+                taken = subprocess.run(commit + flags, capture_output=True, text=True, env=self.env)
+                self.assertNotEqual(taken.returncode, 0)
+                self.assertIn('scripts/run.py:2: error provenance-label', taken.stdout + taken.stderr)
+
 class CommitMsg(HookRepo):
     """Rule (git's summary-line convention): a commit header is at most 72 characters, has a Conventional Commits
     type and no full stop; git's own and autosquash headers pass."""

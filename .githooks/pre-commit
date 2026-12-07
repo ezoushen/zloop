@@ -14,7 +14,8 @@ else
   python3 "$checker" || exit 1
 fi
 
-# Provenance labels in comments, in every tracked file of the working tree; the suite checks each pushed commit.
+# Provenance labels in comments, in every file as the index holds it (what is being committed); the suite checks
+# each pushed commit.
 python3 "$root/.agents/skills/writing-agent-docs/check_comments.py" --root "$root" || exit 1
 
 # Syntax of the staged Python and shell files, read from the index (what is being

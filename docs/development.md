@@ -96,8 +96,8 @@ Enable the Git hooks once per clone with `git config core.hooksPath .githooks`:
 - `pre-commit` (about a second) runs the doc checker on changed files and checks the
   syntax of staged Python and shell files. The doc check reads files as they are on
   disk, so unstaged edits and untracked docs count, not only what is staged. It also runs
-  `.agents/skills/writing-agent-docs/check_comments.py`, which reports provenance labels in the comments of the
-  tracked files other than Markdown and JSON (review rounds such as `Review (Codex):`, live runs, ledger rows, dates),
+  `.agents/skills/writing-agent-docs/check_comments.py`, which reports provenance labels in the comments of
+  every file as the index holds it (what the commit records), other than Markdown and JSON (review rounds such as `Review (Codex):`, live runs, ledger rows, dates),
   read through the common comment markers: a comment states its rule
   and the history goes in the commit message ([code comments](../standards/code-comments.md)).
   `tests/test_comment_check.py` runs it on the whole repository, so a label committed past the hook stops the push

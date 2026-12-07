@@ -63,6 +63,19 @@ class Labels(Fixture):
             'p.py': (comment('#', 'Gap 17 on Pi: the extension obeys the check.'), 'Gap 17 on Pi:'),
             'q.py': ('x = 1 ' + '#' + 'Review (Codex): no space after the marker.\n', 'Review (Codex):'),
             'r.js': ('run();' + comment(' /*', 'Review (Codex): a block comment after code. */'), 'Review (Codex):'),
+            's.js': ('run();' + comment(' //', 'Live (a run): a line comment after code.'), 'Live (a run):'),
+            't.c': (comment('/*', 'Re-review 2: the buffer is freed. */'), 'Re-review 2:'),
+            'u.py': ("'''" + "Review (Codex): a docstring in single quotes.'''\n", 'Review (Codex):'),
+            'v.py': ('r"""' + 'Review (Codex): a raw docstring."""\n', 'Review (Codex):'),
+            'w.py': ('half = n // 2' + comment('  #', 'Review (Codex): after floor division.'), 'Review (Codex):'),
+            'x.py': (comment('#', 'Sonnet review: the order holds.'), 'Sonnet review:'),
+            'y.py': (comment('#', 'Claude review: the order holds.'), 'Claude review:'),
+            'z.py': (comment('#', 'Opus review: the order holds.'), 'Opus review:'),
+            'za.py': (comment('#', 'Pi review: the order holds.'), 'Pi review:'),
+            'zb.py': (comment('#', 'E4 D5: the builder writes the report.'), 'E4 D5:'),
+            'zc.py': (comment('#', 'E4: the worker starts in its directory.'), 'E4:'),
+            'zd.py': (comment('#', 'E2 pi reviewer 03: the verdict stands.'), 'E2 pi reviewer 03:'),
+            'ze.py': (comment('#', 'E5 verifier: the gate ran.'), 'E5 verifier:'),
         }
         for name, (text, _) in cases.items():
             self.write(name, text)
@@ -77,13 +90,17 @@ class Labels(Fixture):
     def test_a_rule_tagged_with_its_origin_is_reported_and_one_naming_its_contract_stays(self):
         # Rule: a review round, ledger row, run or card named in a rule's parentheses is history; a bare rule, a
         # number or the contract it comes from is not (standards/code-comments.md keeps an ADR citation).
-        tagged = {'a.py': 'Rule (T15 review G7):', 'b.py': 'Rule (ledger A1):', 'c.py': 'Rule (card-confirm):',
-                  'd.py': 'Rule (T12.2):', 'e.py': 'Rule (live check):', 'f.py': 'Rule (outcome B):'}
+        tagged = {'a.py': 'Rule (second review):', 'b.py': 'Rule (ledger A1):', 'c.py': 'Rule (card-confirm):',
+                  'd.py': 'Rule (T12.2):', 'e.py': 'Rule (live check):', 'f.py': 'Rule (outcome B):',
+                  'f2.py': 'Rule (kit R06/R10):', 'f3.py': 'Rule (gap G7):', 'f4.py': 'Rule (F2 fix):',
+                  'f5.py': 'Rule (on Pi):'}
         kept = {'g.py': 'Rule: a header has a type.', 'h.py': 'Rule 2: the newest record wins.',
                 'i.py': 'Rule (standards/titles.md): a title names its outcome.',
                 'j.py': "Rule (git's summary-line convention): at most 72 characters.",
                 'k.py': 'Rule (ADR 0022): a sandbox is proven before launch.',
-                'l.py': 'Rule (https://example.org/spec#retries): three retries.'}
+                'l.py': 'Rule (https://example.org/spec#retries): three retries.',
+                'm.py': 'Rule (agents/reviewer.md): a finding quotes its evidence.',
+                'n.py': 'Rule (ADR 0022: sandbox isolation): a sandbox is proven before launch.'}
         for name, body in {**tagged, **kept}.items():
             self.write(name, comment('#', body if body in kept.values() else body + ' the rule.'))
         result = self.check()
@@ -113,33 +130,40 @@ class Labels(Fixture):
         self.assertEqual(result.stdout.splitlines(),
                          [f'{name}:1: error provenance-label "{label}": {FIX}' for name, (_, label) in found.items()])
 
-    def test_every_tracked_text_file_is_read_whatever_its_language_and_markdown_json_binaries_untracked_are_not(self):
+    def test_every_staged_text_file_is_read_whatever_its_language_and_markdown_json_binaries_untracked_are_not(self):
         # Rule: no language list decides what is read, since a list silently skips every language it lacks;
-        # Markdown and JSON are check_docs.py's, only what git tracks in the working tree is judged, and a
-        # symlink is read through its target alone.
+        # Markdown and JSON are check_docs.py's, what the index holds is judged (what the next commit records,
+        # whatever the working tree says), and a symlink is read through its target alone.
         found = {'tool': '#!/bin/sh\n' + comment('#', 'Review (Codex): the flag is required.'),
                  'src/lib.rs': comment('//', 'Audit A5: the buffer is bounded.'),
-                 'ci.yaml': comment('#', 'Live (a run): the cache is keyed by version.')}
+                 'ci.yaml': comment('#', 'Live (a run): the cache is keyed by version.'),
+                 'staged.py': comment('#', 'Review (Codex): staged, then cleaned on disk.'),
+                 'gone.py': comment('#', 'Review (Codex): deleted on disk, still staged')}
         for name, text in found.items():
             self.write(name, text)
+        (self.root / 'staged.py').write_text('clean = True\n')
+        (self.root / 'gone.py').unlink()
+        self.write('edited.py', 'clean = True\n')
+        (self.root / 'edited.py').write_text(comment('#', 'Review (Codex): not staged yet'))
         self.write('notes.md', comment('#', 'Review (Codex): a heading'))
+        self.write('GUIDE.MD', comment('#', 'Review (Codex): a heading'))
         self.write('data.json', '{"a": 1}' + comment(' #', 'Review (Codex): x'))
+        self.write('LIST.JSON', '{"a": 1}' + comment(' #', 'Review (Codex): x'))
         (self.root / 'blob.bin').write_bytes(b'\0\1\n' + comment('#', 'Review (Codex): x').encode())
         subprocess.run(['git', '-C', str(self.root), 'add', 'blob.bin'], check=True)
         self.write('draft.py', comment('#', 'Review (Codex): not added yet'), track=False)
         (self.root / 'alias.rs').symlink_to('src/lib.rs')
         subprocess.run(['git', '-C', str(self.root), 'add', 'alias.rs'], check=True)
-        self.write('gone.py', comment('#', 'Review (Codex): deleted on disk'))
-        (self.root / 'gone.py').unlink()
+        subprocess.run(['git', '-C', str(self.root), 'update-index', '--add', '--cacheinfo',
+                        '160000,' + '1' * 40 + ',vendor/lib'], check=True)  # a submodule whose commit is elsewhere
         result = self.check()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
         self.assertEqual(sorted(line.split(':')[0] for line in result.stdout.splitlines()), sorted(found))
         self.assertIn('tool:2: error provenance-label', result.stdout)
 
     def test_a_comment_that_only_starts_with_a_label_word_is_not_a_label(self):
-        # Rule: the label shape is the word with an attribution, a number or nothing before its colon (User,
-        # Incident, Audit and Retro need an attribution or number); a sentence that begins with the word is a
-        # comment's ordinary text.
+        # Rule: the label shape is the word with an attribution, a number or nothing before its colon (User and
+        # Audit need an attribution or number); a sentence that begins with the word is a comment's ordinary text.
         for name, text in {'a.py': comment('#', 'Review target: the pinned base and head.'),
                            'b.py': comment('#', 'User-facing text: what the panel prints.'),
                            'c.py': comment('#', 'Live processes are listed first: newest at the top.'),
@@ -148,12 +172,28 @@ class Labels(Fixture):
                            'f.py': comment('#', 'the report goes back for') + comment('#', 'review.'),
                            'g.py': comment('#', 'Users (several): each keeps a row.'),
                            'h.py': comment('#', 'User: the account that owns the token.'),
-                           'i.py': comment('#', 'Incident: the pager rota for the service.'),
-                           'j.py': comment('#', 'Audit: the log keeps every write.')}.items():
+                           'j.py': comment('#', 'Audit: the log keeps every write.'),
+                           'k.py': comment('#', 'Finding 0 rows: the query matched nothing.')}.items():
             self.write(name, text)
         result = self.check()
         self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)
 
+    def test_a_line_number_counts_newlines_only_and_a_byte_order_mark_or_a_non_utf8_name_is_read(self):
+        # Rule: a report names the line an editor shows, so only a newline ends a line (a form feed does not); a
+        # byte order mark is no text, and a file name git stores in bytes that are not UTF-8 is still read.
+        self.write('a.py', 'a = 1  \x0c\n' + comment('#', 'Review (Codex): the second line.'))
+        (self.root / 'b.py').write_bytes(b'\xef\xbb\xbf' + comment('#', 'Review (Codex): the first line.').encode())
+        subprocess.run(['git', '-C', str(self.root), 'add', 'b.py'], check=True)
+        blob = subprocess.run(['git', '-C', str(self.root), 'hash-object', '-w', '--stdin'], check=True,
+                              input=comment('#', 'Audit A5: named in Latin-1.').encode(), capture_output=True)
+        subprocess.run(['git', '-C', str(self.root), 'update-index', '--add', '--cacheinfo',
+                        b'100644,' + blob.stdout.strip() + b',caf\xe9.py'], check=True)
+        result = self.check()
+        self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
+        self.assertEqual(result.stdout.splitlines(), [
+            f'a.py:2: error provenance-label "Review (Codex):": {FIX}',
+            f'b.py:1: error provenance-label "Review (Codex):": {FIX}',
+            f'caf\ufffd.py:1: error provenance-label "Audit A5:": {FIX}'])
 
     def test_a_root_outside_a_git_repository_is_invalid_input(self):
         # Rule: the checker judges what git tracks, so without a repository it reports nothing and exits 2.
