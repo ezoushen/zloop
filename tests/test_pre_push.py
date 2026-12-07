@@ -147,6 +147,7 @@ class PrePush(HookRepo):
         self.assertNotIn('re-audit', below.stderr)
         (self.root / 'data/last.txt').write_text('x\n')
         self.assertEqual(self.commit().returncode, 0)
+        git(self.root, *IDENTITY, 'tag', '-a', 'v1', '-m', 'a release')  # a later tag of another kind is not an audit
         due = self.push('main')
         self.assertEqual(due.returncode, 0, due.stdout + due.stderr)
         self.assertIn('pre-push: 25 files changed since audit/docs-2026-01-02; a doc re-audit is due '
@@ -156,20 +157,25 @@ class PrePush(HookRepo):
         self.assertNotIn('re-audit', again.stderr)
 
     def test_the_reaudit_notice_judges_every_pushed_ref_whatever_their_order(self):
-        # Rule: a push of several refs is due when any of them is, not only the one git lists last.
+        # Rule: a push of several refs is due when any of them is, whichever git lists first or last; a lightweight
+        # audit tag counts as well.
         self.assertEqual(self.commit().returncode, 0)
-        git(self.root, *IDENTITY, 'tag', '-a', 'audit/docs-2026-01-02', '-m', 'audited')
+        git(self.root, *IDENTITY, 'tag', 'audit/docs-2026-01-02')
         git(self.root, 'checkout', '-q', '-b', 'wide')
         for index in range(25):
             (self.root / f'data/{index}.txt').parent.mkdir(exist_ok=True)
             (self.root / f'data/{index}.txt').write_text('x\n')
         self.assertEqual(self.commit().returncode, 0)
-        git(self.root, 'checkout', '-q', 'main')
-        (self.root / 'one.txt').write_text('x\n')
-        self.assertEqual(self.commit().returncode, 0)
-        result = self.push('wide', 'main')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('pre-push: 25 files changed since audit/docs-2026-01-02; a doc re-audit is due', result.stderr)
+        for turn, order in enumerate((('wide', 'main'), ('main', 'wide'))):
+            with self.subTest(order=order):
+                for branch in ('wide', 'main'):  # a new commit on each, so both are pushed again
+                    git(self.root, 'checkout', '-q', branch)
+                    (self.root / f'{branch}-{turn}.txt').write_text('x\n')
+                    self.assertEqual(self.commit().returncode, 0)
+                result = self.push(*order)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'pre-push: {26 + turn} files changed since audit/docs-2026-01-02; a doc re-audit is '
+                              'due', result.stderr)
 
 if __name__ == '__main__':
     unittest.main()

@@ -4,22 +4,22 @@
 usage: audit_scope.py [--root DIR]
 
 Each changed file is read whole, and so is every tracked file that names one by its path, by a basename no other
-tracked file has, or by a relative Markdown link, since a claim about changed code can sit anywhere; a move counts as its old and its new path. Source files and Markdown
-files are printed on separate lines, quoted for a shell, one for each remediate run (docs/doc-audit.md). Without an
-audit tag before HEAD it exits 2.
+tracked file has, or by a Markdown link read as check_docs.py reads one, since a claim about changed code can sit
+anywhere; a move counts as its old and its new path. Source files and Markdown files are printed on separate lines,
+quoted for a shell, one for each remediate run (docs/doc-audit.md). A root inside the repository lists from its top.
+Without an audit tag before HEAD it exits 2.
 """
 import argparse
 from collections import Counter
-import os
 from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
 
+from check_docs import link_target, links
 
 RECORDS = ('docs/adr/', 'docs/rehearsals/')  # what was decided or seen then: never rewritten, so never listed
-LINK = re.compile(r'\]\(([^)\s#]+)')
 
 
 def paths(root, *args):
@@ -28,17 +28,26 @@ def paths(root, *args):
     return [name for name in out.decode('utf-8', 'surrogateescape').split('\0') if name]
 
 
+def linked(path, text, changed):
+    """Whether the Markdown file at path links to one of the changed files, given resolved."""
+    targets = (link_target(path, link) for line in text.splitlines() for _, link in links(line))
+    return any(target and target[0] in changed for target in targets)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--root', type=Path, default=Path.cwd())
-    root = parser.parse_args().root
-    found = subprocess.run(['git', '-C', str(root), 'describe', '--tags', '--abbrev=0', '--match', 'audit/docs-*',
+    given = parser.parse_args().root
+    found = subprocess.run(['git', '-C', str(given), 'describe', '--tags', '--abbrev=0', '--match', 'audit/docs-*',
                             'HEAD'], capture_output=True, text=True)
     if found.returncode:
-        print('audit_scope.py: no audit/docs-* tag before HEAD; audit the whole project instead '
-              '(/zloop:remediate --project)', file=sys.stderr)
+        print('audit_scope.py: no audit/docs-* tag before HEAD; audit the whole project instead (docs/doc-audit.md)',
+              file=sys.stderr)
         return 2
     tag = found.stdout.strip()
+    # git names paths from the top of the repository, so files are read from there too.
+    root = Path(subprocess.run(['git', '-C', str(given), 'rev-parse', '--show-toplevel'], check=True,
+                               capture_output=True, text=True).stdout.strip())
     changed = paths(root, 'diff', '--no-renames', '--name-only', tag, 'HEAD')
     tracked = paths(root, 'ls-files')
     basenames = Counter(name.rsplit('/', 1)[-1] for name in tracked)
@@ -53,11 +62,10 @@ def main():
     tracked = [name for name in tracked if not name.startswith(RECORDS)
                and not (root / name).is_symlink() and (root / name).is_file()]
     read = set(changed) & set(tracked)
+    resolved = {(root / name).resolve() for name in changed}
     for name in tracked if terms else ():  # with no term the pattern would match every file
         text = (root / name).read_text(errors='replace')
-        linked = name.endswith('.md') and any(os.path.normpath(os.path.join(os.path.dirname(name), target)) in changed
-                                              for target in LINK.findall(text))
-        if name not in read and (linked or naming.search(text)):
+        if name not in read and (name.endswith('.md') and linked(root / name, text, resolved) or naming.search(text)):
             read.add(name)
     markdown = sorted(name for name in read if name.endswith('.md'))
     source = sorted(read - set(markdown))

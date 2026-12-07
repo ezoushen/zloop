@@ -5,8 +5,8 @@ usage: check_comments.py [--root DIR]
 
 standards/code-comments.md puts history in commit messages; a comment states the rule it protects. Every file in
 the index (what the next commit records) is read, with no language list, through the common comment markers (#, //,
-/*, *, -- and docstring quotes); Markdown and JSON belong to check_docs.py, and symlinks and submodules are skipped,
-since a link's target is read as its own file. A finding exits 1; a root outside a git repository exits 2.
+/*, *, -- and docstring quotes); Markdown is check_docs.py's and JSON has no comments, and symlinks and submodules
+are skipped, since a link's target is read as its own file. A finding exits 1; a root outside a git repository exits 2.
 """
 import argparse
 from pathlib import Path

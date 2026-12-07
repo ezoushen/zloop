@@ -16,12 +16,13 @@ or when `standards/code-comments.md` or the practices changed, since they judge 
 
 1. On `main`, note the commit (`git rev-parse HEAD`) and list the scope:
    `python3 .agents/skills/writing-agent-docs/audit_scope.py`. It prints the files changed since the tag and every
-   tracked file that names one by its path or by a basename no other file shares. Renamed and deleted paths are
-   searched too. ADRs and rehearsals are left out: they record what was decided or seen then and are never
-   rewritten. Source and Markdown files are printed on separate lines, quoted for a shell. The files naming a
-   central script can outnumber the changed files, so expect the scope to be several times the change.
+   tracked file that names one by its path, by a basename no other file shares or by a Markdown link. Renamed and
+   deleted paths are searched too. ADRs and rehearsals are left out: they record what was decided or seen then and
+   are never rewritten. Source and Markdown files are printed on separate lines, quoted for a shell. The files
+   naming a central script can outnumber the changed files, so expect the scope to be several times the change.
 2. `/zloop:remediate misleading-comments <source files>`. Its paths scope reads every comment in those files,
-   not only changed lines.
+   not only changed lines. Skip this step, and the next, when its list is empty: with no paths, remediate reads
+   the current diff instead.
 3. `/zloop:remediate "<the Markdown goal below>" <Markdown files>`.
 4. Once the repairs are merged and every listed file's items have a verdict, tag the commit noted in step 1, not
    the merged head, since a change that landed meanwhile was not read, and push the tag:

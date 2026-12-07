@@ -10,7 +10,7 @@ from test_doc_checker import GUIDE, git
 
 
 class PreCommit(HookRepo):
-    """Doc check on changed files and syntax of staged files; no test suite."""
+    """Doc check on changed files, provenance labels and syntax of staged files; no test suite."""
 
     def test_a_commit_runs_the_doc_check_but_not_the_suite(self):
         first = self.commit()

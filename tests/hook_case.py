@@ -12,7 +12,7 @@ import unittest
 import support
 from test_doc_checker import CHECKER, CONFIG, GUIDE, SKILL, git
 
-IDENTITY = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
+IDENTITY = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false']
 
 
 class HookRepo(unittest.TestCase):

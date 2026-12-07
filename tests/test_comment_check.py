@@ -132,7 +132,7 @@ class Labels(Fixture):
 
     def test_every_staged_text_file_is_read_whatever_its_language_and_markdown_json_binaries_untracked_are_not(self):
         # Rule: no language list decides what is read, since a list silently skips every language it lacks;
-        # Markdown and JSON are check_docs.py's, what the index holds is judged (what the next commit records,
+        # Markdown is check_docs.py's and JSON has no comments, what the index holds is judged (what the next commit records,
         # whatever the working tree says), and a symlink is read through its target alone.
         found = {'tool': '#!/bin/sh\n' + comment('#', 'Review (Codex): the flag is required.'),
                  'src/lib.rs': comment('//', 'Audit A5: the buffer is bounded.'),
