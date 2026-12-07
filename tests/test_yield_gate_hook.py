@@ -131,8 +131,8 @@ class ReviewHold(GateRepo):
                 self.assertIsNone(self.stop(session='host-1'))
 
     def test_a_blocker_does_not_release_once_a_later_reviewer_at_the_head_completed(self):
-        # Follow-up 1 (host-followups e2e-codex-4): the first reviewer failed, a second completed, and the host stopped
-        # with a stale blocker and prose in review_by; the completed reviewer makes review_by checkable again.
+        # Once a reviewer at the head completed, a blocker no longer releases the stop, though an earlier one failed:
+        # review_by must name that collected attempt, and prose there is a gap that holds the stop.
         self.review(review_by='review/2 (the Pi reviewer)', blocker='the first reviewer failed')
         shutil.rmtree(self.repo / '.scratch/reviewer', ignore_errors=True)
         for attempt, status in (('review/1', 'failed'), ('review/2', 'completed')):
