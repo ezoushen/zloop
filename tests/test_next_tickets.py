@@ -188,8 +188,8 @@ class BoardCLI(unittest.TestCase):
                 ["--repo", str(self.root), "fx", "--orchestrate"])
 
     def test_new_writes_the_next_numbered_ticket_from_the_template(self):
-        # Live (jose, Pi): its tickets were ledger bullets, so no board held them; a ticket file is one command, with
-        # the template's front matter and body (skills/refine/ticket-template.md) and the board's next number.
+        # A ticket file is one command, with the template's front matter and body (skills/refine/ticket-template.md)
+        # and the board's next number.
         self.write_ticket('fx/07')
         first = self.cli('fx', '--new', 'Proxy on every node').stdout.strip()
         self.assertEqual(first, str(self.root.resolve() / '.scratch/fx/issues/08-proxy-on-every-node.md'))
@@ -204,7 +204,7 @@ class BoardCLI(unittest.TestCase):
         self.cli('fx', '--check')
         # A new workstream starts at 01.
         self.assertEqual(Path(self.cli('new-run', '--new', 'First').stdout.strip()).name, '01-first.md')
-        # Review (Sonnet): a title naming `<slug>` keeps it; only the template's own placeholder is filled.
+        # A title naming `<slug>` keeps it; only the template's own placeholder is filled.
         third = Path(self.cli('fx', '--new', 'Rename <slug> in the CLI').stdout.strip())
         self.assertIn('\n# 10: Rename <slug> in the CLI\n', third.read_text())
         before = sorted(self.root.glob('.scratch/*/issues/*.md'))
@@ -268,8 +268,8 @@ class BoardCLI(unittest.TestCase):
         self.assertEqual(made.name, '03-fix-resume-parsing.md')
 
     def test_new_keeps_the_board_valid_under_parallel_calls_and_dependency_cycles(self):
-        # Review (Codex, Sonnet): parallel calls all took the same number, which broke every board command; and a
-        # dependency on another workstream could close a cycle the board's check refuses.
+        # Parallel calls each take their own number, and a dependency on another workstream that would close a cycle the
+        # board's check refuses is refused.
         calls = [subprocess.Popen([sys.executable, '-B', str(SCRIPT), '--repo', str(self.root), 'par', '--new',
                                    f'task {n}'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                  for n in range(4)]
@@ -283,7 +283,7 @@ class BoardCLI(unittest.TestCase):
         self.assertIn('workstream dependency cycle', refused.stderr)
         self.assertIn('--new wrote nothing: the board with this ticket fails its check', refused.stderr)
         self.assertEqual(sorted(self.root.glob('.scratch/*/issues/*.md')), before)
-        # Review (Codex, Sonnet): two workstreams cutting tickets on each other at once close no cycle either.
+        # Two workstreams cutting tickets on each other at once close no cycle either.
         pairs = (('c', 'd'), ('e', 'f'), ('g', 'h'), ('i', 'j'))  # Four races at once, so a lost one shows.
         for slug in (slug for pair in pairs for slug in pair):
             self.write_ticket(f'{slug}/01')
@@ -294,24 +294,24 @@ class BoardCLI(unittest.TestCase):
             call.communicate()
         self.assertEqual(sorted(call.returncode for call in calls), [0] * 4 + [2] * 4)
         self.cli('c', '--check')
-        # Review (Sonnet): a note beside the tickets, named by a date, is no ticket number.
+        # A note beside the tickets, named by a date, is no ticket number.
         (self.root / '.scratch/a/issues/2026-11-06-handoff.md').write_text('# handoff\n')
         self.assertEqual(Path(self.cli('a', '--new', 'Add two').stdout.strip()).name, '02-add-two.md')
-        # Review (Codex, Sonnet): a note holding the next ticket's file name is named, not a traceback.
+        # A note holding the next ticket's file name is named, not a traceback.
         (self.root / '.scratch/a/issues/03-add-three.md').write_text('# notes\n')
         refused = self.cli('a', '--new', 'Add three', code=2)
         self.assertIn('--new wrote nothing: ', refused.stderr)
         self.assertIn('03-add-three.md is taken by a file that is no ticket on the board', refused.stderr)
 
     def test_set_keeps_the_comment_lines_beside_the_fields_it_writes(self):
-        # Review (Sonnet): replacing a block list must not take the comments and blank lines after a scalar field.
+        # Replacing a block list must not take the comments and blank lines after a scalar field.
         path = self.write_ticket('fx/01', extra='worker:\n# decided with the user\n\n# areas locked below\n')
         self.cli('fx', '--set', 'fx/01', 'worker=inline')
         self.assertIn('\nworker: inline\n# decided with the user\n\n# areas locked below\n---\n', path.read_text())
 
     def test_a_done_ticket_with_no_acceptance_fails_the_boards_check_until_it_is_accepted(self):
-        # Review (Sonnet, board-tools): `status: done` written by hand passed the check and counted as done. A done
-        # ticket carries what only an acceptance writes: an accepted commit and report digest, or merged PRs.
+        # A done ticket carries what only an acceptance writes: an accepted commit and report digest, or the merged PRs or
+        # successful CI runs that accepted it.
         merged = 'https://github.com/o/configs/pull/1'
         path = self.write_ticket('fx/01', status='done', accepted=False)
         refusal = ('fx/01: status done with no acceptance; accept it with --accept fx/01, or --accept fx/01 --delivered-by '
@@ -330,14 +330,14 @@ class BoardCLI(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.write_ticket('fx/01', status='done', extra=extra)
                 self.cli('fx', '--check', code=0 if ok else 1)
-        # Review (Codex): `--set` with `--counts` counts only a board that passes the check.
+        # `--set` with `--counts` counts only a board that passes the check.
         self.write_ticket('fx/01', status='done', accepted=False, extra='worker:\n')
         refused = self.cli('fx', '--set', 'fx/01', 'worker=inline', '--counts', code=1).stderr
         self.assertIn(refusal, refused)
-        # Review (Sonnet): the set is written before the check refuses the count, and the refusal says so.
+        # The set is written before the check refuses the count, and the refusal says so.
         self.assertIn('fx/01: set as asked; no counts while the board fails its check', refused)
         self.assertIn('worker: inline', path.read_text())
-        # The step the refusal names works on that ticket, even while another such ticket waits its turn (Codex):
+        # The step the refusal names works on that ticket, even while another such ticket waits its turn:
         # plain --accept runs and judges the branch evidence, which here is missing.
         self.write_ticket('fx/02', status='done', accepted=False)
         tried = self.cli('fx', '--accept', 'fx/02', code=1).stderr
@@ -351,8 +351,8 @@ class BoardCLI(unittest.TestCase):
         self.cli('fx', '--check')
 
     def test_a_done_ticket_whose_acceptance_fails_again_leaves_done(self):
-        # Review (Codex): re-running --accept on a done ticket whose report is gone withdrew its acceptance and kept it
-        # done, a state the board's check refuses; it is blocked now, with why.
+        # Re-running --accept on a done ticket whose report is gone withdraws its acceptance and blocks it, with why, rather
+        # than leave it done, a state the board's check refuses.
         self.write_ticket('fx/01', status='done')
         self.cli('fx', '--accept', 'fx/01', code=1)
         fm = front_matter.parse(next(self.root.glob('.scratch/fx/issues/01-*.md')).read_text())
@@ -372,7 +372,7 @@ class BoardCLI(unittest.TestCase):
         self.assertEqual(front_matter.parse(merged.read_text())['status'], 'done')
 
     def test_done_needs_the_report_digest_its_acceptance_recorded(self):
-        # Review (Codex): a missing report and a missing digest compared equal, so done passed with no report.
+        # A missing report never matches a missing digest: done needs the report digest its acceptance recorded.
         self.commit('base')
         self.git('switch', '-q', '-c', 'feat/inline')
         work = self.commit('ticket work')
@@ -408,8 +408,8 @@ class BoardCLI(unittest.TestCase):
         return patch.dict(os.environ, {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
 
     def test_a_ticket_delivered_by_merged_prs_is_accepted_by_them_and_done_only_while_gh_says_merged(self):
-        # Question tool (board-tools, "Verified PR acceptance"): the jose run's tickets merged as PRs in other
-        # repositories, which the branch check cannot see; `gh` says whether each PR merged, so no agent's word does.
+        # PRs merged in other repositories, which the branch check cannot see, accept a ticket only as gh reports each
+        # merged, never on an agent's word.
         one, two, three, four, five = (f'https://github.com/o/configs/pull/{n}' for n in (1, 2, 3, 4, 5))
         merged = {one: ('MERGED', 'a' * 40), two: ('OPEN', None), three: ('OPEN', None), four: ('CLOSED', None),
                   five: ('MERGED', None)}
@@ -423,7 +423,7 @@ class BoardCLI(unittest.TestCase):
                 with self.subTest(url=url):
                     refused = self.cli('fx', '--accept', 'fx/01', '--delivered-by', url, code=1)
                     self.assertIn(f'fx/01: {url} {problem}', refused.stderr)
-            # Review (Sonnet): only a PR's own URL is evidence; a number, a flag or a second line is not.
+            # Only a PR's own URL is evidence; a number, a flag or a second line is not.
             for value in ('12', '--repo=cli/cli', f'{one}\nstatus: done'):
                 with self.subTest(value=value):
                     self.cli('fx', '--accept', 'fx/01', f'--delivered-by={value}', code=2)
@@ -435,7 +435,7 @@ class BoardCLI(unittest.TestCase):
             self.assertEqual(front_matter.parse(path.read_text())['delivered_by'], [one, two])
             self.cli('fx', '--set', 'fx/01', 'status=done')
             self.assertEqual(front_matter.parse(path.read_text())['status'], 'done')
-            # Review (Sonnet): a hand-written value that is no PR's URL never reaches gh.
+            # A hand-written value that is no PR's URL never reaches gh.
             odd = self.write_ticket('fx/04', status='implementing', extra='worker: inline\ndelivered_by: [12]\n')
             self.assertIn("fx/04: 12 is not a pull request's or a CI run's URL", self.cli('fx', '--set', 'fx/04', 'status=done', code=1).stderr)
             self.assertEqual(front_matter.parse(odd.read_text())['status'], 'implementing')
@@ -445,7 +445,7 @@ class BoardCLI(unittest.TestCase):
             self.assertIn(f'fx/02: {three} is OPEN, not merged', refused.stderr)
             self.assertEqual(front_matter.parse(other.read_text())['status'], 'implementing')
             self.cli('fx', '--check', '--delivered-by', one, code=2)
-            # Review (Codex): a block list of PRs is replaced whole, so an accepted ticket names only what was accepted.
+            # A block list of PRs is replaced whole, so an accepted ticket names only what was accepted.
             listed = self.write_ticket('fx/03', status='implementing',
                                        extra=f'worker: inline\ndelivered_by:\n  - {three}\n\n  # and\n  - {two}\n')
             self.cli('fx', '--accept', 'fx/03', '--delivered-by', one)
@@ -453,8 +453,8 @@ class BoardCLI(unittest.TestCase):
             self.cli('fx', '--set', 'fx/03', 'status=done')
 
     def test_a_ticket_a_successful_ci_run_proves_is_accepted_by_it_and_done_only_while_gh_says_it_succeeded(self):
-        # User (2026-11-07, "Go ahead with all three"): work with no commit in the board's repository, such as the jose
-        # run's rollout, had no acceptance path; a CI run gh reports completed and successful accepts it, as merged PRs do.
+        # Work with no commit in the board's repository is accepted by a CI run gh reports completed and successful, as
+        # merged PRs accept theirs.
         ok, failed, running, empty, queued, erred, unknown = (f'https://github.com/o/jose/actions/runs/{n}'
                                                               for n in (1, 2, 3, 4, 5, 6, 9))
         pr = 'https://github.com/o/configs/pull/1'
@@ -464,17 +464,17 @@ class BoardCLI(unittest.TestCase):
         with self.gh({pr: ('MERGED', 'a' * 40)}, runs):
             for url, problem in ((failed, 'is completed (failure), not a successful run'),
                                  (running, 'is in_progress, not a successful run'),
-                                 # Review (Codex): a reply that names neither a status nor a conclusion proves nothing.
+                                 # A reply that names neither a status nor a conclusion proves nothing.
                                  (empty, 'is None, not a successful run'),
                                  (queued, 'is queued (success), not a successful run'),
-                                 # Review (Codex): a reply from a gh that failed is no answer, whatever it says.
+                                 # A reply from a gh that failed is no answer, whatever it says.
                                  (erred, 'gh cannot read'),
                                  (unknown, 'gh cannot read')):
                 with self.subTest(url=url):
                     refused = self.cli('fx', '--accept', 'fx/01', '--delivered-by', url, code=1)
                     self.assertIn(f'fx/01: {url} {problem}' if problem != 'gh cannot read' else f'fx/01: gh cannot read {url}',
                                   refused.stderr)
-            # Review (Codex): the run's id is a number, so no flag reaches gh in its place.
+            # The run's id is a number, so no flag reaches gh in its place.
             for value in ('42', f'{ok}/job/7', f'{ok}\nstatus: done', 'https://github.com/o/jose/actions/runs/--help',
                           'https://github.com/o/jose/actions/runs/abc'):
                 with self.subTest(value=value):
@@ -490,7 +490,7 @@ class BoardCLI(unittest.TestCase):
             refused = self.cli('fx', '--set', 'fx/02', 'status=done', code=1)
             self.assertIn(f'fx/02: {failed} is completed (failure), not a successful run', refused.stderr)
             self.assertEqual(front_matter.parse(other.read_text())['status'], 'implementing')
-            # Review (Codex): so it does for every one recorded, not the first alone.
+            # So it does for every one recorded, not the first alone.
             later = self.write_ticket('fx/03', status='implementing',
                                       extra=f'worker: inline\ndelivered_by: [{ok}, {failed}]\n')
             refused = self.cli('fx', '--set', 'fx/03', 'status=done', code=1)
@@ -499,7 +499,7 @@ class BoardCLI(unittest.TestCase):
         self.cli('fx', '--check', '--delivered-by', ok, code=2)
 
     def test_an_interrupted_orchestrator_binding_write_leaves_the_old_binding_whole(self):
-        # Audit A1: the binding is what holds the orchestrator at stop; a write cut short must not leave it empty.
+        # The binding is what holds the orchestrator at stop; a write cut short must not leave it empty.
         self.write_ticket("fx/01")
         path = self.root / ".scratch/fx/reports/orchestrator.json"
         self.orchestrate(CLAUDE_CODE_SESSION_ID="host-1")
@@ -510,7 +510,7 @@ class BoardCLI(unittest.TestCase):
         assert [p.name for p in path.parent.iterdir() if p.name != path.name and not p.name.endswith(".lock")] == []
 
     def test_an_opencode_session_binds_the_orchestrator_by_its_exported_id(self):
-        # Gap 18: OpenCode exports OPENCODE_SESSION_ID to the orchestrator's shell like the other hosts' variables.
+        # OpenCode exports OPENCODE_SESSION_ID to the orchestrator's shell like the other hosts' variables.
         self.write_ticket("fx/01")
         self.orchestrate(OPENCODE_SESSION_ID="opencode-1")
         binding = json.loads((self.root / ".scratch/fx/reports/orchestrator.json").read_text())
@@ -745,7 +745,7 @@ runpy.run_path(script, run_name='__main__')
                     first.kill()
 
     def test_blocking_a_ticket_needs_a_reason_recorded_on_the_ticket(self):
-        # Rule (E4 pi): `status=blocked` is refused without `blocker=<reason>`, leaving the ticket as it was; with one,
+        # Rule: `status=blocked` is refused without `blocker=<reason>`, leaving the ticket as it was; with one,
         # the ticket's front matter keeps the status and the reason.
         path = self.write_ticket('active/01', 'implementing')
         before = path.read_text()
@@ -771,7 +771,7 @@ runpy.run_path(script, run_name='__main__')
         assert (fm['status'], 'blocker' in fm) == ('ready', False), fm
 
     def test_a_ticket_moved_into_implementing_records_the_workstream_head_it_starts_from(self):
-        # Rule (T12.2): the first move into implementing records `start:`, the workstream branch head (main when the workstream
+        # Rule: the first move into implementing records `start:`, the workstream branch head (main when the workstream
         # has none); a recorded start never changes, and a ticket already live is not given one.
         start = lambda path: front_matter.parse(path.read_text()).get('start')
         first = self.write_ticket('active/01')
@@ -805,7 +805,7 @@ runpy.run_path(script, run_name='__main__')
             assert start(live) is None, (status, live.read_text())
 
     def test_start_is_set_by_hand_only_while_absent_and_only_to_a_commit(self):
-        # Rule (T12.2): `--set start=<sha>` records a missing start; changing a recorded one is refused, file unchanged.
+        # Rule: `--set start=<sha>` records a missing start; changing a recorded one is refused, file unchanged.
         path = self.write_ticket('active/01', 'reviewing')
         first, second = self.commit('first'), self.commit('second')
         for value in ('main', first[:7], first.upper(), '-' + first[1:], 'f' * 40, ''):
@@ -876,8 +876,8 @@ runpy.run_path(script, run_name='__main__')
         assert 'carry the evidence' in self.cli('inline', '--accept', 'inline/01').stdout
 
     def test_a_builder_commit_in_its_orchestrators_checkout_is_not_accepted(self):
-        # E4 claude builder 01: a native builder ran in its orchestrator's directory and committed on the workstream's
-        # branch, leaving its own ticket branch at base; acceptance refuses the ticket branch with no commit past base.
+        # A builder that commits on the workstream's branch in its orchestrator's checkout leaves its ticket branch at base;
+        # acceptance refuses a ticket branch with no commit past base.
         self.write_ticket('inline/01', 'implementing')
         base = self.commit('base')
         self.git('branch', 'inline/task')
@@ -911,7 +911,6 @@ runpy.run_path(script, run_name='__main__')
             assert 'no listed commit' in self.cli('inline', '--accept', 'inline/01', code=1).stderr, sha
 
     def test_a_ticket_is_done_only_once_a_passing_acceptance_is_in_the_workstream_branch(self):
-        # jose retro: ticket 07 was set done after --accept refused it ("--set doesn't enforce").
         self.write_ticket('inline/01', 'implementing', extra='worker:\n')
         base = self.commit('base')
         self.git('switch', '-q', '-c', 'feat/inline')
@@ -1200,7 +1199,7 @@ runpy.run_path(script, run_name='__main__')
         self.cli('inline', '--set', 'inline/01', 'status=done')
         self.cli('inline', '--set', 'inline/01', 'status=verifying')
         self.cli('inline', '--set', 'inline/01', 'status=done')
-        self.cli('inline', '--check')  # Review (Codex): the round trip keeps the ticket's acceptance.
+        self.cli('inline', '--check')  # The round trip keeps the ticket's acceptance.
         report = self.root / '.scratch/inline/reports/01.md'
         kept = report.read_text()
         self.cli('inline', '--set', 'inline/01', 'status=verifying')
@@ -1213,7 +1212,7 @@ runpy.run_path(script, run_name='__main__')
         assert 'inline/02: status=done needs a passing --accept first' in refused.stdout + refused.stderr, refused
 
     def test_a_delegated_ticket_is_accepted_only_on_the_report_its_worker_returned(self):
-        # jose retro: the orchestrator wrote base lines and ticked criteria into builders' reports to pass --accept.
+        # A report changed after its worker returned it, by base lines or ticked criteria, does not pass --accept.
         self.write_ticket('inline/01', 'implementing')
         base = self.commit('base')
         self.git('switch', '-q', '-c', 'inline/task')
@@ -1418,7 +1417,7 @@ if {first!r} in sys.argv:
         self.cli('inline', '--accept', 'inline/01')
 
     def test_a_metric_name_with_a_comma_makes_the_measurements_file_unusable(self):
-        # Review 1 of T12.3: `allows:` separates its pairs with commas, so a metric holding one could never be excused.
+        # `allows:` separates its pairs with commas, so a metric holding one could never be excused.
         self.measured_ticket('echo recall,x 100', metric='recall,x')
         for metric in ('recall,x', ',recall', 'recall,'):
             self.record_measurement(f'echo {metric} 100', metric=metric)
@@ -1465,7 +1464,7 @@ if {first!r} in sys.argv:
                                "(higher is better)\n"), (allows, refused)
 
     def test_an_allowance_may_excuse_several_metrics_each_pair_only_its_own(self):
-        # Rule (T12.3): `allows:` takes comma-separated `<metric> <bound>` or `<metric> tool` pairs under one source.
+        # Rule: `allows:` takes comma-separated `<metric> <bound>` or `<metric> tool` pairs under one source.
         self.write_ledger()
         self.measured_ticket('echo recall 83', tracked={'measure.sh': 'echo recall 83\n'},
                              edits={'measure.sh': 'echo recall 83 # edited\n'})
@@ -1843,7 +1842,7 @@ if {first!r} in sys.argv:
         assert 'carry the evidence' in self.cli('inline', '--accept', 'inline/01').stdout
 
     def test_an_inline_ticket_is_compared_from_its_recorded_start_not_from_the_reports_base(self):
-        # Rule (T12.2): on the workstream branch itself the diff runs from the `start:` recorded when the ticket moved into
+        # Rule: on the workstream branch itself the diff runs from the `start:` recorded when the ticket moved into
         # implementing; a base: moved past a tool edit hides nothing, and an earlier ticket's edit is not this one's.
         self.write_ticket('inline/01')
         self.write_files({'measure.sh': 'echo recall 100\n', 'src.txt': 'x\n'})
@@ -1866,7 +1865,7 @@ if {first!r} in sys.argv:
                                   "(measure.sh); that needs allows: recall tool citing a ledger row\n"), self.refusal()
 
     def test_an_inline_ticket_without_a_start_on_its_branch_is_refused_naming_the_fix(self):
-        # Rule (T12.2): no `start:`, or one the workstream branch does not contain, leaves nothing to compare from.
+        # Rule: no `start:`, or one the workstream branch does not contain, leaves nothing to compare from.
         self.write_ticket('inline/01', 'implementing')
         self.commit_gitignore()
         base = self.commit('base')
@@ -1887,7 +1886,7 @@ if {first!r} in sys.argv:
         self.cli('inline', '--accept', 'inline/01')
 
     def test_an_inline_ticket_lists_a_commit_past_its_start(self):
-        # Review 1 of T12.2: a start recorded after the ticket's own commits would hide them, so --accept needs a commit
+        # A start recorded after the ticket's own commits would hide them, so --accept needs a commit
         # listed under ## Implemented that is past start on the workstream branch.
         self.write_ticket('inline/01')
         self.write_files({'measure.sh': 'echo recall 100\n'})
@@ -1947,7 +1946,7 @@ if {first!r} in sys.argv:
         return self.git('-C', str(worktree), 'rev-parse', 'HEAD')
 
     def test_a_stacked_ticket_is_not_blamed_for_its_dependencys_tool_change_but_is_for_its_own(self):
-        # Rule (T12.1): B's change is what differs at B's head from both its fork with the workstream branch and the head of
+        # Rule: B's change is what differs at B's head from both its fork with the workstream branch and the head of
         # each same-workstream blocked_by ticket that B's head contains; A's tool change is judged at A's own --accept.
         a, b = self.stacked_tickets()
         blamed = ("inline/{}: measurement 'recall tool': the ticket changed what measures recall (measure.sh); "
@@ -1989,7 +1988,7 @@ if {first!r} in sys.argv:
         assert self.refusal('inline/02') == blamed.format('02'), self.refusal('inline/02')
 
     def test_a_dependency_head_the_fork_already_contains_excuses_no_revert(self):
-        # Review 1 of T12.1: a blocked_by head the workstream branch already holds (integrated and never deleted, or a
+        # A blocked_by head the workstream branch already holds (integrated and never deleted, or a
         # report naming main) is not a stacked base; B reverting the tool to that head's version is still B's change.
         self.write_ticket('inline/01', 'done')
         self.write_ticket('inline/02', 'implementing', touches='docs', blocked='inline/01')
@@ -2129,7 +2128,6 @@ if {first!r} in sys.argv:
         self.assertIn('collect its reviewer attempts and set review_by to them', refused)
 
     def test_delivery_requires_the_crew_profile_to_name_the_workstream(self):
-        # Live checks (claude, codex): no host wrote .scratch/crew.md at delivery; the clause lived in prose only.
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('checkout', '-b', 'feat/fx')
@@ -2146,8 +2144,7 @@ if {first!r} in sys.argv:
         self.cli('fx', '--delivery')
 
     def test_delivery_requires_the_dispatch_reports_candidate_adr_section(self):
-        # Rule: a workstream delivers only once its dispatch report lists its candidate ADRs. Live (opencode-workers,
-        # opencode-sandbox): both delivered with no list; the step lived in runtime/domain/adr.md's prose only.
+        # Rule: a workstream delivers only once its dispatch report lists its candidate ADRs.
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('checkout', '-b', 'feat/fx')
@@ -2200,7 +2197,7 @@ if {first!r} in sys.argv:
         ledger.write_text('# fx ledger\n\n## User decisions\n\n| # | Decision | Date |\n|---|---|---|\n'
                           '| U1 | "Fix it" | 2026-11-15 |\n\n## Agent decisions\n\n| # | Decision | Hinge | Rejected |\n'
                           '|---|---|---|---|\n| A2 | Sandbox the server | F1 | Rules only |\n| FU-1 | Follow-up | x | |\n')
-        # Review (Sonnet): a candidate's indented context lines, a numbered list, sub-headings that group candidates
+        # A candidate's indented context lines, a numbered list, sub-headings that group candidates
         # and a later section are not candidates of their own.
         for body in ('- A2: workers run in a sandbox, approved as ADR 0022', '- U1 and A2: one decision, unanswered',
                      '* FU-1: declined by the user', '- A2: the sandbox\n  - because a shell writes anywhere\n  - not U9',
@@ -2219,7 +2216,6 @@ if {first!r} in sys.argv:
                               f'{ledger.resolve()}\n', self.cli('fx', '--delivery', code=1).stderr + '\n')
 
     def test_delivery_under_autofix_requires_a_collected_readiness_attempt(self):
-        # Live checks (claude, codex): no host launched the readiness verifier its setup step names.
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('checkout', '-b', 'feat/fx')
@@ -2283,8 +2279,7 @@ if {first!r} in sys.argv:
         self.cli('onmain', '--delivery', code=1)
 
     def test_a_ticket_behind_two_other_workstreams_waits_for_both_to_integrate(self):
-        # Review (Sonnet): a pass keeps one integration verdict per pair of workstreams; keyed by the waiting
-        # workstream alone, the first blocker's verdict stood for the second's.
+        # A pass keeps one integration verdict per pair of workstreams, so one blocker's verdict never stands for another's.
         self.write_ticket('onmain/01', 'done')
         self.write_ticket('other/01', 'done')
         self.write_ticket('later/01', blocked='onmain/01, other/01', touches='docs')
@@ -2335,7 +2330,7 @@ if {first!r} in sys.argv:
         assert 'recreat' not in refused and 'git branch' not in refused, refused
 
     def test_delivery_names_each_field_that_fails(self):
-        # Rule 2 (the Pi run): a repair committed after review leaves review_head stale against the workstream head, and
+        # Rule: a repair committed after review leaves review_head stale against the workstream head, and
         # E2E never ran; the gate names each failing field, not only the workstream, and what clears a stale head: a
         # whole-range review there, and a passing E2E run there that reruns only what the newer commits can affect.
         self.write_ticket('fx/01', 'done')
@@ -2358,8 +2353,6 @@ if {first!r} in sys.argv:
             'fx: e2e_by: none names no worker run']), refused
 
     def test_delivery_takes_each_status_from_the_worker_that_returned_it(self):
-        # jose retro: the orchestrator rewrote the review report as clean, and recorded e2e_status passed crediting a
-        # worker whose own report said failed.
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('switch', '-q', '-c', 'feat/fx')
@@ -2410,8 +2403,6 @@ if {first!r} in sys.argv:
         self.cli('fx', '--delivery')
 
     def test_a_review_by_written_as_a_block_list_names_each_attempt_in_it(self):
-        # effort-levels live check: a Codex host at xhigh listed every angle and sweep attempt one per line, and the
-        # gate read review_by as empty ("names no worker run") although each attempt had returned clean.
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('switch', '-q', '-c', 'feat/fx')
@@ -2463,7 +2454,7 @@ if {first!r} in sys.argv:
         assert refused == f'fx: e2e_by: {missing} names no collected worker attempt or check run\n', refused
 
     def test_delivery_names_the_tickets_that_are_not_done(self):
-        # Rule 2: with current review and E2E evidence, an unfinished ticket alone fails the gate, and it is named.
+        # Rule: with current review and E2E evidence, an unfinished ticket alone fails the gate, and it is named.
         self.write_ticket('fx/01', 'done')
         self.write_ticket('fx/02', 'implementing', touches='docs')
         self.write_ticket('fx/03', 'blocked', touches='tests')

@@ -20,8 +20,8 @@ import executor_config
 
 ROOT = Path(__file__).resolve().parents[1]
 FAMILIES = journal_store.FAMILIES
-# Shadow System One labels for a failed check; the host assesses independently before seeing them.
-# Shadow families journal a hidden System One label for later host assessment; no phase checkpoint.
+# Shadow families journal a System One label for later host assessment, not a phase checkpoint. The label stays hidden
+# from the host, except test-shape's, which classify-test reveals to route the test.
 SHADOW_FAMILIES = journal_store.SHADOW_FAMILIES
 PHASE_FAMILIES = tuple(family for family in FAMILIES if family not in SHADOW_FAMILIES)
 WAKE_STATES = {
@@ -575,7 +575,7 @@ def checkpoint(policy, family, request=None, *, context=None, transport=None, tr
 
 
 def failure_request(summary_path):
-    """Build a failure-cause request from a run-check summary and the tail of its log."""
+    """Build a failure-cause request from a run-check summary and the head and tail of its log."""
     summary = json.loads(Path(summary_path).expanduser().read_text())
     if not isinstance(summary, dict) or not isinstance(summary.get('log'), str):
         raise ValueError('The summary must be run-check JSON with its log path')
@@ -614,7 +614,8 @@ def wake_request(capture_path, idle_seconds=None, runtime_status=None, foregroun
 
 
 def test_request(data):
-    """Validate the agent's checklist for one test; return the trace expectations or a test-shape request."""
+    """Validate the agent's checklist for one test; return the route the checklist settles (trace
+    expectations or flagged), or else a test-shape request."""
     if not isinstance(data, dict) or data.get('family') != 'test-shape':
         raise ValueError('classify-test input needs family test-shape')
     if not {'family', 'assertions', *TEST_LIMITS} <= set(data) <= {'family', 'assertions', 'context', *TEST_LIMITS}:

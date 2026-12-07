@@ -89,7 +89,7 @@ class Submission(WorkerLifecycleCase):
         self.assertEqual(len(self.cli('status')['attempts']), 1)
 
     def test_registration_refuses_an_untargeted_top_level_route_by_its_registered_runtime(self):
-        # Rule (review reproducer): a route that names no target runtime is
+        # Rule: a route that names no target runtime is
         # judged by the runtime it registers as; without launch controls a danger-full-access worker would verify.
         self.execution.write_text(json.dumps({'host': 'claude', 'target_runtime': None, 'native_dispatch': False,
             'executor': 'skill', 'agent': 'reviewer', 'job': 'diff-review',
@@ -499,7 +499,7 @@ class Submission(WorkerLifecycleCase):
         return request
 
     def test_registration_names_the_attempt_only_in_a_herdr_packet_it_has_yet_to_submit(self):
-        # Follow-up 2 (host-followups: hosts left the line out on every host): a Herdr worker gets the packet file by
+        # Rule: a Herdr worker gets the packet file by
         # submit, after registration, so registration adds the attempt line once it accepts the worker; a native child
         # or a T3 or skill route already holds its text, so its packet must name the attempt itself.
         body = self.packet().read_text().partition('\n')[2]
@@ -529,8 +529,7 @@ class Submission(WorkerLifecycleCase):
             self.assertEqual(packet.read_text(), 'attempt: ticket-1/1\n' + body)
 
     def test_a_herdr_submit_sends_the_registered_packet_and_nothing_else(self):
-        # Rule (stforestkit: the packet went out by hand and a later `submit` of `attempt: <id>` to the finished
-        # worker recorded the acceptance): the prompt a Herdr submit sends is the attempt's registered packet.
+        # Rule: the prompt a Herdr submit sends is the attempt's registered packet.
         self.register()
         flags = ('--wait', '--until', 'working', '--until', 'blocked', '--timeout', '45000')
         packet = self.packet()
@@ -755,8 +754,7 @@ class Submission(WorkerLifecycleCase):
 class NativeWorkingDirectory(WorkerLifecycleCase):
     """A native child (Claude subagent, Codex or Pi native child) skips `submit`; its own native record says where it
     works. Claude and Codex children carry their orchestrator's directory, so a directory outside the registered
-    worktree is a warning, and for an agent that writes nothing that checkout is watched as well (E4: a Codex reviewer
-    registered to the review worktree wrote in the workstream worktree)."""
+    worktree is a warning, and for an agent that writes nothing that checkout is watched as well."""
 
     SESSIONS = {'claude': 'a1b2c3', 'codex': codex_child_session('codex-1/1'), 'pi': 'pi-child-1'}
 
@@ -844,8 +842,8 @@ class NativeWorkingDirectory(WorkerLifecycleCase):
                       'is session other-child', refused)
 
     def test_a_pi_child_is_registered_by_its_session_record_which_names_its_session(self):
-        # Live E2E 2026-10-26: a pi-subagents run id is not the child's session id, and a Pi orchestrator kept
-        # registering the wrong one. Given the record (pi-subagents' status sessionFile), registration reads the id.
+        # Rule: a pi-subagents run id is not the child's session id; given the record (pi-subagents' status sessionFile),
+        # registration reads the id.
         self.execution.write_text(json.dumps({'host': 'pi', 'target_runtime': 'pi', 'native_dispatch': True,
                                               'agent': 'builder', 'job': 'ticket',
                                               'settings': {'model': 'fixture/m', 'effort': 'high'}}))
@@ -868,7 +866,7 @@ class NativeWorkingDirectory(WorkerLifecycleCase):
                       'is session pi-child-8', refused)
 
     def two_checkouts(self):
-        """A repository with a workstream worktree (feat/e4) and a detached review worktree at its base: E4's shape."""
+        """A repository with a workstream worktree (feat/e4) and a detached review worktree at its base."""
         repo = (self.root / 'repo').resolve()
         repo.mkdir()
         self.git(repo, 'init', '-q', '-b', 'main')
@@ -908,7 +906,7 @@ class NativeWorkingDirectory(WorkerLifecycleCase):
         self.cli('collect', '--attempt', attempt, '--input', request)
 
     def test_a_claude_or_codex_read_only_child_is_held_to_its_registered_worktree_alone(self):
-        # Rule (review probe R1): a Claude or Codex child's record names its orchestrator's directory, not its own, so
+        # Rule: a Claude or Codex child's record names its orchestrator's directory, not its own, so
         # changes there (the orchestrator integrating a ticket into the workstream worktree, as dispatch has it do while a
         # review runs) are not the child's; collection checks the registered worktree only, and status still warns.
         head, effort, review = self.two_checkouts()

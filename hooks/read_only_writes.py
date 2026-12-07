@@ -29,8 +29,9 @@ payload's `agent_id`. A session is checked only when the index or the turn cwd's
 source on its own, a `.git` naming no git directory passed over) leads to a record directory; else the call is allowed before any parsing, as is every call of the parent. Once found, each
 written path is judged by the record in the checkout it lands in: a `writes: none` agent gets the decisions above,
 a child with no record there, or a corrupt one, is held to the reports, a relative target is denied unless the
-child writes in its turn cwd's checkout. The hook always exits 0: before the records are found an error allows,
-after it denies, as does a call it cannot judge within 5 s. apply_patch paths (the tool's or a shell heredoc's) are
+child writes in its turn cwd's checkout. It denies by JSON output on exit 0, since Codex does not block on
+a non-zero exit: before the records are found an error allows the call; after, it denies, as does a call
+it cannot judge within 5 s. apply_patch paths (the tool's or a shell heredoc's) are
 writes.
 
 Not caught: a target known only at run time (`$VAR`, `$(...)`, globs), `>&` to a file, `<>`, escaped spaces, `#`
@@ -181,7 +182,7 @@ def directory(words, cwd):
 
 
 def shell_writes(command, cwd):
-    """The literal paths a Bash command writes by redirection or `tee`, following its own `cd`."""
+    """The literal paths a Bash command writes by redirection, `tee` or a shell `apply_patch`, following its own `cd`."""
     written, words, subshells, at, items = [], [], [], 0, tokens(command)
     while at < len(items):
         token, at = items[at], at + 1

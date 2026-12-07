@@ -22,7 +22,7 @@ class EngineeringStandard(unittest.TestCase):
             self.assertRegex(principle, r'— shown by: \S', principle)
 
     def test_the_principles_cover_the_senior_engineer_traits_the_ticket_names(self):
-        # The traits listed in ticket autopilot/01, from the research synthesis.
+        # The senior-engineer traits the standard must cover, each with the phrase that shows it.
         traits = {'reversibility': r'one-way', 'proof on the real artifact': r'real artifact',
                   'feedback loop before theory': r'feedback loop', 'root causes': r'root cause',
                   'subtract before adding': r'[Ss]ubtract', 'idempotent operations': r'run twice\.\S* [^.]*(?<!never )converge when retried',

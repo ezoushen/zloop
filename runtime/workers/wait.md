@@ -90,8 +90,8 @@ live from registration, submitted or not; a native child wakes you itself, once 
 exists), each lost wait and each
 undelivered receipt; fix those first. Claude Code and Codex (Stop hooks), Pi
 (extension) and OpenCode (plugin, after a turn succeeds) also run it when you stop, and
-send you back while the same gaps stand, up to three stops in a row, then let the stop through and say so
-(`hooks/yield_gate.py`). `ZLOOP_YIELD_HOOK=off` disables the hooks. The stop hooks name what holds the session
+send you back while the same gaps stand, up to three stops in a row, then let the stop through and say so;
+a managed admission gap or an owned managed run without a terminal holds every stop (`hooks/yield_gate.py`). `ZLOOP_YIELD_HOOK=off` disables the hooks. The stop hooks name what holds the session
 (a worker, a Herdr launch no attempt accounts for, an uncollected tab, an unfinished
 autofix delivery or autopilot card) and the remedy; a check that cannot run is named, never passed. A retained
 worker nothing follows is a reminder: alone, it holds one stop.

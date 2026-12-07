@@ -216,8 +216,8 @@ class Retirement(WorkerLifecycleCase):
         self.assertFalse((self.root / 'native-closed').exists())
 
     def test_retiring_a_worker_whose_pane_now_holds_another_conversation_names_the_command_that_closes_it(self):
-        # Live (stforestkit, remediate-taut-534): the next attempt's worker was started in this worker's pane. Retire
-        # leaves that pane alone and names the reap, which Herdr's answer for the pane lets close the attempt.
+        # Rule: when this worker's pane now holds another conversation, retire leaves that pane alone and names the reap,
+        # which Herdr's answer for the pane lets close the attempt.
         self.shown(native_session='native-2', agent_name='builder-2', pane_session='native-2')
         error = self.retire(code=2)
         self.assertIn(f"Pane pane-1 now holds another conversation (native-2), so this attempt's worker is gone: close "
@@ -226,7 +226,7 @@ class Retirement(WorkerLifecycleCase):
         self.assertEqual(['ticket-1/1'], [row['attempt'] for row in self.cli('reap')['closed']])
 
     def test_retiring_a_worker_that_exited_in_its_own_pane_closes_that_pane_and_tab(self):
-        # Live (stforestkit R01-R04/repair-2): a retained worker's Codex exited and left a shell in its own pane, where
+        # Rule: a retained worker's Codex exited and left a shell in its own pane, where
         # Herdr finds no agent. Retirement closes that pane, so its tab, and records the closure; a pane the attempt
         # never recorded is not its to close.
         self.herdr_fixture()
@@ -267,7 +267,7 @@ class Retirement(WorkerLifecycleCase):
         self.assertEqual((self.root / 'native-closed').read_text(), 'closed\n')
 
     def test_retiring_a_worker_whose_pane_herdr_cannot_identify_does_not_send_it_to_the_reap(self):
-        # Review (Sonnet): the reap closes nothing Herdr cannot identify, so retire names it only for another
+        # Rule: the reap closes nothing Herdr cannot identify, so retire names it only for another
         # conversation; an identity with no value keeps the refusal that the conversation no longer matches.
         self.shown(native_session='', pane_session='')
         error = self.retire(code=2)
@@ -357,7 +357,7 @@ class Retirement(WorkerLifecycleCase):
         self.assertNotIn('closed', self.cli('status')['attempts'][0])
 
     def test_retirement_rechecks_the_decline_once_its_herdr_wait_is_over(self):
-        # Review: an attempt accepted, and its report changed, while retirement waited on Herdr is not declined by
+        # Rule: an attempt accepted, and its report changed, while retirement waited on Herdr is not declined by
         # the request; it owes no intact report any more, so it retires, still accepted.
         report = self.settled()
         accepted = self.root / 'accepted.json'
@@ -437,9 +437,8 @@ class Retirement(WorkerLifecycleCase):
         self.assertEqual([], self.cli('status')['pending'])
 
     def test_a_herdr_worker_its_own_pane_still_holds_is_not_recorded_closed(self):
-        # Live (stforestkit R15/repair-1): Pi recorded R15 closed on "herdr agent get tautrep17 and pane get w2W:pB8
-        # both not found", R05's worker and pane, while R15's own Codex sat idle in its pane. Only retire, which closes
-        # that pane, ends such a worker; a pane Herdr shows gone, empty or holding another conversation has no worker.
+        # Rule: only retire, which closes that pane, ends a Herdr worker its own pane still holds; a pane Herdr shows gone,
+        # empty or holding another conversation has no worker.
         deferred = {'decision': 'deferred', 'reason': 'acceptance checks pending'}
         self.shown(pane_session='native-1')
         error = self.record('closed', code=2, evidence=['herdr agent get worker-5: agent_not_found'],
@@ -464,7 +463,7 @@ class Retirement(WorkerLifecycleCase):
         self.record('closed', 'ticket-2/1', evidence=['pane-1 and its tab are gone'], acceptance=deferred)
 
     def test_a_herdr_worker_its_pane_holds_with_a_conversation_it_cannot_compare_is_not_recorded_closed(self):
-        # Codex review: Herdr names a Pi worker's conversation by its session record's path, which an attempt with no
+        # Rule: Herdr names a Pi worker's conversation by its session record's path, which an attempt with no
         # startup record cannot compare; the pane may hold this very worker, so only closing that pane ends it.
         self.herdr_fixture(session_kind='path')
         self.register(worker='builder-1', herdr={'session': 'fixture-session'})
@@ -479,14 +478,14 @@ class Retirement(WorkerLifecycleCase):
                          "(/sessions/pi-worker.jsonl) this attempt cannot tell from its own: once you have checked it is "
                          "this attempt's worker, close it with `herdr --session fixture-session pane close pane-1`, then "
                          'record the closure')
-        # Live: a Pi without Herdr's extension has a conversation Herdr does not name at all.
+        # A Pi without Herdr's extension has a conversation Herdr does not name at all.
         self.herdr_fixture(session_kind='path', pane_session='')
         error = self.record('closed', code=2, evidence=['pane closed'], acceptance=deferred)
         self.assertIn('holds a conversation (Herdr names none) this attempt cannot tell from its own', error)
         self.assertNotIn('closed', self.cli('status')['attempts'][0])
 
     def test_a_worker_its_pane_names_by_its_session_record_is_not_recorded_closed(self):
-        # Codex review: Herdr names a Pi worker's conversation by the path of its session record, which the attempt's
+        # Rule: Herdr names a Pi worker's conversation by the path of its session record, which the attempt's
         # startup observed: the same conversation, so retire ends it.
         self.herdr_fixture(session_kind='path')
         self.settled(worker='builder-1', herdr={'session': 'fixture-session'})
@@ -525,13 +524,13 @@ class Retirement(WorkerLifecycleCase):
         return error
 
     def test_a_closure_by_hand_meets_a_missing_acceptance_before_herdr_is_asked(self):
-        # Sonnet review: retire refuses it for the same reason, so naming retire first sends the host round in a loop.
+        # Rule: retire refuses it for the same reason, so naming retire first sends the host round in a loop.
         self.herdr_fixture()
         self.settled(worker='builder-1', herdr={'session': 'fixture-session'})
         self.assertIn('Settle acceptance of the completed ticket attempt before closing it', self.closure_before_herdr())
 
     def test_a_closure_by_hand_meets_an_earlier_attempt_s_receipt_before_herdr_is_asked(self):
-        # Codex review: the earlier attempt of the conversation holds a receipt to acknowledge, which retire names too.
+        # Rule: the earlier attempt of the conversation holds a receipt to acknowledge, which retire names too.
         self.herdr_fixture()
         self.settled(worker='builder-1', herdr={'session': 'fixture-session'})
         self.record('retain', reason='same-assignment recheck', next_use='recheck', evidence=['report'])

@@ -19,9 +19,9 @@ review_target = support.load_script('review_target.py', 'review_target')
 SKILL = ROOT / 'skills/autopilot/SKILL.md'
 CARD = ROOT / 'skills/autopilot/run-card.md'
 RESERVED = ROOT / 'runtime/ask/reserved.md'
-# The terminal states and the pause list agreed in .scratch/autopilot/alignment.md (WHAT 4) and ledger U1. The pause
-# list is the grant-only kind of the reserved decisions, which that doc owns for every hands-off run (PAUSES);
-# autopilot's own text keeps the two that are its own (OWN_PAUSES).
+# The terminal states autopilot names, and its pause list: the grant-only kind of the reserved decisions, which
+# runtime/ask/reserved.md owns for every hands-off run (PAUSES); autopilot's own text keeps the two that are its own
+# (OWN_PAUSES).
 STATES = ('`delivered`', '`delivered-local`', '`merged`', '`waiting-on-user`', '`paused-allowance`', '`paused-by-user`',
           '`blocked`')
 PAUSES = ('login or permission prompt', 'credentials', 'spending money', 'deleting data', 'production change',
@@ -47,7 +47,7 @@ class RunCard(unittest.TestCase):
         self.assertIn('.scratch/<slug>/autopilot.md', prose(SKILL))
 
     def test_the_card_is_workflow_state_that_a_rule_about_project_files_does_not_forbid(self):
-        # Seen live on Codex: "no new files" in the goal kept the card out of .scratch/ and it lived only in chat.
+        # Rule: the card is workflow state, so a goal's principle about project files never keeps it out of `.scratch/`.
         self.assertIn('a principle about the project\'s files never keeps them out of `.scratch/`', prose(SKILL))
 
     def test_the_goal_form_runs_aligns_interview_before_the_card(self):
@@ -69,7 +69,7 @@ class RunCard(unittest.TestCase):
         self.assertIn('asks the user to confirm it once', text)
         self.assertIn('After confirmation, ask the user nothing', text)
         self.assertIn('Record the confirmation on the card', text)
-        # Seen live on Codex: an unconfirmed card was marked `waiting-on-user`, which hides it from the bootstrap trigger.
+        # A terminal state such as `waiting-on-user` hides an unconfirmed card from the bootstrap trigger.
         self.assertIn('Keep `terminal:` empty while waiting for it', text)
 
     def test_the_card_is_re_read_after_compaction(self):
@@ -418,11 +418,11 @@ class TakeOverCommand(unittest.TestCase):
         self.assertIn('Never widens native permissions.', ' '.join(SKILL.read_text().split()))
 
     def test_autopilot_sizes_the_work_first_and_takes_the_direct_path_only_for_one_or_two_tickets(self):
-        # Rule (f1-crew outcome B): a small change costs no interview; anything larger takes the full path.
+        # Rule: a small change costs no interview; anything larger takes the full path.
         start = SKILL.read_text().split('## Start', 1)[1].split('- **`autopilot --take-over`:**', 1)[0]
         for phrase in ('one or two tickets take the [direct path](run-card.md)', 'otherwise run [align]'):
             self.assertIn(phrase, ' '.join(start.split()))
-        # Live check (codex, B1): a host took the direct path as skipping the loop.
+        # Rule: the direct path skips only the interview and confirmation, never the rest of the loop.
         self.assertIn('[direct path](run-card.md), which skips only the interview and confirmation', ' '.join(start.split()))
         card = ' '.join(CARD.read_text().split())
         for phrase in ('by rule', 'mode: full | direct', 'independent review',

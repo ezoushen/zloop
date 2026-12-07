@@ -78,7 +78,7 @@ class Decisions(unittest.TestCase):
                          [['repair-environment', 'reselect-worker'], ['reselect-worker', 'repair-environment']])
         self.calls.clear()
         decisions.decide(self.policy, dict(self.request, family='recovery'), transport=self.recency_biased)
-        self.assertEqual(len(self.calls), 1)  # Other families keep a single pass.
+        self.assertEqual(len(self.calls), 1)  # Recovery, like every family outside ORDER_BALANCED, keeps a single pass.
 
     def test_skill_selection_is_scored_in_both_orders(self):
         # A load/skip choice is a two-option list, so the last-listed bias would decide it alone.

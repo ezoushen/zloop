@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Each command's procedure is its SKILL.md, in a folder that also holds its other docs and jobs; the
-procedures no command owns (interview, board) are runtime modules below their users. Direction, size and
+procedures no command owns (interview, board, ask) are runtime modules below their users. Direction, size and
 shape are the doc checker's rules; this checks what lives where."""
 import re
 import unittest

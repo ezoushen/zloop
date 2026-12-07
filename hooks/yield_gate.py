@@ -11,7 +11,7 @@ binding beside it, or its pane or host session in its text). Every session is al
 launch it dismissed that is still open unless kept (`dismiss --keep`); one without
 ZLOOP_WORKER, the marker every worker is launched with, also for each other such live
 agent of its Herdr workspace that no other session logged. The session bound to orchestrate a workstream
-(next_tickets.py --orchestrate; without one, the pane that registered the attempt) is held for each collected
+(next_tickets.py --orchestrate; without one, the session that registered the attempt) is held for each collected
 attempt, neither retained nor retired, whose Herdr tab is still open, and reminded of a retained one of its own that
 nothing in its run follows (nothing unfinished, no later attempt of its conversation, no design hold on its
 assignment); and for a workstream whose
@@ -28,7 +28,7 @@ completed collected diff-review attempt at review_head, names local review, or r
 diff-review attempt in its state settled at review_head failed, blocked or cancelled; local review and a blocker without
 a reviewer count only where review_target.py found no reviewer route for the recorded host and the router, asked
 again, still finds none. Launch evidence is a Herdr placement, verified startup or recorded submission.
-The review, delivery and card holds do not apply while a live worker of that state holds a running
+The review and autofix delivery holds, and a card's missing terminal state or evidence, do not apply while a live worker of that state holds a running
 wait that will wake the host (the lifecycle's `wake_gap`). An active managed PR card's own hold also
 clears for a verified pending external wait on its current local feature head. A stop
 is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
@@ -112,8 +112,8 @@ def main_checkout(cwd):
 
 
 def gaps(cwd, session=None):
-    """(worker gaps, the orchestrator's own gaps: stale tabs and undelivered workstreams, each saying how to clear
-    it)."""
+    """(worker gaps, the orchestrator's own gaps: stale tabs, undelivered workstreams, unfinished run cards and unreviewed reports, each saying
+    how to clear it)."""
     root = main_checkout(cwd)
     if root is None:
         return [], []
@@ -423,12 +423,12 @@ def unfinished_runs(root, session, named):
 
 def stale_tabs(pane, session, runs):
     """Name each collected attempt whose recorded Herdr tab its session still lists, for the session bound to
-    orchestrate its workstream or, with none bound, the pane that registered it, however old the run: one neither
+    orchestrate its workstream or, with none bound, the session that registered it (by host session, else pane), however old the run: one neither
     retained nor closed; as a reminder, a retained one that nothing follows (its run has nothing unfinished, it is its
     conversation's latest attempt and no design hold waits on the user for its assignment)."""
     listed, missing = {}, []
     for state, (saved_attempts, _, registered) in runs.items():
-        # An unreadable binding decides nothing here (undelivered names it); the registering pane does.
+        # An unreadable binding decides nothing here (undelivered names it); the registering session does (by host session, else pane).
         binding, mine = read_binding(state.with_name(script('state_files').BINDING), pane, session)
         bound = mine if binding else None
         try:

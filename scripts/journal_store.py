@@ -194,7 +194,7 @@ def requested_settings(option):
 
 
 def record(path, event):
-    """Append host action, runtime evidence, outcome or independent assessment."""
+    """Append host action, runtime evidence, outcome or assessment."""
     if not Path(path).is_file():
         raise ValueError('Annotations require an existing decision journal')
     def validate(rows):
@@ -315,7 +315,7 @@ def _check(rows, decision_id, stage, revision=None):
         raise ValueError('Check stage must be launch, startup or completion')
     decision, latest = _current_annotations(rows, decision_id, revision)
     if decision['request']['family'] in SHADOW_FAMILIES:
-        # Shadow labels have no host action; completion needs the independent assessment.
+        # Shadow labels have no host action; completion needs an assessment.
         missing = ['assessment'] if stage == 'completion' and 'assessment' not in latest else []
         return {'decision_id': decision_id, 'stage': stage, 'complete': not missing,
                 'missing_evidence': missing, 'execution_status': None,

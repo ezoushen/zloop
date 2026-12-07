@@ -75,7 +75,7 @@ Each entry in `models.<name>.bindings` uses one of two shapes:
    reaches the worker runtime through top-level `transports.<runtime>`.
 2. **Direct T3 binding:** `{"transport": "t3", "provider": "<provider-id>", "id": "<model-id>", "thinking_option"?: "<option>", "environment"?: "<env-id>", "thinking"?: ... | null}`
    launches directly in a T3 Code thread for that provider instance without requiring
-   an entry under `transports`. Known providers (`claudeAgent`, `antigravity`, `cursor`)
+   an entry under `transports`. Known providers (`codex`, `claudeAgent`, `pi`, `opencode`, `antigravity`, `cursor`)
    supply default `thinking_option` keys; other T3 providers must specify
    `thinking_option` whenever `thinking` is configured.
 

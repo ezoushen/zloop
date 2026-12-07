@@ -16,8 +16,8 @@ operations. A missing delegation capability blocks that native launch. Return th
 gap to [pool recovery](../../runtime/workers/recovery.md); use only an already
 configured suitable alternative. Do not install a provider to force a launch.
 
-Use the registered generic `worker` with the assigned `agent_file` (builder, reviewer
-or verifier) and `job_file`. Verify its actual tools
+Use the registered generic `worker` with the assigned `agent_file`
+and `job_file`. Verify its actual tools
 meet the assignment; project profiles can override defaults. Agent permissions
 still apply even when its tool list permits writes. Do not request nonexistent
 zloop-named Pi profiles or copy the Claude profiles into Pi.

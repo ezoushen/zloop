@@ -11,10 +11,6 @@ Hosts render the returned words; they must not re-derive scheduling, ownership o
 completion facts. A missing or unreadable snapshot cannot justify a stale or
 invented card. Use lifecycle and board inspection to investigate gaps.
 
-- Pi: `/zloop-panel` toggles the widget; Ctrl+Alt+W expands extra rows.
-- Claude Code: `/zloop-panel` toggles its pane; the extra-row button or `m` expands
-  it. A person's closed pane stays closed until another workstream becomes live.
-
 The panel only observes this session's work. Pause, takeover and resume remain
 explicit workflow actions. Allowance, spend and context figures belong to their
 own sources.

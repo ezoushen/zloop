@@ -84,7 +84,7 @@ def inline_rows(found_tickets):
 
 def blocker_row(workstream, state, found_tickets, scheduled, session_id):
     """The one blocker worth showing, by precedence: the run's own stop first, then the board's check (when it names
-    this workstream, or this workstream has work the scheduler would start), then what keeps a run that records a
+    this workstream, or this workstream has a ticket not done), then what keeps a run that records a
     delivered state from it on a local board, as the stop check names it, then its tickets."""
     terminal = state.get('terminal', '')
     if terminal in BLOCKERS:
@@ -230,8 +230,8 @@ def fmt_age(seconds):
 def live_attempts(workstream, now, sessions):
     """The workstream's attempts, registered by one of these host sessions, that have no closure, most recently active
     first, each with what it waits on: `result ready` for an unacknowledged result, `wait ended` for an unconsumed
-    wait receipt, `retained` for a collected result kept open for its next use (until a later attempt of its
-    conversation is that use), no result and no wait running (nothing watches it), None while it runs."""
+    wait receipt when it has no result and no wait runs (nothing watches it), `retained` for a collected result kept
+    open for its next use (until a later attempt of its conversation is that use), None while it runs."""
     state = workstream / 'reports' / 'workers.sqlite'
     if not state.is_file():
         return []

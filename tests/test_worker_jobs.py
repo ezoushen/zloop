@@ -122,7 +122,7 @@ sys.exit(process.returncode)
         self.register()
 
     def test_a_job_with_a_plan_registers_only_its_planned_assignments(self):
-        # The panel's total is the plan, so work outside it would count past the total (104 done of 77 planned).
+        # The panel's total is the plan, so work outside it would count past the total.
         self.use('reviewer', 'audit')
         self.assertEqual(self.cli('plan', '--job', 'audit', '--assignment', 'p1', '--assignment', 'p2'),
                          {'job': 'audit', 'assignments': ['p1', 'p2']})
@@ -132,7 +132,7 @@ sys.exit(process.returncode)
                               '--assignment', 'p3'])
         self.assertIn(f'p3 is not in the audit plan; add it: `{command}`', refused)
         self.register('p1/1', 'p1')
-        # Plans add up: an orchestrator may record one partition per call (a live Codex host did).
+        # Plans add up: an orchestrator may record one partition per call.
         self.assertEqual(self.cli('plan', '--job', 'audit', '--assignment', 'p3'),
                          {'job': 'audit', 'assignments': ['p1', 'p2', 'p3']})
         self.register('p3/1', 'p3', session='native-3', worker='pane-3')
@@ -168,15 +168,14 @@ sys.exit(process.returncode)
         self.assertIn('Plan requires --job and at least one --assignment', self.cli('plan', '--job', 'audit', code=2))
 
     def test_a_repair_plan_holds_the_findings_confirmed_for_repair(self):
-        # Live (stforestkit remediate-taut-534): nothing recorded which of 557 confirmed findings were to be repaired,
-        # so nothing could tell that 90 of them went to no repair worker. Calls add up; --replace narrows the set.
+        # A repair plan records which confirmed findings are to be repaired. Calls add up; --replace narrows the set.
         self.assertEqual(self.cli('plan', '--job', 'repair', '--finding', 'P01-001', '--finding', 'P01-002'),
                          {'job': 'repair', 'findings': ['P01-001', 'P01-002']})
         self.assertEqual(self.cli('plan', '--job', 'repair', '--finding', 'P04-007', '--finding', 'P01-002'),
                          {'job': 'repair', 'findings': ['P01-001', 'P01-002', 'P04-007']})
         self.assertEqual(self.cli('plan', '--job', 'repair', '--replace', '--finding', 'P04-007'),
                          {'job': 'repair', 'findings': ['P04-007']})
-        # Repairs the user calls off leave nothing planned (Sonnet review: an emptied plan was out of reach).
+        # Repairs the user calls off leave nothing planned.
         self.assertEqual(self.cli('plan', '--job', 'repair', '--replace'), {'job': 'repair', 'findings': []})
         self.assertIn('Plan requires --job and at least one --assignment',
                       self.cli('plan', '--job', 'audit', '--replace', code=2))

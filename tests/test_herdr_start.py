@@ -536,7 +536,8 @@ if sys.argv[0].endswith('/opencode') and sys.argv[1:2] == ['serve']:
                     os.kill(events[0]['pid'], 0)
 
     def test_a_transient_pane_lookup_failure_keeps_the_server_until_the_pane_is_gone(self):
-        # Rule: only a pane Herdr reports gone, a signal or the server's own exit ends a worker's server.
+        # Rule: a transient pane lookup failure keeps the server; only a pane Herdr reports gone, PANE_GRACE seconds of failed
+        # lookups, a signal or the server's own exit end it.
         result = self.start()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         serve, _, _ = self.wait_events(3)

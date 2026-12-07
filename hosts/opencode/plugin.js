@@ -24,8 +24,8 @@ async function check(cwd, session) {
 const ENDS = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
 // OpenCode has no hook that can refuse a stop, so the gate acts once a root session's turn has succeeded: while the check
-// says to hold, it sends the hold's message as a new prompt in that session. The check bounds its own repeats and, when it
-// gives up, says so once, which is sent the same way.
+// says to hold, it sends the hold's message as a new prompt in that session. The check bounds its repeats of the same gaps, except required ones, which hold until cleared, and when it
+// gives up says so once, which is sent the same way.
 export default {
   id: "zloop",
   setup: async (ctx) => {

@@ -26,7 +26,8 @@ session-bound native settings before invoking a productive prompt command. It
 neither launches workers, parses assignment output nor approves a design.
 Its wait can deliver durable receipts through a declared native parent callback;
 it cannot wake a sleeping host. `collect` requires retirement or explicit retention; `retire`
-uses Herdr's native lifecycle interface and confirms the bound pane is absent.
+closes a Herdr worker's pane through Herdr's native lifecycle interface and confirms it absent, or takes a T3
+worker's archived thread.
 Native tools own those operations. Their callbacks are useful delivery signals;
 the retained state remains the collection source after a callback or context is lost.
 The wait wrapper needs a POSIX host with `ps` and process-group controls; without
@@ -56,9 +57,6 @@ After preparing an attempt, [wait](wait.md), [collect](collect.md) and [retire](
    }
    ```
 
-   A T3 Code worker registers the same event with `"runtime": "t3"` and the thread id T3 reports in place of the
-   Herdr handle: `"t3": {"thread": "<thread id>"}`; hosts/t3.md names the rest of the T3 flow.
-
    Pass the event file with `record --state /absolute/reports/workers.sqlite
    --input /absolute/register.json`; registration takes only the fields named here (plus `native`, a Pi child's
    session record). Assignment IDs identify a ticket and bounded
@@ -75,8 +73,9 @@ After preparing an attempt, [wait](wait.md), [collect](collect.md) and [retire](
    or the orchestrator's. Herdr registration submits its own bounded startup probe and
    waits for Herdr's session identity, which fills `native_session`: Herdr's ID, or the session its record path
    names once the probe has written it.
-   A worker started through T3 Code adds `"t3": {"thread": "<thread id>"}`, naming the
-   thread T3 reports; registration confirms the thread with the t3 CLI.
+   A worker started through T3 Code registers with `"runtime": "t3"`, adds `"t3": {"thread": "<thread id>"}`,
+   naming the thread T3 reports, and gives that thread id as `native_session`; registration confirms the thread
+   with T3 (its CLI, or a linked environment's MCP server). hosts/t3.md names the rest of the T3 flow.
 
    An owned worker on a direct local Bash route with a backend slot may add
    `"local_owner": {"pid": 123, "stamp": "<start stamp>"}`. The launcher supplies the PID

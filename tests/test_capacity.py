@@ -50,7 +50,7 @@ class Capacity(unittest.TestCase):
         return self.record(state or self.root / 'workers.sqlite', 'register', attempt, code=code, **request)
 
     def registration(self, attempt, *, owner=None, route=None, **capacity):
-        """Register a worker on the local `lane` backend."""
+        """The register event's fields for a worker on the local `lane` backend, with its execution file written."""
         self.number += 1
         execution = self.root / f'execution-{self.number}.json'
         execution.write_text(json.dumps({'host': 'pi', 'native_dispatch': True, 'agent': 'verifier', 'job': 'e2e-gate', 'candidate': 'ornith',

@@ -192,7 +192,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertEqual(binding['sessions'], ['review-session', 'second-session'])
 
     def test_an_interrupted_start_leaves_the_report_and_binding_whole(self):
-        # Audit A1: the binding holds the unfinished review at stop; a write cut short must not truncate it or the report.
+        # Rule: the binding holds the unfinished review at stop; a write cut short must not truncate it or the report.
         first = self.launch()
         files = [Path(first['report']), Path(first['binding'])]
         before = [path.read_bytes() for path in files]
@@ -203,7 +203,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in files[0].parent.iterdir() if path.name.startswith('.')), [])
 
     def test_concurrent_starts_by_different_sessions_all_stay_bound(self):
-        # Audit A6: a start that succeeded holds its session at stop, whichever start wrote the binding last.
+        # Rule: a start that succeeded holds its session at stop, whichever start wrote the binding last.
         sessions = [f'session-{number}' for number in range(4)]
         with ThreadPoolExecutor(len(sessions)) as pool:
             results = [future.result() for future in [pool.submit(self.launch, session=name) for name in sessions]]
@@ -211,7 +211,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertEqual(sorted(binding['sessions']), sessions)
 
     def test_rerunning_a_start_that_stopped_after_the_report_repairs_the_binding(self):
-        # Audit A5: the stop hook advises the same start command, so it must finish a start that wrote only the report.
+        # Rule: the stop hook advises the same start command, so it must finish a start that wrote only the report.
         for workstream in ((), ('--workstream', 'fx')):
             with self.subTest(workstream=workstream):
                 first = self.launch(*workstream, session='first-session')
@@ -226,7 +226,7 @@ class ReviewTarget(unittest.TestCase):
                 shutil.rmtree(report.parent)
 
     def test_a_report_left_by_another_target_is_not_adopted_without_its_binding(self):
-        # Audit A5: repairing a missing binding must not hand one target's report to another.
+        # Rule: repairing a missing binding must not hand one target's report to another.
         self.git('branch', 'other-target')
         report = Path(self.launch('--workstream', 'fx')['report'])
         report.with_name('review.json').unlink()
@@ -237,7 +237,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertFalse(report.with_name('review.json').exists())
 
     def test_a_start_interrupted_twice_still_leaves_the_report_resolution_at_the_current_head(self):
-        # Audit A5 round 1: the report's resolution is regenerated from the current one, not found by the binding's
+        # Rule: the report's resolution is regenerated from the current one, not found by the binding's
         # older copy, so a report ahead of its binding is not left naming a head the binding and front matter dropped.
         first = self.launch('--workstream', 'fx')
         report, binding = Path(first['report']), Path(first['binding'])
@@ -254,7 +254,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertNotIn(first['head'], report.read_text().split('## Scope and priorities', 1)[1].split('\n## ', 1)[0])
 
     def test_a_truncated_binding_or_report_is_refused_naming_what_to_remove_and_the_rerun_repairs_it(self):
-        # Audit A5: a file cut short is never a traceback; the refusal names the file, and the same start then repairs.
+        # Rule: a file cut short is never a traceback; the refusal names the file, and the same start then repairs.
         for cut in ('review.json', 'report'):
             with self.subTest(cut=cut):
                 first = self.launch()
@@ -283,7 +283,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertEqual(report.read_bytes(), before)
 
     def test_a_truncated_report_without_its_binding_is_refused_naming_the_report(self):
-        # Audit A5: the report alone cannot say which target it belongs to when it is cut short.
+        # Rule: the report alone cannot say which target it belongs to when it is cut short.
         first = self.launch()
         report = Path(first['report'])
         Path(first['binding']).unlink()
@@ -350,7 +350,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertIn('No configured route', result['route']['reason'])
         binding = json.loads(Path(result['binding']).read_text())
         self.assertEqual(binding['route'], result['route'])
-        # User (2026-11-07): delivery asks the router again for this host before local review counts.
+        # Rule: delivery asks the router again for this host before local review counts.
         self.assertEqual(binding['host'], 'codex')
         config.write_text(json.dumps({
             'models': {name: {'description': name, 'bindings': [{'runtime': 'codex', 'id': name}]}
@@ -423,7 +423,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertFalse((self.repo / '.scratch/reviews').exists())
 
     def test_an_opencode_session_is_held_by_its_exported_id(self):
-        # Gap 18: OpenCode exports OPENCODE_SESSION_ID to the reviewer's shell like the other hosts' variables.
+        # OpenCode exports OPENCODE_SESSION_ID to the reviewer's shell like the other hosts' variables.
         result = self.launch(identified=False, host='opencode', OPENCODE_SESSION_ID='opencode-1')
         self.assertEqual(json.loads(Path(result['binding']).read_text())['sessions'], ['opencode-1'])
 
@@ -469,7 +469,7 @@ class ReviewTarget(unittest.TestCase):
             with self.subTest(host=host):
                 result = self.launch(host=host)
                 self.assertEqual(Path(result['report']).parent.parent, self.repo / '.scratch/reviews')
-                self.assertEqual(json.loads(Path(result['binding']).read_text())['host'], host)  # Review (Codex).
+                self.assertEqual(json.loads(Path(result['binding']).read_text())['host'], host)
                 if host == 'opencode':
                     self.assertEqual(result['route']['status'], 'no_route')
                     self.assertIn('native OpenCode dispatch is not supported', result['route']['reason'])
