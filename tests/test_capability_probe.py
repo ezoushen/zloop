@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """A worker's capability probe reports each capability with evidence, and one it could not check as unknown, never available."""
 
-from contextlib import redirect_stderr, redirect_stdout
-import io
 import json
 import os
-import runpy
 import shutil
 from pathlib import Path
 import subprocess
@@ -56,34 +53,31 @@ class CapabilityProbe(unittest.TestCase):
         return json.loads(process.stdout)
 
     def test_arguments_print_usage_without_running_probes(self):
-        for args in (['--help'], ['unexpected', 'argument']):
-            with self.subTest(args=args):
-                stdout, stderr = io.StringIO(), io.StringIO()
-                with (
-                    patch.object(sys, 'argv', [str(PROBE), *args]),
-                    patch.object(subprocess, 'Popen', side_effect=AssertionError('started a probe command')),
-                    patch.object(tempfile, 'NamedTemporaryFile', side_effect=AssertionError('created a probe file')),
-                    redirect_stdout(stdout),
-                    redirect_stderr(stderr),
-                    self.assertRaises(SystemExit) as stopped,
-                ):
-                    runpy.run_path(str(PROBE), run_name='__main__')
-                self.assertEqual(stopped.exception.code, 2)
-                self.assertEqual(stderr.getvalue(), 'usage: capability_probe.py\n')
-                self.assertEqual(stdout.getvalue(), '')
-
-    def test_help_does_not_create_bytecode_for_local_modules(self):
+        self.stub_all(True)
         for source in (PROBE, PROBE.with_name('front_matter.py')):
             shutil.copyfile(source, self.root / source.name)
-        run_script = ('import runpy, sys; sys.pycache_prefix = None; '
-                      'runpy.run_path(sys.argv.pop(1), run_name="__main__")')
-        result = subprocess.run(
-            [sys.executable, '-I', '-c', run_script, str(self.root / PROBE.name), '--help'],
-            capture_output=True, text=True, cwd=self.root,
-            env=dict(os.environ, PATH=str(self.bin), TMPDIR=str(self.root)),
+        before = sorted(self.root.rglob('*'))
+        run_script = (
+            'import runpy, sys\n'
+            'def reject_probe(event, args):\n'
+            '    if event in ("subprocess.Popen", "tempfile.mkstemp"):\n'
+            '        raise AssertionError(event)\n'
+            'sys.pycache_prefix = None\n'
+            'sys.argv = sys.argv[1:]\n'
+            'sys.addaudithook(reject_probe)\n'
+            'runpy.run_path(sys.argv[0], run_name="__main__")\n'
         )
-        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertFalse((self.root / '__pycache__').exists())
+        for args in (['--help'], ['-h'], ['--'], [''], ['unexpected'], ['unexpected', 'argument']):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, '-I', '-c', run_script, str(self.root / PROBE.name), *args],
+                    capture_output=True, text=True, cwd=self.root,
+                    env=dict(os.environ, PATH=str(self.bin), TMPDIR=str(self.root)),
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr, 'usage: capability_probe.py\n')
+                self.assertEqual(sorted(self.root.rglob('*')), before)
 
     def test_a_probe_reports_each_capability_available_with_its_evidence(self):
         self.stub_all(True)
