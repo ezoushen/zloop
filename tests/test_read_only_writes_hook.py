@@ -537,7 +537,7 @@ class CodexChildren(Checkouts):
                     self.assertIn(str(rollout), decision['permissionDecisionReason'])
 
 
-    def test_records_are_found_from_a_written_path_when_the_turn_cwd_is_outside_the_checkout(self):
+    def test_records_are_found_through_the_state_index_when_the_turn_cwd_is_outside_the_checkout(self):
         # Rule: the payload has no workdir and the turn cwd may lie outside any checkout, so the session's records are
         # found through the index codex-assign keeps in the state directory.
         other = self.main / '.worktrees/review-2'

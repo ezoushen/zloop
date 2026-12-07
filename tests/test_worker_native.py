@@ -382,7 +382,7 @@ class NativeProof(WorkerLifecycleCase):
                 error = self.cli('collect', '--attempt', attempt, '--input', self.result_request(attempt, path), code=2)
                 self.assertIn('send the worker its packet', error)
 
-    def test_effort_levels_pi_run3_cannot_verify_a_claude_worker_without_its_record(self):
+    def test_observed_settings_cannot_verify_a_claude_worker_without_its_record(self):
         # Observed settings and typed evidence alone cannot verify a worker's startup without its session record.
         self.execution.write_text(json.dumps({'host': 'pi', 'target_runtime': 'claude', 'native_dispatch': True,
             'agent': 'reviewer', 'job': 'diff-review', 'settings': {'model': 'sonnet', 'effort': 'high'}}))

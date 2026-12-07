@@ -237,7 +237,7 @@ class PanelState(unittest.TestCase):
         self.assertEqual('beta', self.snapshot('other')['workstream'])
 
     def test_a_card_naming_several_sessions_is_each_ones(self):
-        # Rule (card-confirm): `confirm` names each host session the shell exports, so a host started from another
+        # Rule: `confirm` names each host session the shell exports, so a host started from another
         # host's shell finds its run by its own session.
         card(self.scratch / 'beta' / 'autopilot.md', session='outer, S')
         self.assertEqual(('beta', True), (self.snapshot('S')['workstream'], self.snapshot('S')['active']))
