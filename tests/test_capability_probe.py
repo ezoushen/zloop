@@ -52,6 +52,54 @@ class CapabilityProbe(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         return json.loads(process.stdout)
 
+    def test_arguments_print_usage_without_running_probes(self):
+        self.stub_all(True)
+        for source in (PROBE, PROBE.with_name('front_matter.py')):
+            shutil.copyfile(source, self.root / source.name)
+        before = sorted(self.root.rglob('*'))
+        run_script = (
+            'import runpy, sys\n'
+            'def reject_probe(event, args):\n'
+            '    if event in ("subprocess.Popen", "tempfile.mkstemp"):\n'
+            '        raise AssertionError(event)\n'
+            'sys.pycache_prefix = None\n'
+            'sys.dont_write_bytecode = False\n'
+            'sys.argv = sys.argv[1:]\n'
+            'sys.addaudithook(reject_probe)\n'
+            'runpy.run_path(sys.argv[0], run_name="__main__")\n'
+        )
+        for args in (['--help'], ['-h'], ['--'], [''], ['unexpected'], ['unexpected', 'argument']):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, '-I', '-c', run_script, str(self.root / PROBE.name), *args],
+                    capture_output=True, text=True, cwd=self.root,
+                    env=dict(os.environ, PATH=str(self.bin), TMPDIR=str(self.root)),
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr, 'usage: capability_probe.py\n')
+                self.assertEqual(sorted(self.root.rglob('*')), before)
+
+    def test_ticket_needs_keeps_its_parser_when_the_import_path_is_restored(self):
+        ticket = self.root / 'ticket.md'
+        ticket.write_text('---\nneeds: [network, docker]\n---\n')
+        run_script = (
+            'import importlib.util, json, sys\n'
+            'source, ticket = sys.argv[1:]\n'
+            'spec = importlib.util.spec_from_file_location("capability_probe", source)\n'
+            'probe = importlib.util.module_from_spec(spec)\n'
+            'path = sys.path.copy()\n'
+            'spec.loader.exec_module(probe)\n'
+            'sys.path[:] = path\n'
+            'print(json.dumps(probe.ticket_needs(ticket)))\n'
+        )
+        result = subprocess.run(
+            [sys.executable, '-I', '-B', '-c', run_script, str(PROBE), str(ticket)],
+            capture_output=True, text=True, cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout), ['network', 'docker'])
+
     def test_a_probe_reports_each_capability_available_with_its_evidence(self):
         self.stub_all(True)
         report = self.probe()

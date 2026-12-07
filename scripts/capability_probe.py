@@ -3,8 +3,9 @@
 
 usage: capability_probe.py
 
-Prints one JSON object: capability name to {"status", "evidence"}, and `worktree`, the directory it ran in. A step that cannot run reports
-`unknown`; only a step that ran and showed the capability reports `available`. Exits 0 either way.
+With no arguments, prints one JSON object: capability name to {"status", "evidence"}, and `worktree`, the directory
+it ran in. A step that cannot run reports `unknown`; only a step that ran and showed the capability reports
+`available`. The report exits 0. Any argument prints usage to stderr and exits 2 before probing.
 """
 import json
 import os
@@ -15,6 +16,10 @@ import subprocess
 import sys
 import tempfile
 import time
+
+if __name__ == '__main__' and len(sys.argv) > 1:
+    print('usage: capability_probe.py', file=sys.stderr)
+    sys.exit(2)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import front_matter  # noqa: E402
