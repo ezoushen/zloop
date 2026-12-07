@@ -3,8 +3,9 @@
 
 usage: capability_probe.py
 
-Prints one JSON object: capability name to {"status", "evidence"}, and `worktree`, the directory it ran in. A step that cannot run reports
-`unknown`; only a step that ran and showed the capability reports `available`. Exits 0 either way.
+With no arguments, prints one JSON object: capability name to {"status", "evidence"}, and `worktree`, the directory
+it ran in. A step that cannot run reports `unknown`; only a step that ran and showed the capability reports
+`available`. The report exits 0. Any argument prints usage to stderr and exits 2 before probing.
 """
 import json
 import os
@@ -17,7 +18,6 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import front_matter  # noqa: E402
 
 NEEDS = ('network', 'docker', 'setuid', 'repo-write', 'dev-fd')  # What a ticket's `needs:` may name.
 TIMEOUT = 15  # seconds one probe command may run
@@ -124,6 +124,8 @@ def ticket_needs(ticket):
     path = Path(ticket)
     if not path.is_file():
         raise ValueError(f'The assignment names a ticket file that does not exist: {ticket}')
+    import front_matter
+
     declared = (front_matter.parse(path.read_text(errors='replace')) or {}).get('needs')
     if declared is not None and not isinstance(declared, list):
         raise ValueError(f'{ticket}: needs must be a bracketed list, such as `needs: [network]`')
@@ -175,4 +177,7 @@ def probe():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 1:
+        print('usage: capability_probe.py', file=sys.stderr)
+        sys.exit(2)
     print(json.dumps(probe(), indent=2))
