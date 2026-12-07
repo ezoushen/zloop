@@ -1976,8 +1976,7 @@ def t3_mcp(data, tool, arguments, timeout=LOOKUP_SECONDS):
     url, token = os.environ.get('T3_MCP_URL', ''), os.environ.get('T3_MCP_BEARER_TOKEN', '')
     if not url or not token:
         raise ValueError('a linked-environment thread needs T3_MCP_URL and T3_MCP_BEARER_TOKEN in the '
-                         'environment: run `t3 pair` on that environment and approve the zloop client '
-                         '(ledger A2)')
+                         'environment: run `t3 pair` on that environment and approve the zloop client')
     return call(url, token, tool, arguments, timeout)
 
 
