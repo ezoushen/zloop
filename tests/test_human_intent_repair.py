@@ -132,6 +132,7 @@ class AuthorityRepair(unittest.TestCase):
         record = card.with_name('autopilot-control.json')
         before = card.read_bytes(), record.read_bytes()
         pull = f'api --hostname github.com {test_pr_safety.PULL}'
+        github.pull_from(card)
         original = github.replies[pull]
         other = dict(original, base=dict(original['base'], ref='release-two'))
         for name in (test_pr_safety.BASE, 'release-two'):

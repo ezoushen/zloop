@@ -214,16 +214,28 @@ def adopt(card, reference, allow_resume=False):
         return state
 
 
-PREFIX = r'(?:[$/]zloop:|/skill:)'
+PREFIX = r'(?:[$/]zloop:|/skill:|@)'
 TAGGED_COMMAND = re.compile(r'<command-message>zloop:autopilot</command-message>\s*<command-name>/zloop:autopilot'
                             r'</command-name>\s*<command-args>(?P<args>[^<>]*)</command-args>')
 # Pi stores a typed skill command as the skill's own text in a block, then what the user typed after its name.
 EXPANDED_COMMAND = re.compile(r'<skill name="autopilot" location="[^"\n]*">\n.*?\n</skill>\n\n(?P<args>.*)', re.S)
 AUTOPILOT = re.compile(PREFIX + r'?autopilot(?:\s.*)?', re.S)
 PAUSE = re.compile(PREFIX + r'?autopilot\s+--pause')
-TAKE_OVER = re.compile(PREFIX + r'?autopilot\s+--take-over'
-                       r'(?:\s+(?:--auto-merge|--(?:dispatch-|review-)?effort\s+\w+))*')
-START = re.compile(PREFIX + r'autopilot\s+(?!--pause\b|--take-over\b).*', re.S)
+OPTIONS = r'(?:\s+(?:--auto-merge|--(?:dispatch-|review-)?effort\s+\w+))*'
+TAKE_OVER = re.compile(r'(?P<prefix>' + PREFIX + r')?autopilot\s+--take-over(?P<options>' + OPTIONS
+                       + r')(?P<words>\s+(?!--).*)?', re.S)
+START = re.compile(PREFIX + r'autopilot(?P<before>' + OPTIONS + r')\s+(?!--).*?(?P<after>' + OPTIONS + ')', re.S)
+
+
+def take_over_flags(text):
+    """Flags of a typed autopilot command that takes a run over or grants its merge, None for any other text. Words
+    after a take-over's flags are the user's instructions and need the skill's prefix before the name. A command that
+    starts a run carries only `--auto-merge`, typed before or after its goal: the goal's own words are never flags."""
+    take_over = TAKE_OVER.fullmatch(text)
+    if take_over and (take_over['prefix'] or not take_over['words']):
+        return ['--take-over', *(word for word in take_over['options'].split() if word.startswith('--'))]
+    start = START.fullmatch(text)
+    return ['--auto-merge'] if start and '--auto-merge' in (start['before'] + start['after']).split() else None
 
 
 def user_source(path, runtime, sessions, action, after):
@@ -233,7 +245,10 @@ def user_source(path, runtime, sessions, action, after):
     document = json.loads(raw) if runtime in ('opencode', 't3') else None
     rows = document.get('messages', []) if document else [json.loads(line) for line in raw.splitlines()]
     if runtime == 'codex':
-        session = next((r.get('payload', {}).get('id') for r in rows if r.get('type') == 'session_meta'), None)
+        meta = next((r.get('payload', {}) for r in rows if r.get('type') == 'session_meta'), {})
+        if isinstance(meta.get('source'), dict):
+            raise ValueError("Control source is a sub-agent's record")
+        session = meta.get('id')
     elif runtime == 'pi':
         session = next((r.get('id') for r in rows if r.get('type') == 'session'), None)
         by_id = {r.get('id'): r for r in rows}
@@ -266,7 +281,7 @@ def user_source(path, runtime, sessions, action, after):
         role = row.get('type') if runtime == 'claude' else message.get('role', message.get('type'))
         parts = message.get('content', row.get('parts', row.get('content', row.get('text', ''))))
         text = parts if isinstance(parts, str) else '\n'.join(p.get('text', '') for p in parts
-                   if isinstance(p, dict) and p.get('type') in ('text', 'input_text'))
+                   if isinstance(p, dict) and p.get('type') in ('text', 'input_text') and not p.get('synthetic'))
         stamp = row.get('timestamp') or message.get('timestamp') or (message.get('time') or {}).get('created')
         try:
             at = (datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp() if isinstance(stamp, str)
@@ -290,11 +305,9 @@ def user_source(path, runtime, sessions, action, after):
                 continue
         elif not AUTOPILOT.fullmatch(text):
             continue
-        elif not (TAKE_OVER.fullmatch(text) or START.fullmatch(text) and '--auto-merge' in flags):
+        elif (flags := take_over_flags(text)) is None:
             break  # The latest command decides: an earlier take-over does not outlive it.
-        else:
-            flags = [word for word in flags if word.startswith('--')]
-        key = digest(json.dumps([session, row.get('id', index), text, at]))
+        key = digest(json.dumps([session, row.get('id'), text, at]))
         return dict(kind='user', native=str(path), runtime=runtime, session=session, command=action,
                     at=at, key=key, reference=f'{path}#{row.get("id", index)}', flags=flags)
     raise ValueError(f'No recent explicit user command {flag} in the bound native record')
@@ -307,9 +320,9 @@ def user_boundary(state, action):
     return max([state['created_at']] + [event.get('source', {}).get('at', event['at']) for event in events])
 
 
-def used_commands(card, state):
-    """Keys of the typed commands that already changed this run or another managed run of the repository."""
-    records = [state] if state else []
+def used_commands(card):
+    """Keys of the typed commands that already changed a managed run of the card's repository."""
+    records = []
     for path in Path(card).resolve().parents[2].glob(f'.scratch/*/{CONTROL_NAME}'):
         try:
             records.append(json.loads(path.read_text()))
@@ -321,8 +334,8 @@ def used_commands(card, state):
 
 def typed_take_over(card, state, source, ended, grant_merge):
     """The user's own typed command for this take-over, read from the bound host's native record: the latest autopilot
-    command, newer than the run's last user decision and, for an ended run, than the decision that ended it; the
-    command that started a run that has not ended is older than its control record and still carries its flags."""
+    command, newer than the run's last user decision and, for an ended run, than the decision that ended it. The
+    command that started a run is older than its control record and grants that run's merge while it has not ended."""
     user = [event['source'].get('at', event['at']) for event in state['events']
             if event.get('source', {}).get('kind') == 'user']
     after = math.nextafter(user_boundary(state, 'resume') if ended else max([0, *user]), math.inf)
@@ -334,12 +347,12 @@ def typed_take_over(card, state, source, ended, grant_merge):
         raise human_intent.WaitingOnUser(f'{detail}. The user types `{asks}` in a session this run binds; pass that '
                                          "session's record as --native with its --runtime") from None
     flags = proof['flags']
-    if (ended or not grant_merge) and '--take-over' not in flags:
+    if '--take-over' not in flags and (ended or not grant_merge or proof['at'] > state['created_at']):
         raise human_intent.WaitingOnUser(f'the latest typed command does not take this run over; the user types `{asks}`')
     if grant_merge and '--auto-merge' not in flags:
         raise human_intent.WaitingOnUser('the latest typed command carries no `--auto-merge`, so the merge stays with '
                                          f'the user; for a grant the user types `{asks}`')
-    if proof['key'] in used_commands(card, state):
+    if proof['key'] in used_commands(card):
         raise human_intent.WaitingOnUser(f'that typed command already changed a run; the user types `{asks}` again')
     return proof
 
@@ -396,9 +409,10 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             target = None
             if grant_merge:
                 pr_safety.require_merge_authority(values)
-                target = pr_safety.requested_target(merge_base, merge_pr)
+                target = pr_safety.requested_target(merge_base, merge_pr, workstream_branch(card.parent))
             proof = typed_take_over(card, state, source, bool(old), grant_merge)
-            origin = human_intent.human_turn(values.get('intent-thread'))
+            origin = human_intent.human_turn(values.get('intent-thread'),
+                                             lambda text: take_over_flags(text.strip()) == proof['flags'])
             bound = sessions(state['card_text'])
             provider_sessions = list(dict.fromkeys(session for variable in SESSION_VARIABLES
                                                    if (session := os.environ.get(variable)) and session not in bound
@@ -487,7 +501,6 @@ def merge(card, expected, pr, head, method):
             raise human_intent.WaitingOnUser('the verified merge grant was already consumed')
         grant = require_grant(card, state, values)
         target = pr_safety.merge_target(pr, head, method, grant)
-        pr_safety.require_merge_state(pr_safety.read_merge_state(target), 'open')
         pr_safety.require_passing(target)
         recover(card, state)
         submission = dict(target, authorization=grant['authorization'], outcome='pending')

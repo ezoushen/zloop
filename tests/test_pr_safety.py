@@ -91,7 +91,15 @@ print(json.dumps(reply))
             {'type': 'response_item', 'timestamp': stamp, 'payload': {'role': 'user', 'content': command}}])))
         return native
 
-    def approve_resume(self, card, revision=1, target=('--merge-pr', '12'), command='autopilot --take-over --auto-merge'):
+    def pull_from(self, card, branch=None):
+        """PR 12 comes from the workstream branch of `card`'s run, or from `branch`."""
+        pull = self.replies[f'api --hostname github.com {PULL}']
+        pull['head'] = dict(pull['head'], ref=branch or f'feat/{Path(card).parent.name}', repo={'full_name': REPO})
+
+    def approve_resume(self, card, revision=1, target=('--merge-pr', '12'), command='autopilot --take-over --auto-merge',
+                       branch=None):
+        if 'head' in self.replies[f'api --hostname github.com {PULL}']:
+            self.pull_from(card, branch)
         return self.run_cli('run_control.py', 'resume', str(card), '--native', str(self.typed(command)), '--runtime',
                             'codex', '--expect', str(revision), '--request-id', f'merge-grant-{revision}',
                             '--reason', 'user requested merge', *target)
@@ -103,8 +111,8 @@ print(json.dumps(reply))
         self.assertEqual(granted.returncode, 0, granted.stderr)
 
     def mergeable(self, state='clean', after=None, keep=()):
-        """GitHub reports PR 12 as `state` and, once asked to merge the reviewed head, as merged, or as `after`
-        changes that (None: its read then fails); `keep` copies files at the moment it is asked."""
+        """GitHub reports PR 12 as `state` and, once asked to merge the reviewed head, as merged, or as what `after`
+        makes of that (when it returns None the read fails); `keep` copies files at the moment it is asked."""
         key = f'api --hostname github.com {PULL}'
         pull = dict(self.replies[key], mergeable_state=state)
         self.replies[key] = pull
@@ -146,7 +154,7 @@ print(json.dumps(reply))
                          ['api', '--hostname', 'github.com', BRANCH],
                          ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES]]
                 self.assertEqual([json.loads(row) for row in self.calls.read_text().splitlines()],
-                                 [*reads, reads[0], *reads, reads[0], *reads, reads[0], reads[0], reads[0],
+                                 [*reads, reads[0], *reads, reads[0], *reads, reads[0], reads[0],
                                   SUBMIT.split(), reads[0]])
 
     def test_preflight_refuses_malformed_unavailable_or_out_of_scope_github_responses(self):
@@ -180,17 +188,26 @@ print(json.dumps(reply))
                 'required_status_checks': {'enforcement_level': 'everyone', 'contexts': ['docs']}}}
         card = support.run_card(self.root / 'autopilot.md', phase='pr')
         record = card.with_name('autopilot-control.json')
+        started = self.typed('/zloop:autopilot fix the login bug --auto-merge').read_text()
         self.assertEqual(self.run_cli('run_control.py', 'adopt', str(card), '--source', 'confirmed').returncode, 0)
         before = (card.read_bytes(), record.read_bytes())
-        for command in ('autopilot --take-over', '/zloop:autopilot fix the login bug',
-                        '/zloop:autopilot fix the login bug --auto-merge-later'):
-            with self.subTest(command=command):
-                result = self.approve_resume(card, command=command)
+        for command, branch in (('autopilot --take-over', None), ('/zloop:autopilot fix the login bug', None),
+                                ('/zloop:autopilot fix the login bug --auto-merge-later', None),
+                                # A start command typed after this run began started another run.
+                                ('/zloop:autopilot fix the billing bug --auto-merge', None),
+                                # The grant is for this run's own branch.
+                                ('autopilot --take-over --auto-merge', 'feat/billing')):
+            with self.subTest(command=command, branch=branch):
+                result = self.approve_resume(card, command=command, branch=branch)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn('waiting-on-user:', result.stderr)
                 self.assertEqual((card.read_bytes(), record.read_bytes()), before)
         # The command that started a run still open carries the grant: no second command is asked for.
-        granted = self.approve_resume(card, command='/zloop:autopilot fix the login bug --auto-merge')
+        self.approve_resume(card, command='unused')
+        (self.root / 'native.jsonl').write_text(started)
+        granted = self.run_cli('run_control.py', 'resume', str(card), '--native', str(self.root / 'native.jsonl'),
+                               '--runtime', 'codex', '--expect', '1', '--request-id', 'merge-grant-1',
+                               '--reason', 'user requested merge', '--merge-pr', '12')
         self.assertEqual(granted.returncode, 0, granted.stderr)
         self.assertIn('auto-merge: yes\n', card.read_text())
         state = json.loads(record.read_text())
@@ -205,17 +222,26 @@ print(json.dumps(reply))
 
     def test_github_computing_readiness_is_asked_again_and_an_unsettled_answer_defers(self):
         safety = support.load_script('pr_safety.py')
-        target = {'repo': REPO, 'pr': 12}
+        target = {'repo': REPO, 'pr': 12, 'base': BASE, 'head': SHA}
+        pull = self.replies[f'api --hostname github.com {PULL}']
         for states, passes in ((['unknown', 'unknown', 'clean'], True), (['unknown', 'unknown', 'unknown'], False),
                                (['clean'], True), (['blocked', 'clean'], False)):
             with self.subTest(states=states):
                 answers = iter(states)
-                safety.api = lambda path: {'mergeable_state': next(answers)}
+                safety.api = lambda path: dict(pull, mergeable_state=next(answers))
                 if passes:
                     safety.require_passing(target, wait=0)
                 else:
                     with self.assertRaisesRegex(ValueError, f'reports the pull request `{states[0]}`'):
                         safety.require_passing(target, wait=0)
+        # The answer that says `clean` must itself be the granted target's.
+        for changed in (dict(pull, base=dict(pull['base'], ref='other')), dict(pull, head={'sha': 'b' * 40}),
+                        dict(pull, state='closed')):
+            with self.subTest(changed=changed):
+                answers = iter([dict(pull, mergeable_state='unknown'), dict(changed, mergeable_state='clean')])
+                safety.api = lambda path: next(answers)
+                with self.assertRaisesRegex(ValueError, 'does not match the reviewed pull request'):
+                    safety.require_passing(target, wait=0)
 
     def test_legacy_takeover_refuses_a_merge_request_before_github_access(self):
         card = support.run_card(self.root / 'autopilot.md', phase='pr')
@@ -288,8 +314,7 @@ print(json.dumps(reply))
                 self.assertEqual(self.calls.read_text(), '')
 
     def test_planned_grant_requires_the_approved_base_and_workstream_branch(self):
-        branch = 'feat/workstream'
-        subprocess.run(['git', 'symbolic-ref', 'HEAD', f'refs/heads/{branch}'], cwd=self.root, check=True)
+        branch = f'feat/{self.root.name}'
         self.replies[f'api --hostname github.com {BRANCH}'] = {
             'name': BASE, 'protected': True, 'protection': {'enabled': True,
                 'required_status_checks': {'enforcement_level': 'everyone', 'contexts': ['docs']}}}
@@ -297,6 +322,12 @@ print(json.dumps(reply))
             self.replies[f'api --hostname github.com {BRANCH}'], name='main')
         self.replies['api --hostname github.com --paginate --slurp repos/fixture/zloop/rules/branches/main'] = [[]]
         card = support.run_card(self.root / 'autopilot.md', phase='pr', **{'intent-thread': 'host-1'})
+        self.assertEqual(self.run_cli('run_control.py', 'adopt', str(card), '--source', 'confirmed').returncode, 0)
+        subprocess.run(['git', 'symbolic-ref', 'HEAD', 'refs/heads/feat/another'], cwd=self.root, check=True)
+        elsewhere = self.approve_resume(card, target=('--merge-base', BASE))
+        self.assertEqual((elsewhere.returncode, elsewhere.stderr.strip()),
+                         (2, "waiting-on-user: the checked-out branch is not this run's workstream branch"))
+        subprocess.run(['git', 'symbolic-ref', 'HEAD', f'refs/heads/{branch}'], cwd=self.root, check=True)
         self.grant(card, ('--merge-base', BASE))
         args = ('merge', str(card), '--merge-pr', '12', '--head', SHA, '--method', 'squash', '--expect', '2')
         for base, head_repo, head_ref, reason in (
@@ -321,7 +352,7 @@ print(json.dumps(reply))
                     self.assertEqual(json.loads(result.stdout)['outcome'], 'merged')
                     self.assertEqual(calls, [read, ['api', '--hostname', 'github.com', BRANCH],
                                              ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES],
-                                             read, read, read, SUBMIT.split(), read])
+                                             read, read, SUBMIT.split(), read])
 
     def test_unscoped_managed_record_requires_a_fresh_verified_grant(self):
         self.replies[f'api --hostname github.com {BRANCH}'] = {

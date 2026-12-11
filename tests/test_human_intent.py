@@ -26,6 +26,7 @@ class HumanIntent(unittest.TestCase):
         for key in ('T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'T3CODE_HOME', 'T3CODE_THREAD_ID'):
             self.env.pop(key, None)
         self.env.update(HOME=str(self.root), T3CODE_THREAD_ID=self.THREAD, CODEX_SESSION_ID=self.THREAD)
+        self.github.pull_from(self.root / 'autopilot.md')
         self.github.replies[f'api --hostname github.com {BRANCH}'] = {
             'name': BASE, 'protected': True, 'protection': {'enabled': True,
                 'required_status_checks': {'enforcement_level': 'everyone', 'contexts': ['tests']}}}
@@ -51,16 +52,18 @@ class HumanIntent(unittest.TestCase):
         return self.cli('autopilot_card.py', 'confirm', card, '--words', 'Confirm this card', *args)
 
     def typed(self, command=None):
-        """T3's own record of the bound conversation, with `command` as the user message sent just now."""
-        native = self.root / 'projected.json'
-        native.write_text(json.dumps({'thread': {'threadId': self.THREAD}, 'messages': [
-            {'role': 'user', 'text': command or self.COMMAND,
-             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()}]}))
+        """The bound Pi session's record, with `command` as the user message sent just now."""
+        native = self.root / 'session.jsonl'
+        native.write_text('\n'.join(map(json.dumps, [
+            {'type': 'session', 'id': self.THREAD},
+            {'type': 'message', 'id': 'typed', 'parentId': None,
+             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+             'message': {'role': 'user', 'content': [{'type': 'text', 'text': command or self.COMMAND}]}}])))
         return native
 
     def resume(self, card, revision, request, *args, native=None):
         return self.cli('run_control.py', 'resume', card, '--expect', revision, '--request-id', request,
-                        '--reason', 'resume the checked run', '--native', native or self.typed(), '--runtime', 't3',
+                        '--reason', 'resume the checked run', '--native', native or self.typed(), '--runtime', 'pi',
                         *args)
 
     def merge(self, card, revision, pr=12, head=SHA):
@@ -87,8 +90,7 @@ class HumanIntent(unittest.TestCase):
     def merge_calls(self):
         if not self.github.calls.exists():
             return []
-        return [json.loads(line) for line in self.github.calls.read_text().splitlines()
-                if line.startswith('["pr", "merge",')]
+        return [call for call in self.github_calls() if 'PUT' in call]
 
     def test_where_t3_can_say_a_command_no_person_sent_changes_nothing(self):
         card = self.card(**{'intent-thread': self.THREAD})
@@ -102,6 +104,8 @@ class HumanIntent(unittest.TestCase):
                      host.item(self.COMMAND, source='web', author='agent'),
                      host.item(self.COMMAND, source='provider', author='user'),
                      dict(host.item(self.COMMAND), visibility='synthetic'),
+                     host.item('Summarize the run.'),
+                     host.item('autopilot --take-over'),
                      {'role': 'user', 'text': self.COMMAND}):
             with self.subTest(item=item):
                 host.readback(item)
@@ -169,8 +173,7 @@ class HumanIntent(unittest.TestCase):
         self.assertEqual(submitted.returncode, 0, submitted.stderr)
         self.assertEqual(json.loads(submitted.stdout)['outcome'], 'merged')
         self.assert_waiting(self.merge(card, 3), 'consumed')
-        self.assertEqual(self.github_calls().count(SUBMIT.split()), 1)
-        self.assertEqual(self.merge_calls(), [])
+        self.assertEqual(self.merge_calls(), [SUBMIT.split()])
 
     def test_relay_and_unattested_grants_cannot_merge(self):
         card = self.card(confirmed='no')

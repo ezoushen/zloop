@@ -86,22 +86,18 @@ class DispatchFixture:
                     worker=f'worker-{name}', native_session=f'native-{name}', owned=True, packet=item['packet'])
 
 
-    def takeover(self, env, revision, request, *, session='host-1', runtime='codex'):
+    def takeover(self, env, revision, request, *, session='host-1'):
         """Take the run over with the command the user typed just now in `session`'s native record."""
         import datetime
         native = self.repo / f'typed-{session}.json'
         stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        if runtime == 't3':
-            native.write_text(json.dumps({'thread': {'threadId': session}, 'messages': [
-                {'role': 'user', 'text': 'autopilot --take-over', 'timestamp': stamp}]}))
-        else:
-            native.write_text('\n'.join(map(json.dumps, [
-                {'type': 'session_meta', 'payload': {'id': session}},
-                {'type': 'response_item', 'timestamp': stamp,
-                 'payload': {'role': 'user', 'content': 'autopilot --take-over'}}])))
+        native.write_text('\n'.join(map(json.dumps, [
+            {'type': 'session_meta', 'payload': {'id': session}},
+            {'type': 'response_item', 'timestamp': stamp,
+             'payload': {'role': 'user', 'content': 'autopilot --take-over'}}])))
         command = [sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), 'resume', str(self.card), '--expect',
                    str(revision), '--request-id', request, '--reason', 'reconciled', '--native', str(native),
-                   '--runtime', runtime]
+                   '--runtime', 'codex']
         return subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
 
 
@@ -1162,7 +1158,7 @@ class ResolverReceipt(DispatchFixture, unittest.TestCase):
         self.assertEqual(refused.returncode, 2, refused.stderr)
         self.assertIn('not bound to this run', refused.stderr)
         self.assertEqual(self.card.read_bytes(), before)
-        resumed = self.takeover(takeover_env, 1, 'new-host', runtime='t3')
+        resumed = self.takeover(takeover_env, 1, 'new-host')
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertIn('session: host-1, fresh-host\n', self.card.read_text())
         routed = subprocess.run(base + ['--dispatch-card', str(self.card), '--assignment-id', item['attempt'],

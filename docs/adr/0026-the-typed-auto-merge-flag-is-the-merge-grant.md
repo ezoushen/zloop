@@ -10,4 +10,6 @@ The `--auto-merge` a user types with the autopilot command is the grant to merge
 
 ## Consequences
 
-Where T3 cannot say who sent a message, one that reaches the bound session as a prompt and is exactly the command grants the merge: a relay, or another agent's message into the thread. The merge stays limited to that run's reviewed head, the granted base and what GitHub's rules pass, and a relayed card, an assume card and an allowance wake still take no grant.
+Where T3 cannot say who sent a message, one that reaches the bound session as a prompt and is exactly the command grants the merge: a relay, or another agent's message into the thread. The merge stays limited to that run's own workstream branch, its reviewed head, the granted base and what GitHub's rules pass, and a relayed card, an assume card and an allowance wake still take no grant.
+
+A managed run is taken over only from a session its card binds, because only that session's record is the user's. A new session cannot take one over; the user types the command in a bound one.

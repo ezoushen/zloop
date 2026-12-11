@@ -123,13 +123,14 @@ def require_merge_authority(values):
                             'confirmed')
 
 
-def requested_target(base=None, pr=None):
-    """Resolve the exact origin and base for an existing PR or planned workstream branch."""
+def requested_target(base=None, pr=None, workstream=None):
+    """Resolve the exact origin and base for an existing PR or planned workstream branch; with the run's own
+    `workstream` branch, require the PR's head or the checked-out branch to be it."""
     if (base is None) == (pr is None) or pr is not None and pr < 1 or base is not None and not base.strip():
         raise WaitingOnUser('the intended GitHub base branch or PR is required')
     target = dict(repo=repository().casefold(), base=base, pr=pr)
     if pr is not None:
-        target['base'] = pull_base(target['repo'], pr)
+        target['base'] = pull_base(target['repo'], pr, workstream_branch=workstream)
     else:
         message = 'the planned merge grant requires a checked-out workstream branch'
         try:
@@ -139,6 +140,8 @@ def requested_target(base=None, pr=None):
         if not ref.startswith('refs/heads/'):
             raise WaitingOnUser(message)
         target['branch'] = ref.removeprefix('refs/heads/')
+        if workstream not in (None, target['branch']):
+            raise WaitingOnUser("the checked-out branch is not this run's workstream branch")
     return target
 
 
@@ -170,20 +173,26 @@ def merge_target(pr, head, method, grant):
     return dict(repo=grant['repo'], base=base, pr=pr, head=head, method=method)
 
 
-def read_merge_state(target):
-    """Read the PR's state from GitHub, distinguishing missing proof and changed targets."""
+def read_pull(target):
+    """Read the PR from GitHub once: its state for this target, distinguishing missing proof and changed targets, and
+    GitHub's own readiness in that same answer."""
     try:
         answer = api(f"repos/{target['repo']}/pulls/{target['pr']}")
     except WaitingOnUser:
-        return 'unavailable'
+        return 'unavailable', None
     try:
         same = (type(answer['number']) is int and answer['number'] == target['pr']
                 and answer['base']['repo']['full_name'].casefold() == target['repo']
                 and answer['base']['ref'] == target['base'] and answer['head']['sha'] == target['head'])
         state = 'merged' if answer.get('merged') is True else answer['state']
     except (AttributeError, KeyError, TypeError):
-        return 'mismatch'
-    return state if same and state in ('open', 'merged') else 'mismatch'
+        return 'mismatch', None
+    return (state if same and state in ('open', 'merged') else 'mismatch'), answer.get('mergeable_state')
+
+
+def read_merge_state(target):
+    """The PR's state for this target alone."""
+    return read_pull(target)[0]
 
 
 def require_merge_state(observed, expected):
@@ -199,17 +208,18 @@ def require_merge_state(observed, expected):
 
 
 def require_passing(target, wait=2):
-    """Defer unless GitHub itself reports the PR ready under its base's rules, so an account that may bypass a rule
-    still merges only what the rules pass. GitHub computes that state on demand: a first read can say `unknown`."""
-    state = None
+    """Defer unless one GitHub answer shows this target open and ready under its base's rules, so an account that may
+    bypass a rule still merges only what the rules pass. GitHub computes readiness on demand: a first read can say
+    `unknown`."""
     for attempt in range(3):
         if attempt:
             time.sleep(wait)
-        state = api(f"repos/{target['repo']}/pulls/{target['pr']}").get('mergeable_state')
-        if state != 'unknown':
+        state, ready = read_pull(target)
+        require_merge_state(state, 'open')
+        if ready != 'unknown':
             break
-    if state != 'clean':
-        raise WaitingOnUser(f'GitHub reports the pull request `{state}`, not `clean`: its required checks, approvals '
+    if ready != 'clean':
+        raise WaitingOnUser(f'GitHub reports the pull request `{ready}`, not `clean`: its required checks, approvals '
                             'or branch state do not allow the merge yet')
 
 

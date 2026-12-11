@@ -53,7 +53,7 @@ class MergeSubmission(unittest.TestCase):
         self.github.mergeable(keep=[(self.control, during)])
         result = self.merge(2)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls(), [*TARGET, READ, READ, SUBMIT.split(), READ])
+        self.assertEqual(self.calls(), [*TARGET, READ, SUBMIT.split(), READ])
         pending = json.loads(during.read_text())
         self.assertEqual((pending['revision'], pending['merge_submission']), (3, {
             'repo': 'fixture/zloop', 'base': 'release/next', 'pr': 12, 'head': 'a' * 40,

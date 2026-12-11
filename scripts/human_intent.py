@@ -151,9 +151,10 @@ def current_item(thread):
     raise ValueError('the T3 pagination did not complete within its read limit')
 
 
-def human_turn(bound_thread):
+def human_turn(bound_thread, is_command):
     """Where this session holds T3's credential, attest that a person started the bound thread's active turn from the
-    T3 app, so a relayed or agent-sent command changes nothing there; None where the session holds none."""
+    T3 app with the command `is_command` recognises, so a relayed or agent-sent one changes nothing there; None where
+    the session holds none."""
     if not os.environ.get('T3_MCP_BEARER_TOKEN'):
         return None
     if not bound_thread:
@@ -166,8 +167,9 @@ def human_turn(bound_thread):
         run, item = current_item(thread)
         item_id = item['itemId']
         if (not isinstance(item_id, str) or not item_id or item['createdBy'] != 'user'
-                or item['creationSource'] not in ORIGINS or item['visibility'] != 'local'):
-            raise ValueError('a person did not start the current T3 turn from the T3 app')
+                or item['creationSource'] not in ORIGINS or item['visibility'] != 'local'
+                or not is_command(item['text'])):
+            raise ValueError('a person did not start the current T3 turn from the T3 app with that command')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         detail = str(error) if type(error) is ValueError else 'the T3 provenance read is unavailable or incomplete'
         raise WaitingOnUser(f'the typed command could not be traced to a person in T3 ({detail}). The user types it '

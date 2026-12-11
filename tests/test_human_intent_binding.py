@@ -47,12 +47,14 @@ class ConversationBinding(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         control = card.with_name('autopilot-control.json')
         before = card.read_bytes(), control.read_bytes()
-        native = self.github.root / 'conversation.json'
-        native.write_text(json.dumps({'thread': {'threadId': self.THREAD}, 'messages': [
-            {'role': 'user', 'text': self.TAKE_OVER,
-             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()}]}))
+        native = self.github.root / 'session.jsonl'
+        native.write_text('\n'.join(map(json.dumps, [
+            {'type': 'session', 'id': self.PROVIDER},
+            {'type': 'message', 'id': 'typed', 'parentId': None,
+             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+             'message': {'role': 'user', 'content': [{'type': 'text', 'text': self.TAKE_OVER}]}}])))
         resume = ('run_control.py', 'resume', str(card), '--expect', '1', '--request-id', 'resume',
-                  '--reason', 'continue the confirmed run', '--native', str(native), '--runtime', 't3')
+                  '--reason', 'continue the confirmed run', '--native', str(native), '--runtime', 'pi')
 
         for thread in (self.PROVIDER, 'unrelated-t3-conversation'):
             self.env['T3CODE_THREAD_ID'] = thread

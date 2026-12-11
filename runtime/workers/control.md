@@ -86,13 +86,15 @@ The script reads the latest autopilot command the user typed in a session the ca
 binds, from that host's native record. The command follows the run's last user decision
 and, for an ended run, the decision that ended it. A command changes one run once.
 Where the session holds T3's credential, the script also requires that a person started
-the current turn of the bound T3 conversation from the T3 app. Elsewhere the native
-record is the proof, so a message relayed into the session as a prompt counts as the user's.
+the current turn of the bound T3 conversation from the T3 app with that command. Elsewhere
+the native record is the proof, so a message relayed into the session as a prompt counts as the user's.
+A session the card does not bind cannot take the run over: the user types the command in one it binds.
 
-`--auto-merge` typed with the command is the merge grant. Pass its target in the same
-`resume`: `--merge-pr <number>` for an existing PR, or `--merge-base <planned-base>` from
-the checked-out workstream branch. On a run that has not ended, the command that started
-it carries the flag: adopt the confirmed card, then record the grant. The script verifies
+`--auto-merge` typed with the command is the merge grant, for this run's own workstream
+branch. Pass its target in the same `resume`: `--merge-pr <number>` for the existing PR from
+that branch, or `--merge-base <planned-base>` with that branch checked out. On a run that has
+not ended, the command that started it carries the flag, typed before or after the goal:
+adopt the confirmed card, then record the grant. The script verifies
 required checks for the scoped base and rechecks the PR's destination before it records the
 grant. A take-over can add the current provider session
 while retaining the original routing session. Host decisions cannot override a
@@ -107,8 +109,8 @@ the native command. Use existing delivery gates to establish delivery. A card wi
 Submit through `merge <card> --expect <revision> --merge-pr <number>
 --head <reviewed-sha> --method <approved-method>`. The grant binds the
 origin repository, base, and PR or planned workstream branch. The command
-rechecks the target and required checks, reads the open PR from GitHub and requires
-GitHub's own `clean` merge state. It records the one-use submission under the control
+rechecks the target and required checks, then requires one GitHub answer that shows the
+PR open at the granted base and reviewed head and in GitHub's own `clean` merge state. It records the one-use submission under the control
 lock, then makes one merge call to GitHub with the reviewed SHA and approved
 method: no queue, automatic merge or admin override.
 
