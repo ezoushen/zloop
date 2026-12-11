@@ -55,9 +55,10 @@ def rule_owners(rule):
 
 
 def without_host_sessions(env=None):
-    """A copy of env (default: the current environment) with no host session ID, as in a shell no host started."""
+    """A copy of env (default: the current environment) with no host session ID and no T3 credential, as in a shell
+    no host started."""
     return {key: value for key, value in (os.environ if env is None else env).items()
-            if key not in worker_lifecycle.SESSION_VARIABLES}
+            if key not in (*worker_lifecycle.SESSION_VARIABLES, 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN')}
 
 
 def ticket_file(repo, name, status='ready', *, blocked_by='', touches=None, devices='', worker=None, title=None,

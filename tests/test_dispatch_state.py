@@ -17,7 +17,6 @@ import unittest
 from unittest.mock import patch
 
 import support
-from t3_intent_fixture import T3Read
 
 
 class DispatchFixture:
@@ -87,9 +86,22 @@ class DispatchFixture:
                     worker=f'worker-{name}', native_session=f'native-{name}', owned=True, packet=item['packet'])
 
 
-    def takeover(self, host, env, revision, request):
-        command = host.command(support.SCRIPTS / 'run_control.py', 'resume', self.card, '--expect', revision,
-                               '--request-id', request, '--reason', 'reconciled')
+    def takeover(self, env, revision, request, *, session='host-1', runtime='codex'):
+        """Take the run over with the command the user typed just now in `session`'s native record."""
+        import datetime
+        native = self.repo / f'typed-{session}.json'
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        if runtime == 't3':
+            native.write_text(json.dumps({'thread': {'threadId': session}, 'messages': [
+                {'role': 'user', 'text': 'autopilot --take-over', 'timestamp': stamp}]}))
+        else:
+            native.write_text('\n'.join(map(json.dumps, [
+                {'type': 'session_meta', 'payload': {'id': session}},
+                {'type': 'response_item', 'timestamp': stamp,
+                 'payload': {'role': 'user', 'content': 'autopilot --take-over'}}])))
+        command = [sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), 'resume', str(self.card), '--expect',
+                   str(revision), '--request-id', request, '--reason', 'reconciled', '--native', str(native),
+                   '--runtime', runtime]
         return subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
 
 
@@ -269,10 +281,7 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         self.assertIn('re-evaluate', ' '.join(self.dispatch.gaps(self.card)))
         paused = self.control.transition(self.card, 'blocked', dict(kind='host', reference='capacity check'),
                                          'temporary failure', 1, 'block')
-        env = support.without_host_sessions()
-        host = T3Read(self, self.repo, env)
-        host.accept(self.takeover(host, env, paused['revision'], 'resume'), 'autopilot --take-over')
-        resumed = self.takeover(host, env, paused['revision'], 'resume')
+        resumed = self.takeover(support.without_host_sessions(), paused['revision'], 'resume')
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertEqual(self.control.read(self.card)['dispatch_policy'], policy)
         self.assertIn('re-evaluate', ' '.join(self.dispatch.gaps(self.card)))
@@ -1144,24 +1153,18 @@ class ResolverReceipt(DispatchFixture, unittest.TestCase):
                                capture_output=True, text=True, env=env)
         self.assertEqual(saved.returncode, 0, saved.stdout + saved.stderr)
         takeover_env = dict(support.without_host_sessions(), CODEX_SESSION_ID='fresh-host')
-        host = T3Read(self, self.repo, takeover_env)
         before = self.card.read_bytes()
         with self.assertRaisesRegex(ValueError, 'cannot change grants, criteria or bound sessions'):
             self.control.transition(self.card, 'blocked', {'kind': 'host', 'reference': 'gate'}, 'blocked', 1,
                                     'change-binding', updates={'session': 'unknown-thread'})
-        host.accept(self.takeover(host, takeover_env, 1, 'new-host'), 'autopilot --take-over')
-        for changes, reason in (({'T3CODE_THREAD_ID': 'unknown-thread'}, 'no current T3 thread is bound'),
-                                ({'CODEX_SESSION_ID': 'unverified-provider'}, 'not a fresh matching human response')):
-            refused = self.takeover(host, dict(takeover_env, **changes), 1, 'new-host')
-            self.assertEqual(refused.returncode, 2, refused.stderr)
-            self.assertIn(reason, refused.stderr)
-            self.assertEqual(self.card.read_bytes(), before)
-        resumed = self.takeover(host, takeover_env, 1, 'new-host')
+        # A session the run does not bind cannot take it over with its own record, only through one the run binds.
+        refused = self.takeover(takeover_env, 1, 'new-host', session='fresh-host')
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn('not bound to this run', refused.stderr)
+        self.assertEqual(self.card.read_bytes(), before)
+        resumed = self.takeover(takeover_env, 1, 'new-host', runtime='t3')
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertIn('session: host-1, fresh-host\n', self.card.read_text())
-        refused = self.takeover(host, dict(takeover_env, T3CODE_THREAD_ID='fresh-host'), 2, 'provider-thread')
-        self.assertEqual(refused.returncode, 2, refused.stderr)
-        self.assertIn('no current T3 thread is bound', refused.stderr)
         routed = subprocess.run(base + ['--dispatch-card', str(self.card), '--assignment-id', item['attempt'],
             '--assignment', item['packet'], '--worktree', item['worktree']], capture_output=True, text=True, env=env)
         self.assertEqual(routed.returncode, 0, routed.stdout + routed.stderr)

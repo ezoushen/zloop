@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Verify a GitHub merge target and submit through the trusted local T3 host."""
+"""Verify a GitHub merge target and submit the reviewed head through GitHub's own merge call."""
 import argparse
 import json
 from pathlib import Path
 import re
 import subprocess
+import time
 from urllib.parse import quote
 
 import state_files
-from human_intent import WaitingOnUser, local_mcp
+from human_intent import WaitingOnUser
 
 
 MERGE_METHODS = ('merge', 'squash', 'rebase')
@@ -169,52 +170,27 @@ def merge_target(pr, head, method, grant):
     return dict(repo=grant['repo'], base=base, pr=pr, head=head, method=method)
 
 
-def merge_transport():
-    """Resolve the trusted local authenticated T3 transport or defer the merge."""
+def read_merge_state(target):
+    """Read the PR's state from GitHub, distinguishing missing proof and changed targets."""
     try:
-        return local_mcp()
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        raise WaitingOnUser('the local T3 merge transport is unavailable') from error
-
-
-def merge_tool(transport, tool, target, **arguments):
-    """Return an optional result from one T3 tool call for the intended PR."""
-    import t3_mcp
-
-    endpoint, token = transport
-    try:
-        code, answer = t3_mcp.call(endpoint, token, tool,
-                                   dict(repository=target['repo'], number=target['pr'], **arguments),
-                                   15, local=True)
-    except ValueError:
-        return None
-    return answer if code == 0 and isinstance(answer, dict) else None
-
-
-def matches_pull(answer, target):
-    """Match the host, repository and exact PR number in the native result."""
-    repo, number = target['repo'], target['pr']
-    return (answer.get('host') == 'github.com' and isinstance(answer.get('repository'), str)
-            and answer['repository'].casefold() == repo
-            and type(answer.get('number')) is int and answer['number'] == number)
-
-
-def read_merge_state(transport, target):
-    """Read the authoritative PR state, distinguishing missing proof and changed targets."""
-    answer = merge_tool(transport, 'pull_request_read', target)
-    if answer is None:
+        answer = api(f"repos/{target['repo']}/pulls/{target['pr']}")
+    except WaitingOnUser:
         return 'unavailable'
-    if (not matches_pull(answer, target) or answer.get('baseBranch') != target['base']
-            or answer.get('headSha') != target['head'] or answer.get('state') not in ('open', 'merged')):
+    try:
+        same = (type(answer['number']) is int and answer['number'] == target['pr']
+                and answer['base']['repo']['full_name'].casefold() == target['repo']
+                and answer['base']['ref'] == target['base'] and answer['head']['sha'] == target['head'])
+        state = 'merged' if answer.get('merged') is True else answer['state']
+    except (AttributeError, KeyError, TypeError):
         return 'mismatch'
-    return answer['state']
+    return state if same and state in ('open', 'merged') else 'mismatch'
 
 
 def require_merge_state(observed, expected):
-    """Defer when the fresh host readback cannot prove the expected PR state."""
+    """Defer when the fresh GitHub readback cannot prove the expected PR state."""
     if observed != expected:
         detail = {
-            'unavailable': 'fresh T3 pull request readback is unavailable',
+            'unavailable': 'fresh GitHub pull request readback is unavailable',
             'mismatch': 'readback does not match the reviewed pull request',
             'open': 'the reviewed pull request is still open',
             'merged': 'the reviewed pull request is already merged',
@@ -222,11 +198,29 @@ def require_merge_state(observed, expected):
         raise WaitingOnUser(detail)
 
 
-def submit_merge(transport, target):
-    """Make one normal host submission and return whether the host reports it still open."""
-    answer = merge_tool(transport, 'pull_request_merge', target, expectedHeadSha=target['head'],
-                        method=target['method'], auto=False, stack=False)
-    return answer is not None and matches_pull(answer, target) and answer.get('state') == 'open'
+def require_passing(target, wait=2):
+    """Defer unless GitHub itself reports the PR ready under its base's rules, so an account that may bypass a rule
+    still merges only what the rules pass. GitHub computes that state on demand: a first read can say `unknown`."""
+    state = None
+    for attempt in range(3):
+        if attempt:
+            time.sleep(wait)
+        state = api(f"repos/{target['repo']}/pulls/{target['pr']}").get('mergeable_state')
+        if state != 'unknown':
+            break
+    if state != 'clean':
+        raise WaitingOnUser(f'GitHub reports the pull request `{state}`, not `clean`: its required checks, approvals '
+                            'or branch state do not allow the merge yet')
+
+
+def submit_merge(target):
+    """Ask GitHub once to merge the reviewed head by the approved method; the readback after it decides the outcome."""
+    try:
+        command('gh', 'api', '--hostname', 'github.com', '--method', 'PUT',
+                f"repos/{target['repo']}/pulls/{target['pr']}/merge",
+                '-f', f"sha={target['head']}", '-f', f"merge_method={target['method']}")
+    except WaitingOnUser:
+        pass
 
 
 def main():
@@ -245,7 +239,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == 'merge' or args.card is not None:
-            raise WaitingOnUser('automated merge authority requires a managed run and a verified human grant')
+            raise WaitingOnUser('automated merge authority requires a managed run and the grant its control record holds')
         _, checks = verify_target(requested_target(args.base, args.pr))
         print(json.dumps({'required_checks': checks}))
     except (OSError, ValueError) as error:

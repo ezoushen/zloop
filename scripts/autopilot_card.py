@@ -292,7 +292,7 @@ def main():
             if args.auto_merge or args.merge_pr is not None or args.merge_base is not None:
                 if relayed:
                     raise human_intent.WaitingOnUser('relayed confirmation cannot authorize auto-merge')
-                raise human_intent.WaitingOnUser('automated merge authority requires a managed run and a verified human grant')
+                raise human_intent.WaitingOnUser('automated merge authority requires a managed run and the grant its control record holds')
             thread = os.environ.get('T3CODE_THREAD_ID')
             bound_thread = values.get('intent-thread')
             provider_sessions = host_sessions()

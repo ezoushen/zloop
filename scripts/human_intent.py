@@ -151,6 +151,30 @@ def current_item(thread):
     raise ValueError('the T3 pagination did not complete within its read limit')
 
 
+def human_turn(bound_thread):
+    """Where this session holds T3's credential, attest that a person started the bound thread's active turn from the
+    T3 app, so a relayed or agent-sent command changes nothing there; None where the session holds none."""
+    if not os.environ.get('T3_MCP_BEARER_TOKEN'):
+        return None
+    if not bound_thread:
+        raise WaitingOnUser('the typed command could not be traced to a person in T3: no current T3 thread is bound '
+                            'to this card. To authorize this action, confirm a fresh run card in T3.')
+    thread = os.environ.get('T3CODE_THREAD_ID')
+    try:
+        if thread != bound_thread:
+            raise ValueError('no current T3 thread is bound to this card')
+        run, item = current_item(thread)
+        item_id = item['itemId']
+        if (not isinstance(item_id, str) or not item_id or item['createdBy'] != 'user'
+                or item['creationSource'] not in ORIGINS or item['visibility'] != 'local'):
+            raise ValueError('a person did not start the current T3 turn from the T3 app')
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
+        detail = str(error) if type(error) is ValueError else 'the T3 provenance read is unavailable or incomplete'
+        raise WaitingOnUser(f'the typed command could not be traced to a person in T3 ({detail}). The user types it '
+                            'in the bound T3 conversation') from None
+    return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource']}
+
+
 def verify(card, text, action, words, bound_thread, *, run_id=None, revision=0, target=None,
            provider_sessions=(), after=0, consumed=()):
     """Attest a fresh exact response for this card state and action, or request scoped human input."""

@@ -12,7 +12,6 @@ import tempfile
 import unittest
 
 import support
-from t3_intent_fixture import T3Read
 
 REPO = 'fixture/zloop'
 BASE = 'release/next'
@@ -20,6 +19,9 @@ SHA = 'a' * 40
 PULL = f'repos/{REPO}/pulls/12'
 BRANCH = f'repos/{REPO}/branches/release%2Fnext'
 RULES = f'repos/{REPO}/rules/branches/release%2Fnext'
+NEW_GRANT = ('waiting-on-user: obtain a new merge grant for this managed run: the user types '
+             '`autopilot --take-over --auto-merge`')
+SUBMIT = f'api --hostname github.com --method PUT {PULL}/merge -f sha={SHA} -f merge_method=squash'
 
 
 class PRSafety(unittest.TestCase):
@@ -49,6 +51,12 @@ reply = fixtures.get(' '.join(args))
 if isinstance(reply, dict) and 'sequence' in reply:
     count = sum(json.loads(line) == args for line in calls_path.read_text().splitlines())
     reply = reply['sequence'][count - 1]
+if isinstance(reply, dict) and 'then' in reply:
+    for source, copy in reply.get('keep', []):
+        Path(copy).write_bytes(Path(source).read_bytes())
+    fixtures.update(reply['then'])
+    Path('responses.json').write_text(json.dumps(fixtures))
+    reply = reply['reply']
 if reply is None:
     sys.exit('fixture denies this command')
 print(json.dumps(reply))
@@ -74,21 +82,35 @@ print(json.dumps(reply))
         return subprocess.run(command,
                               cwd=self.root, env=self.env, text=True, capture_output=True)
 
-    def approve_resume(self, card, revision=1, target=('--merge-pr', '12')):
-        if self.t3 is None:
-            self.t3 = T3Read(self, self.root, self.env)
-        self.t3.answer = {}
-        args = ('resume', str(card), '--expect', str(revision), '--request-id', f'merge-grant-{revision}',
-                '--reason', 'user requested merge', *target)
-        preview = self.run_cli('run_control.py', *args)
-        self.t3.accept(preview, 'autopilot --take-over --auto-merge')
-        return self.run_cli('run_control.py', *args)
+    def typed(self, command='autopilot --take-over --auto-merge'):
+        """The bound session's native record, with `command` typed by the user just now."""
+        native = self.root / 'native.jsonl'
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        native.write_text('\n'.join(map(json.dumps, [
+            {'type': 'session_meta', 'payload': {'id': 'host-1'}},
+            {'type': 'response_item', 'timestamp': stamp, 'payload': {'role': 'user', 'content': command}}])))
+        return native
+
+    def approve_resume(self, card, revision=1, target=('--merge-pr', '12'), command='autopilot --take-over --auto-merge'):
+        return self.run_cli('run_control.py', 'resume', str(card), '--native', str(self.typed(command)), '--runtime',
+                            'codex', '--expect', str(revision), '--request-id', f'merge-grant-{revision}',
+                            '--reason', 'user requested merge', *target)
 
     def grant(self, card, target=('--merge-pr', '12')):
         adopted = self.run_cli('run_control.py', 'adopt', str(card), '--source', 'existing confirmation')
         self.assertEqual(adopted.returncode, 0, adopted.stderr)
         granted = self.approve_resume(card, target=target)
         self.assertEqual(granted.returncode, 0, granted.stderr)
+
+    def mergeable(self, state='clean', after=None, keep=()):
+        """GitHub reports PR 12 as `state` and, once asked to merge the reviewed head, as merged, or as `after`
+        changes that (None: its read then fails); `keep` copies files at the moment it is asked."""
+        key = f'api --hostname github.com {PULL}'
+        pull = dict(self.replies[key], mergeable_state=state)
+        self.replies[key] = pull
+        merged = dict(pull, state='closed', merged=True)
+        self.replies[SUBMIT] = {'reply': {'merged': True}, 'keep': [list(map(str, pair)) for pair in keep],
+                                'then': {key: after(merged) if after else merged}}
 
     def test_preflight_refuses_without_required_checks(self):
         result = self.run_cli('pr_safety.py', 'grant', '--pr', '12')
@@ -115,7 +137,7 @@ print(json.dumps(reply))
                 self.assertEqual(json.loads(grant.stdout), {'required_checks': [check]})
                 card = support.run_card(self.root / check / 'autopilot.md', phase='pr', **{'intent-thread': 'host-1'})
                 self.grant(card)
-                self.t3.pr_readback(REPO, 12, SHA, BASE)
+                self.mergeable()
                 result = self.run_cli('run_control.py', 'merge', str(card), '--merge-pr', '12', '--head', SHA,
                                       '--method', 'squash', '--expect', '2')
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -124,7 +146,8 @@ print(json.dumps(reply))
                          ['api', '--hostname', 'github.com', BRANCH],
                          ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES]]
                 self.assertEqual([json.loads(row) for row in self.calls.read_text().splitlines()],
-                                 [*reads, reads[0], reads[0], *reads, reads[0], *reads, reads[0]])
+                                 [*reads, reads[0], *reads, reads[0], *reads, reads[0], reads[0], reads[0],
+                                  SUBMIT.split(), reads[0]])
 
     def test_preflight_refuses_malformed_unavailable_or_out_of_scope_github_responses(self):
         pull = f'api --hostname github.com {PULL}'
@@ -150,6 +173,49 @@ print(json.dumps(reply))
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertTrue(result.stderr.startswith(f'waiting-on-user: {reason}'), result.stderr)
                 self.assertTrue(all(json.loads(row)[0] == 'api' for row in self.calls.read_text().splitlines()))
+
+    def test_the_typed_flag_is_the_merge_grant_and_without_it_the_merge_stays_with_the_user(self):
+        self.replies[f'api --hostname github.com {BRANCH}'] = {
+            'name': BASE, 'protected': True, 'protection': {'enabled': True,
+                'required_status_checks': {'enforcement_level': 'everyone', 'contexts': ['docs']}}}
+        card = support.run_card(self.root / 'autopilot.md', phase='pr')
+        record = card.with_name('autopilot-control.json')
+        self.assertEqual(self.run_cli('run_control.py', 'adopt', str(card), '--source', 'confirmed').returncode, 0)
+        before = (card.read_bytes(), record.read_bytes())
+        for command in ('autopilot --take-over', '/zloop:autopilot fix the login bug',
+                        '/zloop:autopilot fix the login bug --auto-merge-later'):
+            with self.subTest(command=command):
+                result = self.approve_resume(card, command=command)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('waiting-on-user:', result.stderr)
+                self.assertEqual((card.read_bytes(), record.read_bytes()), before)
+        # The command that started a run still open carries the grant: no second command is asked for.
+        granted = self.approve_resume(card, command='/zloop:autopilot fix the login bug --auto-merge')
+        self.assertEqual(granted.returncode, 0, granted.stderr)
+        self.assertIn('auto-merge: yes\n', card.read_text())
+        state = json.loads(record.read_text())
+        source = state['events'][-1]['source']
+        self.assertEqual((source['flags'], source['origin'], source['session']), (['--auto-merge'], 'unverified', 'host-1'))
+        self.assertEqual(state['merge_grant'], {'repo': REPO, 'base': BASE, 'pr': 12, 'authorization': 'merge-grant-1'})
+        again = self.run_cli('run_control.py', 'resume', str(card), '--native', str(self.root / 'native.jsonl'),
+                             '--runtime', 'codex', '--expect', '2', '--request-id', 'again', '--reason', 'again',
+                             '--merge-pr', '12')
+        self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
+        self.assertEqual(json.loads(record.read_text()), state)
+
+    def test_github_computing_readiness_is_asked_again_and_an_unsettled_answer_defers(self):
+        safety = support.load_script('pr_safety.py')
+        target = {'repo': REPO, 'pr': 12}
+        for states, passes in ((['unknown', 'unknown', 'clean'], True), (['unknown', 'unknown', 'unknown'], False),
+                               (['clean'], True), (['blocked', 'clean'], False)):
+            with self.subTest(states=states):
+                answers = iter(states)
+                safety.api = lambda path: {'mergeable_state': next(answers)}
+                if passes:
+                    safety.require_passing(target, wait=0)
+                else:
+                    with self.assertRaisesRegex(ValueError, f'reports the pull request `{states[0]}`'):
+                        safety.require_passing(target, wait=0)
 
     def test_legacy_takeover_refuses_a_merge_request_before_github_access(self):
         card = support.run_card(self.root / 'autopilot.md', phase='pr')
@@ -232,7 +298,6 @@ print(json.dumps(reply))
         self.replies['api --hostname github.com --paginate --slurp repos/fixture/zloop/rules/branches/main'] = [[]]
         card = support.run_card(self.root / 'autopilot.md', phase='pr', **{'intent-thread': 'host-1'})
         self.grant(card, ('--merge-base', BASE))
-        self.t3.pr_readback(REPO, 12, SHA, BASE)
         args = ('merge', str(card), '--merge-pr', '12', '--head', SHA, '--method', 'squash', '--expect', '2')
         for base, head_repo, head_ref, reason in (
                 ('main', REPO, branch, 'the PR base does not match the verified merge grant'),
@@ -243,6 +308,7 @@ print(json.dumps(reply))
                 self.replies[f'api --hostname github.com {PULL}'] = {
                     'number': 12, 'state': 'open', 'base': {'ref': base, 'repo': {'full_name': REPO}},
                     'head': {'sha': SHA, 'ref': head_ref, 'repo': {'full_name': head_repo}}}
+                self.mergeable()
                 self.calls.write_text('')
                 result = self.run_cli('run_control.py', *args)
                 calls = [json.loads(row) for row in self.calls.read_text().splitlines()]
@@ -255,7 +321,7 @@ print(json.dumps(reply))
                     self.assertEqual(json.loads(result.stdout)['outcome'], 'merged')
                     self.assertEqual(calls, [read, ['api', '--hostname', 'github.com', BRANCH],
                                              ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES],
-                                             read])
+                                             read, read, read, SUBMIT.split(), read])
 
     def test_unscoped_managed_record_requires_a_fresh_verified_grant(self):
         self.replies[f'api --hostname github.com {BRANCH}'] = {
@@ -266,14 +332,13 @@ print(json.dumps(reply))
         record = card.with_name('autopilot-control.json')
         state = json.loads(record.read_text())
         merge = ('merge', str(card), '--merge-pr', '12', '--head', SHA, '--method', 'squash', '--expect')
-        ambiguous = dict(state, card_text=state['card_text'].replace('intent-thread: host-1\n', ''))
-        card.write_text(ambiguous['card_text'])
-        record.write_text(json.dumps(ambiguous))
+        unflagged = json.loads(json.dumps(state))
+        unflagged['events'][-1]['source']['flags'] = ['--take-over']
+        record.write_text(json.dumps(unflagged))
         before = (card.read_bytes(), record.read_bytes())
         self.calls.write_text('')
         result = self.run_cli('run_control.py', *merge, '2')
-        self.assertEqual((result.returncode, result.stderr.strip()), (
-            2, 'waiting-on-user: obtain a new verified merge grant for this managed run'))
+        self.assertEqual((result.returncode, result.stderr.strip()), (2, NEW_GRANT))
         self.assertEqual(self.calls.read_text(), '')
         self.assertEqual((card.read_bytes(), record.read_bytes()), before)
 
@@ -282,14 +347,13 @@ print(json.dumps(reply))
         record.write_text(json.dumps(state))
         before = (card.read_bytes(), record.read_bytes())
         result = self.run_cli('run_control.py', *merge, '2')
-        self.assertEqual((result.returncode, result.stderr.strip()), (
-            2, 'waiting-on-user: obtain a new verified merge grant for this managed run'))
+        self.assertEqual((result.returncode, result.stderr.strip()), (2, NEW_GRANT))
         self.assertEqual(self.calls.read_text(), '')
         self.assertEqual((card.read_bytes(), record.read_bytes()), before)
 
         resumed = self.approve_resume(card, 2)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
-        self.t3.pr_readback(REPO, 12, SHA, BASE)
+        self.mergeable()
         result = self.run_cli('run_control.py', *merge, '3')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['outcome'], 'merged')
@@ -387,7 +451,6 @@ print(json.dumps(reply))
         self.assertIn(b'auto-merge: no\n', before)
         self.assertEqual([json.loads(row) for row in self.calls.read_text().splitlines()],
                          [['api', '--hostname', 'github.com', PULL],
-                          ['api', '--hostname', 'github.com', PULL],
                           ['api', '--hostname', 'github.com', BRANCH],
                           ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES]])
 

@@ -15,7 +15,6 @@ from unittest.mock import patch
 import support
 import run_control
 import worker_lifecycle as life
-from t3_intent_fixture import T3Read
 
 
 def exercise(operations):
@@ -26,7 +25,6 @@ def exercise(operations):
         state.parent.mkdir(parents=True)
         card = support.run_card(state.parent.parent / 'autopilot.md', phase='align', **{'intent-thread': 'host-1'})
         control = run_control.adopt(card, 'trace grant')
-        host = None
         native = root / 'native.jsonl'
         native.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': 'host-1'}}) + '\n')
         report = root / 'report.md'
@@ -56,15 +54,16 @@ def exercise(operations):
                                            operation, run_control.read(card)['revision'], f'{operation}-{number}')
                     active = False
                 elif operation == 'resume':
-                    if host is None:
-                        env = support.without_host_sessions()
-                        host = T3Read(fixture, root, env)
-                    revision = run_control.read(card)['revision']
-                    command = host.command(support.script('run_control.py'), 'resume', card,
-                                           '--expect', revision, '--request-id', f'resume-{number}', '--reason', 'trace')
-                    preview = subprocess.run(command, capture_output=True, text=True, env=env)
-                    host.accept(preview, 'autopilot --take-over')
-                    result = subprocess.run(command, capture_output=True, text=True, env=env)
+                    row = {'type': 'response_item', 'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                           'payload': {'type': 'message', 'role': 'user',
+                                       'content': [{'type': 'input_text', 'text': 'autopilot --take-over'}]}}
+                    with native.open('a') as out:
+                        out.write(json.dumps(row) + '\n')
+                    result = subprocess.run(
+                        [sys.executable, '-B', str(support.script('run_control.py')), 'resume', str(card), '--expect',
+                         str(run_control.read(card)['revision']), '--request-id', f'resume-{number}', '--reason',
+                         'trace', '--native', str(native), '--runtime', 'codex'],
+                        capture_output=True, text=True, env=support.without_host_sessions())
                     assert result.returncode == 0, result.stderr
                     active = True
                 elif operation in ('damage', 'restore'):

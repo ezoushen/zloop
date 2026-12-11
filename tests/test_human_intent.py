@@ -9,7 +9,7 @@ import unittest
 
 import support
 import test_pr_safety
-from test_pr_safety import BASE, BRANCH, PULL, REPO, SHA
+from test_pr_safety import BASE, BRANCH, PULL, REPO, SHA, SUBMIT
 from t3_intent_fixture import T3Read
 
 
@@ -50,9 +50,18 @@ class HumanIntent(unittest.TestCase):
     def confirm(self, card, *args):
         return self.cli('autopilot_card.py', 'confirm', card, '--words', 'Confirm this card', *args)
 
-    def resume(self, card, revision, request, *args):
+    def typed(self, command=None):
+        """T3's own record of the bound conversation, with `command` as the user message sent just now."""
+        native = self.root / 'projected.json'
+        native.write_text(json.dumps({'thread': {'threadId': self.THREAD}, 'messages': [
+            {'role': 'user', 'text': command or self.COMMAND,
+             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()}]}))
+        return native
+
+    def resume(self, card, revision, request, *args, native=None):
         return self.cli('run_control.py', 'resume', card, '--expect', revision, '--request-id', request,
-                        '--reason', 'resume the checked run', *args)
+                        '--reason', 'resume the checked run', '--native', native or self.typed(), '--runtime', 't3',
+                        *args)
 
     def merge(self, card, revision, pr=12, head=SHA):
         return self.cli('run_control.py', 'merge', card, '--expect', revision, '--merge-pr', pr,
@@ -72,40 +81,47 @@ class HumanIntent(unittest.TestCase):
         self.assertIsNotNone(match, result.stderr)
         return match[0]
 
+    def github_calls(self):
+        return [json.loads(line) for line in self.github.calls.read_text().splitlines()]
+
     def merge_calls(self):
         if not self.github.calls.exists():
             return []
         return [json.loads(line) for line in self.github.calls.read_text().splitlines()
                 if line.startswith('["pr", "merge",')]
 
-    def test_injected_clearance_is_refused(self):
+    def test_where_t3_can_say_a_command_no_person_sent_changes_nothing(self):
         card = self.card(**{'intent-thread': self.THREAD})
         self.adopt(card)
-        native = self.root / 'projected.json'
-        native.write_text(json.dumps({'thread': {'threadId': self.THREAD}, 'messages': [
-            {'role': 'user', 'text': self.COMMAND, 'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()}]}))
-        args = ('--native', native, '--runtime', 't3', '--merge-pr', 12)
+        native = self.typed()
+        args = ('--merge-pr', 12)
         before = card.read_bytes(), self.control(card).read_bytes()
-        self.assert_waiting(self.resume(card, 1, 'unavailable', *args), 'human intent')
         host = self.host()
-        scoped = self.request_text(self.resume(card, 1, 'preview', *args), self.COMMAND)
         for item in (host.item(self.COMMAND, source='mcp', author='agent'),
-                     host.item(scoped, source='mcp', author='user'),
-                     host.item(scoped, source='web', author='agent'),
-                     host.item(scoped, source='provider', author='user'),
-                     dict(host.item(scoped), visibility='synthetic'),
-                     dict(host.item(scoped), textTruncated=True),
-                     {'role': 'user', 'text': scoped}):
+                     host.item(self.COMMAND, source='mcp', author='user'),
+                     host.item(self.COMMAND, source='web', author='agent'),
+                     host.item(self.COMMAND, source='provider', author='user'),
+                     dict(host.item(self.COMMAND), visibility='synthetic'),
+                     {'role': 'user', 'text': self.COMMAND}):
             with self.subTest(item=item):
                 host.readback(item)
-                self.assert_waiting(self.resume(card, 1, 'projected', *args), 'human intent')
+                self.assert_waiting(self.resume(card, 1, 'injected', *args, native=native), 'traced to a person')
                 self.assertEqual((card.read_bytes(), self.control(card).read_bytes()), before)
-        host.readback(host.item(scoped))
+        host.readback(host.item(self.COMMAND))
+        self.env['T3CODE_THREAD_ID'] = 'another-thread'
+        self.assert_waiting(self.resume(card, 1, 'unbound-thread', *args, native=native), 'no current T3 thread is bound')
+        self.env['T3CODE_THREAD_ID'] = self.THREAD
+        runtime = host.runtime.read_text()
         host.runtime.write_text(json.dumps({'origin': 'http://127.0.0.1:1', 'pid': os.getpid(), 'port': 1}))
         reads = list(host.reads)
-        self.assert_waiting(self.resume(card, 1, 'unbound-endpoint', *args), 'human intent')
+        self.assert_waiting(self.resume(card, 1, 'unbound-endpoint', *args, native=native), 'traced to a person')
         self.assertEqual(host.reads, reads)
         self.assertEqual((card.read_bytes(), self.control(card).read_bytes()), before)
+        host.runtime.write_text(runtime)
+        granted = self.resume(card, 1, 'person', *args, native=native)
+        self.assertEqual(granted.returncode, 0, granted.stderr)
+        origin = json.loads(self.control(card).read_text())['events'][-1]['source']['origin']
+        self.assertEqual((origin['origin'], origin['thread'], origin['item']), ('web', self.THREAD, 'fixture-item'))
         self.assertEqual(self.merge_calls(), [])
 
     def test_authoritative_human_intent_is_bound(self):
@@ -121,45 +137,39 @@ class HumanIntent(unittest.TestCase):
         args = ('--merge-pr', 12)
         self.github.replies[f'api --hostname github.com repos/{REPO}/pulls/13'] = dict(
             self.github.replies[f'api --hostname github.com {PULL}'], number=13)
-        words = self.request_text(self.resume(card, 1, 'preview', *args), self.COMMAND)
+        native = self.typed()
         before = self.control(card).read_bytes()
-        for items, thread, run, target in (
-                ([host.item(words.replace('--auto-merge', '--pause'))], None, None, 12),
-                ([host.item(words, thread='different')], None, None, 12),
-                ([host.item(words)], 'different', None, 12),
-                ([host.item(words)], None, 'superseded', 12),
-                ([host.item(words), host.item(words, item='another')], None, None, 12),
-                ([host.item(words)], None, None, 13)):
-            with self.subTest(thread=thread, run=run, target=target, items=items):
+        for items, thread, run in (
+                ([host.item(self.COMMAND, thread='different')], None, None),
+                ([host.item(self.COMMAND)], 'different', None),
+                ([host.item(self.COMMAND)], None, 'superseded'),
+                ([host.item(self.COMMAND), host.item(self.COMMAND, item='another')], None, None)):
+            with self.subTest(thread=thread, run=run, items=items):
                 host.readback(*items, thread=thread, run=run)
-                self.assert_waiting(self.resume(card, 1, 'mismatch', '--merge-pr', target), 'human intent')
+                self.assert_waiting(self.resume(card, 1, 'mismatch', *args, native=native), 'traced to a person')
                 self.assertEqual(self.control(card).read_bytes(), before)
-        host.readback(host.item(words, source='mobile', item='merge-item'))
-        wrong_rev = self.resume(card, 2, 'wrong-revision', *args)
+        host.readback(host.item(self.COMMAND, source='mobile', item='merge-item'))
+        wrong_rev = self.resume(card, 2, 'wrong-revision', *args, native=native)
         self.assert_waiting(wrong_rev, 'revision')
-        accepted = self.resume(card, 1, 'verified', *args)
+        accepted = self.resume(card, 1, 'verified', *args, native=native)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertEqual(json.loads(accepted.stdout)['revision'], 2)
         self.assertTrue(all(call['arguments']['threadId'] == self.THREAD for call in host.reads), host.reads)
-        self.assert_waiting(self.resume(card, 2, 'replay', *args), 'human intent')
-        host.readback(host.item(words, item='new-item-for-stale-revision'))
-        self.assert_waiting(self.resume(card, 2, 'stale-request', *args), 'human intent')
+        self.assert_waiting(self.resume(card, 2, 'replay', *args, native=native), 'No recent explicit user command')
         self.assert_waiting(self.merge(card, 2, pr=13), 'does not match')
         self.assert_waiting(self.merge(card, 2, head='b' * 40), 'reviewed head')
-        self.assertEqual(self.merge_calls(), [])
         copied = self.root / 'copied' / card.name
         copied.parent.mkdir()
         copied.write_bytes(card.read_bytes())
         self.control(copied).write_bytes(self.control(card).read_bytes())
-        self.assert_waiting(self.merge(copied, 2), 'verified merge grant')
-        self.assertEqual(self.merge_calls(), [])
-        host.pr_readback(REPO, 12, SHA, BASE)
+        self.assert_waiting(self.merge(copied, 2), 'new merge grant')
+        self.assertNotIn(SUBMIT.split(), self.github_calls())
+        self.github.mergeable()
         submitted = self.merge(card, 2)
         self.assertEqual(submitted.returncode, 0, submitted.stderr)
         self.assertEqual(json.loads(submitted.stdout)['outcome'], 'merged')
         self.assert_waiting(self.merge(card, 3), 'consumed')
-        self.assertEqual([call['name'] for call in host.pr_calls],
-                         ['pull_request_read', 'pull_request_merge', 'pull_request_read'])
+        self.assertEqual(self.github_calls().count(SUBMIT.split()), 1)
         self.assertEqual(self.merge_calls(), [])
 
     def test_relay_and_unattested_grants_cannot_merge(self):
@@ -190,7 +200,7 @@ class HumanIntent(unittest.TestCase):
         saved['merge_grant'] = {'repo': REPO, 'base': BASE, 'pr': 12}
         card.write_text(saved['card_text'])
         record.write_text(json.dumps(saved))
-        self.assert_waiting(self.merge(card, 1), 'verified merge grant')
+        self.assert_waiting(self.merge(card, 1), 'new merge grant')
         self.assertEqual(self.merge_calls(), [])
 
 
