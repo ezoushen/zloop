@@ -3,12 +3,13 @@
 
 usage: check_comments.py [--root DIR]
 
-standards/code-comments.md puts history in commit messages; a comment states the rule it protects. Every file in
-the index (what the next commit records) is read, with no language list, through the common comment markers (#, //,
-/*, *, -- and docstring quotes); Markdown is check_docs.py's and JSON has no comments, and symlinks and submodules
-are skipped, since a link's target is read as its own file. A finding exits 1; a root outside a git repository exits 2.
+standards/code-comments.md puts history in commit messages. The check reads common comment markers (#, //,
+/*, *, -- and docstring quotes) from the index and uses Python syntax to read docstring continuation lines.
+Markdown is checked by check_docs.py. JSON, symlinks and submodules are skipped.
+A finding exits 1. A root outside a git repository exits 2.
 """
 import argparse
+import ast
 from pathlib import Path
 import re
 import subprocess
@@ -51,9 +52,44 @@ def comment_texts(line):
     return [token.group(1) for token in INLINE.finditer(line) if token.group(1) is not None]
 
 
-def labels(text):
+def docstring_continuations(text):
+    """Map each Python docstring continuation line to its closing byte column, or None for the whole line."""
+    if '\r' in text.replace('\r\n', ''):  # Python counts lone carriage returns as newlines, unlike this check.
+        return {}
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return {}
+    continuations = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if ast.get_docstring(node, clean=False) is None:
+            continue
+        value = node.body[0].value
+        if value.lineno < value.end_lineno:
+            for number in range(value.lineno + 1, value.end_lineno):
+                continuations[number] = None
+            continuations[value.end_lineno] = value.end_col_offset
+    return continuations
+
+
+def labels(text, *, python_source=False):
     """(line number, label) for each comment line in the text that carries a provenance label."""
+    continuations = docstring_continuations(text) if python_source else {}
     for number, line in enumerate(text.split('\n'), 1):  # only a newline ends a line in an editor's numbering
+        if number in continuations:
+            end = continuations[number]
+            body, line = line, ''
+            if end is not None:
+                raw = body.encode('utf-8')
+                body = raw[:end].decode('utf-8').removesuffix('"""').removesuffix("'''")
+                line = raw[end:].decode('utf-8')
+            body = body.lstrip()
+            match = LABEL.match(body) or EMBEDDED.search(body)
+            if match:
+                yield number, match.group(0).rstrip()
+                continue
         bodies = comment_texts(line)
         match = next(filter(None, map(LABEL.match, bodies)), None)
         if bodies and not match:
@@ -85,7 +121,7 @@ def main():
         start = end + len(data) + 1
         if b'\0' in data:  # binary
             continue
-        for number, label in labels(data.decode('utf-8-sig', 'replace')):
+        for number, label in labels(data.decode('utf-8-sig', 'replace'), python_source=name.lower().endswith(b'.py')):
             print(f'{name.decode("utf-8", "replace")}:{number}: error provenance-label "{label}": {FIX}')
             found += 1
     return 1 if found else 0
