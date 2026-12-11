@@ -58,6 +58,49 @@ class Diagnose(unittest.TestCase):
         self.assertIn('runtime bootstrap', prose(DOC))
         self.assertFalse((ROOT / 'runtime/diagnose').exists())
 
+    def test_a_report_of_several_claims_is_listed_from_the_report_alone_before_the_loop(self):
+        # Each kind of claim names the stage that settles it, so no claim is taken on the reporter's word.
+        text = prose(DOC).lower()
+        self.assertIn('## take in a report', text)
+        self.assertLess(text.index('## take in a report'), text.index('## build the loop'))
+        section = text.split('## take in a report', 1)[1].split('## build the loop', 1)[0]
+        for rule in ('makes more than one claim, list the claims before building the loop',
+                     'work from the report alone',
+                     '**symptom:** what was observed. the failing command settles it',
+                     'shrinking settles it: remove or swap it and rerun',
+                     'it enters the ranking as one hypothesis, with no head start',
+                     'the source that owns it settles it'):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, section)
+
+    def test_a_report_whose_expected_behavior_is_intended_is_not_diagnosed(self):
+        # A report can reproduce exactly and still describe no defect; the contract decides that before any loop.
+        section = prose(DOC).lower().split('## take in a report', 1)[1].split('## build the loop', 1)[0]
+        for rule in ('settle the expected behavior first',
+                     'when its owning source says the observed behavior is intended, there is no defect to diagnose',
+                     'return that with the citation'):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, section)
+
+    def test_each_claim_returns_with_a_verdict_and_an_unreproduced_symptom_stays_unverified(self):
+        # Failing to reproduce shows only that this attempt did not reach the failure, so it never disproves the report.
+        section = prose(DOC).split('## Return', 1)[1].split('## Invoked directly', 1)[0]
+        for rule in ("add every claim's ID and verdict with its deciding evidence",
+                     'CONFIRMED, FALSE-POSITIVE with the disproof, or UNVERIFIED with what was tried and what is '
+                     'missing',
+                     'A symptom that could not be reproduced is UNVERIFIED, never disproved'):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, section)
+
+    def test_the_intake_is_for_a_report_and_a_caller_with_findings_skips_it(self):
+        # Review and dispatch hand over findings that already carry IDs; splitting them again would renumber them.
+        text = prose(DOC)
+        section = text.split('## Take in a report', 1)[1].split('## Build the loop', 1)[0]
+        self.assertIn('A caller that assigns findings has already listed the claims; keep its IDs and skip this step',
+                      section)
+        self.assertIn("the user's report is the symptom: take it in, build the loop from it",
+                      text.split('## Invoked directly', 1)[1])
+
     def test_the_agent_loads_it_on_what_the_user_reports(self):
         # Its direct path offers a fix only the user asked for, so it fires on the user's report, not on the agent's
         # own failing check mid-task.
