@@ -81,6 +81,7 @@ class Diagnose(unittest.TestCase):
                      'rather than the code under suspicion',
                      'for each reported symptom the contract explains, record the citation and skip the defect loop',
                      'if it explains them all, stop and return the claim verdicts',
+                     'use only the report, the contract and, if needed, the exact reported call',
                      'build the loop only for the remaining reported symptoms'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
@@ -91,6 +92,7 @@ class Diagnose(unittest.TestCase):
         for rule in ("add every claim's ID and verdict with its deciding evidence",
                      'CONFIRMED, FALSE-POSITIVE with the disproof, or UNVERIFIED with what was tried and what is '
                      'missing',
+                     'A reproduced observation is CONFIRMED even when the behavior is intended',
                      'A symptom that could not be reproduced is UNVERIFIED, never disproved'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
@@ -101,8 +103,8 @@ class Diagnose(unittest.TestCase):
         section = text.split('## Take in a report', 1)[1].split('## Build the loop', 1)[0]
         self.assertIn('A caller that assigns findings has already listed the claims; keep its IDs and skip this step',
                       section)
-        self.assertIn("the user's report is the symptom: take it in, build the loop from it",
-                      text.split('## Invoked directly', 1)[1])
+        direct = text.split('## Invoked directly', 1)[1]
+        self.assertIn('return from intake when the contract explains every reported symptom', direct)
 
     def test_the_agent_loads_it_on_what_the_user_reports(self):
         # Its direct path offers a fix only the user asked for, so it fires on the user's report, not on the agent's

@@ -49,11 +49,15 @@ is still forming a theory. Give each claim an ID and sort it by what settles it:
   The source that owns it settles it, cited by path and line, command and output, or
   link and version.
 
+Locate the governing contract by file name or documentation search. Defer reading the
+suspect implementation and commit history until a reported symptom survives the contract check.
 Settle the expected behavior first, from the requirement, specification or document
 that owns it rather than the code under suspicion. For each reported symptom the contract
 explains, record the citation and skip the defect loop. If it explains them all, stop and
-return the claim verdicts. Leave untested explanations UNVERIFIED. Otherwise, build the
-loop only for the remaining reported symptoms.
+return the claim verdicts. For this return, use only the report, the contract and, if
+needed, the exact reported call. Leave untested explanations UNVERIFIED. Do not inspect
+the implementation or history, vary the inputs, or search for another defect.
+Otherwise, build the loop only for the remaining reported symptoms.
 
 A caller that assigns findings has already listed the claims; keep its IDs and skip
 this step.
@@ -99,7 +103,7 @@ removed. Remove it before returning.
 
 ## Return
 
-Report the confirmed cause with the evidence that separates it from the other
+For a confirmed defect, report the cause with the evidence that separates it from the other
 hypotheses, the redacted command and its output, and the shrunk case. The failing case
 is kept as the regression test: hand it to the repair owner, who turns it into a
 failing test at the seam where the defect occurs before fixing. When no seam can hold
@@ -107,12 +111,14 @@ it, report that as a finding.
 
 When a report was taken in, add every claim's ID and verdict with its deciding evidence:
 CONFIRMED, FALSE-POSITIVE with the disproof, or UNVERIFIED with what was tried and what
-is missing. A symptom that could not be reproduced is UNVERIFIED, never disproved.
+is missing. Judge what happened separately from what should have happened. A reproduced
+observation is CONFIRMED even when the behavior is intended. A symptom that could not
+be reproduced is UNVERIFIED, never disproved.
 
 ## Invoked directly
 
-When the user asks for a diagnosis, the user's report is the symptom: take it in, build
-the loop from it and return to the user as this procedure describes. When they also asked for
+When the user asks for a diagnosis, take in their report and return from intake when the
+contract explains every reported symptom. Otherwise follow the defect loop. When they also asked for
 the fix, this session owns the repair, and it starts only after the confirmed cause is
 reported: the shrunk case becomes the failing test at the seam where the defect occurs,
 and the fix follows [test-first development](../../standards/tdd.md) with the user in
