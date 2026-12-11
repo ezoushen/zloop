@@ -14,10 +14,10 @@ criterion is broken and that normal variation cannot swamp. An edge the parent's
 does not settle is a ledger row with a hinge. Run the configured
 [`refinement` checkpoint](../../runtime/decisions/checkpoint-command.md) on the cut.
 A child is ready when a builder with an empty context can build it from these, the
-parent's brief and the project instructions. On a local Markdown board each child
-carries the front matter a refined ticket carries — `ticket`, `status`, `blocked_by`
-(always present, `[]` when nothing gates it), `touches`, `devices`, `needs`, `skills`,
-`model` and `worker` — and the split ends with
+parent's brief and the project instructions. On a local Markdown board, create each new
+child with the [board's `--new` command](../../runtime/board/board.md#local-markdown-board)
+and fill in the generated ticket. Pass `--blocked-by` for each prerequisite. With none,
+the command writes `blocked_by: []`. Check the finished split with
 `python3 "<plugin_root>/scripts/next_tickets.py" --repo "<repo>" <slug> --check`.
 Reuse existing child issues and dependencies; dispatch ready children rather than
 refining an already executable breakdown again. New children wait for the user's check like any new cut.
