@@ -80,7 +80,7 @@ def labels(text, *, python_source=False):
     for number, line in enumerate(text.split('\n'), 1):  # only a newline ends a line in an editor's numbering
         if number in continuations:
             end = continuations[number]
-            body, line = line, ''
+            body = line
             if end is not None:
                 raw = body.encode('utf-8')
                 body = raw[:end].decode('utf-8').removesuffix('"""').removesuffix("'''")

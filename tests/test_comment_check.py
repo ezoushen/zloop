@@ -209,6 +209,19 @@ class Labels(Fixture):
             f'test_lifecycle.py:4: error provenance-label "ledger A8": {FIX}',
         ])
 
+    def test_a_comment_between_concatenated_docstring_literals_is_still_checked(self):
+        self.write('receipt.py', (
+            'def render():\n'
+            '    ("Return the text "\n'
+            + comment('     #', 'Review R2: keep the space between words.')
+            + '     "for the receipt.")\n'
+        ))
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f'receipt.py:3: error provenance-label "Review R2:": {FIX}',
+        ])
+
     def test_a_line_number_counts_newlines_only_and_a_byte_order_mark_or_a_non_utf8_name_is_read(self):
         # Rule: a report names the line an editor shows, so only a newline ends a line (a form feed does not); a
         # byte order mark is no text, and a file name git stores in bytes that are not UTF-8 is still read.
