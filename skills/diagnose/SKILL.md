@@ -49,8 +49,9 @@ is still forming a theory. Give each claim an ID and sort it by what settles it:
   The source that owns it settles it, cited by path and line, command and output, or
   link and version.
 
-Settle the expected behavior first. When its owning source says the observed behavior
-is intended, there is no defect to diagnose: return that with the citation.
+Settle the expected behavior first, from the requirement, specification or document
+that owns it rather than the code under suspicion. When that source says the observed
+behavior is intended, there is no defect to diagnose: return that with the citation.
 
 A caller that assigns findings has already listed the claims; keep its IDs and skip
 this step.

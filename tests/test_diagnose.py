@@ -66,18 +66,21 @@ class Diagnose(unittest.TestCase):
         section = text.split('## take in a report', 1)[1].split('## build the loop', 1)[0]
         for rule in ('makes more than one claim, list the claims before building the loop',
                      'work from the report alone',
+                     'give each claim an id and sort it by what settles it',
                      '**symptom:** what was observed. the failing command settles it',
                      'shrinking settles it: remove or swap it and rerun',
                      'it enters the ranking as one hypothesis, with no head start',
-                     'the source that owns it settles it'):
+                     'the source that owns it settles it, cited by path and line, command and output, or link and '
+                     'version'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
 
     def test_a_report_whose_expected_behavior_is_intended_is_not_diagnosed(self):
         # A report can reproduce exactly and still describe no defect; the contract decides that before any loop.
         section = prose(DOC).lower().split('## take in a report', 1)[1].split('## build the loop', 1)[0]
-        for rule in ('settle the expected behavior first',
-                     'when its owning source says the observed behavior is intended, there is no defect to diagnose',
+        for rule in ('settle the expected behavior first, from the requirement, specification or document that owns it '
+                     'rather than the code under suspicion',
+                     'when that source says the observed behavior is intended, there is no defect to diagnose',
                      'return that with the citation'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
@@ -93,7 +96,7 @@ class Diagnose(unittest.TestCase):
                 self.assertIn(rule, section)
 
     def test_the_intake_is_for_a_report_and_a_caller_with_findings_skips_it(self):
-        # Review and dispatch hand over findings that already carry IDs; splitting them again would renumber them.
+        # Review's reproduce job hands over findings that already carry IDs; splitting them again would renumber them.
         text = prose(DOC)
         section = text.split('## Take in a report', 1)[1].split('## Build the loop', 1)[0]
         self.assertIn('A caller that assigns findings has already listed the claims; keep its IDs and skip this step',
