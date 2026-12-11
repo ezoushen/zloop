@@ -202,8 +202,14 @@ print(json.dumps(reply))
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn('waiting-on-user:', result.stderr)
                 self.assertEqual((card.read_bytes(), record.read_bytes()), before)
+        self.pull_from(card)
+        unproved = self.run_cli('run_control.py', 'resume', str(card), '--expect', '1', '--request-id', 'unproved',
+                                '--reason', 'user requested merge', '--merge-pr', '12')
+        self.assertEqual(unproved.returncode, 2, unproved.stdout + unproved.stderr)
+        self.assertIn("waiting-on-user: the native record is unreadable", unproved.stderr)
+        self.assertIn("pass that session's record as --native with its --runtime", unproved.stderr)
+        self.assertEqual((card.read_bytes(), record.read_bytes()), before)
         # The command that started a run still open carries the grant: no second command is asked for.
-        self.approve_resume(card, command='unused')
         (self.root / 'native.jsonl').write_text(started)
         granted = self.run_cli('run_control.py', 'resume', str(card), '--native', str(self.root / 'native.jsonl'),
                                '--runtime', 'codex', '--expect', '1', '--request-id', 'merge-grant-1',
@@ -363,15 +369,20 @@ print(json.dumps(reply))
         record = card.with_name('autopilot-control.json')
         state = json.loads(record.read_text())
         merge = ('merge', str(card), '--merge-pr', '12', '--head', SHA, '--method', 'squash', '--expect')
-        unflagged = json.loads(json.dumps(state))
-        unflagged['events'][-1]['source']['flags'] = ['--take-over']
-        record.write_text(json.dumps(unflagged))
-        before = (card.read_bytes(), record.read_bytes())
-        self.calls.write_text('')
-        result = self.run_cli('run_control.py', *merge, '2')
-        self.assertEqual((result.returncode, result.stderr.strip()), (2, NEW_GRANT))
-        self.assertEqual(self.calls.read_text(), '')
-        self.assertEqual((card.read_bytes(), record.read_bytes()), before)
+        source = lambda **changes: lambda saved: saved['events'][-1]['source'].update(changes)
+        for name, change in (('no flag', source(flags=['--take-over'])), ('no typed command', source(key='')),
+                             ('a pause', source(command='pause')), ('a host decision', source(kind='host')),
+                             ('another target', lambda saved: saved['merge_grant'].update(base='main'))):
+            with self.subTest(name=name):
+                changed = json.loads(json.dumps(state))
+                change(changed)
+                record.write_text(json.dumps(changed))
+                before = (card.read_bytes(), record.read_bytes())
+                self.calls.write_text('')
+                result = self.run_cli('run_control.py', *merge, '2')
+                self.assertEqual((result.returncode, result.stderr.strip()), (2, NEW_GRANT))
+                self.assertEqual(self.calls.read_text(), '')
+                self.assertEqual((card.read_bytes(), record.read_bytes()), before)
 
         card.write_text(state['card_text'])
         state.pop('merge_grant')

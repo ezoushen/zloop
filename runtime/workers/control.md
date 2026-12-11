@@ -44,7 +44,7 @@ filesystem access still prevents that record being a cryptographic authority.
 ## Verify human intent
 
 For full-card confirmation or a legacy take-over, run the gate with the intended card
-and action. When it returns a scoped request, show the card, action, revision
+and action. When it returns a scoped request, show the card, action
 and any proposed provider sessions to the user. Ask them to
 send the exact text from the gate, including the `zloop-intent:` line, in the
 bound T3 conversation. Retry the same gate in the turn that handles their reply
@@ -63,7 +63,7 @@ Full confirmation records the verified conversation in `intent-thread:` and
 adoption preserves it. Relay and by-rule setup can record the current T3
 conversation for future verification. The `session:` list routes execution.
 For an older card without a conversation binding, continue ordinary PR-only work.
-Confirm a fresh run card in T3 before requesting a human take-over.
+Confirm a fresh run card in T3 before a legacy take-over, or a managed one from a session that holds T3's credential.
 
 For legacy take-over, run `python3 "<plugin_root>/scripts/autopilot_card.py"
 take-over <card> [--effort <level>] [--dispatch-effort <level>]

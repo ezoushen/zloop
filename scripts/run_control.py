@@ -638,11 +638,8 @@ def main():
             if args.command == 'resume' and args.wake:
                 source = timer_source(args.wake, args.event_id)
             elif args.command == 'resume':
-                if not args.native or not args.runtime:
-                    raise human_intent.WaitingOnUser("take-over reads the user's typed command: pass the bound "
-                                                     "session's record as --native with its --runtime")
-                source = {'kind': 'user', 'command': 'resume', 'native': str(args.native.resolve()),
-                          'runtime': args.runtime}
+                source = {'kind': 'user', 'command': 'resume', 'runtime': args.runtime,
+                          'native': args.native and str(args.native.resolve())}
             elif args.command == 'pause':
                 if not args.native or not args.runtime:
                     raise ValueError('User transition needs --native and --runtime')

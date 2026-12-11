@@ -13,7 +13,6 @@ import unittest
 from unittest import mock
 
 import support
-from t3_intent_fixture import T3Read
 
 
 class RunControl(unittest.TestCase):
@@ -286,7 +285,6 @@ class RunControl(unittest.TestCase):
     def resume(self, native, revision, request='resume', runtime='codex'):
         source = {'kind': 'user', 'command': 'resume', 'native': str(native), 'runtime': runtime}
         with mock.patch.dict(os.environ, support.without_host_sessions(), clear=True):
-            os.environ.pop('T3_MCP_BEARER_TOKEN', None)
             return self.control.transition(self.card, '', source, 'requested take-over', revision, request)
 
     def test_a_takeover_older_than_the_user_pause_cannot_resume_it(self):
@@ -336,6 +334,11 @@ class RunControl(unittest.TestCase):
             self.resume(self.typed('/zloop:autopilot fix the login bug --auto-merge'), 1)
         with self.assertRaisesRegex(ValueError, 'typed autopilot command'):
             self.control.transition(self.card, '', {'kind': 'host', 'reference': 'report'}, 'resume', 1, 'host')
+        typed = {'kind': 'user', 'command': 'resume', 'native': str(self.typed('autopilot --take-over')), 'runtime': 'codex'}
+        with self.assertRaisesRegex(ValueError, 'retains the bound session, phase'):
+            self.control.transition(self.card, '', typed, 'resume', 1, 'phase', updates={'phase': 'pr'})
+        self.assertEqual(self.resume(typed['native'], 1)['revision'], 2)
+        self.assertNotRegex(self.card.read_text(), r'(?m)^history:.*\d')
 
     def test_a_host_decision_cannot_replace_an_explicit_user_pause(self):
         self.control.adopt(self.card, 'confirmed recovery grant', allow_resume=True)
@@ -435,6 +438,8 @@ class RunControl(unittest.TestCase):
                          ('$zloop:autopilot --take-over --auto-merge', '$zloop:autopilot --take-over --timed'),
                          ('$zloop:autopilot --take-over --auto-merge', '/zloop:autopilot fix the login bug'),
                          ('autopilot fix the login bug --auto-merge',),
+                         ('/zloop:autopilot fix the login bug --auto-merge-later',),
+                         ('$zloop:autopilot --take-over --auto-merge-later',),
                          ('$zloop:autopilot explain what --take-over and --auto-merge do in a goal',),
                          ('autopilot --take-over is what I typed, with --auto-merge',),
                          ('please run $zloop:autopilot --take-over --auto-merge',)]:
@@ -555,6 +560,8 @@ class RunControl(unittest.TestCase):
         resumed = source(tags.format('--take-over --auto-merge'), 'resume')
         self.assertEqual((resumed['command'], resumed['flags']), ('resume', ['--take-over', '--auto-merge']))
         self.assertEqual(source(tags.format('--take-over'), 'resume')['flags'], ['--take-over'])
+        self.assertEqual(source(tags.format('fix the login bug\nand its test --auto-merge'), 'resume')['flags'],
+                         ['--auto-merge'])
         for content, action, row in [
                 (tags.format('--pause --auto-merge'), 'pause', {}),
                 (tags.format('--pause now'), 'pause', {}),

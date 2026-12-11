@@ -177,15 +177,14 @@ def human_turn(bound_thread, is_command):
     return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource']}
 
 
-def verify(card, text, action, words, bound_thread, *, run_id=None, revision=0, target=None,
-           provider_sessions=(), after=0, consumed=()):
+def verify(card, text, action, words, bound_thread, *, target=None, provider_sessions=(), consumed=()):
     """Attest a fresh exact response for this card state and action, or request scoped human input."""
     if not bound_thread:
         remedy = 'To authorize this action, confirm a fresh run card in T3.'
         raise WaitingOnUser(f'human intent for {action}: no current T3 thread is bound to this card. {remedy}')
     thread = os.environ.get('T3CODE_THREAD_ID')
     scope = {'card': str(card.resolve()), 'view': canonical_hash(text), 'action': action,
-             'thread': bound_thread, 'run_id': run_id, 'revision': revision, 'target': target}
+             'thread': bound_thread, 'target': target}
     if provider_sessions:
         scope['provider_sessions'] = provider_sessions
     challenge = canonical_hash(scope)
@@ -202,14 +201,14 @@ def verify(card, text, action, words, bound_thread, *, run_id=None, revision=0, 
                 or item.get('textTruncated') is not False or not isinstance(item_id, str) or not item_id or item_id in consumed
                 or item['createdBy'] != 'user' or item['creationSource'] not in ORIGINS
                 or item['visibility'] != 'local' or item['text'] != expected
-                or not max(after, now - FRESH_SECONDS) < at <= now):
+                or not now - FRESH_SECONDS < at <= now):
             raise ValueError('the current T3 item is not a fresh matching human response')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         detail = str(error) if type(error) is ValueError else 'the T3 provenance read is unavailable or incomplete'
         destination = f' for {json.dumps(target, sort_keys=True)}' if target else ''
         if provider_sessions:
             destination += f' with provider sessions {json.dumps(provider_sessions)}'
-        raise WaitingOnUser(f'human intent for {action} on {card.resolve()} at revision {revision}{destination} '
+        raise WaitingOnUser(f'human intent for {action} on {card.resolve()}{destination} '
                             f'could not be verified ({detail}). Ask the bound T3 user to send exactly:\n{expected}') from None
     return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource'], 'at': at,
             'scope': scope, 'challenge': challenge}
