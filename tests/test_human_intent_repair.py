@@ -128,11 +128,11 @@ class AuthorityRepair(unittest.TestCase):
         github.setUp()
         self.addCleanup(github.doCleanups)
         card = support.run_card(github.root / 'autopilot.md', phase='pr', **{'intent-thread': 'host-1'})
-        github.t3 = T3Read(self, github.root, github.env)
         self.assertEqual(github.run_cli('run_control.py', 'adopt', str(card), '--source', 'confirmed').returncode, 0)
         record = card.with_name('autopilot-control.json')
         before = card.read_bytes(), record.read_bytes()
         pull = f'api --hostname github.com {test_pr_safety.PULL}'
+        github.pull_from(card)
         original = github.replies[pull]
         other = dict(original, base=dict(original['base'], ref='release-two'))
         for name in (test_pr_safety.BASE, 'release-two'):
@@ -143,17 +143,7 @@ class AuthorityRepair(unittest.TestCase):
             github.replies[f'api --hostname github.com --paginate --slurp repos/{test_pr_safety.REPO}/rules/branches/{slug}'] = [[]]
 
         def resume():
-            return github.run_cli('run_control.py', 'resume', str(card), '--expect', '1', '--request-id', 'scoped',
-                                  '--reason', 'user decision', '--merge-pr', '12')
-
-        preview = resume()
-        github.t3.accept(preview, 'autopilot --take-over --auto-merge')
-        github.replies[pull] = other
-        refused = resume()
-        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertIn('not a fresh matching human response', refused.stderr)
-        self.assertEqual((card.read_bytes(), record.read_bytes()), before)
-        self.assertIn(f'"base": "{test_pr_safety.BASE}"', preview.stderr)
+            return github.approve_resume(card)
 
         github.calls.write_text('')
         github.replies[pull] = {'sequence': [original, other]}
@@ -167,7 +157,7 @@ class AuthorityRepair(unittest.TestCase):
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         state = json.loads(record.read_bytes())
         self.assertEqual(state['merge_grant'], {'repo': test_pr_safety.REPO, 'pr': 12,
-                                                'base': test_pr_safety.BASE, 'authorization': 'scoped'})
+                                                'base': test_pr_safety.BASE, 'authorization': 'merge-grant-1'})
         self.assertTrue(all(json.loads(line)[0] == 'api' for line in github.calls.read_text().splitlines()))
 
     def test_legacy_phase_writes_use_the_card_lock(self):

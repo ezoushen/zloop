@@ -30,7 +30,7 @@ Use the skill's [pause list](SKILL.md#decide-without-asking) and
 [terminal-state rule](SKILL.md#stop). Record mandate-specific restrictions on the card.
 Set `delivery: pr-only` when the mandate requires a PR. For network restrictions,
 use the [routing policy](../../runtime/routing/choose.md#local-capacity).
-Request any merge grant through managed control under the
+Record any merge grant through managed control under the
 [approval path](../../runtime/board/approval-path.md).
 
 ```markdown
@@ -82,5 +82,5 @@ On a card not adopted under managed control, the stop hook holds the session the
 names on a `confirmed:` value `confirm` could not have written and, while the run has no
 terminal state, on `dispatch` or `pr` without a passing publish probe.
 
-To request a fresh merge grant at resume, follow the
-[managed take-over procedure](../../runtime/workers/control.md#verify-human-intent).
+The user's typed `--auto-merge` is the merge grant: record it with the
+[managed take-over](../../runtime/workers/control.md#take-over-a-managed-run).

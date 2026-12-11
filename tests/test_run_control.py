@@ -13,7 +13,6 @@ import unittest
 from unittest import mock
 
 import support
-from t3_intent_fixture import T3Read
 
 
 class RunControl(unittest.TestCase):
@@ -178,7 +177,7 @@ class RunControl(unittest.TestCase):
         restored = self.control.restore_view(self.card, hashlib.sha256(current).hexdigest(), 'fresh review', 'r1')
         self.assertEqual(restored['events'][-1]['displaced_view'].encode(), current)
         self.assertEqual(self.card.read_bytes(), canonical)
-        with self.assertRaisesRegex(ValueError, 'verified merge grant'):
+        with self.assertRaisesRegex(ValueError, 'new merge grant'):
             self.control.transition(*request[:4], 2, request[-1])
 
     def test_restore_cli_preserves_reviewed_malformed_utf8_bytes(self):
@@ -283,39 +282,63 @@ class RunControl(unittest.TestCase):
                                     'pause', 1, 'p1')
         self.control.require_active(self.card)
 
+    def resume(self, native, revision, request='resume', runtime='codex'):
+        source = {'kind': 'user', 'command': 'resume', 'native': str(native), 'runtime': runtime}
+        with mock.patch.dict(os.environ, support.without_host_sessions(), clear=True):
+            return self.control.transition(self.card, '', source, 'requested take-over', revision, request)
+
     def test_a_takeover_older_than_the_user_pause_cannot_resume_it(self):
         self.control.adopt(self.card, 'confirmed run')
-        native = self.root / 'ordered.jsonl'
-        rows = [{'type': 'session_meta', 'payload': {'id': 'host-1'}}]
-        def append(command):
-            rows.append({'type': 'response_item',
-                         'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                         'payload': {'role': 'user', 'content': [{'type': 'input_text', 'text': command}]}})
-            native.write_text(''.join(json.dumps(row) + '\n' for row in rows))
-        append('autopilot --take-over')
-        old = self.control.user_source(native, 'codex', ['host-1'], 'resume', 0)
-        append('autopilot --pause')
+        native = self.typed('autopilot --take-over', 'autopilot --pause')
         pause = self.control.user_source(native, 'codex', ['host-1'], 'pause', 0)
         self.control.transition(self.card, 'paused-by-user', pause, 'actual pause', 1, 'pause')
-        env = support.without_host_sessions()
-        host = T3Read(self, self.root, env)
-        command = host.command(support.SCRIPTS / 'run_control.py', 'resume', self.card,
-                               '--expect', '2', '--request-id', 'resume', '--reason', 'requested take-over')
-        def run():
-            return subprocess.run(command, env=env, capture_output=True, text=True)
-        host.accept(run(), 'autopilot --take-over')
-        turn = host.answer['recentRuns'][0]
-        fresh = turn['requestedAt']
-        turn['requestedAt'] = datetime.datetime.fromtimestamp(old['at'], datetime.timezone.utc).isoformat()
-        stale = run()
-        self.assertEqual(stale.returncode, 2, stale.stderr)
-        self.assertIn('not a fresh matching human response', stale.stderr)
+        with self.assertRaisesRegex(ValueError, 'No recent explicit user command --take-over'):
+            self.resume(native, 2)
         with self.assertRaisesRegex(ValueError, 'paused-by-user'):
             self.control.require_active(self.card)
-        turn['requestedAt'] = fresh
-        result = run()
-        self.assertEqual(result.returncode, 0, result.stderr)
+        resumed = self.resume(self.typed('autopilot --take-over', 'autopilot --pause', 'autopilot --take-over'), 2)
+        self.assertEqual(resumed['events'][-1]['source']['origin'], 'unverified')
         self.control.require_active(self.card)
+
+    def test_a_typed_take_over_changes_one_run_once(self):
+        self.control.adopt(self.card, 'confirmed run')
+        host = {'kind': 'host', 'reference': 'report'}
+        before = self.typed('autopilot --take-over')
+        self.control.transition(self.card, 'blocked', host, 'no option fits', 1, 'block')
+        with self.assertRaisesRegex(ValueError, 'No recent explicit user command --take-over'):
+            self.resume(before, 2)
+        native = self.typed('autopilot --take-over')
+        self.assertEqual(self.resume(native, 2)['revision'], 3)
+        self.assertEqual(self.resume(native, 2)['revision'], 3)  # The same request converges.
+        self.control.transition(self.card, 'blocked', host, 'no option fits again', 3, 'block-2')
+        with self.assertRaisesRegex(ValueError, 'No recent explicit user command --take-over'):
+            self.resume(native, 4, 'resume-2')
+        self.assertEqual(self.control.read(self.card)['revision'], 4)
+
+    def test_a_typed_command_is_spent_across_the_runs_of_a_repository(self):
+        cards = [support.run_card(self.root / 'repo/.scratch' / slug / 'autopilot.md', terminal='waiting-on-user',
+                                  evidence='PR open') for slug in ('first', 'second')]
+        for card in cards:
+            self.control.adopt(card, 'confirmed run')
+        time.sleep(0.01)
+        native = self.typed('autopilot --take-over')
+        self.card = cards[0]
+        self.resume(native, 1)
+        self.card = cards[1]
+        with self.assertRaisesRegex(ValueError, 'already changed a run'):
+            self.resume(native, 1)
+
+    def test_a_run_that_has_not_ended_is_not_taken_over_by_its_starting_command(self):
+        self.control.adopt(self.card, 'confirmed run')
+        with self.assertRaisesRegex(ValueError, 'does not take this run over'):
+            self.resume(self.typed('/zloop:autopilot fix the login bug --auto-merge'), 1)
+        with self.assertRaisesRegex(ValueError, 'typed autopilot command'):
+            self.control.transition(self.card, '', {'kind': 'host', 'reference': 'report'}, 'resume', 1, 'host')
+        typed = {'kind': 'user', 'command': 'resume', 'native': str(self.typed('autopilot --take-over')), 'runtime': 'codex'}
+        with self.assertRaisesRegex(ValueError, 'retains the bound session, phase'):
+            self.control.transition(self.card, '', typed, 'resume', 1, 'phase', updates={'phase': 'pr'})
+        self.assertEqual(self.resume(typed['native'], 1)['revision'], 2)
+        self.assertNotRegex(self.card.read_text(), r'(?m)^history:.*\d')
 
     def test_a_host_decision_cannot_replace_an_explicit_user_pause(self):
         self.control.adopt(self.card, 'confirmed recovery grant', allow_resume=True)
@@ -370,6 +393,134 @@ class RunControl(unittest.TestCase):
         self.assertEqual([event.get('phase') for event in state['events']], [None, 'refine'])
         self.assertIn('phase: refine\n', self.card.read_text())
 
+    def typed(self, *commands, runtime='codex'):
+        """A native record holding these user messages in order, oldest first."""
+        path = self.root / f'typed-{runtime}.jsonl'
+        start = time.time() - (len(commands) - 1)
+        stamp = lambda index: datetime.datetime.fromtimestamp(start + index, datetime.timezone.utc).isoformat()
+        if runtime == 'pi':
+            rows = [{'type': 'session', 'id': 'host-1'}]
+            rows += [{'type': 'message', 'id': f'u{index}', 'parentId': f'u{index - 1}' if index else None,
+                      'timestamp': stamp(index), 'message': {'role': 'user', 'content': [{'type': 'text', 'text': text}]}}
+                     for index, text in enumerate(commands)]
+        else:
+            rows = [{'type': 'session_meta', 'payload': {'id': 'host-1'}}]
+            rows += [{'type': 'response_item', 'timestamp': stamp(index),
+                      'payload': {'role': 'user', 'content': [{'type': 'input_text', 'text': text}]}}
+                     for index, text in enumerate(commands)]
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        return path
+
+    def test_the_latest_typed_autopilot_command_decides_a_take_over(self):
+        def flags(*commands, runtime='codex'):
+            return self.control.user_source(self.typed(*commands, runtime=runtime), runtime, ['host-1'], 'resume', 0)['flags']
+
+        self.assertEqual(flags('$zloop:autopilot --take-over --auto-merge'), ['--take-over', '--auto-merge'])
+        self.assertEqual(flags('autopilot --take-over --effort high --auto-merge'),
+                         ['--take-over', '--effort', '--auto-merge'])
+        # Words the user adds after a take-over's flags are instructions, not flags.
+        self.assertEqual(flags('$zloop:autopilot --take-over --auto-merge - Ensure the PR has an adversarial review'),
+                         ['--take-over', '--auto-merge'])
+        self.assertEqual(flags('/zloop:autopilot --take-over and mind the --auto-merge note'), ['--take-over'])
+        # The command that started the run carries the flag too, before or after its goal.
+        self.assertEqual(flags('/zloop:autopilot fix the login bug\nand its test --auto-merge'), ['--auto-merge'])
+        self.assertEqual(flags('/zloop:autopilot --auto-merge --effort high fix the login bug'), ['--auto-merge'])
+        self.assertEqual(flags('/zloop:autopilot fix the login bug --auto-merge --review-effort low'), ['--auto-merge'])
+        # A goal's own words are never flags: a start command takes no run over.
+        self.assertEqual(flags('$zloop:autopilot explain this example:\n  autopilot --take-over --auto-merge'),
+                         ['--auto-merge'])
+        self.assertEqual(flags('$zloop:autopilot --take-over --auto-merge', 'why did that not merge?'),
+                         ['--take-over', '--auto-merge'])
+        # A later command without the flag withdraws an earlier one with it.
+        self.assertEqual(flags('$zloop:autopilot --take-over --auto-merge', '$zloop:autopilot --take-over'),
+                         ['--take-over'])
+        for commands in [('$zloop:autopilot --take-over --auto-merge', '$zloop:autopilot --pause'),
+                         ('$zloop:autopilot --take-over --auto-merge', '$zloop:autopilot --take-over --timed'),
+                         ('$zloop:autopilot --take-over --auto-merge', '/zloop:autopilot fix the login bug'),
+                         ('autopilot fix the login bug --auto-merge',),
+                         ('/zloop:autopilot fix the login bug --auto-merge-later',),
+                         ('$zloop:autopilot --take-over --auto-merge-later',),
+                         ('$zloop:autopilot explain what --take-over and --auto-merge do in a goal',),
+                         ('autopilot --take-over is what I typed, with --auto-merge',),
+                         ('please run $zloop:autopilot --take-over --auto-merge',)]:
+            with self.subTest(commands=commands):
+                with self.assertRaisesRegex(ValueError, 'No recent explicit user command'):
+                    flags(*commands)
+
+    def test_a_typed_command_keeps_its_identity_however_many_rows_the_record_shows(self):
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        row = lambda role, text: {'type': 'response_item', 'timestamp': stamp,
+                                  'payload': {'role': role, 'content': [{'type': 'input_text', 'text': text}]}}
+        keys = set()
+        for name, earlier in (('whole', [row('assistant', 'earlier')] * 3), ('tail', [])):
+            path = self.root / name
+            rows = [{'type': 'session_meta', 'payload': {'id': 'host-1'}}, *earlier, row('user', 'autopilot --take-over')]
+            path.write_text(''.join(json.dumps(line) + '\n' for line in rows))
+            keys.add(self.control.user_source(path, 'codex', ['host-1'], 'resume', 0)['key'])
+        self.assertEqual(len(keys), 1)
+
+    def test_a_sub_agents_record_and_text_the_host_inserted_are_not_the_users_command(self):
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        typed = {'type': 'response_item', 'timestamp': stamp,
+                 'payload': {'role': 'user', 'content': [{'type': 'input_text', 'text': 'autopilot --take-over'}]}}
+        spawned = self.root / 'spawned.jsonl'
+        for source, accepted in (('vscode', True), ({'subagent': {'thread_spawn': {'parent_thread_id': 'p'}}}, False)):
+            with self.subTest(source=source):
+                meta = {'type': 'session_meta', 'payload': {'id': 'host-1', 'source': source}}
+                spawned.write_text(json.dumps(meta) + '\n' + json.dumps(typed) + '\n')
+                if accepted:
+                    self.control.user_source(spawned, 'codex', ['host-1'], 'resume', 0)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'sub-agent'):
+                        self.control.user_source(spawned, 'codex', ['host-1'], 'resume', 0)
+        inserted = {'type': 'text', 'text': 'autopilot --take-over', 'synthetic': True}
+        exported = self.root / 'exported.json'
+        for parts, accepted in (([inserted], False),
+                                ([{'type': 'text', 'text': 'autopilot --take-over'},
+                                  dict(inserted, text='Attached file: notes.md')], True)):
+            with self.subTest(parts=parts):
+                exported.write_text(json.dumps({'info': {'id': 'host-1'}, 'messages': [
+                    {'info': {'role': 'user'}, 'timestamp': stamp, 'parts': parts}]}))
+                if accepted:
+                    self.control.user_source(exported, 'opencode', ['host-1'], 'resume', 0)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'No recent explicit user command'):
+                        self.control.user_source(exported, 'opencode', ['host-1'], 'resume', 0)
+
+    def test_opencode_records_a_typed_command_after_the_skill_mention(self):
+        exported = self.root / 'exported.json'
+        def source(text, action):
+            exported.write_text(json.dumps({'info': {'id': 'host-1'}, 'messages': [
+                {'id': 'msg-1', 'type': 'user', 'time': {'created': time.time() * 1000}, 'text': text, 'files': [],
+                 'agents': [], 'skills': [{'id': 'autopilot', 'name': 'autopilot', 'text': '# autopilot'}]}]}))
+            return self.control.user_source(exported, 'opencode', ['host-1'], action, 0)
+
+        self.assertEqual(source('@autopilot  --take-over --auto-merge', 'resume')['flags'], ['--take-over', '--auto-merge'])
+        self.assertEqual(source('@autopilot  add a --version flag to the greet CLI --auto-merge', 'resume')['flags'],
+                         ['--auto-merge'])
+        self.assertEqual(source('@autopilot --pause', 'pause')['command'], 'pause')
+        for text in ('@dispatch --take-over', '@autopilot  add a --version flag to the greet CLI --assume'):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, 'No recent explicit user command'):
+                    source(text, 'resume')
+
+    def test_pi_records_a_typed_skill_command_as_its_expanded_block(self):
+        block = ('<skill name="autopilot" location="/plugin/skills/zloop/autopilot/SKILL.md">\n'
+                 'References are relative to /plugin/skills/zloop/autopilot.\n\n# autopilot\n</skill>\n\n{}')
+        def source(text, action):
+            return self.control.user_source(self.typed(text, runtime='pi'), 'pi', ['host-1'], action, 0)
+
+        self.assertEqual(source(block.format('--take-over --auto-merge'), 'resume')['flags'],
+                         ['--take-over', '--auto-merge'])
+        self.assertEqual(source(block.format('fix the login bug --auto-merge'), 'resume')['flags'], ['--auto-merge'])
+        self.assertEqual(source(block.format('--pause'), 'pause')['command'], 'pause')
+        for text, action in [(block.format('--take-over').replace('name="autopilot"', 'name="dispatch"'), 'resume'),
+                             ('I typed ' + block.format('--take-over'), 'resume'),
+                             (block.format('--take-over'), 'pause')]:
+            with self.subTest(text=text[:40], action=action):
+                with self.assertRaises(ValueError):
+                    source(text, action)
+
     def test_supported_native_shapes_keep_user_role_and_session_checks(self):
         stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
         message = {'role': 'user', 'content': [{'type': 'text', 'text': '/zloop:autopilot --pause'}]}
@@ -409,10 +560,13 @@ class RunControl(unittest.TestCase):
         resumed = source(tags.format('--take-over --auto-merge'), 'resume')
         self.assertEqual((resumed['command'], resumed['flags']), ('resume', ['--take-over', '--auto-merge']))
         self.assertEqual(source(tags.format('--take-over'), 'resume')['flags'], ['--take-over'])
+        self.assertEqual(source(tags.format('fix the login bug\nand its test --auto-merge'), 'resume')['flags'],
+                         ['--auto-merge'])
         for content, action, row in [
                 (tags.format('--pause --auto-merge'), 'pause', {}),
                 (tags.format('--pause now'), 'pause', {}),
                 (tags.format('--take-over --other'), 'resume', {}),
+                (tags.format('--take-over --timed'), 'resume', {}),
                 (tags.format('--pause'), 'resume', {}),
                 (tags.format('--pause').replace('/zloop:autopilot', '/zloop:other'), 'pause', {}),
                 ('I typed ' + tags.format('--pause'), 'pause', {}),

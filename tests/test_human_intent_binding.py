@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Check conversation binding and provider scope through the control commands."""
+import datetime
+import json
 import re
 import unittest
 
@@ -45,14 +47,18 @@ class ConversationBinding(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         control = card.with_name('autopilot-control.json')
         before = card.read_bytes(), control.read_bytes()
+        native = self.github.root / 'session.jsonl'
+        native.write_text('\n'.join(map(json.dumps, [
+            {'type': 'session', 'id': self.PROVIDER},
+            {'type': 'message', 'id': 'typed', 'parentId': None,
+             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+             'message': {'role': 'user', 'content': [{'type': 'text', 'text': self.TAKE_OVER}]}}])))
         resume = ('run_control.py', 'resume', str(card), '--expect', '1', '--request-id', 'resume',
-                  '--reason', 'continue the confirmed run')
+                  '--reason', 'continue the confirmed run', '--native', str(native), '--runtime', 'pi')
 
         for thread in (self.PROVIDER, 'unrelated-t3-conversation'):
             self.env['T3CODE_THREAD_ID'] = thread
-            self.host.readback()
-            reply = self.request(self.cli(*resume), self.TAKE_OVER)
-            self.host.readback(self.host.item(reply, thread=thread, item='other-thread-item'), thread=thread)
+            self.host.readback(self.host.item(self.TAKE_OVER, thread=thread, item='other-thread-item'), thread=thread)
             reads = list(self.host.reads)
             refused = self.cli(*resume)
             self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
@@ -62,14 +68,7 @@ class ConversationBinding(unittest.TestCase):
             self.assertEqual((card.read_bytes(), control.read_bytes()), before)
 
         self.env['T3CODE_THREAD_ID'] = self.THREAD
-        self.host.readback()
-        reply = self.request(self.cli(*resume), self.TAKE_OVER)
-        self.host.readback(self.host.item(reply, item='original-confirmation'))
-        replay = self.cli(*resume)
-        self.assertEqual(replay.returncode, 2, replay.stdout + replay.stderr)
-        self.assertIn('not a fresh matching human response', replay.stderr)
-        self.assertEqual((card.read_bytes(), control.read_bytes()), before)
-        self.host.readback(self.host.item(reply, item='bound-takeover'))
+        self.host.readback(self.host.item(self.TAKE_OVER, item='bound-takeover'))
         result = self.cli(*resume)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.host.reads[-1]['arguments']['threadId'], self.THREAD)
@@ -125,8 +124,7 @@ class ConversationBinding(unittest.TestCase):
                 refused = self.cli(*retry, '--merge-pr', '12')
                 self.assertEqual(refused.returncode, 2, refused.stderr)
                 self.assertIn('relayed confirmation cannot authorize auto-merge', refused.stderr)
-            self.host.readback()
-            self.host.accept(self.cli(*retry), self.TAKE_OVER)
+            self.host.readback(self.host.item(self.TAKE_OVER, item=f'take-over-{mode}'))
             taken = self.cli(*retry)
             self.assertEqual(taken.returncode, 0, taken.stderr)
 

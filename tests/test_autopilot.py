@@ -166,6 +166,20 @@ class Flags(unittest.TestCase):
         self.assertIn('without an admin override', auto_merge)
         self.assertIn('An author cannot satisfy their own independent-review requirement', approval)
 
+    def test_the_typed_auto_merge_flag_is_the_grant_and_a_take_over_reads_the_typed_command(self):
+        auto_merge = prose(ROOT / 'runtime/board/approval-path.md').split('## Automated merge', 1)[1]
+        self.assertIn('the `--auto-merge` the user typed with the autopilot command is that grant', auto_merge)
+        self.assertIn("GitHub's own `clean` merge state", auto_merge)
+        control = prose(ROOT / 'runtime/workers/control.md').split('## Take over a managed run', 1)[1]
+        self.assertIn('scripts/run_control.py resume <card>', control)
+        self.assertIn('--runtime <host> --native <absolute-native-record> --expect <revision>', control)
+        self.assertIn('the latest autopilot command the user typed in a session the card binds', control)
+        self.assertIn('A command changes one run once', control)
+        self.assertIn('the command that started it carries the flag', control)
+        self.assertIn('a person started the current turn of the bound T3 conversation', control)
+        self.assertIn('a message relayed into the session as a prompt counts as the user', control)
+        self.assertIn('makes one merge call to GitHub with the reviewed SHA', control)
+
     def test_take_over_reuses_the_session_and_asks_only_what_is_unsettled(self):
         text = prose(SKILL)
         self.assertIn('`autopilot --take-over`', text)

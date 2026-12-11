@@ -151,15 +151,40 @@ def current_item(thread):
     raise ValueError('the T3 pagination did not complete within its read limit')
 
 
-def verify(card, text, action, words, bound_thread, *, run_id=None, revision=0, target=None,
-           provider_sessions=(), after=0, consumed=()):
+def human_turn(bound_thread, is_command):
+    """Where this session holds T3's credential, attest that a person started the bound thread's active turn from the
+    T3 app with the command `is_command` recognises, so a relayed or agent-sent one changes nothing there; None where
+    the session holds none."""
+    if not os.environ.get('T3_MCP_BEARER_TOKEN'):
+        return None
+    if not bound_thread:
+        raise WaitingOnUser('the typed command could not be traced to a person in T3: no current T3 thread is bound '
+                            'to this card. To authorize this action, confirm a fresh run card in T3.')
+    thread = os.environ.get('T3CODE_THREAD_ID')
+    try:
+        if thread != bound_thread:
+            raise ValueError('no current T3 thread is bound to this card')
+        run, item = current_item(thread)
+        item_id = item['itemId']
+        if (not isinstance(item_id, str) or not item_id or item['createdBy'] != 'user'
+                or item['creationSource'] not in ORIGINS or item['visibility'] != 'local'
+                or not is_command(item['text'])):
+            raise ValueError('a person did not start the current T3 turn from the T3 app with that command')
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
+        detail = str(error) if type(error) is ValueError else 'the T3 provenance read is unavailable or incomplete'
+        raise WaitingOnUser(f'the typed command could not be traced to a person in T3 ({detail}). The user types it '
+                            'in the bound T3 conversation') from None
+    return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource']}
+
+
+def verify(card, text, action, words, bound_thread, *, target=None, provider_sessions=(), consumed=()):
     """Attest a fresh exact response for this card state and action, or request scoped human input."""
     if not bound_thread:
         remedy = 'To authorize this action, confirm a fresh run card in T3.'
         raise WaitingOnUser(f'human intent for {action}: no current T3 thread is bound to this card. {remedy}')
     thread = os.environ.get('T3CODE_THREAD_ID')
     scope = {'card': str(card.resolve()), 'view': canonical_hash(text), 'action': action,
-             'thread': bound_thread, 'run_id': run_id, 'revision': revision, 'target': target}
+             'thread': bound_thread, 'target': target}
     if provider_sessions:
         scope['provider_sessions'] = provider_sessions
     challenge = canonical_hash(scope)
@@ -176,14 +201,14 @@ def verify(card, text, action, words, bound_thread, *, run_id=None, revision=0, 
                 or item.get('textTruncated') is not False or not isinstance(item_id, str) or not item_id or item_id in consumed
                 or item['createdBy'] != 'user' or item['creationSource'] not in ORIGINS
                 or item['visibility'] != 'local' or item['text'] != expected
-                or not max(after, now - FRESH_SECONDS) < at <= now):
+                or not now - FRESH_SECONDS < at <= now):
             raise ValueError('the current T3 item is not a fresh matching human response')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         detail = str(error) if type(error) is ValueError else 'the T3 provenance read is unavailable or incomplete'
         destination = f' for {json.dumps(target, sort_keys=True)}' if target else ''
         if provider_sessions:
             destination += f' with provider sessions {json.dumps(provider_sessions)}'
-        raise WaitingOnUser(f'human intent for {action} on {card.resolve()} at revision {revision}{destination} '
+        raise WaitingOnUser(f'human intent for {action} on {card.resolve()}{destination} '
                             f'could not be verified ({detail}). Ask the bound T3 user to send exactly:\n{expected}') from None
     return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource'], 'at': at,
             'scope': scope, 'challenge': challenge}

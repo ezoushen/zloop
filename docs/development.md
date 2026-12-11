@@ -59,6 +59,9 @@ only accepted ADRs bind, and a change that conflicts with one is raised, not wor
 - The user is reached only for context or authority an agent lacks. A reserved decision is assumable or grant-only, and
   `autopilot --assume` records assumptions instead of asking and delivers only a PR, with no merge grant
   ([ADR 0025](adr/0025-the-user-is-reached-for-context-or-authority.md)).
+- The `--auto-merge` a user types with the autopilot command is the merge grant: zloop reads it from the bound host's
+  conversation record, checks T3's origin where T3 can say, and merges through GitHub with the reviewed head pinned
+  ([ADR 0026](adr/0026-the-typed-auto-merge-flag-is-the-merge-grant.md)).
 
 ## Suite and hooks
 
