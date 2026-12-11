@@ -14,6 +14,7 @@ cause and a reproducer; whoever owns the repair applies the fix.
 
 Contents:
 - [Rules](#rules)
+- [Take in a report](#take-in-a-report)
 - [Build the loop](#build-the-loop)
 - [Reproduce and shrink](#reproduce-and-shrink)
 - [Rank hypotheses](#rank-hypotheses)
@@ -32,6 +33,28 @@ Contents:
   output cannot show the defect, say so and [ask with context](../../runtime/ask/ask.md).
 - Ask the user before touching their devices, accounts or running services, naming
   what the step changes and how it is undone. Reading them is not consent to change them.
+
+## Take in a report
+
+When the symptom arrives as a written report that makes more than one claim, list the
+claims before building the loop. Work from the report alone: reading code at this point
+is still forming a theory. Give each claim an ID and sort it by what settles it:
+
+- **Symptom:** what was observed. The failing command settles it.
+- **Condition:** an input, version, environment or step the report says the failure
+  needs, or a build it says worked. Shrinking settles it: remove or swap it and rerun.
+- **Cause:** the reporter's explanation. It enters the ranking as one hypothesis, with
+  no head start.
+- **Fact:** the expected behavior, the impact or anything else said about the system.
+  The source that owns it settles it, cited by path and line, command and output, or
+  link and version.
+
+Settle the expected behavior first, from the requirement, specification or document
+that owns it rather than the code under suspicion. When that source says the observed
+behavior is intended, there is no defect to diagnose: return that with the citation.
+
+A caller that assigns findings has already listed the claims; keep its IDs and skip
+this step.
 
 ## Build the loop
 
@@ -80,10 +103,14 @@ is kept as the regression test: hand it to the repair owner, who turns it into a
 failing test at the seam where the defect occurs before fixing. When no seam can hold
 it, report that as a finding.
 
+When a report was taken in, add every claim's ID and verdict with its deciding evidence:
+CONFIRMED, FALSE-POSITIVE with the disproof, or UNVERIFIED with what was tried and what
+is missing. A symptom that could not be reproduced is UNVERIFIED, never disproved.
+
 ## Invoked directly
 
-When the user asks for a diagnosis, the user's report is the symptom: build the loop
-from it and return to the user as this procedure describes. When they also asked for
+When the user asks for a diagnosis, the user's report is the symptom: take it in, build
+the loop from it and return to the user as this procedure describes. When they also asked for
 the fix, this session owns the repair, and it starts only after the confirmed cause is
 reported: the shrunk case becomes the failing test at the seam where the defect occurs,
 and the fix follows [test-first development](../../standards/tdd.md) with the user in
