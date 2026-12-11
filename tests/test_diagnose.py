@@ -75,13 +75,13 @@ class Diagnose(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
 
-    def test_a_report_whose_expected_behavior_is_intended_is_not_diagnosed(self):
-        # A report can reproduce exactly and still describe no defect; the contract decides that before any loop.
+    def test_the_contract_limits_the_loop_to_unexplained_reported_symptoms(self):
         section = prose(DOC).lower().split('## take in a report', 1)[1].split('## build the loop', 1)[0]
         for rule in ('settle the expected behavior first, from the requirement, specification or document that owns it '
                      'rather than the code under suspicion',
-                     'when that source says the observed behavior is intended, there is no defect to diagnose',
-                     'return that with the citation'):
+                     'for each reported symptom the contract explains, record the citation and skip the defect loop',
+                     'if it explains them all, stop and return the claim verdicts',
+                     'build the loop only for the remaining reported symptoms'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
 

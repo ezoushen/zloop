@@ -50,8 +50,10 @@ is still forming a theory. Give each claim an ID and sort it by what settles it:
   link and version.
 
 Settle the expected behavior first, from the requirement, specification or document
-that owns it rather than the code under suspicion. When that source says the observed
-behavior is intended, there is no defect to diagnose: return that with the citation.
+that owns it rather than the code under suspicion. For each reported symptom the contract
+explains, record the citation and skip the defect loop. If it explains them all, stop and
+return the claim verdicts. Leave untested explanations UNVERIFIED. Otherwise, build the
+loop only for the remaining reported symptoms.
 
 A caller that assigns findings has already listed the claims; keep its IDs and skip
 this step.
