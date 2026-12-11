@@ -52,11 +52,13 @@ is still forming a theory. Give each claim an ID and sort it by what settles it:
 Locate the governing contract by file name or documentation search. Defer reading the
 suspect implementation and commit history until a reported symptom survives the contract check.
 Settle the expected behavior first, from the requirement, specification or document
-that owns it rather than the code under suspicion. For each reported symptom the contract
-explains, record the citation and skip the defect loop. If it explains them all, stop and
-return the claim verdicts. For this return, use only the report, the contract and, if
-needed, the exact reported call. Leave untested explanations UNVERIFIED. Do not inspect
-the implementation or history, vary the inputs, or search for another defect.
+that owns it rather than the code under suspicion. Confirm an observation only with output
+from the exact reported call or an existing execution trace. Without either, mark the
+observation UNVERIFIED even when the contract predicts it.
+
+For each reported symptom the contract explains, record the citation and skip the defect
+loop. If it explains them all, stop and return the claim verdicts. Leave untested explanations
+UNVERIFIED. Do not inspect the implementation or history, vary the inputs, or search for another defect.
 Otherwise, build the loop only for the remaining reported symptoms.
 
 A caller that assigns findings has already listed the claims; keep its IDs and skip

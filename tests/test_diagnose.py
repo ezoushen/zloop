@@ -81,7 +81,8 @@ class Diagnose(unittest.TestCase):
                      'rather than the code under suspicion',
                      'for each reported symptom the contract explains, record the citation and skip the defect loop',
                      'if it explains them all, stop and return the claim verdicts',
-                     'use only the report, the contract and, if needed, the exact reported call',
+                     'confirm an observation only with output from the exact reported call or an existing execution trace',
+                     'without either, mark the observation unverified even when the contract predicts it',
                      'build the loop only for the remaining reported symptoms'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
