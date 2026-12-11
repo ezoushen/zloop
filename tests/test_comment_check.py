@@ -178,6 +178,37 @@ class Labels(Fixture):
         result = self.check()
         self.assertEqual((result.returncode, result.stdout), (0, ''), result.stderr)
 
+    def test_python_docstring_continuations_report_provenance_at_the_actual_line(self):
+        self.write('lifecycle.py', (
+            'def t3_mcp():\n'
+            '    """Return the structured result for an environment-targeted thread, or\n'
+            '    raise ValueError when the credential is missing or expired\n'
+            '    (ledger A2)."""\n'
+        ))
+        self.write('test_lifecycle.py', (
+            'class LinkedThread:\n'
+            '    """A route targeting a linked environment:\n'
+            '    (the local CLI answers only local threads — ledger A1); the endpoint is addressed by T3_MCP_URL, and the\n'
+            '    call arguments carry only thread-scoped fields (no environmentId — ledger A8)."""\n'
+        ))
+        self.write('literal.py', (
+            'fixture = """An ordinary string carrying sample data.\n'
+            'ledger A2\n'
+            '"""\n'
+        ))
+        self.write('contract.py', (
+            '"""The worker checks its launch contract.\n'
+            'See ADR 0022 for the sandbox requirement.\n'
+            '"""; fixture = "ledger A8"\n'
+        ))
+        result = self.check()
+        self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
+        self.assertEqual(result.stdout.splitlines(), [
+            f'lifecycle.py:4: error provenance-label "ledger A2": {FIX}',
+            f'test_lifecycle.py:3: error provenance-label "ledger A1": {FIX}',
+            f'test_lifecycle.py:4: error provenance-label "ledger A8": {FIX}',
+        ])
+
     def test_a_line_number_counts_newlines_only_and_a_byte_order_mark_or_a_non_utf8_name_is_read(self):
         # Rule: a report names the line an editor shows, so only a newline ends a line (a form feed does not); a
         # byte order mark is no text, and a file name git stores in bytes that are not UTF-8 is still read.
