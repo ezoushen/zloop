@@ -58,12 +58,12 @@ class ProviderPin(unittest.TestCase):
                          **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
         self.proof = self.root / 'attestation.json'
 
-    def cli(self, script, *args, env=None):
+    def cli(self, script, *args, env=None, timeout=10):
         return subprocess.run([sys.executable, str(self.plugin / 'scripts' / script), *map(str, args)], env=env or {},
-                              capture_output=True, text=True, timeout=10)
+                              capture_output=True, text=True, timeout=timeout)
 
-    def pin(self, *args, env=None):
-        return self.cli('attestation_pin.py', *args, env=env)
+    def pin(self, *args, env=None, timeout=10):
+        return self.cli('attestation_pin.py', *args, env=env, timeout=timeout)
 
     def providers(self):
         return self.cli('human_intent.py', 'providers', '--check')
@@ -141,8 +141,10 @@ class ProviderPin(unittest.TestCase):
             temp_dir.mkdir()
         pins = {f'provider-{index}': f'{index:064x}' for index in range(8)}
         with ThreadPoolExecutor(max_workers=len(pins)) as pool:
+            # The lock serializes these, so the queue's tail waits on every predecessor: one
+            # install costs seconds on a slow host, and eight exceed the default budget.
             installs = [pool.submit(self.pin, 'set', '--provider', provider, '--key', key,
-                                    env={'TMPDIR': str(temp_dirs[index % 2])})
+                                    env={'TMPDIR': str(temp_dirs[index % 2])}, timeout=120)
                         for index, (provider, key) in enumerate(pins.items())]
         for install in installs:
             result = install.result()
