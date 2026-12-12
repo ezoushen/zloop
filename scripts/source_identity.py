@@ -14,6 +14,14 @@ FOLDERS = ('agents', 'skills', 'standards', 'runtime', 'hosts', 'scripts', 'hook
 MANIFESTS = ('bootstrap.md', 'plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json',
              '.agents/plugins/marketplace.json', 'requirements.txt')
 SKIP = {'.git', '.venv', '__pycache__', 'node_modules', '.DS_Store'}
+LOCK = '.lock'
+
+
+def deployment_lock(path):
+    """A `<name>.lock` beside its `<name>` is attestation_pin's lock artifact, not runtime content."""
+    if not path.name.endswith(LOCK) or path.name == LOCK:
+        return False
+    return path.with_name(path.name[:-len(LOCK)]).is_file()
 
 
 def snapshot(root=ROOT):
@@ -22,7 +30,7 @@ def snapshot(root=ROOT):
     paths = [root / name for name in MANIFESTS if (root / name).is_file()]
     for folder in FOLDERS:
         paths += [p for p in (root / folder).rglob('*') if p.is_file()
-                  and not SKIP.intersection(p.relative_to(root).parts)]
+                  and not SKIP.intersection(p.relative_to(root).parts) and not deployment_lock(p)]
     files = {}
     for path in sorted(paths):
         if not path.resolve().is_relative_to(root):
