@@ -189,6 +189,31 @@ class ProviderPin(unittest.TestCase):
         self.assertEqual(json.loads(self.blocks()[0]), {PROVIDER: self.public_key})
         self.assertTrue(target.with_name(target.name + '.lock').is_file())
 
+    def test_registry_override_reads_and_writes_outside_the_checkout(self):
+        deployed = self.root / 'deploy' / 'attestation-providers.md'
+        deployed.parent.mkdir()
+        deployed.write_bytes(self.shipped)
+        env = {'ZLOOP_ATTESTATION_REGISTRY': str(deployed)}
+        installed = self.pin('set', '--provider', PROVIDER, '--key', self.public_key, env=env)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual(json.loads(installed.stdout)['registry'], str(deployed))
+        self.assertEqual(self.registry.read_bytes(), self.shipped)
+        listed = self.cli('human_intent.py', 'providers', '--check', env=env)
+        self.assertEqual((listed.returncode, json.loads(listed.stdout)), (0, [PROVIDER]), listed.stderr)
+        cleared = self.pin('clear', '--provider', PROVIDER, env=env)
+        self.assertEqual(cleared.returncode, 0, cleared.stderr)
+        self.assertEqual(deployed.read_bytes(), self.shipped)
+
+    def test_registry_override_with_a_missing_parent_fails_naming_the_path(self):
+        deployed = self.root / 'absent' / 'attestation-providers.md'
+        env = {'ZLOOP_ATTESTATION_REGISTRY': str(deployed)}
+        refused = self.pin('set', '--provider', PROVIDER, '--key', self.public_key, env=env)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn(str(deployed), refused.stderr)
+        self.assertNotIn('Traceback', refused.stderr)
+        self.assertFalse(deployed.parent.exists())
+        self.assertEqual(self.registry.read_bytes(), self.shipped)
+
     def test_reinstalling_the_same_key_writes_nothing(self):
         self.assertEqual(self.pin('set', '--provider', PROVIDER, '--key', self.public_key).returncode, 0)
         before = self.registry.read_bytes()

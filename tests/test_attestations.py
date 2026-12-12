@@ -85,6 +85,15 @@ class Attestations(unittest.TestCase):
         self.assertNotEqual(human_intent.attestation_scope_hash('card|confirm', 'merge', '7'),
                             human_intent.attestation_scope_hash('card', 'confirm|merge', '7'))
 
+    def test_registry_path_defaults_when_the_override_is_unset_or_empty(self):
+        probe = [sys.executable, '-c', 'import human_intent; print(human_intent.PROVIDER_REGISTRY)']
+        for env in ({}, {'ZLOOP_ATTESTATION_REGISTRY': ''}):
+            with self.subTest(env=env):
+                resolved = subprocess.run(probe, cwd=self.plugin / 'scripts', env=env,
+                                          capture_output=True, text=True, timeout=10)
+                self.assertEqual(resolved.returncode, 0, resolved.stderr)
+                self.assertEqual(Path(resolved.stdout.strip()), self.registry)
+
     def test_committed_signing_vector(self):
         fixture = support.ROOT / 'tests' / 'fixtures' / 'attestation-vector.json'
         vector = json.loads(fixture.read_text(encoding='utf-8'))

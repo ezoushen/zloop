@@ -24,7 +24,10 @@ ORIGINS = ('web', 'mobile')
 PAGE_LIMIT = 100
 MAX_PAGES = 20
 ROOT = Path(__file__).resolve().parents[1]
-PROVIDER_REGISTRY = ROOT / 'runtime' / 'resources' / 'attestation-providers.md'
+# A deployment that keeps its pin outside the checkout points this at an external registry;
+# an empty value falls through to the shipped file, never to the working directory.
+PROVIDER_REGISTRY = Path(os.environ.get('ZLOOP_ATTESTATION_REGISTRY')
+                         or ROOT / 'runtime' / 'resources' / 'attestation-providers.md')
 
 
 class WaitingOnUser(ValueError):

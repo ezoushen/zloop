@@ -44,6 +44,14 @@ The lock is created with the installer's umask and the registry keeps its existi
 mode, so a verifier running under another account needs the registry readable to
 it: `0644`, or a shared group.
 
+A deployment that wants a clean checkout keeps its pin outside the repository:
+point `ZLOOP_ATTESTATION_REGISTRY` at an external registry, for example
+`/etc/zloop/attestation-providers.md`, for both `attestation_pin.py` and the
+verifier. The default is this file, so installing a pin here leaves the checkout
+modified and `run_check` stops recording the tested commit in its receipts; an
+external registry keeps that clean-head receipt intact. The parent directory must
+already exist; the commands never create it.
+
 The [attestation schema](../../schemas/attestation.schema.json) defines the
 detached proof. Its `signature` field contains the 64-byte Ed25519 signature in
 lowercase hexadecimal. Join the following fields with `|` and encode them as
