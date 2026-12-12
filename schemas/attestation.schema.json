@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Human intent attestation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "provider", "scope", "sha", "ts", "nonce", "signature"],
+  "properties": {
+    "schema": {"const": 1},
+    "provider": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}(?![\\s\\S])"},
+    "scope": {"enum": ["confirm", "phase", "take-over", "merge", "production"]},
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
+    "ts": {"type": "integer", "minimum": 1, "maximum": 9999999999},
+    "nonce": {"type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])"},
+    "signature": {"type": "string", "pattern": "^(?:[0-9a-f]{2}){1,1024}(?![\\s\\S])"}
+  }
+}

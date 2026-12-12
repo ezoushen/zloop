@@ -1,4 +1,5 @@
 """Read and bind the active T3 user item for a pending control authorization."""
+import argparse
 from contextlib import ExitStack
 from datetime import datetime
 import hashlib
@@ -6,16 +7,23 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import stat
 import subprocess
+import tempfile
 import time
 from urllib.parse import urlsplit
 
+import state_files
+
 
 FRESH_SECONDS = 300
+ATTESTED_ACTIONS = ('confirm', 'phase', 'take-over')
 ORIGINS = ('web', 'mobile')
 PAGE_LIMIT = 100
 MAX_PAGES = 20
+ROOT = Path(__file__).resolve().parents[1]
+PROVIDER_REGISTRY = ROOT / 'runtime' / 'resources' / 'attestation-providers.md'
 
 
 class WaitingOnUser(ValueError):
@@ -24,7 +32,119 @@ class WaitingOnUser(ValueError):
 
 def canonical_hash(value):
     """Hash the exact action scope with canonical JSON encoding."""
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+
+def canonical_bytes(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate JSON key')
+    return result
+
+
+def validate_schema(value, name):
+    from jsonschema import Draft202012Validator
+
+    schema = json.loads((ROOT / 'schemas' / f'{name}.schema.json').read_text())
+    if not Draft202012Validator(schema).is_valid(value):
+        raise ValueError(f'invalid {name}')
+
+
+def attestation_providers():
+    """Load pins from the installed registry, independent of the card's worktree and proof."""
+    try:
+        blocks = re.findall(r'^\x60\x60\x60json\n(.*?)^\x60\x60\x60$', PROVIDER_REGISTRY.read_text(), re.M | re.S)
+        if len(blocks) != 1:
+            raise ValueError('expected one registry block')
+        providers = json.loads(blocks[0], object_pairs_hook=unique_object)
+        validate_schema(providers, 'attestation-providers')
+    except (OSError, ValueError, ImportError, RecursionError):
+        raise WaitingOnUser('invalid attestation provider registry') from None
+    return providers
+
+
+def verify_signature(key, signature, payload):
+    """Verify an RSA SHA-256 signature against a pinned PEM public key."""
+    with tempfile.TemporaryDirectory() as directory:
+        public = Path(directory) / 'key.pem'
+        detached = Path(directory) / 'signature'
+        public.write_text(key)
+        detached.write_bytes(signature)
+        result = subprocess.run(['/usr/bin/openssl', 'dgst', '-sha256', '-verify', str(public),
+                                 '-signature', str(detached), '-sigopt', 'rsa_padding_mode:pkcs1'],
+                                input=canonical_bytes(payload), capture_output=True, timeout=5, env={})
+    if result.returncode != 0:
+        raise WaitingOnUser('invalid attestation signature')
+
+
+def ledger_path(card):
+    return card.resolve().with_name('attestations.json')
+
+
+def read_attestations(path):
+    """Read consumed nonces, refusing malformed or unreadable state."""
+    try:
+        try:
+            ledger = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+        except FileNotFoundError:
+            return {'schema': 1, 'nonces': []}
+        validate_schema(ledger, 'attestation-ledger')
+        if type(ledger['schema']) is not int:
+            raise ValueError('invalid attestation-ledger')
+    except (OSError, ValueError, ImportError, RecursionError):
+        raise ValueError('invalid attestation replay ledger') from None
+    return ledger
+
+
+def consume_attestation(card, payload):
+    path = ledger_path(card)
+    try:
+        with state_files.locked(path):
+            ledger = read_attestations(path)
+            now = time.time()
+            if not now - FRESH_SECONDS < payload['ts'] <= now:
+                raise ValueError('attestation is outside the fresh window')
+            if payload['nonce'] in ledger['nonces']:
+                raise ValueError('attestation nonce already consumed')
+            ledger['nonces'].append(payload['nonce'])
+            state_files.write_atomic(path, json.dumps(ledger, indent=2) + '\n', mode=0o600)
+    except (OSError, ValueError) as error:
+        raise WaitingOnUser(str(error)) from None
+
+
+def attested(path, card, view, action, revision, target):
+    """Verify the signed scope and consume its nonce before the caller records the action."""
+    try:
+        payload = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+        validate_schema(payload, 'attestation')
+        if type(payload['ts']) is not int or type(payload['schema']) is not int:
+            raise ValueError('invalid attestation')
+        signature = bytes.fromhex(payload.pop('signature'))
+    except (OSError, ValueError, ImportError, RecursionError):
+        raise WaitingOnUser('invalid attestation object or unavailable schema validation') from None
+    if action not in ATTESTED_ACTIONS or payload['scope'] not in ATTESTED_ACTIONS:
+        raise WaitingOnUser('attestation scope is disabled')
+    key = attestation_providers().get(payload['provider'])
+    if key is None:
+        raise WaitingOnUser('unregistered attestation provider')
+    scope = dict(card=str(card.resolve()), view=state_files.digest(view), action=action, revision=revision, target=target)
+    if payload['scope'] != action or payload['sha'] != canonical_hash(scope):
+        raise WaitingOnUser('attestation scope does not match the requested action and card revision')
+    try:
+        verify_signature(key, signature, payload)
+    except (OSError, subprocess.SubprocessError):
+        raise WaitingOnUser('attestation signature verification unavailable') from None
+    consume_attestation(card, payload)
+    return payload
+
+
+def attestation_source(proof):
+    """Format a verified attestation for a card or control event."""
+    return 'attested({provider}:{scope}:{sha}:{ts}:{nonce})'.format(**proof)
 
 
 def runtime_record():
@@ -212,3 +332,24 @@ def verify(card, text, action, words, bound_thread, *, target=None, provider_ses
                             f'could not be verified ({detail}). Ask the bound T3 user to send exactly:\n{expected}') from None
     return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource'], 'at': at,
             'scope': scope, 'challenge': challenge}
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Check attestation state.')
+    verbs = parser.add_subparsers(dest='command', required=True)
+    ledger = verbs.add_parser('attestations', help='check and print the consumed nonces for a run card')
+    ledger.add_argument('card', type=Path)
+    providers = verbs.add_parser('providers', help='check and list registered attestation providers')
+    for verb in (ledger, providers):
+        verb.add_argument('--check', action='store_true', required=True)
+    args = parser.parse_args()
+    try:
+        result = (read_attestations(ledger_path(args.card)) if args.command == 'attestations'
+                  else sorted(attestation_providers()))
+        print(json.dumps(result, indent=2))
+    except ValueError as error:
+        parser.exit(1, f'{error}\n')
+
+
+if __name__ == '__main__':
+    main()
