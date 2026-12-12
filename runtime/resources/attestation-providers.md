@@ -11,7 +11,10 @@ python3 scripts/attestation_pin.py set --provider <id> --key <64 lowercase hex>
 ```
 
 Pass `--replace` to install a different key over an existing pin, and
-`clear --provider <id>` to remove one. A refused command writes nothing.
+`clear --provider <id>` to remove one. Edits follow symlinks and preserve the
+registry's file mode. A persistent `<registry-name>.lock` file beside the
+resolved registry target serializes edits. A refused command leaves the
+registry bytes unchanged.
 
 ```json
 {}

@@ -9,23 +9,24 @@ JSON block mapping provider IDs to raw Ed25519 public keys. `set` writes exactly
 pin you pass and `clear` removes one, keeping every byte outside that block as it
 was. The resulting registry is validated against
 schemas/attestation-providers.schema.json before the file is replaced whole, so an
-interrupted or refused install leaves the old pins. The written file is mode 0600.
+interrupted or refused install leaves the old pins. Replacement preserves the
+registry's mode. Edits acquire a persistent sibling lock at the resolved path.
 
 The deployment supplies both values; this command names no chat product. `set`
 refuses a key that is not 64 lowercase hex digits, a provider ID outside
 `^[a-z0-9][a-z0-9_-]{0,63}$`, a registry that is not exactly one JSON block, and a
 different key already pinned unless you pass --replace. Reinstalling the same key
 changes nothing and exits 0. `clear` refuses a provider that is not pinned. A
-refused command exits 1 and writes nothing.
+refused command exits 1 and leaves the registry bytes unchanged.
 
 Prints JSON {"provider", "registry", "pins"}.
 """
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tempfile
 
@@ -36,13 +37,7 @@ import state_files  # noqa: E402
 PROVIDER_ID = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
 KEY = re.compile(r'[0-9a-f]{64}')
 # One fenced block; the JSON body is group 1, including its trailing newline.
-BLOCK = re.compile(rb'^```json\n(.*?)^```$', re.M | re.S)
-
-
-def lock_path(registry):
-    """A stable lock file outside the checkout, so a concurrent pair of installs serializes and leaves no artifact."""
-    name = hashlib.sha256(str(registry.resolve()).encode()).hexdigest()[:32]
-    return Path(tempfile.gettempdir()) / f'zloop-attestation-pin-{name}'
+BLOCK = re.compile(rb'^```json\r?\n(.*?)^```\r?$', re.M | re.S)
 
 
 def validate(pins):
@@ -86,8 +81,10 @@ def check_key(key):
 
 def replace_block(path, raw, pins, span):
     """Rewrite only the JSON block: bytes outside it are the caller's, unchanged."""
-    body = json.dumps(pins, indent=2, sort_keys=True).encode('utf-8') + b'\n'
     start, end = span
+    body = json.dumps(pins, indent=2, sort_keys=True).encode('utf-8') + b'\n'
+    if raw.endswith(b'\r\n', 0, start):
+        body = body.replace(b'\n', b'\r\n')
     data = raw[:start] + body + raw[end:]
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
     try:
@@ -95,7 +92,7 @@ def replace_block(path, raw, pins, span):
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(temporary, 0o600)
+        os.chmod(temporary, stat.S_IMODE(path.stat().st_mode))
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
@@ -106,7 +103,8 @@ def install(path, provider, key, replace):
     """Pin one provider key, or leave the registry untouched and refuse."""
     check_provider(provider)
     check_key(key)
-    with state_files.locked(lock_path(path)):
+    path = path.resolve()
+    with state_files.locked(path):
         raw, pins, span = read_registry(path)
         pinned = pins.get(provider)
         if pinned == key:
@@ -122,7 +120,8 @@ def install(path, provider, key, replace):
 def clear(path, provider):
     """Remove one pinned provider key, or leave the registry untouched and refuse."""
     check_provider(provider)
-    with state_files.locked(lock_path(path)):
+    path = path.resolve()
+    with state_files.locked(path):
         raw, pins, span = read_registry(path)
         if provider not in pins:
             raise ValueError(f'{provider} is not pinned')

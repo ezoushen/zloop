@@ -1,4 +1,5 @@
 """Installing one pinned provider key into the registry the verifier reads."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -57,12 +58,12 @@ class ProviderPin(unittest.TestCase):
                          **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
         self.proof = self.root / 'attestation.json'
 
-    def cli(self, script, *args):
-        return subprocess.run([sys.executable, str(self.plugin / 'scripts' / script), *map(str, args)], env={},
+    def cli(self, script, *args, env=None):
+        return subprocess.run([sys.executable, str(self.plugin / 'scripts' / script), *map(str, args)], env=env or {},
                               capture_output=True, text=True, timeout=10)
 
-    def pin(self, *args):
-        return self.cli('attestation_pin.py', *args)
+    def pin(self, *args, env=None):
+        return self.cli('attestation_pin.py', *args, env=env)
 
     def providers(self):
         return self.cli('human_intent.py', 'providers', '--check')
@@ -127,19 +128,74 @@ class ProviderPin(unittest.TestCase):
         self.assertEqual(written[:changed.start(1)], original[:start])
         self.assertEqual(written[changed.end(1):], original[end:])
         self.assertNotEqual(written[changed.start(1):changed.end(1)], original[start:end])
-        self.assertEqual(stat.S_IMODE(self.registry.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.registry.stat().st_mode), 0o644)
         self.assertEqual(json.loads(self.blocks()[0]), {PROVIDER: self.public_key})
         cleared = self.pin('clear', '--provider', PROVIDER)
         self.assertEqual(cleared.returncode, 0, cleared.stderr)
         self.assertEqual(self.registry.read_bytes(), original)
-        self.assertEqual(stat.S_IMODE(self.registry.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.registry.stat().st_mode), 0o644)
+
+    def test_concurrent_installs_share_one_lock_across_temp_dirs(self):
+        temp_dirs = [self.root / name for name in ('temp-a', 'temp-b')]
+        for temp_dir in temp_dirs:
+            temp_dir.mkdir()
+        pins = {f'provider-{index}': f'{index:064x}' for index in range(8)}
+        with ThreadPoolExecutor(max_workers=len(pins)) as pool:
+            installs = [pool.submit(self.pin, 'set', '--provider', provider, '--key', key,
+                                    env={'TMPDIR': str(temp_dirs[index % 2])})
+                        for index, (provider, key) in enumerate(pins.items())]
+        for install in installs:
+            result = install.result()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.blocks()[0]), pins)
+        for temp_dir in temp_dirs:
+            self.assertEqual(list(temp_dir.iterdir()), [])
+
+    def test_replacing_a_pin_preserves_the_registry_mode(self):
+        installed = self.pin('set', '--provider', PROVIDER, '--key', '0' * 64)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.registry.chmod(0o640)
+        replaced = self.pin('set', '--provider', PROVIDER, '--key', self.public_key, '--replace')
+        self.assertEqual(replaced.returncode, 0, replaced.stderr)
+        self.assertEqual(json.loads(self.blocks()[0]), {PROVIDER: self.public_key})
+        self.assertEqual(stat.S_IMODE(self.registry.stat().st_mode), 0o640)
+
+    def test_accepts_crlf_and_preserves_line_endings(self):
+        original = self.shipped.replace(b'\n', b'\r\n')
+        self.registry.write_bytes(original)
+        verified = self.providers()
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        installed = self.pin('set', '--provider', PROVIDER, '--key', self.public_key)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        body = json.dumps({PROVIDER: self.public_key}, indent=2).replace('\n', '\r\n').encode() + b'\r\n'
+        self.assertEqual(self.registry.read_bytes(), original.replace(b'{}\r\n', body))
+        verified = self.providers()
+        self.assertEqual((verified.returncode, json.loads(verified.stdout)), (0, [PROVIDER]), verified.stderr)
+        cleared = self.pin('clear', '--provider', PROVIDER)
+        self.assertEqual(cleared.returncode, 0, cleared.stderr)
+        self.assertEqual(self.registry.read_bytes(), original)
+
+    def test_installs_through_a_registry_symlink(self):
+        target = self.root / 'provider-pins.md'
+        self.registry.rename(target)
+        self.addCleanup(self.registry.unlink)
+        self.registry.symlink_to(target)
+        installed = self.pin('set', '--provider', PROVIDER, '--key', self.public_key)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertTrue(self.registry.is_symlink())
+        self.assertEqual(self.registry.readlink(), target)
+        self.assertEqual(json.loads(self.blocks()[0]), {PROVIDER: self.public_key})
+        self.assertTrue(target.with_name(target.name + '.lock').is_file())
 
     def test_reinstalling_the_same_key_writes_nothing(self):
         self.assertEqual(self.pin('set', '--provider', PROVIDER, '--key', self.public_key).returncode, 0)
         before = self.registry.read_bytes()
+        before_stat = self.registry.stat()
         again = self.pin('set', '--provider', PROVIDER, '--key', self.public_key)
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(self.registry.read_bytes(), before)
+        after_stat = self.registry.stat()
+        self.assertEqual((after_stat.st_ino, after_stat.st_mtime_ns), (before_stat.st_ino, before_stat.st_mtime_ns))
 
     def test_refuses_an_invalid_key_or_provider_id(self):
         before = self.registry.read_bytes()
@@ -161,30 +217,36 @@ class ProviderPin(unittest.TestCase):
         before = self.registry.read_bytes()
         refused = self.pin('set', '--provider', PROVIDER, '--key', self.public_key)
         self.assertEqual(refused.returncode, 1, refused.stderr)
-        self.assertIn('already pinned', refused.stderr)
+        self.assertEqual(refused.stderr.strip(), f'{PROVIDER} is already pinned; pass --replace to install a different key')
         self.assertEqual(self.registry.read_bytes(), before)
         replaced = self.pin('set', '--provider', PROVIDER, '--key', self.public_key, '--replace')
         self.assertEqual(replaced.returncode, 0, replaced.stderr)
         self.assertEqual(json.loads(self.blocks()[0]), {PROVIDER: self.public_key})
+        before = self.registry.read_bytes()
         missing = self.pin('clear', '--provider', 'unpinned')
         self.assertEqual(missing.returncode, 1, missing.stderr)
-        self.assertIn('not pinned', missing.stderr)
+        self.assertEqual(missing.stderr.strip(), 'unpinned is not pinned')
+        self.assertEqual(self.registry.read_bytes(), before)
 
     def test_refuses_a_registry_that_is_not_exactly_one_block(self):
         text = self.shipped.decode('utf-8')
         block = '```json\n{}\n```\n'
-        for name, content in (('no block', text.replace(block, '')),
-                              ('two blocks', text + '\n' + block),
-                              ('invalid json', text.replace(block, '```json\n{,\n```\n')),
-                              ('duplicate key', text.replace(block, '```json\n{"fixture":"' + '0' * 64
-                                                              + '","fixture":"' + '0' * 64 + '"}\n```\n')),
-                              ('not an object', text.replace(block, '```json\n[]\n```\n')),
-                              ('unterminated', text.replace(block, '```json\n{}\n'))):
+        fence_error = 'the registry must hold exactly one fenced json block'
+        object_error = 'the registry json block is not one valid object'
+        for name, content, error in (('no block', text.replace(block, ''), fence_error),
+                                     ('two blocks', text + '\n' + block, fence_error),
+                                     ('invalid json', text.replace(block, '```json\n{,\n```\n'), object_error),
+                                     ('duplicate key', text.replace(block, '```json\n{"fixture":"' + '0' * 64
+                                                                     + '","fixture":"' + '0' * 64 + '"}\n```\n'),
+                                      object_error),
+                                     ('not an object', text.replace(block, '```json\n[]\n```\n'), object_error),
+                                     ('unterminated', '```json\n{}\n', fence_error)):
             with self.subTest(name=name):
                 self.registry.write_bytes(content.encode('utf-8'))
                 before = self.registry.read_bytes()
                 refused = self.pin('set', '--provider', PROVIDER, '--key', self.public_key)
                 self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertEqual(refused.stderr.strip(), error)
                 self.assertEqual(self.registry.read_bytes(), before)
 
     def test_refuses_a_registry_that_violates_the_provider_schema(self):
