@@ -12,6 +12,8 @@ import unittest
 from unittest.mock import patch
 import uuid
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 import support
 import autopilot_card
 import human_intent
@@ -24,21 +26,14 @@ WORDS = 'Approve this card'
 REGISTRY = Path('runtime/resources/attestation-providers.md')
 
 
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':')).encode('ascii')
-
-
 class Attestations(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         fixture = Path(directory.name)
-        cls.key = fixture / 'private.pem'
-        subprocess.run(['/usr/bin/openssl', 'genrsa', '-out', str(cls.key), '2048'],
-                       capture_output=True, check=True)
-        cls.public_key = subprocess.run(['/usr/bin/openssl', 'rsa', '-in', str(cls.key), '-pubout'],
-                                        capture_output=True, text=True, check=True).stdout
+        cls.key = Ed25519PrivateKey.generate()
+        cls.public_key = cls.key.public_key().public_bytes_raw().hex()
         cls.plugin = fixture / 'plugin'
         shutil.copytree(support.SCRIPTS, cls.plugin / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(support.ROOT / 'schemas', cls.plugin / 'schemas')
@@ -57,28 +52,21 @@ class Attestations(unittest.TestCase):
         self.proof = self.root / 'attestation.json'
         self.ledger = self.card.with_name('attestations.json')
 
-    def sign(self, scope='confirm', *, revision=None, target=None, **changes):
-        if target is None:
-            target = {'words': WORDS, 'sessions': []}
-        bindings = {'card': str(self.card.resolve()), 'action': scope, 'revision': revision,
-                    'view': hashlib.sha256(self.card.read_bytes()).hexdigest(), 'target': target}
-        payload = {'schema': 1, 'provider': PROVIDER, 'scope': scope,
-                   'sha': hashlib.sha256(canonical(bindings)).hexdigest(),
-                   'ts': int(time.time()) - 1, 'nonce': uuid.uuid4().hex}
+    def sign(self, action='confirm', *, revision=None, key=None, **changes):
+        card = str(self.card.resolve())
+        if revision is None:
+            revision = hashlib.sha256(self.card.read_bytes()).hexdigest()
+        issued_at = int(time.time()) - 1
+        scope = hashlib.sha256(f'{card}|{action}|{revision}'.encode('utf-8')).hexdigest()
+        payload = {'provider': PROVIDER, 'card': card, 'action': action, 'scope_sha256': scope,
+                   'issued_at': issued_at, 'expires_at': issued_at + 1800, 'nonce': uuid.uuid4().hex,
+                   'chat_message_id': 'approval-訊息'}
         payload.update(changes)
-        signature = subprocess.run(['/usr/bin/openssl', 'dgst', '-sha256', '-sign', str(self.key)],
-                                   input=canonical(payload), capture_output=True, check=True).stdout
+        signed = ('{provider}|{card}|{action}|{scope_sha256}|{issued_at}|{expires_at}|{nonce}|{chat_message_id}'
+                  .format(**payload).encode('utf-8'))
+        signature = (key or self.key).sign(signed)
         self.proof.write_text(json.dumps(dict(payload, signature=signature.hex())))
         return payload
-
-    def verify(self):
-        with patch.object(human_intent, 'PROVIDER_REGISTRY', self.registry):
-            return human_intent.attested(self.proof, self.card, self.card.read_bytes(), 'confirm', None,
-                                         {'words': WORDS, 'sessions': []})
-
-    def test_signed_attestation(self):
-        payload = self.sign()
-        self.assertEqual(self.verify(), payload)
 
     def cli(self, module, *args, plugin=None):
         script = (plugin or self.plugin) / 'scripts' / f'{module.__name__}.py'
@@ -88,21 +76,28 @@ class Attestations(unittest.TestCase):
     def confirm(self, *args):
         return self.cli(autopilot_card, 'confirm', self.card, '--words', WORDS, *args)
 
-    def test_confirmation_records_provenance(self):
+    def test_valid_attestation_unlocks_confirm_and_consumes_nonce(self):
         proof = self.sign()
         result = self.confirm('--attestation', self.proof)
         self.assertEqual(result.returncode, 0, result.stderr)
         values = state_files.state_fields(self.card.read_text())
         self.assertEqual(values['confirmed-by'],
-                         f"attested(fixture:confirm:{proof['sha']}:{proof['ts']}:{proof['nonce']})")
+                         f"attested(fixture:confirm:{proof['scope_sha256']}:{proof['issued_at']}:{proof['nonce']})")
         self.assertTrue(values['confirmed'].endswith(f' "{WORDS}"'))
         self.assertEqual(values['auto-merge'], 'no')
         self.assertEqual(values['delivery'], 'pr-only')
+        entry = {'provider': PROVIDER, 'action': 'confirm', 'chat_message_id': 'approval-訊息'}
+        expected = {'schema': 2, 'nonces': {proof['nonce']: entry}}
+        self.assertEqual(json.loads(self.ledger.read_text()), expected)
+        checked = self.cli(human_intent, 'attestations', self.card, '--check')
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertEqual(json.loads(checked.stdout), expected)
 
     def test_bare_provenance_cannot_confirm(self):
         proof = self.sign()
         before = self.card.read_bytes()
-        source = f"attested(fixture:confirm:{proof['sha']}:{proof['ts']}:{proof['nonce']})"
+        source = f"attested(fixture:confirm:{proof['scope_sha256']}:{proof['issued_at']}:{proof['nonce']})"
+        state_files.validate_confirmation_source(source)
         result = self.confirm('--confirmed-by', source)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn('requires --attestation', result.stderr)
@@ -110,30 +105,50 @@ class Attestations(unittest.TestCase):
 
     def test_invalid_confirmation_source(self):
         for invalid in ('wrong', 'attested(fixture:unknown:' + 'a' * 64 + ':42:' + 'b' * 32 + ')',
+                        'attested(fixture:merge:' + 'a' * 64 + ':42:' + 'b' * 32 + ')',
                         'attested(fixture:confirm:' + 'a' * 64 + ':042:' + 'b' * 32 + ')',
                         'attested(fixture:confirm:' + 'A' * 64 + ':42:' + 'b' * 32 + ')'):
             with self.subTest(source=invalid), self.assertRaisesRegex(ValueError, 'Invalid confirmed-by'):
                 state_files.validate_confirmation_source(invalid)
 
     def test_replayed_nonce(self):
-        payload = self.sign()
+        self.sign()
         first = self.confirm('--attestation', self.proof)
         self.assertEqual(first.returncode, 0, first.stderr)
-        checked = self.cli(human_intent, 'attestations', self.card, '--check')
-        self.assertEqual(checked.returncode, 0, checked.stderr)
-        expected = {'schema': 1, 'nonces': [payload['nonce']]}
-        self.assertEqual(json.loads(checked.stdout), expected)
-        self.assertEqual(json.loads(self.ledger.read_text()), expected)
+        self.assert_replay_refused('confirm', '--words', WORDS)
+
+    def test_replayed_nonce_with_multiple_ledger_entries(self):
+        first = self.sign()
+        confirmed = self.confirm('--attestation', self.proof)
+        self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
+        before = self.card.read_bytes()
+        second = self.sign('phase-advance', chat_message_id='phase-approval')
+        advanced = self.cli(autopilot_card, 'phase', self.card, 'align', '--attestation', self.proof)
+        self.assertEqual(advanced.returncode, 0, advanced.stderr)
+        self.assertEqual(self.card.read_bytes(), before)
+        nonces = json.loads(self.ledger.read_text())['nonces']
+        self.assertEqual(set(nonces), {first['nonce'], second['nonce']})
+        self.assert_replay_refused('phase', 'align')
+
+    def test_legacy_ledger_nonce_stays_consumed(self):
+        proof = self.sign()
+        self.ledger.write_text(json.dumps({'schema': 1, 'nonces': [proof['nonce']]}))
+        self.assert_replay_refused('confirm', '--words', WORDS)
+        self.sign()
+        confirmed = self.confirm('--attestation', self.proof)
+        self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
+        self.assertIsNone(json.loads(self.ledger.read_text())['nonces'][proof['nonce']])
+
+    def assert_replay_refused(self, command, *args):
         before = self.card.read_bytes(), self.ledger.read_bytes()
-        self.sign(nonce=payload['nonce'])
-        replay = self.confirm('--attestation', self.proof)
+        replay = self.cli(autopilot_card, command, self.card, *args, '--attestation', self.proof)
         self.assertEqual(replay.returncode, 2, replay.stderr)
-        self.assertIn('attestation nonce already consumed', replay.stderr)
+        self.assertEqual(replay.stderr.strip(), 'waiting-on-user: attestation nonce already consumed')
         self.assertEqual((self.card.read_bytes(), self.ledger.read_bytes()), before)
 
     def test_invalid_ledger(self):
         self.sign()
-        self.ledger.write_text('{"schema":1,"nonces":["invalid"]}')
+        self.ledger.write_text('{"schema":2,"nonces":{"invalid":{}}}')
         before = self.card.read_bytes(), self.ledger.read_bytes()
         checked = self.cli(human_intent, 'attestations', self.card, '--check')
         self.assertEqual(checked.returncode, 1, checked.stderr)
@@ -175,26 +190,14 @@ class Attestations(unittest.TestCase):
                     self.sign()
                     confirmed = self.confirm('--attestation', self.proof)
                     self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
-                    revision = self.adopt()
-                self.sign('phase', target={'phase': 'refine'}, revision=revision)
-                before = self.card.read_bytes()
-                refused = self.cli(autopilot_card, 'phase', self.card, 'align', '--attestation', self.proof)
-                self.assertEqual(refused.returncode, 2, refused.stderr)
-                self.assertIn('attestation scope does not match', refused.stderr)
-                self.assertEqual(self.card.read_bytes(), before)
+                    revision = f'rev-{self.adopt():04d}'
+                self.sign('phase-advance', revision=revision)
                 result = self.cli(autopilot_card, 'phase', self.card, 'refine', '--attestation', self.proof)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(state_files.state_fields(self.card.read_text())['phase'], 'refine')
 
     def test_take_over_attestation(self):
-        target = {'dispatch_effort': 'high', 'review_effort': None, 'sessions': []}
-        self.sign('take-over', target=target)
-        before = self.card.read_bytes()
-        refused = self.cli(autopilot_card, 'take-over', self.card, '--attestation', self.proof,
-                           '--dispatch-effort', 'low')
-        self.assertEqual(refused.returncode, 2, refused.stderr)
-        self.assertIn('attestation scope does not match', refused.stderr)
-        self.assertEqual(self.card.read_bytes(), before)
+        self.sign('take-over')
         result = self.cli(autopilot_card, 'take-over', self.card, '--attestation', self.proof,
                           '--dispatch-effort', 'high')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -209,20 +212,14 @@ class Attestations(unittest.TestCase):
                          '--terminal', 'blocked', '--request-id', 'stop', '--reason', 'waiting')
         self.assertEqual(ended.returncode, 0, ended.stderr)
         revision = json.loads(ended.stdout)['revision']
-        target = {'reason': 'continue', 'request_id': 'resume', 'sessions': []}
-        self.sign('take-over', revision=revision, target=target)
         args = ('resume', self.card, '--expect', revision, '--request-id', 'resume', '--attestation', self.proof)
         before = self.card.read_bytes()
-        self.sign('take-over', revision=revision + 1, target=target)
+        self.sign('take-over', revision='rev-0001')
         stale = self.cli(run_control, *args, '--reason', 'continue')
         self.assertEqual(stale.returncode, 2, stale.stderr)
         self.assertIn('attestation scope does not match', stale.stderr)
         self.assertEqual(self.card.read_bytes(), before)
-        self.sign('take-over', revision=revision, target=target)
-        refused = self.cli(run_control, *args, '--reason', 'changed')
-        self.assertEqual(refused.returncode, 2, refused.stderr)
-        self.assertIn('attestation scope does not match', refused.stderr)
-        self.assertEqual(self.card.read_bytes(), before)
+        self.sign('take-over', revision=f'rev-{revision:04d}')
         merge = self.cli(run_control, *args, '--reason', 'continue', '--merge-base', 'main')
         self.assertEqual(merge.returncode, 2, merge.stderr)
         self.assertIn('attestations cannot authorize merge', merge.stderr)
@@ -244,8 +241,7 @@ class Attestations(unittest.TestCase):
              'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
              'message': {'role': 'user', 'content': 'autopilot --take-over'}},
         ])))
-        self.sign('take-over', revision=revision,
-                  target={'reason': 'new decision', 'request_id': 'remote', 'sessions': ['host-1']})
+        self.sign('take-over', revision=f'rev-{revision:04d}')
         resumed = self.cli(run_control, 'resume', self.card, '--expect', revision, '--request-id', 'remote',
                            '--reason', 'new decision', '--attestation', self.proof)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
@@ -256,14 +252,11 @@ class Attestations(unittest.TestCase):
         self.assertIn('No recent explicit user command --take-over', old.stderr)
         self.assertEqual(self.card.read_bytes(), before)
 
-    def test_privileged_scope_is_refused(self):
-        for scope in ('merge', 'production'):
-            with self.subTest(scope=scope):
-                self.sign(scope, target={})
-                with patch.object(human_intent, 'PROVIDER_REGISTRY', self.registry):
-                    with self.assertRaisesRegex(human_intent.WaitingOnUser, 'attestation scope is disabled'):
-                        human_intent.attested(self.proof, self.card, self.card.read_bytes(), scope, None, {})
-                self.assertFalse(self.ledger.exists())
+    def test_signed_irreversible_actions_are_refused(self):
+        for action in ('merge', 'deploy', 'production-change'):
+            with self.subTest(action=action):
+                self.sign(action)
+                self.assert_confirmation_refused('attestation cannot authorize an irreversible action')
 
     def test_confirmation_cannot_unlock_merge(self):
         self.card.write_text(self.card.read_text().replace('phase: align', 'phase: pr'))
@@ -286,24 +279,54 @@ class Attestations(unittest.TestCase):
         self.assertEqual(self.card.read_bytes(), before)
         self.assertFalse(self.ledger.exists())
 
-    def test_forged_signature(self):
+    def test_flipped_signature_byte(self):
         self.sign()
         proof = json.loads(self.proof.read_text())
-        proof['nonce'] = uuid.uuid4().hex
+        signature = bytearray.fromhex(proof['signature'])
+        signature[0] ^= 1
+        proof['signature'] = signature.hex()
         self.proof.write_text(json.dumps(proof))
-        self.assert_confirmation_refused('invalid attestation signature')
+        self.assert_confirmation_refused('attestation signature verification failed')
 
-    def test_scope_mismatch(self):
+    def test_signature_from_different_seed(self):
+        self.sign(key=Ed25519PrivateKey.generate())
+        self.assert_confirmation_refused('attestation signature verification failed')
+
+    def test_message_id_is_signed(self):
+        self.sign()
+        proof = json.loads(self.proof.read_text())
+        proof['chat_message_id'] = 'altered-message'
+        self.proof.write_text(json.dumps(proof))
+        self.assert_confirmation_refused('attestation signature verification failed')
+
+    def test_revision_mismatch(self):
+        self.sign(revision='rev-0001')
+        with patch.object(human_intent, 'PROVIDER_REGISTRY', self.registry):
+            with self.assertRaisesRegex(human_intent.WaitingOnUser,
+                                        '^attestation scope does not match the requested action and card revision$'):
+                human_intent.attested(self.proof, self.card, 'confirm', 'rev-9999')
+        self.assertFalse(self.ledger.exists())
+
+    def test_edited_card_scope_mismatch(self):
         self.sign()
         self.card.write_bytes(self.card.read_bytes().replace(b'\n', b'\r\n'))
         self.assert_confirmation_refused('attestation scope does not match the requested action and card revision')
 
-    def test_expired_window(self):
+    def test_expired_at_window_end(self):
         now = int(time.time())
-        for ts in (now - 300, now + 60):
-            with self.subTest(ts=ts):
-                self.sign(ts=ts)
-                self.assert_confirmation_refused('attestation is outside the fresh window')
+        self.sign(issued_at=now - 1800, expires_at=now)
+        self.assert_confirmation_refused('attestation expired')
+
+    def test_future_issuance(self):
+        issued_at = int(time.time()) + 60
+        self.sign(issued_at=issued_at, expires_at=issued_at + 1800)
+        self.assert_confirmation_refused('attestation not yet valid')
+
+    def test_fresh_for_thirty_minutes(self):
+        issued_at = int(time.time()) - 1790
+        self.sign(issued_at=issued_at, expires_at=issued_at + 1800)
+        result = self.confirm('--attestation', self.proof)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_invalid_attestation(self):
         for data in ('{"schema":1}', '{"schema":1,"schema":1}', '{"signature":null}'):

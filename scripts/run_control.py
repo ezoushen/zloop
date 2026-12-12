@@ -424,9 +424,7 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                                    if (session := os.environ.get(variable)) and session not in bound
                                                    and re.fullmatch(r'[\w.-]+', session)))
             if attestation is not None:
-                scope = {'reason': reason, 'request_id': request_id, 'sessions': [*bound, *provider_sessions]}
-                proof = human_intent.attested(attestation, card, state['card_text'].encode(), 'take-over', expected,
-                                              scope)
+                proof = human_intent.attested(attestation, card, 'take-over', f'rev-{expected:04d}')
                 source = dict(kind='attested', reference=human_intent.attestation_source(proof))
                 recover(card, state)
             else:
@@ -585,7 +583,7 @@ def phase(card, text, expected, *, attestation=None):
             raise ValueError('Phase update changed fields beyond its phase')
         source = {'kind': 'phase'}
         if attestation is not None:
-            proof = human_intent.attested(attestation, card, previous.encode(), 'phase', expected, target)
+            proof = human_intent.attested(attestation, card, 'phase-advance', f'rev-{expected:04d}')
             source['reference'] = human_intent.attestation_source(proof)
         recover(card, state)
         if text == previous:

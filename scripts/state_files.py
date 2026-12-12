@@ -17,7 +17,7 @@ import tempfile
 
 
 CONTROL_NAME = 'autopilot-control.json'
-ATTESTED_SOURCE = re.compile(r'attested\([a-z0-9][a-z0-9_-]{0,63}:(?:confirm|phase|take-over|merge|production):'
+ATTESTED_SOURCE = re.compile(r'attested\([a-z0-9][a-z0-9_-]{0,63}:(?:confirm|phase-advance|take-over):'
                              r'[0-9a-f]{64}:[1-9][0-9]{0,9}:[0-9a-f]{32}\)')
 
 

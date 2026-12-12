@@ -10,7 +10,6 @@ import pwd
 import re
 import stat
 import subprocess
-import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -18,7 +17,9 @@ import state_files
 
 
 FRESH_SECONDS = 300
-ATTESTED_ACTIONS = ('confirm', 'phase', 'take-over')
+ATTESTED_ACTIONS = ('confirm', 'phase-advance', 'take-over')
+IRREVERSIBLE_ACTIONS = ('merge', 'deploy', 'production-change')
+SIGNED_FIELDS = ('provider', 'card', 'action', 'scope_sha256', 'issued_at', 'expires_at', 'nonce', 'chat_message_id')
 ORIGINS = ('web', 'mobile')
 PAGE_LIMIT = 100
 MAX_PAGES = 20
@@ -64,21 +65,23 @@ def attestation_providers():
         validate_schema(providers, 'attestation-providers')
     except (OSError, ValueError, ImportError, RecursionError):
         raise WaitingOnUser('invalid attestation provider registry') from None
-    return providers
+    return {provider: bytes.fromhex(pin) for provider, pin in providers.items()}
 
 
 def verify_signature(key, signature, payload):
-    """Verify an RSA SHA-256 signature against a pinned PEM public key."""
-    with tempfile.TemporaryDirectory() as directory:
-        public = Path(directory) / 'key.pem'
-        detached = Path(directory) / 'signature'
-        public.write_text(key)
-        detached.write_bytes(signature)
-        result = subprocess.run(['/usr/bin/openssl', 'dgst', '-sha256', '-verify', str(public),
-                                 '-signature', str(detached), '-sigopt', 'rsa_padding_mode:pkcs1'],
-                                input=canonical_bytes(payload), capture_output=True, timeout=5, env={})
-    if result.returncode != 0:
-        raise WaitingOnUser('invalid attestation signature')
+    """Verify the signed fields in order against a pinned raw public key."""
+    try:
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError:
+        raise WaitingOnUser('attestation signature verification unavailable') from None
+    message = '|'.join(str(payload[field]) for field in SIGNED_FIELDS).encode('utf-8')
+    try:
+        Ed25519PublicKey.from_public_bytes(key).verify(signature, message)
+    except InvalidSignature:
+        raise WaitingOnUser('attestation signature verification failed') from None
+    except UnsupportedAlgorithm:
+        raise WaitingOnUser('attestation signature verification unavailable') from None
 
 
 def ledger_path(card):
@@ -91,60 +94,67 @@ def read_attestations(path):
         try:
             ledger = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
         except FileNotFoundError:
-            return {'schema': 1, 'nonces': []}
+            return {'schema': 2, 'nonces': {}}
         validate_schema(ledger, 'attestation-ledger')
         if type(ledger['schema']) is not int:
             raise ValueError('invalid attestation-ledger')
     except (OSError, ValueError, ImportError, RecursionError):
         raise ValueError('invalid attestation replay ledger') from None
+    if ledger['schema'] == 1:
+        return {'schema': 2, 'nonces': dict.fromkeys(ledger['nonces'])}
     return ledger
 
 
-def consume_attestation(card, payload):
+def consume_attestation(card, payload, action, revision):
     path = ledger_path(card)
     try:
         with state_files.locked(path):
             ledger = read_attestations(path)
-            now = time.time()
-            if not now - FRESH_SECONDS < payload['ts'] <= now:
-                raise ValueError('attestation is outside the fresh window')
-            if payload['nonce'] in ledger['nonces']:
+            nonces = ledger['nonces']
+            if payload['nonce'] in set(nonces):
                 raise ValueError('attestation nonce already consumed')
-            ledger['nonces'].append(payload['nonce'])
+            now = time.time()
+            if now >= payload['expires_at']:
+                raise ValueError('attestation expired')
+            if now < payload['issued_at']:
+                raise ValueError('attestation not yet valid')
+            card_id = str(card.resolve())
+            scope = state_files.digest(f'{card_id}|{action}|{revision}'.encode('utf-8'))
+            if (payload['card'], payload['action'], payload['scope_sha256']) != (card_id, action, scope):
+                raise ValueError('attestation scope does not match the requested action and card revision')
+            nonces[payload['nonce']] = {field: payload[field] for field in ('provider', 'action', 'chat_message_id')}
             state_files.write_atomic(path, json.dumps(ledger, indent=2) + '\n', mode=0o600)
     except (OSError, ValueError) as error:
         raise WaitingOnUser(str(error)) from None
 
 
-def attested(path, card, view, action, revision, target):
+def attested(path, card, action, revision):
     """Verify the signed scope and consume its nonce before the caller records the action."""
     try:
         payload = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
         validate_schema(payload, 'attestation')
-        if type(payload['ts']) is not int or type(payload['schema']) is not int:
+        if any(type(payload[field]) is not int for field in ('issued_at', 'expires_at')):
             raise ValueError('invalid attestation')
+        for field in ('card', 'chat_message_id'):
+            payload[field].encode('utf-8')
         signature = bytes.fromhex(payload.pop('signature'))
     except (OSError, ValueError, ImportError, RecursionError):
         raise WaitingOnUser('invalid attestation object or unavailable schema validation') from None
-    if action not in ATTESTED_ACTIONS or payload['scope'] not in ATTESTED_ACTIONS:
+    if action in IRREVERSIBLE_ACTIONS or payload['action'] in IRREVERSIBLE_ACTIONS:
+        raise WaitingOnUser('attestation cannot authorize an irreversible action')
+    if action not in ATTESTED_ACTIONS:
         raise WaitingOnUser('attestation scope is disabled')
     key = attestation_providers().get(payload['provider'])
     if key is None:
         raise WaitingOnUser('unregistered attestation provider')
-    scope = dict(card=str(card.resolve()), view=state_files.digest(view), action=action, revision=revision, target=target)
-    if payload['scope'] != action or payload['sha'] != canonical_hash(scope):
-        raise WaitingOnUser('attestation scope does not match the requested action and card revision')
-    try:
-        verify_signature(key, signature, payload)
-    except (OSError, subprocess.SubprocessError):
-        raise WaitingOnUser('attestation signature verification unavailable') from None
-    consume_attestation(card, payload)
+    verify_signature(key, signature, payload)
+    consume_attestation(card, payload, action, revision)
     return payload
 
 
 def attestation_source(proof):
     """Format a verified attestation for a card or control event."""
-    return 'attested({provider}:{scope}:{sha}:{ts}:{nonce})'.format(**proof)
+    return 'attested({provider}:{action}:{scope_sha256}:{issued_at}:{nonce})'.format(**proof)
 
 
 def runtime_record():

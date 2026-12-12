@@ -264,7 +264,7 @@ def advance(card, value, attestation):
             original, view = read_view(card, attestation)
             proposed = phase(card, original, value)
             if attestation is not None:
-                human_intent.attested(attestation, card, view, 'phase', None, {'phase': value})
+                human_intent.attested(attestation, card, 'phase-advance', state_files.digest(view))
             state_files.write_atomic(card, proposed)
             return
         proposed = phase(card, managed['card_text'], value)
@@ -337,8 +337,7 @@ def main():
                 if relayed or values.get('mode') == 'assume' or args.attestation is not None:
                     proposed = run_control.fields(proposed, {'delivery': 'pr-only'})
                 if args.attestation is not None:
-                    target = {'words': ' '.join(args.words.split()), 'sessions': sessions}
-                    proof = human_intent.attested(args.attestation, args.card, view, 'confirm', None, target)
+                    proof = human_intent.attested(args.attestation, args.card, 'confirm', state_files.digest(view))
                     proposed = run_control.fields(proposed, {'confirmed-by': human_intent.attestation_source(proof)})
                 elif not (relayed or by_rule):
                     old_source = values.get('confirmed-by', '')
@@ -354,12 +353,11 @@ def main():
             else:
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
-                target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
                 if args.attestation is not None:
-                    target['sessions'] = sessions
-                    proof = human_intent.attested(args.attestation, args.card, view, 'take-over', None, target)
+                    proof = human_intent.attested(args.attestation, args.card, 'take-over', state_files.digest(view))
                     item = human_intent.attestation_source(proof)
                 else:
+                    target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
                     proof = human_intent.verify(args.card, original, 'take-over', 'autopilot --take-over', bound_thread,
                                                 target=target, provider_sessions=provider_sessions, consumed=consumed)
                     item = proof['item']

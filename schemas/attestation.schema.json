@@ -3,14 +3,16 @@
   "title": "Human intent attestation",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "provider", "scope", "sha", "ts", "nonce", "signature"],
+  "required": ["provider", "card", "action", "scope_sha256", "issued_at", "expires_at", "nonce", "chat_message_id", "signature"],
   "properties": {
-    "schema": {"const": 1},
     "provider": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}(?![\\s\\S])"},
-    "scope": {"enum": ["confirm", "phase", "take-over", "merge", "production"]},
-    "sha": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
-    "ts": {"type": "integer", "minimum": 1, "maximum": 9999999999},
+    "card": {"type": "string", "minLength": 1, "pattern": "^[^|\\u0000-\\u001f]+(?![\\s\\S])"},
+    "action": {"enum": ["confirm", "phase-advance", "take-over", "merge", "deploy", "production-change"]},
+    "scope_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
+    "issued_at": {"type": "integer", "minimum": 1, "maximum": 9999999999},
+    "expires_at": {"type": "integer", "minimum": 1, "maximum": 9999999999},
     "nonce": {"type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])"},
-    "signature": {"type": "string", "pattern": "^(?:[0-9a-f]{2}){1,1024}(?![\\s\\S])"}
+    "chat_message_id": {"type": "string", "minLength": 1, "pattern": "^[^|\\u0000-\\u001f]+(?![\\s\\S])"},
+    "signature": {"type": "string", "pattern": "^[0-9a-f]{128}(?![\\s\\S])"}
   }
 }
