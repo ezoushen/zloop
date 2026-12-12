@@ -2,9 +2,19 @@
 
 The installed verifier reads pinned Ed25519 public keys from this registry. Each
 JSON property maps a provider ID to a raw 32-byte public key encoded as 64
-lowercase hex digits. The registry ships empty. Install provider pins in the
-deployment's copy of this registry. The verifier uses the pin directly and has
-no signing seed or private key.
+lowercase hex digits. The registry ships empty. The deployment installs its
+provider pin with this command against its copy of this registry, and the
+verifier uses the pin directly with no signing seed or private key.
+
+```text
+python3 scripts/attestation_pin.py set --provider <id> --key <64 lowercase hex>
+```
+
+Pass `--replace` to install a different key over an existing pin, and
+`clear --provider <id>` to remove one. Edits follow symlinks and preserve the
+registry's file mode. A persistent `<registry-name>.lock` file beside the
+resolved registry target serializes edits. A refused command leaves the
+registry bytes unchanged.
 
 ```json
 {}

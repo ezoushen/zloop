@@ -10,5 +10,8 @@ journals/
 # Claude Code writes engine type declarations into the plugin on each load.
 .claude-plugin/types/
 
+# Attestation pin installs leave a sibling lock beside the resolved registry.
+runtime/resources/*.lock
+
 # claude-mem keeps a project's work lists here.
 .claude-mem/
