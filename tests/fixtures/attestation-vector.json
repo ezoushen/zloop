@@ -1,0 +1,15 @@
+{
+  "revision": "rev-0007",
+  "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+  "proof": {
+    "provider": "fixture",
+    "card": "/example/.scratch/café/autopilot.md",
+    "action": "take-over",
+    "scope_sha256": "0002e9009d45a48f8a64d15df57d3f2a23cddbd166634a4914668a256fc6edef",
+    "issued_at": 1700000000,
+    "expires_at": 1700001800,
+    "nonce": "0123456789abcdef0123456789abcdef",
+    "chat_message_id": "approval-訊息",
+    "signature": "6b99189dc7fa3dcc63f914d6b8fa6d7495384932639f7ee12901ba088f9cec54ad1036b5a27200d480f326fb1147ea4a87b1cea9c65b27fc62085d7e1e9a3404"
+  }
+}

@@ -23,11 +23,23 @@ UTF-8, with no trailing newline.
 provider|card|action|scope_sha256|issued_at|expires_at|nonce|chat_message_id
 ```
 
-`scope_sha256` is the lowercase SHA-256 hex digest of the UTF-8 string
-`<card>|<action>|<revision>`. Use the resolved absolute path for `card`. For a
-managed card, format its current control revision as `rev-0001`, with at least
-four digits. For a card without managed control, use the lowercase SHA-256 hex
-digest of its exact file bytes as the revision.
+`scope_sha256` is the lowercase SHA-256 hex digest of the UTF-8 bytes of this
+canonical JSON encoding.
+
+```python
+json.dumps({"card": card, "action": action, "revision": revision},
+           sort_keys=True, separators=(',', ':'))
+```
+
+Keep the default `ensure_ascii=True` to escape non-ASCII characters. Use the
+resolved absolute path for `card`. For a managed card, format its current control
+revision as `rev-0001`, with at least four digits. For a card without managed
+control, use the lowercase SHA-256 hex digest of its exact file bytes as the
+revision. Reissue outstanding proofs signed with the former scope encoding.
+
+The [signing vector](../../tests/fixtures/attestation-vector.json) includes the
+revision, test public key and signed proof. Use its `issued_at` as the verifier
+clock when checking the fixture.
 
 Use decimal Unix seconds for `issued_at` and `expires_at`. The default signing
 TTL is 30 minutes, so set `expires_at` to `issued_at + 1800` by default. The
@@ -52,9 +64,10 @@ is already available. The verifier always refuses `merge`, `deploy` and
 
 The [replay ledger](../../schemas/attestation-ledger.schema.json) keys consumed
 entries by nonce in `.scratch/<slug>/attestations.json`. Each new entry records
-the provider, action and signed `chat_message_id`. The verifier consumes the
-nonce before applying the authorized change. If recording the change fails
-after consumption, retry with a fresh proof. Use
+the provider, action and signed `chat_message_id`. Use the provider and message
+ID to look up the original approval in a conversation record. The verifier
+consumes the nonce before applying the authorized change. If recording the
+change fails after consumption, retry with a fresh proof. Use
 `python3 scripts/human_intent.py attestations <card> --check` to validate and read
 the ledger. The check exits 0 for a valid or unused ledger and 1 for an invalid ledger.
 

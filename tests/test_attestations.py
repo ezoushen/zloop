@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -26,13 +26,18 @@ WORDS = 'Approve this card'
 REGISTRY = Path('runtime/resources/attestation-providers.md')
 
 
+def signed_message(payload):
+    return ('{provider}|{card}|{action}|{scope_sha256}|{issued_at}|{expires_at}|{nonce}|{chat_message_id}'
+            .format(**payload).encode('utf-8'))
+
+
 class Attestations(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         fixture = Path(directory.name)
-        cls.key = Ed25519PrivateKey.generate()
+        cls.key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
         cls.public_key = cls.key.public_key().public_bytes_raw().hex()
         cls.plugin = fixture / 'plugin'
         shutil.copytree(support.SCRIPTS, cls.plugin / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
@@ -57,14 +62,14 @@ class Attestations(unittest.TestCase):
         if revision is None:
             revision = hashlib.sha256(self.card.read_bytes()).hexdigest()
         issued_at = int(time.time()) - 1
-        scope = hashlib.sha256(f'{card}|{action}|{revision}'.encode('utf-8')).hexdigest()
+        scope_bytes = json.dumps({'card': card, 'action': action, 'revision': revision},
+                                 sort_keys=True, separators=(',', ':')).encode('utf-8')
+        scope = hashlib.sha256(scope_bytes).hexdigest()
         payload = {'provider': PROVIDER, 'card': card, 'action': action, 'scope_sha256': scope,
                    'issued_at': issued_at, 'expires_at': issued_at + 1800, 'nonce': uuid.uuid4().hex,
                    'chat_message_id': 'approval-訊息'}
         payload.update(changes)
-        signed = ('{provider}|{card}|{action}|{scope_sha256}|{issued_at}|{expires_at}|{nonce}|{chat_message_id}'
-                  .format(**payload).encode('utf-8'))
-        signature = (key or self.key).sign(signed)
+        signature = (key or self.key).sign(signed_message(payload))
         self.proof.write_text(json.dumps(dict(payload, signature=signature.hex())))
         return payload
 
@@ -75,6 +80,28 @@ class Attestations(unittest.TestCase):
 
     def confirm(self, *args):
         return self.cli(autopilot_card, 'confirm', self.card, '--words', WORDS, *args)
+
+    def test_scope_hash_preserves_field_boundaries(self):
+        self.assertNotEqual(human_intent.attestation_scope_hash('card|confirm', 'merge', '7'),
+                            human_intent.attestation_scope_hash('card', 'confirm|merge', '7'))
+
+    def test_committed_signing_vector(self):
+        fixture = support.ROOT / 'tests' / 'fixtures' / 'attestation-vector.json'
+        vector = json.loads(fixture.read_text(encoding='utf-8'))
+        proof = vector['proof']
+        revision = vector['revision']
+        self.assertEqual(self.public_key, vector['public_key'])
+        self.assertEqual(self.key.sign(signed_message(proof)).hex(), proof['signature'])
+        self.proof.write_text(json.dumps(proof))
+        card = Mock(spec=Path)
+        card.resolve.return_value = Path(proof['card'])
+        with (patch.object(human_intent, 'PROVIDER_REGISTRY', self.registry),
+              patch.object(human_intent, 'ledger_path', return_value=self.ledger),
+              patch.object(human_intent.time, 'time', return_value=proof['issued_at'])):
+            accepted = human_intent.attested(self.proof, card, proof['action'], revision)
+        self.assertEqual(accepted['scope_sha256'], proof['scope_sha256'])
+        self.assertEqual(human_intent.attestation_scope_hash(proof['card'], proof['action'], revision),
+                         proof['scope_sha256'])
 
     def test_valid_attestation_unlocks_confirm_and_consumes_nonce(self):
         proof = self.sign()
@@ -92,6 +119,21 @@ class Attestations(unittest.TestCase):
         checked = self.cli(human_intent, 'attestations', self.card, '--check')
         self.assertEqual(checked.returncode, 0, checked.stderr)
         self.assertEqual(json.loads(checked.stdout), expected)
+
+    def test_ledger_message_id_recovers_the_conversation_record(self):
+        conversation = self.root / 'conversation.jsonl'
+        approval = {'id': 'approval-訊息', 'role': 'user', 'content': WORDS}
+        messages = [{'id': 'earlier-message', 'role': 'user', 'content': 'Wait'}, approval]
+        conversation.write_text(''.join(json.dumps(message) + '\n' for message in messages))
+        proof = self.sign(chat_message_id=approval['id'])
+        result = self.confirm('--attestation', self.proof)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        checked = self.cli(human_intent, 'attestations', self.card, '--check')
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        entry = json.loads(checked.stdout)['nonces'][proof['nonce']]
+        records = {message['id']: message for message in map(json.loads, conversation.read_text().splitlines())}
+        self.assertEqual(records[entry['chat_message_id']], approval)
 
     def test_bare_provenance_cannot_confirm(self):
         proof = self.sign()

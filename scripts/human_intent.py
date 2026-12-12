@@ -40,6 +40,10 @@ def canonical_bytes(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
 
 
+def attestation_scope_hash(card, action, revision):
+    return canonical_hash({'card': card, 'action': action, 'revision': revision})
+
+
 def unique_object(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -119,7 +123,7 @@ def consume_attestation(card, payload, action, revision):
             if now < payload['issued_at']:
                 raise ValueError('attestation not yet valid')
             card_id = str(card.resolve())
-            scope = state_files.digest(f'{card_id}|{action}|{revision}'.encode('utf-8'))
+            scope = attestation_scope_hash(card_id, action, revision)
             if (payload['card'], payload['action'], payload['scope_sha256']) != (card_id, action, scope):
                 raise ValueError('attestation scope does not match the requested action and card revision')
             nonces[payload['nonce']] = {field: payload[field] for field in ('provider', 'action', 'chat_message_id')}
