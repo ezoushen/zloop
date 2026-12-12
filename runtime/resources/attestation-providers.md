@@ -22,7 +22,27 @@ registry bytes unchanged.
 
 Run `python3 scripts/human_intent.py providers --check` to validate the registry
 and print its provider IDs. The check exits 0 for a valid registry and 1 for an
-invalid registry. Verification uses the Python `cryptography` package.
+invalid registry.
+
+## Dependencies and host requirements
+
+Both commands need the `jsonschema` package: `attestation_pin.py` imports
+`human_intent.py`, whose schema validation imports it, and an interpreter without
+it exits 1 with `attestation provider schema validation is unavailable`.
+Verification needs `cryptography`. Where the plugin's virtual environment is not
+active, run them as
+`uv run --with jsonschema --with cryptography python3 scripts/attestation_pin.py ...`.
+
+The lock uses `fcntl`, so these commands run on POSIX hosts (macOS and Linux)
+only; there is no Windows path.
+
+`--key` validates 64 lowercase hex digits, not a curve point, so a well-formed
+wrong key installs successfully and fails at confirmation. Verify one known proof
+after installing.
+
+The lock is created with the installer's umask and the registry keeps its existing
+mode, so a verifier running under another account needs the registry readable to
+it: `0644`, or a shared group.
 
 The [attestation schema](../../schemas/attestation.schema.json) defines the
 detached proof. Its `signature` field contains the 64-byte Ed25519 signature in
