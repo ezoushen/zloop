@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Consumed attestation nonces for a run card",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "nonces"],
+  "properties": {
+    "schema": {"enum": [1, 2]},
+    "nonces": {}
+  },
+  "if": {"properties": {"schema": {"const": 1}}},
+  "then": {
+    "properties": {
+      "nonces": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/nonce"}}
+    }
+  },
+  "else": {
+    "properties": {
+      "nonces": {
+        "type": "object",
+        "propertyNames": {"$ref": "#/$defs/nonce"},
+        "additionalProperties": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/entry"}]}
+      }
+    }
+  },
+  "$defs": {
+    "nonce": {"type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])"},
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "action", "chat_message_id"],
+      "properties": {
+        "provider": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}(?![\\s\\S])"},
+        "action": {"enum": ["confirm", "phase-advance", "take-over"]},
+        "chat_message_id": {"type": "string", "minLength": 1, "pattern": "^[^|\\u0000-\\u001f]+(?![\\s\\S])"}
+      }
+    }
+  }
+}

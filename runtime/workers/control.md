@@ -59,6 +59,9 @@ lack this authority. An unavailable binding, transport or complete read reports
 `waiting-on-user`. The PR-only relay and confirmation by rule remain available
 where the run card permits them.
 
+A [verified attestation](../resources/attestation-providers.md) can authorize
+confirmation, phase changes or take-over. The confirmation records PR-only delivery.
+
 Full confirmation records the verified conversation in `intent-thread:` and
 adoption preserves it. Relay and by-rule setup can record the current T3
 conversation for future verification. The `session:` list routes execution.

@@ -3,7 +3,6 @@
 import argparse
 from contextlib import contextmanager
 import datetime
-import hashlib
 import json
 import math
 import os
@@ -57,7 +56,7 @@ def workstream_branch(workstream):
 
 def digest(text):
     """Hash UTF-8 text, including any original bytes preserved by surrogateescape."""
-    return hashlib.sha256(text.encode(errors='surrogateescape')).hexdigest()
+    return state_files.digest(text.encode(errors='surrogateescape'))
 
 
 def sessions(text):
@@ -315,7 +314,7 @@ def user_source(path, runtime, sessions, action, after):
 
 def user_boundary(state, action):
     """Keep user decisions ordered; a resume must also follow the terminal decision it clears."""
-    events = [event for event in state['events'] if event.get('source', {}).get('kind') == 'user'
+    events = [event for event in state['events'] if event.get('source', {}).get('kind') in ('user', 'attested')
               or action == 'resume' and event.get('terminal')]
     return max([state['created_at']] + [event.get('source', {}).get('at', event['at']) for event in events])
 
@@ -337,7 +336,7 @@ def typed_take_over(card, state, source, ended, grant_merge):
     command, newer than the run's last user decision and, for an ended run, than the decision that ended it. The
     command that started a run is older than its control record and grants that run's merge while it has not ended."""
     user = [event['source'].get('at', event['at']) for event in state['events']
-            if event.get('source', {}).get('kind') == 'user']
+            if event.get('source', {}).get('kind') in ('user', 'attested')]
     after = math.nextafter(user_boundary(state, 'resume') if ended else max([0, *user]), math.inf)
     asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
     try:
@@ -357,13 +356,20 @@ def typed_take_over(card, state, source, ended, grant_merge):
     return proof
 
 
-def transition(card, terminal, source, reason, expected, request_id, updates=None, *, merge_base=None, merge_pr=None):
-    """Commit an idempotent transition at an expected revision, then update its card view."""
+def transition(card, terminal, source, reason, expected, request_id, updates=None, *, merge_base=None, merge_pr=None,
+               attestation=None):
+    """Commit a transition at the expected revision. Native requests are idempotent and attestations are single-use."""
     if terminal not in ('', *TERMINAL_STATES) or not reason.strip() or not request_id:
         raise ValueError('Transition requires a known state, reason and request ID')
     card = Path(card)
     request = dict(terminal=terminal, source=source, reason=reason, updates=updates or {})
     grant_merge = not terminal and (merge_base is not None or merge_pr is not None)
+    if attestation is not None:
+        card = card.resolve()
+        if grant_merge:
+            raise human_intent.WaitingOnUser('attestations cannot authorize merge')
+        if terminal or source.get('kind') != 'attested':
+            raise ValueError('attestations can only authorize take-over here')
     if grant_merge:
         request['merge_target'] = {'base': merge_base, 'pr': merge_pr}
     if set(updates or {}) - {'timer', 'resume', 'phase'}:
@@ -372,9 +378,12 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         state = read(card)
         if state is None:
             raise ValueError('Legacy card: adopt its confirmed state explicitly first')
-        recover(card, state)
+        if attestation is None:
+            recover(card, state)
         previous = next((e for e in state['events'] if e['id'] == request_id), None)
         if previous:
+            if attestation is not None:
+                raise human_intent.WaitingOnUser('attested take-over request ID was already used')
             if previous.get('request') != request:
                 raise ValueError('Transition request ID was already used for different input')
             return state
@@ -402,7 +411,7 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                     or event['request']['control_revision'] != state['revision']):
                 raise ValueError('Wake no longer owns this allowance pause')
         elif terminal == '':
-            if source.get('kind') != 'user' or source.get('command') != 'resume':
+            if attestation is None and (source.get('kind') != 'user' or source.get('command') != 'resume'):
                 raise human_intent.WaitingOnUser("take-over requires the bound user's typed autopilot command")
             if updates:
                 raise ValueError('Take-over retains the bound session, phase and pending instructions')
@@ -410,14 +419,19 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             if grant_merge:
                 pr_safety.require_merge_authority(values)
                 target = pr_safety.requested_target(merge_base, merge_pr, workstream_branch(card.parent))
-            proof = typed_take_over(card, state, source, bool(old), grant_merge)
-            origin = human_intent.human_turn(values.get('intent-thread'),
-                                             lambda text: take_over_flags(text.strip()) == proof['flags'])
             bound = sessions(state['card_text'])
             provider_sessions = list(dict.fromkeys(session for variable in SESSION_VARIABLES
                                                    if (session := os.environ.get(variable)) and session not in bound
                                                    and re.fullmatch(r'[\w.-]+', session)))
-            source = dict(proof, origin=origin or 'unverified', card=str(card.resolve()))
+            if attestation is not None:
+                proof = human_intent.attested(attestation, card, 'take-over', f'rev-{expected:04d}')
+                source = dict(kind='attested', reference=human_intent.attestation_source(proof))
+                recover(card, state)
+            else:
+                proof = typed_take_over(card, state, source, bool(old), grant_merge)
+                origin = human_intent.human_turn(values.get('intent-thread'),
+                                                 lambda text: take_over_flags(text.strip()) == proof['flags'])
+                source = dict(proof, origin=origin or 'unverified', card=str(card.resolve()))
             if target is not None:
                 grant, _ = pr_safety.verify_target(target)
                 source['merge_target'] = grant
@@ -554,7 +568,7 @@ def timer_source(queue, event_id):
                 wake={'event_id': event_id, 'request': {k: v for k, v in wake['request'].items() if k != 'config'}})
 
 
-def phase(card, text, expected):
+def phase(card, text, expected, *, attestation=None):
     """Record a validated phase view without changing grants or user control."""
     card = Path(card)
     with state_files.locked(card):
@@ -562,16 +576,21 @@ def phase(card, text, expected):
         if not state or state['revision'] != expected:
             raise ValueError('Control revision changed')
         require_active(card)
-        recover(card, state)
         previous = state['card_text']
+        before, after = state_files.state_fields(previous), state_files.state_fields(text)
+        target = {'phase': after.get('phase', '')}
+        if text != previous and fields(previous, target) != text:
+            raise ValueError('Phase update changed fields beyond its phase')
+        source = {'kind': 'phase'}
+        if attestation is not None:
+            proof = human_intent.attested(attestation, card, 'phase-advance', f'rev-{expected:04d}')
+            source['reference'] = human_intent.attestation_source(proof)
+        recover(card, state)
         if text == previous:
             return state
-        before, after = state_files.state_fields(previous), state_files.state_fields(text)
-        if fields(previous, {'phase': after.get('phase', '')}) != text:
-            raise ValueError('Phase update changed fields beyond its phase')
         state['card_text'] = text
         state['revision'] += 1
-        state['events'].append(dict(id=uuid.uuid4().hex, actor='host', source={'kind': 'phase'},
+        state['events'].append(dict(id=uuid.uuid4().hex, actor='host', source=source,
                                     previous=before.get('phase'), phase=after.get('phase'), at=time.time()))
         save(card, state, previous)
         return state
@@ -611,6 +630,7 @@ def main():
     parser.add_argument('--terminal', choices=TERMINAL_STATES)
     parser.add_argument('--wake', type=Path)
     parser.add_argument('--event-id')
+    parser.add_argument('--attestation', type=Path, help='resume: a signed human intent file')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')
     target.add_argument('--merge-pr', type=int, help='open PR for an auto-merge request')
@@ -619,6 +639,12 @@ def main():
     parser.add_argument('--expect-view', help='reviewed SHA-256 of a diverged view; restore-view only')
     args = parser.parse_args()
     try:
+        if args.attestation is not None:
+            if args.command == 'merge' or args.merge_base is not None or args.merge_pr is not None:
+                raise human_intent.WaitingOnUser('attestations cannot authorize merge')
+            if args.command != 'resume' or args.native or args.runtime or args.wake:
+                parser.error('--attestation is only supported by resume without --native, --runtime or --wake')
+            args.card = args.card.resolve()
         if args.command == 'merge':
             print(merge(args.card, args.expect, args.merge_pr, args.head, args.method), end='')
             return
@@ -635,7 +661,9 @@ def main():
             if not state:
                 raise ValueError('Explicit adoption required')
             source = {'kind': 'host', 'reference': args.source}
-            if args.command == 'resume' and args.wake:
+            if args.attestation is not None:
+                source = {'kind': 'attested'}
+            elif args.command == 'resume' and args.wake:
                 source = timer_source(args.wake, args.event_id)
             elif args.command == 'resume':
                 source = {'kind': 'user', 'command': 'resume', 'runtime': args.runtime,
@@ -648,7 +676,7 @@ def main():
                                      args.command, state['created_at'])
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
             state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
-                               merge_base=args.merge_base, merge_pr=args.merge_pr)
+                               merge_base=args.merge_base, merge_pr=args.merge_pr, attestation=args.attestation)
         result = {'managed': state is not None}
         if state:
             result.update({key: state[key] for key in ('run_id', 'revision', 'allow_resume')})

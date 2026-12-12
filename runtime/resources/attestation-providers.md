@@ -1,0 +1,81 @@
+# Attestation providers
+
+The installed verifier reads pinned Ed25519 public keys from this registry. Each
+JSON property maps a provider ID to a raw 32-byte public key encoded as 64
+lowercase hex digits. The registry ships empty. Install provider pins in the
+deployment's copy of this registry. The verifier uses the pin directly and has
+no signing seed or private key.
+
+```json
+{}
+```
+
+Run `python3 scripts/human_intent.py providers --check` to validate the registry
+and print its provider IDs. The check exits 0 for a valid registry and 1 for an
+invalid registry. Verification uses the Python `cryptography` package.
+
+The [attestation schema](../../schemas/attestation.schema.json) defines the
+detached proof. Its `signature` field contains the 64-byte Ed25519 signature in
+lowercase hexadecimal. Join the following fields with `|` and encode them as
+UTF-8, with no trailing newline.
+
+```text
+provider|card|action|scope_sha256|issued_at|expires_at|nonce|chat_message_id
+```
+
+`scope_sha256` is the lowercase SHA-256 hex digest of the UTF-8 bytes of this
+canonical JSON encoding.
+
+```python
+json.dumps({"card": card, "action": action, "revision": revision},
+           sort_keys=True, separators=(',', ':'))
+```
+
+Keep the default `ensure_ascii=True` to escape non-ASCII characters. Use the
+resolved absolute path for `card`. For a managed card, format its current control
+revision as `rev-0001`, with at least four digits. For a card without managed
+control, use the lowercase SHA-256 hex digest of its exact file bytes as the
+revision. Reissue outstanding proofs signed with the former scope encoding.
+
+The [signing vector](../../tests/fixtures/attestation-vector.json) includes the
+revision, test public key and signed proof. Use its `issued_at` as the verifier
+clock when checking the fixture.
+
+Use decimal Unix seconds for `issued_at` and `expires_at`. The default signing
+TTL is 30 minutes, so set `expires_at` to `issued_at + 1800` by default. The
+verifier checks the signed interval `issued_at <= now < expires_at`. The nonce
+is 16 bytes encoded as lowercase hexadecimal. The `card` and `chat_message_id`
+fields exclude `|` and ASCII control characters U+0000 through U+001F.
+
+Pass the proof file with `--attestation <file>` to the command for the action.
+
+| Action | Command |
+| --- | --- |
+| `confirm` | `autopilot_card.py confirm <card> --words "<words>"` |
+| `phase-advance` | `autopilot_card.py phase <card> <phase>` |
+| `take-over` (legacy) | `autopilot_card.py take-over <card>` |
+| `take-over` (managed) | `run_control.py resume <card> --expect <revision> --request-id <id> --reason "<reason>"` |
+
+Confirmation records `attested(provider:scope:sha:ts:nonce)` and PR-only delivery.
+In that record, `scope` is the action, `sha` is `scope_sha256` and `ts` is
+`issued_at`. Confirmation requires a signed proof even if this provenance string
+is already available. The verifier always refuses `merge`, `deploy` and
+`production-change`.
+
+The [replay ledger](../../schemas/attestation-ledger.schema.json) keys consumed
+entries by nonce in `.scratch/<slug>/attestations.json`. Each new entry records
+the provider, action and signed `chat_message_id`. Use the provider and message
+ID to look up the original approval in a conversation record. The verifier
+consumes the nonce before applying the authorized change. If recording the
+change fails after consumption, retry with a fresh proof. Use
+`python3 scripts/human_intent.py attestations <card> --check` to validate and read
+the ledger. The check exits 0 for a valid or unused ledger and 1 for an invalid ledger.
+
+## Trust model
+
+The signing key lives on the operator's machine. An agent with access to the
+vault holding that key can forge an attestation. The verifier binds approval to
+the card, action and revision, enforces single use through the replay ledger,
+and records the signed `chat_message_id` so an operator can trace the approval.
+Command arguments are outside the signed scope. An attestation never unlocks
+merge, deploy or production changes.

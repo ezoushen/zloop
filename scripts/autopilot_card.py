@@ -6,7 +6,7 @@ words>"`, `autopilot_card.py phase <card> <align|refine|dispatch|pr>`, or `autop
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
-A confirmation records its verified human, relayed, or by-rule source and the words on `confirmed:`
+A confirmation records its human, relayed, attested, or by-rule source and the words on `confirmed:`
 (on a `mode: direct` or `mode: assume` card, as `by rule` with
 what the user typed, since such a run asks nothing). An assume card confirmed by rule is refused words without
 `--assume`, and a direct card words with it; an assume card is written `delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
@@ -250,13 +250,36 @@ def take_over_state(text, dispatch_effort, review_effort, today):
     return set_field(text, 'review-effort', review)
 
 
+def read_view(card, attestation):
+    if attestation is None:
+        return card.read_text(), None
+    view = card.read_bytes()
+    return view.decode().replace('\r\n', '\n').replace('\r', '\n'), view
+
+
+def advance(card, value, attestation):
+    with state_files.locked(card):
+        managed = run_control.read(card)
+        if managed is None:
+            original, view = read_view(card, attestation)
+            proposed = phase(card, original, value)
+            if attestation is not None:
+                human_intent.attested(attestation, card, 'phase-advance', state_files.digest(view))
+            state_files.write_atomic(card, proposed)
+            return
+        proposed = phase(card, managed['card_text'], value)
+    run_control.phase(card, proposed, managed['revision'], attestation=attestation)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=['confirm', 'phase', 'take-over'])
     parser.add_argument('card', type=Path)
     parser.add_argument('phase', nargs='?', choices=PHASES, help='phase: the phase the run enters')
     parser.add_argument('--words', help="confirm: the user's words that confirmed the card")
-    parser.add_argument('--confirmed-by', help='confirm: human or relayed(agent)')
+    provenance = parser.add_mutually_exclusive_group()
+    provenance.add_argument('--confirmed-by', help='confirm: human or relayed(agent)')
+    provenance.add_argument('--attestation', type=Path, help='signed human intent for this action')
     parser.add_argument('--auto-merge', action='store_true', help='merge authorization requires managed control')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')
@@ -267,27 +290,27 @@ def main():
     args = parser.parse_args()
     if args.confirmed_by is not None and args.command != 'confirm':
         parser.error('--confirmed-by is only supported by confirm')
+    if args.attestation is not None:
+        args.card = args.card.resolve()
     today = datetime.date.today().isoformat()
-    if args.command == 'phase':
-        if not args.phase:
-            parser.error(f'phase takes one of {", ".join(PHASES)}')
-        with state_files.locked(args.card):
-            managed = run_control.read(args.card)
-            text = phase(args.card, managed['card_text'] if managed else args.card.read_text(), args.phase)
-            if managed is None:
-                state_files.write_atomic(args.card, text)
-                return
-        run_control.phase(args.card, text, managed['revision'])
-        return
     try:
+        if args.attestation is not None and (args.auto_merge or args.merge_pr is not None or args.merge_base is not None):
+            raise human_intent.WaitingOnUser('attestations cannot authorize merge')
+        if args.command == 'phase':
+            if not args.phase:
+                parser.error(f'phase takes one of {", ".join(PHASES)}')
+            advance(args.card, args.phase, args.attestation)
+            return
         with state_files.locked(args.card):
             if run_control.read(args.card):
                 parser.error('Managed run: use run_control.py for pause or resume and grant verification')
-            original = args.card.read_text()
+            original, view = read_view(args.card, args.attestation)
             values = state_fields(original)
             source = args.confirmed_by or values.get('confirmed-by')
             if source is not None:
                 state_files.validate_confirmation_source(source)
+            if args.confirmed_by and args.confirmed_by.startswith('attested('):
+                raise human_intent.WaitingOnUser('attested confirmation requires --attestation')
             relayed = source is not None and source.startswith('relayed(')
             if args.auto_merge or args.merge_pr is not None or args.merge_base is not None:
                 if relayed:
@@ -303,17 +326,20 @@ def main():
                 raise ValueError('Host session IDs must fit one line')
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
             if args.command == 'confirm':
-                by_rule = values.get('mode') in BY_RULE and source is None
+                by_rule = values.get('mode') in BY_RULE and source is None and args.attestation is None
                 initial = re.match(r'no\b|$', values.get('confirmed', ''), re.I)
                 candidate_thread = bound_thread or (thread if initial else None)
                 proposed = confirm(args.card, original, args.words, sessions, today,
                                    source if by_rule or relayed else 'human')
-                if (by_rule or relayed) and not sessions:
+                if args.attestation is None and (by_rule or relayed) and not sessions:
                     sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): confirm from the '
                              'shell of the host session that runs this autopilot')
-                if relayed or values.get('mode') == 'assume':
+                if relayed or values.get('mode') == 'assume' or args.attestation is not None:
                     proposed = run_control.fields(proposed, {'delivery': 'pr-only'})
-                if not (relayed or by_rule):
+                if args.attestation is not None:
+                    proof = human_intent.attested(args.attestation, args.card, 'confirm', state_files.digest(view))
+                    proposed = run_control.fields(proposed, {'confirmed-by': human_intent.attestation_source(proof)})
+                elif not (relayed or by_rule):
                     old_source = values.get('confirmed-by', '')
                     if old_source.startswith('relayed('):
                         raise human_intent.WaitingOnUser('the relayed mandate stays PR-only')
@@ -327,10 +353,15 @@ def main():
             else:
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
-                target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
-                proof = human_intent.verify(args.card, original, 'take-over', 'autopilot --take-over', bound_thread,
-                                            target=target, provider_sessions=provider_sessions, consumed=consumed)
-                proposed = run_control.fields(proposed, {'take-over-item': proof['item']})
+                if args.attestation is not None:
+                    proof = human_intent.attested(args.attestation, args.card, 'take-over', state_files.digest(view))
+                    item = human_intent.attestation_source(proof)
+                else:
+                    target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
+                    proof = human_intent.verify(args.card, original, 'take-over', 'autopilot --take-over', bound_thread,
+                                                target=target, provider_sessions=provider_sessions, consumed=consumed)
+                    item = proof['item']
+                proposed = run_control.fields(proposed, {'take-over-item': item})
             state_files.write_atomic(args.card, proposed)
     except human_intent.WaitingOnUser as error:
         parser.exit(2, f'waiting-on-user: {error}\n')

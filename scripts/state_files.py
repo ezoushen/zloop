@@ -8,6 +8,7 @@ concurrent commands runs one at a time and none loses another's update. The dire
 """
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -16,12 +17,22 @@ import tempfile
 
 
 CONTROL_NAME = 'autopilot-control.json'
+ATTESTED_SOURCE = re.compile(r'attested\([a-z0-9][a-z0-9_-]{0,63}:(?:confirm|phase-advance|take-over):'
+                             r'[0-9a-f]{64}:[1-9][0-9]{0,9}:[0-9a-f]{32}\)')
+
+
+def digest(data):
+    """Hash exact file bytes."""
+    return hashlib.sha256(data).hexdigest()
 
 
 def validate_confirmation_source(value):
-    """Accept direct human confirmation or a relay with a named agent."""
-    if value != 'human' and not re.fullmatch(r'relayed\([^()\s]+(?: +[^()\s]+)*\)', value):
-        raise ValueError("Invalid confirmed-by: expected human or relayed(agent)")
+    """Validate the recorded direct, relayed or attested provenance format."""
+    if isinstance(value, str) and value.startswith('attested('):
+        if not ATTESTED_SOURCE.fullmatch(value):
+            raise ValueError('Invalid confirmed-by: expected attested(provider:scope:sha:ts:nonce)')
+    elif value != 'human' and not re.fullmatch(r'relayed\([^()\s]+(?: +[^()\s]+)*\)', value):
+        raise ValueError('Invalid confirmed-by: expected human or relayed(agent)')
 
 
 def state_fields(text, *, validate_authority=True):

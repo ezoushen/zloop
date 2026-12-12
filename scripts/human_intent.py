@@ -1,4 +1,5 @@
 """Read and bind the active T3 user item for a pending control authorization."""
+import argparse
 from contextlib import ExitStack
 from datetime import datetime
 import hashlib
@@ -6,16 +7,24 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import stat
 import subprocess
 import time
 from urllib.parse import urlsplit
 
+import state_files
+
 
 FRESH_SECONDS = 300
+ATTESTED_ACTIONS = ('confirm', 'phase-advance', 'take-over')
+IRREVERSIBLE_ACTIONS = ('merge', 'deploy', 'production-change')
+SIGNED_FIELDS = ('provider', 'card', 'action', 'scope_sha256', 'issued_at', 'expires_at', 'nonce', 'chat_message_id')
 ORIGINS = ('web', 'mobile')
 PAGE_LIMIT = 100
 MAX_PAGES = 20
+ROOT = Path(__file__).resolve().parents[1]
+PROVIDER_REGISTRY = ROOT / 'runtime' / 'resources' / 'attestation-providers.md'
 
 
 class WaitingOnUser(ValueError):
@@ -24,7 +33,132 @@ class WaitingOnUser(ValueError):
 
 def canonical_hash(value):
     """Hash the exact action scope with canonical JSON encoding."""
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+
+def canonical_bytes(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+
+
+def attestation_scope_hash(card, action, revision):
+    return canonical_hash({'card': card, 'action': action, 'revision': revision})
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate JSON key')
+    return result
+
+
+def validate_schema(value, name):
+    from jsonschema import Draft202012Validator
+
+    schema = json.loads((ROOT / 'schemas' / f'{name}.schema.json').read_text())
+    if not Draft202012Validator(schema).is_valid(value):
+        raise ValueError(f'invalid {name}')
+
+
+def attestation_providers():
+    """Load pins from the installed registry, independent of the card's worktree and proof."""
+    try:
+        blocks = re.findall(r'^\x60\x60\x60json\n(.*?)^\x60\x60\x60$', PROVIDER_REGISTRY.read_text(), re.M | re.S)
+        if len(blocks) != 1:
+            raise ValueError('expected one registry block')
+        providers = json.loads(blocks[0], object_pairs_hook=unique_object)
+        validate_schema(providers, 'attestation-providers')
+    except (OSError, ValueError, ImportError, RecursionError):
+        raise WaitingOnUser('invalid attestation provider registry') from None
+    return {provider: bytes.fromhex(pin) for provider, pin in providers.items()}
+
+
+def verify_signature(key, signature, payload):
+    """Verify the signed fields in order against a pinned raw public key."""
+    try:
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError:
+        raise WaitingOnUser('attestation signature verification unavailable') from None
+    message = '|'.join(str(payload[field]) for field in SIGNED_FIELDS).encode('utf-8')
+    try:
+        Ed25519PublicKey.from_public_bytes(key).verify(signature, message)
+    except InvalidSignature:
+        raise WaitingOnUser('attestation signature verification failed') from None
+    except UnsupportedAlgorithm:
+        raise WaitingOnUser('attestation signature verification unavailable') from None
+
+
+def ledger_path(card):
+    return card.resolve().with_name('attestations.json')
+
+
+def read_attestations(path):
+    """Read consumed nonces, refusing malformed or unreadable state."""
+    try:
+        try:
+            ledger = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+        except FileNotFoundError:
+            return {'schema': 2, 'nonces': {}}
+        validate_schema(ledger, 'attestation-ledger')
+        if type(ledger['schema']) is not int:
+            raise ValueError('invalid attestation-ledger')
+    except (OSError, ValueError, ImportError, RecursionError):
+        raise ValueError('invalid attestation replay ledger') from None
+    if ledger['schema'] == 1:
+        return {'schema': 2, 'nonces': dict.fromkeys(ledger['nonces'])}
+    return ledger
+
+
+def consume_attestation(card, payload, action, revision):
+    path = ledger_path(card)
+    try:
+        with state_files.locked(path):
+            ledger = read_attestations(path)
+            nonces = ledger['nonces']
+            if payload['nonce'] in set(nonces):
+                raise ValueError('attestation nonce already consumed')
+            now = time.time()
+            if now >= payload['expires_at']:
+                raise ValueError('attestation expired')
+            if now < payload['issued_at']:
+                raise ValueError('attestation not yet valid')
+            card_id = str(card.resolve())
+            scope = attestation_scope_hash(card_id, action, revision)
+            if (payload['card'], payload['action'], payload['scope_sha256']) != (card_id, action, scope):
+                raise ValueError('attestation scope does not match the requested action and card revision')
+            nonces[payload['nonce']] = {field: payload[field] for field in ('provider', 'action', 'chat_message_id')}
+            state_files.write_atomic(path, json.dumps(ledger, indent=2) + '\n', mode=0o600)
+    except (OSError, ValueError) as error:
+        raise WaitingOnUser(str(error)) from None
+
+
+def attested(path, card, action, revision):
+    """Verify the signed scope and consume its nonce before the caller records the action."""
+    try:
+        payload = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+        validate_schema(payload, 'attestation')
+        if any(type(payload[field]) is not int for field in ('issued_at', 'expires_at')):
+            raise ValueError('invalid attestation')
+        for field in ('card', 'chat_message_id'):
+            payload[field].encode('utf-8')
+        signature = bytes.fromhex(payload.pop('signature'))
+    except (OSError, ValueError, ImportError, RecursionError):
+        raise WaitingOnUser('invalid attestation object or unavailable schema validation') from None
+    if action in IRREVERSIBLE_ACTIONS or payload['action'] in IRREVERSIBLE_ACTIONS:
+        raise WaitingOnUser('attestation cannot authorize an irreversible action')
+    if action not in ATTESTED_ACTIONS:
+        raise WaitingOnUser('attestation scope is disabled')
+    key = attestation_providers().get(payload['provider'])
+    if key is None:
+        raise WaitingOnUser('unregistered attestation provider')
+    verify_signature(key, signature, payload)
+    consume_attestation(card, payload, action, revision)
+    return payload
+
+
+def attestation_source(proof):
+    """Format a verified attestation for a card or control event."""
+    return 'attested({provider}:{action}:{scope_sha256}:{issued_at}:{nonce})'.format(**proof)
 
 
 def runtime_record():
@@ -212,3 +346,24 @@ def verify(card, text, action, words, bound_thread, *, target=None, provider_ses
                             f'could not be verified ({detail}). Ask the bound T3 user to send exactly:\n{expected}') from None
     return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource'], 'at': at,
             'scope': scope, 'challenge': challenge}
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Check attestation state.')
+    verbs = parser.add_subparsers(dest='command', required=True)
+    ledger = verbs.add_parser('attestations', help='check and print the consumed nonces for a run card')
+    ledger.add_argument('card', type=Path)
+    providers = verbs.add_parser('providers', help='check and list registered attestation providers')
+    for verb in (ledger, providers):
+        verb.add_argument('--check', action='store_true', required=True)
+    args = parser.parse_args()
+    try:
+        result = (read_attestations(ledger_path(args.card)) if args.command == 'attestations'
+                  else sorted(attestation_providers()))
+        print(json.dumps(result, indent=2))
+    except ValueError as error:
+        parser.exit(1, f'{error}\n')
+
+
+if __name__ == '__main__':
+    main()
