@@ -243,6 +243,7 @@
     "runtime/resources/**/*.md"
    ],
    "code": [
+    "scripts/attestation_pin.py",
     "scripts/capacity.py",
     "scripts/capability_probe.py",
     "scripts/allowance.py",
