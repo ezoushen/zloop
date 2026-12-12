@@ -27,8 +27,10 @@ invalid registry.
 ## Dependencies and host requirements
 
 Both commands need the `jsonschema` package: `attestation_pin.py` imports
-`human_intent.py`, whose schema validation imports it, and an interpreter without
-it exits 1 with `attestation provider schema validation is unavailable`.
+`human_intent.py`, whose schema validation imports it. Without it, `set` exits 1
+with `attestation provider schema validation is unavailable`, while
+`human_intent.py providers --check` exits 1 with `invalid attestation provider
+registry` — the same message it gives for a missing or malformed registry.
 Verification needs `cryptography`. Where the plugin's virtual environment is not
 active, run them as
 `uv run --with jsonschema --with cryptography python3 scripts/attestation_pin.py ...`.
@@ -42,15 +44,18 @@ after installing.
 
 The lock is created with the installer's umask and the registry keeps its existing
 mode, so a verifier running under another account needs the registry readable to
-it: `0644`, or a shared group.
+it: `0644`, or a shared group. An account that installs rather than verifies also
+needs the lock writable, because it is opened for append.
 
 A deployment that wants a clean checkout keeps its pin outside the repository:
 point `ZLOOP_ATTESTATION_REGISTRY` at an external registry, for example
 `/etc/zloop/attestation-providers.md`, for both `attestation_pin.py` and the
 verifier. The default is this file, so installing a pin here leaves the checkout
 modified and `run_check` stops recording the tested commit in its receipts; an
-external registry keeps that clean-head receipt intact. The parent directory must
-already exist; the commands never create it.
+external registry keeps that clean-head receipt intact. Use an absolute path: the
+value is taken as given, so `~` is not expanded and a relative path resolves
+against the caller's working directory. The parent directory must already exist;
+the commands never create it.
 
 The [attestation schema](../../schemas/attestation.schema.json) defines the
 detached proof. Its `signature` field contains the 64-byte Ed25519 signature in
@@ -116,4 +121,8 @@ vault holding that key can forge an attestation. The verifier binds approval to
 the card, action and revision, enforces single use through the replay ledger,
 and records the signed `chat_message_id` so an operator can trace the approval.
 Command arguments are outside the signed scope. An attestation never unlocks
-merge, deploy or production changes.
+merge, deploy or production changes. `ZLOOP_ATTESTATION_REGISTRY` moves the
+registry without touching the checkout, so a process that controls the verifier's
+environment can point it at another registry; the registry file was already
+writable in the checkout, so this widens where it can live rather than what it can
+authorize.

@@ -77,6 +77,11 @@ class SourceIdentity(unittest.TestCase):
             result = identity.compare(installed, source)
             self.assertEqual((result['status'], result['unexpected']),
                              ('mismatch', ['runtime/resources/.lock']))
+            (installed / 'runtime/resources/.lock').unlink()
+            (installed / 'runtime/resources/attestation-providers.md.lock').write_text('held\n')
+            result = identity.compare(installed, source)
+            self.assertEqual((result['status'], result['unexpected']),
+                             ('mismatch', ['runtime/resources/attestation-providers.md.lock']))
 
 
 if __name__ == '__main__':

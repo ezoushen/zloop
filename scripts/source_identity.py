@@ -18,10 +18,12 @@ LOCK = '.lock'
 
 
 def deployment_lock(path):
-    """A `<name>.lock` beside its `<name>` is attestation_pin's lock artifact, not runtime content."""
+    """An empty `<name>.lock` beside its `<name>` is attestation_pin's lock artifact, not runtime content."""
     if not path.name.endswith(LOCK) or path.name == LOCK:
         return False
-    return path.with_name(path.name[:-len(LOCK)]).is_file()
+    if not path.with_name(path.name[:-len(LOCK)]).is_file():
+        return False
+    return path.stat().st_size == 0
 
 
 def snapshot(root=ROOT):
