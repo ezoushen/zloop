@@ -214,6 +214,18 @@ class ProviderPin(unittest.TestCase):
         self.assertFalse(deployed.parent.exists())
         self.assertEqual(self.registry.read_bytes(), self.shipped)
 
+    def test_registry_override_through_a_symlink_into_a_missing_directory_fails_naming_the_target(self):
+        link = self.root / 'pins.md'
+        target = self.root / 'absent' / 'attestation-providers.md'
+        link.symlink_to(target)
+        env = {'ZLOOP_ATTESTATION_REGISTRY': str(link)}
+        refused = self.pin('set', '--provider', PROVIDER, '--key', self.public_key, env=env)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn(f'attestation registry {target} has no parent directory {target.parent}', refused.stderr)
+        self.assertNotIn('Traceback', refused.stderr)
+        self.assertFalse(target.parent.exists())
+        self.assertEqual(self.registry.read_bytes(), self.shipped)
+
     def test_reinstalling_the_same_key_writes_nothing(self):
         self.assertEqual(self.pin('set', '--provider', PROVIDER, '--key', self.public_key).returncode, 0)
         before = self.registry.read_bytes()

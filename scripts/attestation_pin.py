@@ -141,7 +141,8 @@ def main():
     unpin = verbs.add_parser('clear', help='remove one provider pin')
     unpin.add_argument('--provider', required=True)
     args = parser.parse_args()
-    registry = human_intent.PROVIDER_REGISTRY
+    # install() and clear() resolve before locking, so the precondition must judge the path they will write.
+    registry = human_intent.PROVIDER_REGISTRY.resolve()
     if not registry.parent.is_dir():
         parser.exit(1, f'attestation registry {registry} has no parent directory {registry.parent}; '
                        'create it or point ZLOOP_ATTESTATION_REGISTRY at an existing directory\n')
