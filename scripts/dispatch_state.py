@@ -31,7 +31,7 @@ def digest(value):
 
 
 def files(paths):
-    return {str(Path(path).resolve()): state_files.digest(Path(path).read_bytes())
+    return {str(Path(path).resolve()): hashlib.sha256(Path(path).read_bytes()).hexdigest()
             if Path(path).is_file() else None for path in paths}
 
 

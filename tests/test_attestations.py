@@ -122,8 +122,8 @@ class Attestations(unittest.TestCase):
 
     def test_ledger_message_id_recovers_the_conversation_record(self):
         conversation = self.root / 'conversation.jsonl'
-        approval = {'id': 'approval-訊息', 'role': 'user', 'content': WORDS}
-        messages = [{'id': 'earlier-message', 'role': 'user', 'content': 'Wait'}, approval]
+        approval = {'id': 'msg-audit-nondefault-001', 'role': 'user', 'content': WORDS}
+        messages = [{'id': 'approval-訊息', 'role': 'user', 'content': 'Wait'}, approval]
         conversation.write_text(''.join(json.dumps(message) + '\n' for message in messages))
         proof = self.sign(chat_message_id=approval['id'])
         result = self.confirm('--attestation', self.proof)
