@@ -90,10 +90,33 @@ jobs:
       - name: Run the scripts that need macOS
         run: .venv/bin/python tests/run_clean.py --parity tests/test_agent_pools.py tests/test_capacity.py tests/test_executors.py tests/test_herdr_start.py tests/test_seatbelt.py
 
+  minimum:
+    name: Minimum Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ['3.9', '3.10']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip check
+      - run: python tests/test_attestations.py
+      - run: python tests/test_instruction_vectors.py
+      - if: matrix.python == '3.10'
+        run: python tests/test_instruction_adapter.py
+
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [fast, suite, macos]
+    needs: [fast, suite, macos, minimum]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

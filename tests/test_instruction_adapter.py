@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import cbor2
 from cryptography.exceptions import InvalidSignature
@@ -192,28 +193,50 @@ class Adapter(unittest.TestCase):
         self.assertEqual(self.calls, ['consume'])
         self.assertEqual(self.stages(), ['uncertain'])
 
+    def test_signed_malformed_timestamp_is_not_consumed(self):
+        for timestamp in (str(self.now), True):
+            with self.subTest(timestamp=timestamp):
+                self.ctx['requestId'] = self.item['nonce'] = sha256(pack(timestamp)).hexdigest()
+
+                def malformed(query):
+                    receipt = dict(query, receiptId='ef'*32, consumedAt=timestamp, status='spent')
+                    seal = self.signer.sign(message('instruction/receipt/v2', receipt))
+                    return pack(dict(receipt=receipt, seal=encode(seal)))
+
+                with self.assertRaises(ValueError):
+                    self.run_once(raw=pack(self.sign()), consume=malformed)
+                with closing(adapter.connect(self.db)) as db:
+                    rid = self.ctx['requestId']
+                    self.assertEqual(db.execute('SELECT stage FROM claims WHERE rid=?', (rid,)).fetchone(),
+                                     ('uncertain',))
+                    self.assertEqual(db.execute('SELECT event FROM audit WHERE rid=?', (rid,)).fetchall(),
+                                     [('uncertain',)])
+        self.assertFalse(self.calls)
+
     def test_wrong_receipt(self):
         with self.assertRaises(ValueError):
             self.run_once(consume=lambda q: self.consume(q | {'nonce': 'ef'*32}))
         self.assertEqual(self.calls, ['consume'])
         self.assertEqual(self.stages(), ['uncertain'])
 
-    def check_refusal(self, reason):
+    def check_refusal(self, reason, *, after_executing=False):
         rid = self.ctx['requestId']
         with closing(adapter.connect(self.db)) as db:
             self.assertEqual(db.execute('SELECT rid, stage FROM claims').fetchall(), [(rid, 'refused')])
             rows = db.execute('SELECT event, details FROM audit WHERE rid=? ORDER BY rowid', (rid,)).fetchall()
-        self.assertEqual([event for event, _ in rows], ['uncertain', 'consumed', 'refused'])
+        expected = ['uncertain', 'consumed'] + (['executing'] if after_executing else []) + ['refused']
+        self.assertEqual([event for event, _ in rows], expected)
         self.assertEqual(parse(rows[1][1].encode())['signedReceipt'], self.signed)
-        self.assertEqual(parse(rows[2][1].encode())['reason'], reason)
+        self.assertEqual(parse(rows[-1][1].encode())['reason'], reason)
         self.pins['active'] = True
         self.plan['params'] = self.item['params']
         if reason == 'validity':
-            with self.assertRaisesRegex(ValueError, 'outside validity interval'):
-                self.run_once(clock=lambda: self.item['expiresAt'])
-        else:
-            with self.assertRaisesRegex(ValueError, 'already claimed'):
-                self.run_once()
+            self.now = self.item['expiresAt']
+            self.item.update(issuedAt=self.now, expiresAt=self.now + 300)
+            self.ctx['requestId'] = 'fa'*32
+            self.env = self.sign()
+        with self.assertRaisesRegex(ValueError, 'already claimed'):
+            self.run_once()
         self.assertEqual(self.calls, ['consume'])
 
     def test_drift_after_consume(self):
@@ -236,11 +259,14 @@ class Adapter(unittest.TestCase):
             self.run_once()
 
     def test_false_result_is_reported_as_failed(self):
+        statuses = []
+
         def outcome(body):
-            self.assertEqual(body['status'], 'FAILED')
+            statuses.append(body['status'])
             return pack({'status': body['status']})
 
         self.assertFalse(self.run_once(execute=lambda _: False, outcome=outcome))
+        self.assertEqual(statuses, ['FAILED'])
         self.assertEqual(self.stages()[-1], 'failed')
 
     def test_revocation_in_flight(self):
@@ -257,6 +283,47 @@ class Adapter(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_once(clock=lambda: next(moments, self.item['expiresAt']))
         self.check_refusal('validity')
+
+    def test_expiry_after_executing_is_a_known_refusal(self):
+        self.check_final_clock(self.item['expiresAt'])
+
+    def test_rollback_after_executing_is_a_known_refusal(self):
+        self.check_final_clock(self.now - 1)
+
+    def check_final_clock(self, changed_time):
+        statuses = []
+
+        def clock():
+            return changed_time if self.stages()[-1:] == ['executing'] else self.now
+
+        def outcome(body):
+            statuses.append(body['status'])
+            return pack({'status': body['status']})
+
+        with self.assertRaises(ValueError):
+            self.run_once(clock=clock, outcome=outcome)
+        self.check_refusal('validity', after_executing=True)
+        self.assertEqual(statuses, ['FAILED'])
+
+    def test_interrupted_provisioning_retries_without_overwriting_claims(self):
+        path = self.root / 'new'
+        with patch.object(adapter, 'connect', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                adapter.initialize(path)
+        self.assertFalse(path.exists())
+        with patch.object(adapter.os, 'link', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                adapter.initialize(path)
+        self.assertFalse(path.exists())
+        adapter.initialize(path)
+        self.run_once(path=path)
+        before = path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            adapter.initialize(path)
+        self.assertEqual(path.read_bytes(), before)
+        with self.assertRaisesRegex(ValueError, 'already claimed'):
+            self.run_once(path=path)
+        self.assertEqual(self.calls, ['consume', 'execute'])
 
     def test_ledger_rollback_on_missing_audit(self):
         with closing(adapter.connect(self.db)) as db:

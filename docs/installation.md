@@ -1,6 +1,9 @@
 # Installation
 
 Requirements: Python **3.9+**, Git, Bash, and a Unix platform with `fcntl` (macOS/Linux).
+Instruction v2 verification and receipt handling require **Python 3.10+**. Use that
+interpreter to create the receiver's virtual environment and install `requirements.txt`.
+Python 3.9 installations skip WebAuthn and retain the existing plugin workflows.
 The plugin needs no other skill package: its methods ship in this tree.
 
 This is the maintained source tree. Package-manager cache copies are deployments;

@@ -4,9 +4,11 @@ from contextlib import closing
 from copy import deepcopy
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 import time
 
 from cryptography.exceptions import InvalidSignature
@@ -20,18 +22,22 @@ from instruction_verify import verify
 
 def initialize(path):
     """Provision once in a protected directory, outside the plugin and checkout."""
-    path.touch(mode=0o600, exist_ok=False)
-    path.with_name(path.name + '.lock').touch(mode=0o600, exist_ok=True)
-    with closing(connect(path)) as db:
-        db.executescript("""
-            BEGIN;
-            CREATE TABLE claims (
-                rid TEXT PRIMARY KEY, audience TEXT, nonce TEXT, digest TEXT, credential TEXT,
-                counter INTEGER, stage TEXT, UNIQUE(audience, nonce)
-            );
-            CREATE TABLE audit (at INTEGER, rid TEXT, event TEXT, details TEXT);
-            COMMIT;
-        """)
+    if path.exists():
+        raise FileExistsError(path)
+    # Publish the complete schema without replacing a concurrent initializer's ledger.
+    with tempfile.NamedTemporaryFile(dir=path.parent) as pending:
+        with closing(connect(Path(pending.name))) as db:
+            db.executescript("""
+                BEGIN;
+                CREATE TABLE claims (
+                    rid TEXT PRIMARY KEY, audience TEXT, nonce TEXT, digest TEXT, credential TEXT,
+                    counter INTEGER, stage TEXT, UNIQUE(audience, nonce)
+                );
+                CREATE TABLE audit (at INTEGER, rid TEXT, event TEXT, details TEXT);
+                COMMIT;
+            """)
+        path.with_name(path.name + '.lock').touch(mode=0o600, exist_ok=True)
+        os.link(pending.name, path)
 
 
 def connect(path):
@@ -100,6 +106,7 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
         require(receipt == dict(query, status='spent', consumedAt=receipt['consumedAt'],
                                 receiptId=receipt['receiptId']), 'wrong receipt')
         require(re.fullmatch('[0-9a-f]{64}', receipt['receiptId']), 'invalid receipt id')
+        require(type(receipt['consumedAt']) is int, 'invalid receipt timestamp')
         claimed_at = now
         now = int(clock())
         transition(db, rid, now, 'uncertain', 'consumed', signedReceipt=signed)
@@ -111,15 +118,20 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
             reason = 'validity'
             checked_at = int(clock())
             require(checked_at >= now >= claimed_at, 'clock moved backwards')
-            require(type(receipt['consumedAt']) is int and approval['approvedAt'] <= receipt['consumedAt']
-                    <= checked_at < item['expiresAt'], 'stale receipt')
+            require(approval['approvedAt'] <= receipt['consumedAt'] <= checked_at < item['expiresAt'],
+                    'stale receipt')
         except Exception:
             transition(db, rid, int(clock()), 'consumed', 'refused', reason=reason)
             raise
         transition(db, rid, checked_at, 'consumed', 'executing')
         outcome_data = dict(query, receiptId=receipt['receiptId'])
+        started_at = int(clock())
+        if not checked_at <= started_at < item['expiresAt']:
+            transition(db, rid, started_at, 'executing', 'refused', reason='validity')
+            if outcome:
+                outcome(dict(outcome_data, status='FAILED'))
+            raise ValueError('invalid time before execution')
         try:
-            require(checked_at <= int(clock()) < item['expiresAt'], 'expired before execution')
             result = execute(item['params'])
             after_hash = isinstance(result, str) and re.fullmatch('[0-9a-f]{64}', result)
             require(type(result) is bool or after_hash, 'ambiguous executor result')
