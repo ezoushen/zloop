@@ -70,7 +70,8 @@ class Adapter(unittest.TestCase):
     def consume(self, query):
         self.calls.append('consume')
         receipt = dict(query, receiptId='ef'*32, consumedAt=self.now, status='spent')
-        return pack(dict(receipt=receipt, seal=encode(self.signer.sign(message('instruction/receipt/v2', receipt)))))
+        self.signed = dict(receipt=receipt, seal=encode(self.signer.sign(message('instruction/receipt/v2', receipt))))
+        return pack(self.signed)
 
     def run_once(self, **options):
         args = dict(path=self.db, raw=pack(self.env), pairing=lambda: deepcopy(self.pins),
@@ -83,6 +84,13 @@ class Adapter(unittest.TestCase):
             return [r[0] for r in db.execute('SELECT event FROM audit ORDER BY rowid')]
 
     def test_cli_then_dispatch_then_replay(self):
+        self.check_cli_replay()
+
+    def test_cli_replay_with_advancing_counter(self):
+        self.env = self.sign(count=2)
+        self.check_cli_replay()
+
+    def check_cli_replay(self):
         command = [sys.executable, adapter.__file__, 'verify', '--ledger', str(self.db)]
         for name, data in [('envelope', self.env), ('pins', self.pins), ('plan', self.plan)]:
             path = self.root / name
@@ -93,11 +101,14 @@ class Adapter(unittest.TestCase):
         self.run_once()
         result = subprocess.run(command, capture_output=True)
         self.assertEqual(result.returncode, 1)
-        self.assertTrue(parse(result.stdout)['spent'])
-        with self.assertRaises(ValueError):
+        report = parse(result.stdout)
+        self.assertIs(report['spent'], True)
+        self.assertIs(report['proofValid'], True)
+        self.assertIs(report['executionAuthorized'], False)
+        with self.assertRaises((ValueError, WebAuthnException)):
             self.run_once()
         self.assertEqual(self.calls, ['consume', 'execute'])
-        self.assertEqual(self.stages(), ['uncertain', 'executing', 'succeeded', 'denied'])
+        self.assertEqual(self.stages(), ['uncertain', 'consumed', 'executing', 'succeeded'])
 
     def test_bad_credentials_and_seal(self):
         for key in ('public', 'signerId', 'ownerId', 'credentialId', 'rpId', 'origin', 'audience',
@@ -117,6 +128,7 @@ class Adapter(unittest.TestCase):
         for moment in (self.now - 1, self.now + 299):
             with self.assertRaises(ValueError):
                 self.run_once(clock=lambda: moment)
+        self.run_once(clock=lambda: self.now + 1)
         with self.assertRaisesRegex(ValueError, 'clock moved backwards'):
             self.run_once()
 
@@ -126,6 +138,27 @@ class Adapter(unittest.TestCase):
         self.ctx['requestId'] = 'ba' * 32
         with self.assertRaises(WebAuthnException):
             self.run_once(raw=pack(self.sign(count=1)))
+
+    def test_policy_refusal_does_not_advance_clock_or_write(self):
+        before = {p.name: p.read_bytes() for p in self.root.iterdir()}
+        for pins, plan in ((self.pins | {'roles': ['reader']}, self.plan),
+                           (self.pins, self.plan | {'text': 'different plan'})):
+            with self.assertRaisesRegex(ValueError, 'profile denied|current plan mismatch'):
+                self.run_once(pairing=lambda: pins, current_plan=lambda: plan, clock=lambda: self.now + 60)
+            self.assertEqual(self.calls, [])
+            self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()}, before)
+            with closing(adapter.connect(self.db)) as db:
+                self.assertEqual(db.execute('SELECT * FROM claims').fetchall(), [])
+                self.assertEqual(db.execute('SELECT * FROM audit').fetchall(), [])
+        self.run_once()
+        self.assertEqual(self.calls, ['consume', 'execute'])
+
+    def test_legacy_denials_do_not_set_clock_boundary(self):
+        with closing(adapter.connect(self.db)) as db, db:
+            adapter.record(db, self.now + 60, None, 'denied')
+        self.run_once()
+        self.assertEqual(self.calls, ['consume', 'execute'])
+        self.assertEqual(self.stages()[0], 'denied')
 
     def test_policy(self):
         self.pins['roles'] = ['reader']
@@ -157,11 +190,30 @@ class Adapter(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_once(raw=pack(self.sign()))
         self.assertEqual(self.calls, ['consume'])
-        self.assertEqual(self.stages(), ['uncertain', 'denied'])
+        self.assertEqual(self.stages(), ['uncertain'])
 
     def test_wrong_receipt(self):
         with self.assertRaises(ValueError):
             self.run_once(consume=lambda q: self.consume(q | {'nonce': 'ef'*32}))
+        self.assertEqual(self.calls, ['consume'])
+        self.assertEqual(self.stages(), ['uncertain'])
+
+    def check_refusal(self, reason):
+        rid = self.ctx['requestId']
+        with closing(adapter.connect(self.db)) as db:
+            self.assertEqual(db.execute('SELECT rid, stage FROM claims').fetchall(), [(rid, 'refused')])
+            rows = db.execute('SELECT event, details FROM audit WHERE rid=? ORDER BY rowid', (rid,)).fetchall()
+        self.assertEqual([event for event, _ in rows], ['uncertain', 'consumed', 'refused'])
+        self.assertEqual(parse(rows[1][1].encode())['signedReceipt'], self.signed)
+        self.assertEqual(parse(rows[2][1].encode())['reason'], reason)
+        self.pins['active'] = True
+        self.plan['params'] = self.item['params']
+        if reason == 'validity':
+            with self.assertRaisesRegex(ValueError, 'outside validity interval'):
+                self.run_once(clock=lambda: self.item['expiresAt'])
+        else:
+            with self.assertRaisesRegex(ValueError, 'already claimed'):
+                self.run_once()
         self.assertEqual(self.calls, ['consume'])
 
     def test_drift_after_consume(self):
@@ -171,7 +223,7 @@ class Adapter(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             self.run_once(consume=drift)
-        self.assertEqual(self.calls, ['consume'])
+        self.check_refusal('policy')
 
     def test_execution_failure(self):
         def fail(params):
@@ -198,13 +250,13 @@ class Adapter(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             self.run_once(consume=revoke, pairing=lambda: self.pins)
-        self.assertEqual(self.calls, ['consume'])
+        self.check_refusal('pairing')
 
     def test_expiry_during_consume(self):
-        moments = iter([self.now, self.now, self.item['expiresAt']])
+        moments = iter([self.now, self.now])
         with self.assertRaises(ValueError):
-            self.run_once(clock=lambda: next(moments))
-        self.assertEqual(self.calls, ['consume'])
+            self.run_once(clock=lambda: next(moments, self.item['expiresAt']))
+        self.check_refusal('validity')
 
     def test_ledger_rollback_on_missing_audit(self):
         with closing(adapter.connect(self.db)) as db:

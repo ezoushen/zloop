@@ -3,7 +3,6 @@ import argparse
 from contextlib import closing
 from copy import deepcopy
 import fcntl
-from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -22,6 +21,7 @@ from instruction_verify import verify
 def initialize(path):
     """Provision once in a protected directory, outside the plugin and checkout."""
     path.touch(mode=0o600, exist_ok=False)
+    path.with_name(path.name + '.lock').touch(mode=0o600, exist_ok=True)
     with closing(connect(path)) as db:
         db.executescript("""
             BEGIN;
@@ -44,8 +44,11 @@ def record(db, now, rid, event, **details):
     db.execute('INSERT INTO audit VALUES (?,?,?,?)', (now, rid, event, json.dumps(details, sort_keys=True)))
 
 
-def inspect(db, envelope, pins, now):
-    count = db.execute('SELECT max(counter) FROM claims WHERE credential=?', (pins['credentialId'],)).fetchone()[0]
+def inspect(db, envelope, pins, now, *, offline=False):
+    # Historical proofs must still pass signature and pairing checks, without competing with their own counter.
+    count = 0
+    if not offline:
+        count = db.execute('SELECT max(counter) FROM claims WHERE credential=?', (pins['credentialId'],)).fetchone()[0]
     new_count = verify(envelope, pins, now, count or 0)
     item = envelope['instruction']
     rid = envelope['approval']['requestId']
@@ -63,35 +66,29 @@ def transition(db, rid, now, before, after, **details):
 
 def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time, *, outcome=None):
     """Serialize this receiver. The host excludes external target writers during dispatch."""
-    with path.with_name(path.name + '.lock').open('a') as lock, closing(connect(path)) as db:
+    with path.with_name(path.name + '.lock').open('rb') as lock, closing(connect(path)) as db:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            envelope = parse(raw)
-            item, approval = envelope['instruction'], envelope['approval']
-            pins = deepcopy(pairing())
-            plan = current_plan()
-            with db:
-                db.execute('BEGIN IMMEDIATE')
-                now = int(clock())
-                previous = db.execute('SELECT max(at) FROM audit').fetchone()[0]
-                require(previous is None or previous <= now, 'clock moved backwards')
-                count, spent = inspect(db, envelope, pins, now)
-                instruction_policy.check(item, pins, plan)
-                require(not spent, 'already claimed')
-                require(now <= int(clock()) < item['expiresAt'], 'expired before claim')
-                rid = approval['requestId']
-                db.execute('INSERT INTO claims VALUES (?,?,?,?,?,?,?)',
-                           (rid, item['audience'], item['nonce'], item['digest'], pins['credentialId'],
-                            count, 'uncertain'))
-                record(db, now, rid, 'uncertain', digest=item['digest'], audience=item['audience'],
-                       proposer=item['proposer'], approvedAt=approval['approvedAt'], owner=pins['ownerId'],
-                       keyId=pins['signerId'], credentialHash=approval['keySha256'], policy=1,
-                       before=item['params'].get('beforeSha256'))
-        except Exception as error:
-            with db:
-                record(db, int(clock()), None, 'denied', inputHash=sha256(raw).hexdigest(),
-                       reason=type(error).__name__)
-            raise
+        envelope = parse(raw)
+        item, approval = envelope['instruction'], envelope['approval']
+        pins = deepcopy(pairing())
+        plan = current_plan()
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            now = int(clock())
+            previous = db.execute("SELECT max(at) FROM audit WHERE event != 'denied'").fetchone()[0]
+            require(previous is None or previous <= now, 'clock moved backwards')
+            count, spent = inspect(db, envelope, pins, now)
+            instruction_policy.check(item, pins, plan)
+            require(not spent, 'already claimed')
+            require(now <= int(clock()) < item['expiresAt'], 'expired before claim')
+            rid = approval['requestId']
+            db.execute('INSERT INTO claims VALUES (?,?,?,?,?,?,?)',
+                       (rid, item['audience'], item['nonce'], item['digest'], pins['credentialId'],
+                        count, 'uncertain'))
+            record(db, now, rid, 'uncertain', digest=item['digest'], audience=item['audience'],
+                   proposer=item['proposer'], approvedAt=approval['approvedAt'], owner=pins['ownerId'],
+                   keyId=pins['signerId'], credentialHash=approval['keySha256'], policy=1,
+                   before=item['params'].get('beforeSha256'))
 
         query = dict(requestId=rid, digest=item['digest'], audience=item['audience'], nonce=item['nonce'])
         signed = parse(consume(dict(query)))
@@ -104,16 +101,25 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
                                 receiptId=receipt['receiptId']), 'wrong receipt')
         require(re.fullmatch('[0-9a-f]{64}', receipt['receiptId']), 'invalid receipt id')
         claimed_at = now
-        require(pairing() == pins, 'pairing changed')
-        instruction_policy.check(item, pins, current_plan())
         now = int(clock())
-        require(now >= claimed_at, 'clock moved backwards')
-        require(type(receipt['consumedAt']) is int and approval['approvedAt'] <= receipt['consumedAt']
-                <= now < item['expiresAt'], 'stale receipt')
-        transition(db, rid, now, 'uncertain', 'executing', signedReceipt=signed)
+        transition(db, rid, now, 'uncertain', 'consumed', signedReceipt=signed)
+        reason = 'pairing'
+        try:
+            require(pairing() == pins, 'pairing changed')
+            reason = 'policy'
+            instruction_policy.check(item, pins, current_plan())
+            reason = 'validity'
+            checked_at = int(clock())
+            require(checked_at >= now >= claimed_at, 'clock moved backwards')
+            require(type(receipt['consumedAt']) is int and approval['approvedAt'] <= receipt['consumedAt']
+                    <= checked_at < item['expiresAt'], 'stale receipt')
+        except Exception:
+            transition(db, rid, int(clock()), 'consumed', 'refused', reason=reason)
+            raise
+        transition(db, rid, checked_at, 'consumed', 'executing')
         outcome_data = dict(query, receiptId=receipt['receiptId'])
         try:
-            require(now <= int(clock()) < item['expiresAt'], 'expired before execution')
+            require(checked_at <= int(clock()) < item['expiresAt'], 'expired before execution')
             result = execute(item['params'])
             after_hash = isinstance(result, str) and re.fullmatch('[0-9a-f]{64}', result)
             require(type(result) is bool or after_hash, 'ambiguous executor result')
@@ -143,7 +149,7 @@ def main():
         pins = parse(args.pins.read_bytes())
         plan = parse(args.plan.read_bytes())
         with closing(connect(args.ledger)) as db:
-            _, spent = inspect(db, envelope, pins, int(time.time()))
+            _, spent = inspect(db, envelope, pins, int(time.time()), offline=True)
         report.update(proofValid=True, spent=spent, **{key: envelope['approval'][key] for key in
                       ('digest', 'audience', 'proposer', 'requestId', 'approvedAt', 'ownerId', 'signerId')})
         instruction_policy.check(envelope['instruction'], pins, plan)
