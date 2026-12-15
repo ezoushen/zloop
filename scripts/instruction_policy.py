@@ -3,10 +3,19 @@ import re
 
 import rfc8785
 
-from instruction_v2 import require
+
+class Denied(ValueError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Denied(reason)
 
 
 PROFILES = {
+    'zloop.read/2': 'reader',
+    'zloop.plugin.install/2': 'admin',
     'zloop.read/1': 'reader',
     'zloop.plugin.install/1': 'admin',
     'zloop.merge/1': None,  # Requires native authorization, head/base, reviews, CI and branch checks.
@@ -26,7 +35,15 @@ def check(item, pins, expected):
     require(role is not None and isinstance(pins['roles'], list) and role in pins['roles'], 'profile denied')
     require(rfc8785.dumps(expected) == rfc8785.dumps({'text': item['text'], 'params': params}),
             'current plan mismatch')
-    if profile == 'zloop.read/1':
+    if profile.endswith('/2'):
+        require(isinstance(params.get('workspace'), str) and params['workspace'].startswith('/'),
+                'invalid workspace')
+        params = params.copy()
+        del params['workspace']
+        if profile == 'zloop.read/2':
+            require(isinstance(params.get('repo'), str) and params.pop('repo'), 'missing repo')
+            require(re.fullmatch('[0-9a-f]{40}', params.pop('commit', '')), 'invalid commit')
+    if profile in ('zloop.read/1', 'zloop.read/2'):
         require(set(params) == {'profile', 'resource', 'revisionSha256'}, 'invalid read scope')
         require(isinstance(params['resource'], str) and params['resource'], 'missing resource')
         require(re.fullmatch('[0-9a-f]{64}', params['revisionSha256']), 'invalid revision')

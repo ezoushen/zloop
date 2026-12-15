@@ -219,6 +219,8 @@
     "scripts/run_control.py",
     "scripts/human_intent.py",
     "scripts/instruction_adapter.py",
+    "scripts/instruction_mcp.py",
+    "scripts/mcp_host.py",
     "scripts/instruction_policy.py",
     "scripts/instruction_receiver.py",
     "scripts/instruction_v2.py",

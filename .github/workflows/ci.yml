@@ -66,6 +66,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip install -r requirements-mcp.txt
           npm install --global @anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }} --prefer-offline
       - name: Run this shard of the clean-shell suite
         run: .venv/bin/python tests/run_clean.py --parity --shard ${{ matrix.shard }}

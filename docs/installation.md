@@ -156,3 +156,78 @@ dispatch requires the installed `subagent` tool (pi-subagents). See the
 [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents),
 [Claude plugin reference](https://code.claude.com/docs/en/plugins-reference),
 [Claude hooks](https://code.claude.com/docs/en/hooks).
+
+## Host-wide Instruction MCP
+
+The plugin ships one stdio receiver for all repositories on a host. Use a
+trusted release and Python 3.10+ under a dedicated receiver account. Run one
+command per lifecycle operation from the plugin root.
+
+```sh
+python3 scripts/mcp_host.py install
+python3 scripts/mcp_host.py doctor
+python3 scripts/mcp_host.py upgrade
+python3 scripts/mcp_host.py uninstall
+```
+
+Install and upgrade stage the SDK in a separate environment, smoke-test imports,
+then switch the current release atomically. Restart clients after switching.
+Both print the same environment registration for T3's `t3_mcp_server_update`
+without a project ID. Apply it once through the host's authorized integration.
+Other hosts use the same command and args. Stop clients before uninstall and
+apply its removal payload. The installer never edits agent settings or trust.
+Uninstall removes managed releases and retains the configuration, keys and ledger.
+For rollback, run upgrade from the previous trusted release.
+
+Provision `~/.local/share/zloop-mcp/host.json` separately. Use absolute paths,
+one protected host ledger initialized once by `instruction_adapter.initialize`,
+and existing receiver pins and TLS credentials. Keep these, the installed code,
+plans and drivers outside agent-writable directories. The following is a shape
+example with placeholder credentials.
+
+```json
+{
+  "installationId": "mac01", "ledger": "/private/receiver/ledger",
+  "host": "signer.example.test", "serverPin": "<SHA-256 of server DER>",
+  "ca": "/private/receiver/ca.pem", "cert": "/private/receiver/client.pem",
+  "key": "/private/receiver/client.key",
+  "bindings": {
+    "urn:t3:example:mac01:ezou:zloop:local": {
+      "repoId": "zloop", "repo": "local:ezou/zloop",
+      "origin": "git@github.com:ezoushen/zloop.git",
+      "workspace": "/work/zloop", "pins": "/private/receiver/pins.json",
+      "plan": "/private/receiver/read.json"
+    }
+  }
+}
+```
+
+Doctor checks the local TLS material, public keys, audience bindings and
+ledger access, and reports the plugin version and adapter path. It does not
+contact the signer or prove machine isolation. A shared OS identity able to
+rewrite the receiver or read its keys can bypass this boundary.
+
+For a reader use a trusted plan such as
+`{"text":"Read README","params":{"profile":"zloop.read/2","resource":"README.md"}}`.
+Sign the same text and params with additional repo, canonical workspace, HEAD
+commit and revisionSha256 of the file bytes. The receiver independently
+resolves those values under the ledger lock. It records a digest and returns
+no file contents. All writers to that target must coordinate with this lock.
+
+For `zloop.plugin.install/2`, keep the install v1 fields and add workspace.
+The host plan specifies text and profile. A separately provisioned absolute
+`driver` path in the binding is required. Its read-only `plan` operation returns
+the current install params as JSON. The receiver binds recipeSha256 to the
+driver bytes and resolves the Git tree itself. Only after verified consume
+does `execute` receive canonical params on stdin. The trusted driver must
+recheck the source, target and offline dependencies, perform the signed steps
+and restore on failure. Return JSON true, false or a SHA-256 string. No live
+installer is enabled by default. Merge and deploy remain denied.
+
+Only `instruction_receive` can dispatch. It and `instruction_status` take one
+requestId. `instruction_list` takes no arguments and returns the latest 50
+local claims for configured audiences. Neither query contacts the signer.
+On a lost reply or CHECK_STATUS, query status and reconcile the receipt.
+Never reset the ledger to retry. Tool refusals have isError and a structured
+code shared with offline diagnostics. Install `requirements-mcp.txt` before
+running `python3 tests/test_instruction_mcp.py`.

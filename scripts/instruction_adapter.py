@@ -77,14 +77,13 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
         envelope = parse(raw)
         item, approval = envelope['instruction'], envelope['approval']
         pins = deepcopy(pairing())
-        plan = current_plan()
         with db:
             db.execute('BEGIN IMMEDIATE')
             now = int(clock())
             previous = db.execute("SELECT max(at) FROM audit WHERE event != 'denied'").fetchone()[0]
             require(previous is None or previous <= now, 'clock moved backwards')
             count, spent = inspect(db, envelope, pins, now)
-            instruction_policy.check(item, pins, plan)
+            instruction_policy.check(item, pins, current_plan())
             require(not spent, 'already claimed')
             claimed_at = int(clock())
             require(now <= claimed_at < item['expiresAt'], 'expired before claim')
@@ -149,6 +148,16 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
         return result
 
 
+def rejection(error):
+    if isinstance(error, instruction_policy.Denied):
+        return 'POLICY_DENIED'
+    if isinstance(error, (OSError, sqlite3.Error)):
+        return 'UNAVAILABLE'
+    return {'already claimed': 'SPENT', 'outside validity interval': 'EXPIRED',
+            'expired before claim': 'EXPIRED', 'invalid time before execution': 'EXPIRED',
+            'stale receipt': 'EXPIRED'}.get(str(error), 'PROOF_INVALID')
+
+
 def main():
     parser = argparse.ArgumentParser(description='Offline diagnostics only. Never authorizes execution.')
     parser.add_argument('command', choices=['verify'])
@@ -166,10 +175,13 @@ def main():
                       ('digest', 'audience', 'proposer', 'requestId', 'approvedAt', 'ownerId', 'signerId')})
         instruction_policy.check(envelope['instruction'], pins, plan)
         report['policyAllowed'] = True
+        if spent:
+            report['code'] = 'SPENT'
         print(json.dumps(report))
         return int(spent)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, InvalidSignature, WebAuthnException,
-            sqlite3.Error, RecursionError):
+            sqlite3.Error, RecursionError) as error:
+        report['code'] = rejection(error)
         print(json.dumps(report))
         return 1
 

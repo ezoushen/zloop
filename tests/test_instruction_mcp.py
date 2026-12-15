@@ -1,0 +1,224 @@
+"""Real stdio sessions with a synthetic paired endpoint and a temporary Git repository."""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+import test_instruction_adapter as fixture
+from instruction_v2 import parse
+import mcp_host
+
+HAS_SDK = importlib.util.find_spec('mcp') is not None
+if HAS_SDK:
+    import instruction_mcp as server
+
+CHILD = """
+import asyncio, json, logging, sys
+logging.disable(logging.WARNING)
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import instruction_mcp as server
+root = Path(sys.argv[2])
+def call(rid, operation, body=None):
+    with (root / 'calls').open('a') as f:
+        print(operation, file=f)
+    if operation == 'outcome':
+        return json.dumps(dict(status=body['status'])).encode()
+    return (root / operation).read_bytes()
+server.channel = lambda config: call
+asyncio.run(server.serve(root / 'host.json'))
+"""
+
+
+@unittest.skipUnless(HAS_SDK, 'install requirements-mcp.txt for stdio tests')
+class Host(unittest.TestCase):
+    def setUp(self):
+        t = self.t = fixture.Adapter()
+        t.setUp()
+        self.addCleanup(t.doCleanups)
+        self.root = t.root.resolve()
+        self.repo = self.root / 'repo'
+        self.repo.mkdir()
+        self.git('init', '-q')
+        self.git('remote', 'add', 'origin', 'local:test')
+        (self.repo / 'file').write_bytes(b'payload')
+        self.git('add', 'file')
+        self.git('commit', '-qm', 'base')
+        self.rid = t.ctx['requestId']
+        self.args = dict(requestId=self.rid)
+        t.pins['roles'] = ['reader']
+        self.binding = dict(workspace=str(self.repo), origin='local:test', repo='local:test', repoId='zloop',
+                            pins=str(self.root / 'pins'), plan=str(self.root / 'plan'))
+        self.config = dict(installationId=t.pins['installationId'], ledger=str(t.db),
+                           bindings={t.pins['audience']: self.binding})
+        self.save('host.json', self.config)
+        self.save('pins', t.pins)
+        self.save('plan', dict(text='Read file', params=dict(profile='zloop.read/2', resource='file')))
+        self.plan = server.observed(self.binding)
+        t.item.update(fixture.deepcopy(self.plan))
+        self.save('proof', t.sign())
+        (self.root / 'consume').write_bytes(t.consume(dict(requestId=self.rid, **{
+            k: t.item[k] for k in ('digest', 'audience', 'nonce')})))
+
+    def git(self, *args):
+        subprocess.check_call(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.test',
+                               '-c', 'commit.gpgsign=false', *args], cwd=self.repo)
+
+    def save(self, name, obj):
+        (self.root / name).write_bytes(fixture.pack(obj))
+
+    def rpc(self, calls):
+        requests = [('initialize', dict(protocolVersion='2025-11-25', capabilities={},
+                                        clientInfo=dict(name='test', version='1'))),
+                    ('notifications/initialized', {}), *calls]
+        with subprocess.Popen([sys.executable, '-c', CHILD, str(Path(server.__file__).parent), str(self.root)],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+            results = []
+            try:
+                for i, (method, params) in enumerate(requests):
+                    msg = dict(jsonrpc='2.0', method=method, params=params)
+                    if i != 1:
+                        msg['id'] = i
+                    print(json.dumps(msg), file=child.stdin, flush=True)
+                    if i != 1:
+                        reply = json.loads(child.stdout.readline())
+                        self.assertEqual(reply['id'], i)
+                        if i:
+                            results.append(reply)
+            finally:
+                child.stdin.close()
+                child.wait(timeout=15)
+        self.assertEqual(child.returncode, 0)
+        return results
+
+    def call(self, name, **args):
+        return 'tools/call', dict(name='instruction_' + name, arguments=args)
+
+    def receive(self):
+        reply, = self.rpc([self.call('receive', **self.args)])
+        return reply['result']['structuredContent']
+
+    def test_stdio_contract(self):
+        tools, unknown, *calls = self.rpc([
+            ('tools/list', {}), ('invalid/method', {}), self.call('status', **self.args),
+            self.call('receive', **self.args, workspace='/tmp'), self.call('list', thread='fake'),
+            self.call('receive', requestId='BAD'), self.call('other'), self.call('list')])
+        self.assertEqual({t['name'] for t in tools['result']['tools']}, set(server.TOOLS))
+        self.assertEqual(unknown['error']['code'], -32602)
+        for reply, code in zip(calls[:-1], ['NOT_FOUND_OR_DENIED'] + ['INVALID_ARGUMENT'] * 3 + ['UNKNOWN_TOOL']):
+            self.assertTrue(reply['result']['isError'])
+            self.assertEqual(reply['result']['structuredContent'], dict(code=code))
+        self.assertEqual(calls[-1]['result']['structuredContent'], dict(claims=[]))
+        self.assertFalse((self.root / 'calls').exists())
+
+    def test_two_processes_and_restart(self):
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: self.receive(), range(2)))
+        self.assertCountEqual([r.get('code', 'OK') for r in results], ['SPENT', 'OK'])
+        self.assertEqual((self.root / 'calls').read_text().splitlines().count('consume'), 1)
+        self.assertEqual(self.t.stages(), ['uncertain', 'consumed', 'executing', 'succeeded'])
+        status, listing = self.rpc([self.call('status', **self.args), self.call('list')])
+        row = status['result']['structuredContent']
+        self.assertEqual(row['status'], 'succeeded')
+        self.assertEqual(listing['result']['structuredContent']['claims'], [row])
+        self.assertEqual(server.claims(dict(self.config, bindings={'other': {}})), [])
+
+    def test_cli_parity(self):
+        self.save('plan', self.plan)
+        for proof, expected in [(self.t.sign(flags=1), 'PROOF_INVALID'), (self.t.sign(), 'POLICY_DENIED')]:
+            self.save('proof', proof)
+            self.save('pins', dict(self.t.pins, roles=[]))
+            cli = subprocess.run([sys.executable, fixture.adapter.__file__, 'verify', '--ledger', self.t.db,
+                                  '--pins', self.root / 'pins', '--plan', self.root / 'plan',
+                                  '--envelope', self.root / 'proof'], capture_output=True)
+            self.assertEqual(parse(cli.stdout)['code'], expected)
+            self.assertEqual(self.receive()['code'], expected)
+        self.assertEqual(self.t.stages(), [])
+
+    def test_target_drift_and_host_mismatch(self):
+        path = self.root / 'host.json'
+        with patch.object(server, 'channel', return_value=lambda *args: (self.root / 'proof').read_bytes()):
+            for field, wrong in [('workspace', '/tmp'), ('repo', 'other'), ('commit', '0'*40)]:
+                self.t.item['params'] = dict(self.plan['params'], **{field: wrong})
+                self.save('proof', self.t.sign())
+                with self.assertRaises(server.Denied):
+                    server.invoke(path, 'instruction_receive', self.args)
+            self.save('host.json', dict(self.config, installationId='other'))
+            with self.assertRaisesRegex(ValueError, 'wrong binding'):
+                server.invoke(path, 'instruction_receive', self.args)
+        self.assertEqual(self.t.stages(), [])
+        (self.repo / 'file').unlink()
+        (self.repo / 'file').symlink_to(self.root / 'pins')
+        with self.assertRaises(server.Denied):
+            server.observed(self.binding)
+
+    def test_driver_receives_only_verified_install_params(self):
+        driver = self.root / 'driver'
+        params = parse(fixture.FIXTURE.read_bytes())['instruction']['params']
+        params['profile'] = 'zloop.plugin.install/2'
+        self.save('recipe', params)
+        driver.write_text('#!/bin/sh\ncase "$1" in\nplan) cat "${0%/*}/recipe" ;;\n'
+                          'execute) cat > "${0%/*}/executed"; echo true ;;\nesac\n')
+        driver.chmod(0o700)
+        self.binding.update(driver=str(driver), repo=params['repo'])
+        self.save('host.json', self.config)
+        self.save('pins', dict(self.t.pins, roles=['admin']))
+        self.save('plan', dict(text='Install', params=dict(profile=params['profile'])))
+        self.t.item.update(server.observed(self.binding))
+        self.save('proof', self.t.sign())
+        (self.root / 'consume').write_bytes(self.t.consume(dict(requestId=self.rid, **{
+            k: self.t.item[k] for k in ('digest', 'audience', 'nonce')})))
+        self.assertEqual(self.receive()['status'], 'succeeded')
+        self.assertEqual(parse((self.root / 'executed').read_bytes()), self.t.item['params'])
+
+    def test_file_changed_during_consume(self):
+        def call(rid, operation, body=None):
+            if operation == 'consume':
+                (self.repo / 'file').write_bytes(b'changed')
+            return (self.root / operation).read_bytes()
+
+        with patch.object(server, 'channel', return_value=call):
+            reply = server.invoke(self.root / 'host.json', 'instruction_receive', self.args)
+        self.assertEqual(reply['code'], 'POLICY_DENIED')
+        self.assertEqual(self.t.stages(), ['uncertain', 'consumed', 'refused'])
+
+    def test_doctor_checks_pins_without_disclosing_keys(self):
+        from io import StringIO
+        path = self.root / 'host.json'
+        with patch.object(server, 'channel'), patch.object(sys, 'argv', ['host', 'doctor', '--config', str(path)]):
+            for valid in (True, False):
+                if not valid:
+                    self.save('pins', dict(self.t.pins, cose='AAAA'))
+                with patch('sys.stdout', new_callable=StringIO) as output:
+                    self.assertEqual(server.main(), int(not valid))
+                    report = json.loads(output.getvalue())
+                    self.assertIs(report['ok'], valid)
+                    self.assertNotIn(self.t.pins['public'], output.getvalue())
+                    if valid:
+                        self.assertIn(self.t.pins['audience'], report['audiences'])
+                        self.assertEqual(report['version'], server.VERSION)
+
+    def test_upgrade_failure_and_uninstall_preserve_ledger(self):
+        with patch.object(mcp_host.subprocess, 'run') as run:
+            self.assertNotIn('projectId', mcp_host.change(self.root, 'install'))
+            old = (self.root / 'current').resolve()
+            run.side_effect = OSError
+            with self.assertRaises(OSError):
+                mcp_host.change(self.root, 'upgrade')
+            self.assertEqual((self.root / 'current').resolve(), old)
+            run.side_effect = None
+            mcp_host.change(self.root, 'upgrade')
+            self.assertNotEqual((self.root / 'current').resolve(), old)
+            self.assertIsNone(mcp_host.change(self.root, 'uninstall')['server'])
+            self.assertFalse((self.root / 'current').is_symlink())
+            self.assertEqual(self.t.stages(), [])
+            self.assertTrue((self.root / 'pins').is_file())
+
+
+if __name__ == '__main__':
+    unittest.main()
