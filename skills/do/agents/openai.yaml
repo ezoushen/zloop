@@ -1,0 +1,5 @@
+interface:
+  short_description: "Choose and apply Zloop methods for a goal"
+  default_prompt: "Use $zloop:do to apply the agent principles and the right methods for my goal."
+policy:
+  allow_implicit_invocation: false

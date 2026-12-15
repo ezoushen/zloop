@@ -14,6 +14,9 @@
    "huh"
   ],
   [
+   "do"
+  ],
+  [
    "autopilot"
   ],
   [
@@ -109,6 +112,11 @@
     "scripts/next_tickets.py",
     "scripts/panel_state.py",
     "scripts/title_rules.py"
+   ]
+  },
+  "do": {
+   "docs": [
+    "skills/do/**/*.md"
    ]
   },
   "autopilot": {

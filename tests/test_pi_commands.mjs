@@ -17,19 +17,23 @@ const pi = {
 };
 (await import(bootstrap)).default(pi);
 
-// Every user-typed skill, and not housekeeping, which only the agent loads; and /zloop-panel, as in Claude Code.
+// Every skill has a command alongside /zloop-panel.
 assert.deepEqual([...commands.keys()].sort(), [
-  "align", "autopilot", "brief", "diagnose", "dispatch", "explain", "huh", "pr", "prototype", "refine", "remediate",
+  "align", "autopilot", "brief", "diagnose", "dispatch", "do", "explain", "housekeeping", "huh", "pr", "prototype", "refine", "remediate",
   "research", "review", "setup", "system-design", "tdd",
 ].map((skill) => `zloop:${skill}`).concat("zloop-panel").sort());
 assert.equal(commands.get("zloop-panel").description, "Open or close the zloop panel");
 
 // Running one types its skill command, which Pi expands as the skill; one typed while Pi works waits its turn.
 await commands.get("zloop:autopilot").handler("--take-over --auto-merge", {});
+await commands.get("zloop:do").handler("grill this plan", {});
+await commands.get("zloop:housekeeping").handler("this task", {});
 await commands.get("zloop:brief").handler("", {});
 await commands.get("zloop:system-design").handler("handle a traffic spike", {});
 assert.deepEqual(sent, [
   ["/skill:autopilot --take-over --auto-merge", { deliverAs: "followUp", expandPromptTemplates: true }],
+  ["/skill:do grill this plan", { deliverAs: "followUp", expandPromptTemplates: true }],
+  ["/skill:housekeeping this task", { deliverAs: "followUp", expandPromptTemplates: true }],
   ["/skill:brief", { deliverAs: "followUp", expandPromptTemplates: true }],
   ["/skill:system-design handle a traffic spike", { deliverAs: "followUp", expandPromptTemplates: true }],
 ]);

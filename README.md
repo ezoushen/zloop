@@ -4,13 +4,30 @@ One workflow for Claude Code, Codex, Pi and OpenCode: **align → refine → dis
 The plugin holds the procedures, agents, jobs and scripts; each workstream's state lives in
 the target repository under `.scratch/<slug>/`.
 
+## Start with a goal
+
+Use [do](skills/do/SKILL.md) when you know the outcome but don't know which command
+to use. For example, `/zloop:do improve these agent instructions` selects the
+writing practices, edits the instructions and checks the result. Ask for a
+critique instead if you only want feedback.
+
+Each invocation reads the engineering principles and those of the builder,
+researcher, reviewer and verifier. It then chooses from the [method index](skills/do/methods.md).
+Reading a role's principles grants no extra permissions. Running `do` without a
+goal suggests a next step and waits for your choice.
+
+Use `brief map` to explore the commands or `autopilot` to run the delivery workflow.
+
 ## Commands
 
-Typed as `/zloop:<name>` in Claude Code and Pi, where it completes the flags and
-modes the command takes, and `$zloop:<name>` in Codex. Each command's procedure is its `skills/<name>/SKILL.md`.
+Type `/zloop:<name>` in Claude Code and Pi, `$zloop:<name>` in Codex, or
+select `@<name>` in OpenCode. For `opencode run`, see the
+[explicit invocation example](docs/installation.md#opencode).
+Each command's procedure lives in `skills/<name>/SKILL.md`.
 
 | Command | Does |
 |---|---|
+| `do` | Choose and apply methods for a goal in plain language |
 | `align` | Settle the goal and constraints, then a WHAT / WHY / HOW plan |
 | `refine` | Split the plan into tickets on the project's tracker or local Markdown |
 | `dispatch` | Implement the tickets, inline or in builder worktrees, then review; `--autofix` adds repairs and E2E, and `--effort`, `--dispatch-effort` and `--review-effort` set how thorough the verification and review are |
@@ -27,11 +44,10 @@ modes the command takes, and `$zloop:<name>` in Codex. Each command's procedure 
 | `explain` | Explain code, a change or a design in layers |
 | `system-design` | Choose a service architecture from workload and failure evidence, and define how to verify it |
 | `tdd` | Build or fix test-first, one business rule at a time |
+| `housekeeping` | Clean up task residue, update affected docs and preserve useful evidence |
 
-The last six can be typed, and the agent also loads them itself when a request matches
-their description. It loads one more skill only by itself, housekeeping, to keep the
-repository clean at any time; Claude Code keeps that one out of its command menu, and
-Codex and Pi list it.
+You can invoke all 18 skills directly. For the last seven, from `diagnose` through
+`housekeeping`, the agent also loads them itself when a request matches their description.
 
 ## Concepts
 
@@ -90,7 +106,7 @@ Codex and Pi list it.
 The Markdown is layered so a reader follows links in one direction. Hooks and
 `bootstrap.md` sit on top: the session-start hook injects the bootstrap's path, so docs name
 it instead of linking it. Below them come the skills, what the user types or the agent loads
-(`skills/<command>/`: brief and huh; autopilot; dispatch and remediate; pr; review; housekeeping; align,
+(`skills/<command>/`: brief and huh; do; autopilot; dispatch and remediate; pr; review; housekeeping; align,
 refine and setup; diagnose, research, prototype, explain, system-design and tdd). Under them sit the internal
 layers, `agents/`, `standards/`, `hosts/` and the `runtime/` modules
 (interview, board, workers, checks, routing, resources, decisions, config, ask, domain), and

@@ -96,13 +96,15 @@ tests after each addition ([check tiers](../../../runtime/checks/accept.md)).
   README; shared docs name an executor only through the configuration.
 - **Add an agent:** write `agents/<name>.md` with permissions, principles ending in
   `shown by:` and core skills; the agent holds only what every one of its jobs shares.
+  Add its principles to the required reading in `do`.
 - **Add a job:** write `skills/<command>/jobs/<job>.md` naming its agent, inputs, finish
   line and return; the name is unique across commands. Detail only some jobs need
   belongs here, not in the agent.
 - **Add a kind:** write `standards/kinds/<kind>.md` and link it from the agent or
   job that applies it.
 - **Add a standard:** write `standards/<name>.md`, mapped to the `standards` module,
-  and link it from the agents and commands that follow it.
+  and link it from the agents and commands that follow it. Index each standard and
+  kind in the method index for `do` unless it is already required reading there.
 - **Add a runtime module:** text several commands or agents share and none owns goes in
   `runtime/<module>/`, named with a noun (`board`, `interview`, `checks`), mapped in
   `architecture.json` at a level below every module that reads it; a procedure commands
@@ -112,9 +114,9 @@ tests after each addition ([check tiers](../../../runtime/checks/accept.md)).
   docs and `jobs/` beside it. Map `skills/<command>/**/*.md` as a module at its level
   (`entry-doc`), name it in the pipeline map and add it to the README's command table.
   A skill the agent loads itself by its trigger does the same and sets
-  `user-invocable: false`; add one only when its trigger must fire outside the commands
-  (as `housekeeping` does). A skill both the user types and the agent loads by its trigger
-  (`diagnose`, `research`, `prototype`, `explain`, `system-design`, `tdd`) sets neither that nor
+  `user-invocable: false`; add one only when its trigger must fire outside the commands.
+  A skill both the user types and the agent loads by its trigger
+  (`diagnose`, `research`, `prototype`, `explain`, `system-design`, `tdd`, `housekeeping`) sets neither that nor
   `disable-model-invocation`, and `allow_implicit_invocation: true` in `agents/openai.yaml`;
   its description is its trigger. Text agents read by link, or a runtime doc needs, is a
   `runtime/` module or a standard, named in an agent's `core_skills` when every job needs it;

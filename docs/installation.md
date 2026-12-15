@@ -114,9 +114,13 @@ step. Run `opencode reload` when a new link or skill directory does not appear, 
 reserve `opencode service restart` for service troubleshooting. Confirm registration
 with `opencode api skill.list`, which lists each skill with its `autoinvoke` flag: the
 seven model-invocable ids (diagnose, explain, housekeeping, prototype, research, system-design, tdd) and
-the ten commands, loadable only by explicit id (`@align` and the like), should be
+the eleven commands, loadable only by explicit id (`@align` and the like), should be
 present. The native check is
 `ZLOOP_NATIVE=1 .venv/bin/python -B tests/test_cross_host.py NativeHosts`.
+
+For `opencode run`, name the installed skill in the message, for example
+`opencode run "Use the installed Zloop skill @do (skill id do). Load and follow the skill in full before answering. Improve these agent instructions …"`.
+A bare `@do` in CLI text can leave the model searching for the method itself.
 
 The server log shows `loading plugin` for `zloop.js` once the plugin link is read. This
 covers model settings, skill discovery, the host line and the yield gate; OpenCode still has no native
