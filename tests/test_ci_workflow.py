@@ -140,6 +140,7 @@ class CIWorkflow(unittest.TestCase):
 
     def test_minimum_plugin_and_receiver_versions(self):
         minimum = self.job('minimum')
+        self.assertIn('runs-on: ubuntu-24.04', minimum)
         self.assertIn("python: ['3.9', '3.10']", minimum)
         self.assertIn('python-version: ${{ matrix.python }}', minimum)
         self.assertIn('python -m pip install -r requirements.txt', self.commands(minimum))
