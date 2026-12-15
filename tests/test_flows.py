@@ -13,7 +13,7 @@ RUNTIME = ROOT / 'runtime'
 SHARED = ('interview', 'board', 'ask')
 SKILLS = ROOT / 'skills'
 LINK = re.compile(r'\]\(([^)\s#]+)(?:#[^)\s]*)?\)')
-COMMANDS = ('align', 'refine', 'dispatch', 'review', 'pr', 'autopilot', 'remediate', 'setup', 'brief')
+COMMANDS = ('align', 'refine', 'dispatch', 'review', 'pr', 'autopilot', 'remediate', 'setup', 'brief', 'do')
 # huh is a short trigger with no sections, a sibling of brief the pipeline map names without a link (tests/test_huh.py).
 # a procedure each merged or moved command must still carry, by the doc that now holds it
 HOLDS = {

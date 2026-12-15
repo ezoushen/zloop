@@ -10,6 +10,8 @@ Contents:
 - [Left to the human](#left-to-the-human)
 - [Delivery composition](#delivery-composition)
 
+[Do](../do/SKILL.md) picks methods for a goal.
+
 The loop runs align, refine, dispatch, review and pr. [`/zloop:autopilot`](../autopilot/SKILL.md)
 runs it hands-off after alignment and run-card confirmation. Workstream artefacts live in
 `.scratch/<slug>/`. The principal answers **steering** questions (goal, principles,
@@ -108,7 +110,7 @@ folder; commands read the shared interview and board procedures and the other ru
 - [Remediate](../remediate/SKILL.md): the audit procedure and job.
 - [Setup](../setup/SKILL.md): the configuration procedure and its tour.
 - [Brief](SKILL.md): progress briefings and this map.
-- [Housekeeping](../housekeeping/SKILL.md): residue and documentation currency, run by dispatch and PR.
+- [Housekeeping](../housekeeping/SKILL.md): residue and documentation currency, run directly or by dispatch and PR.
 - [Interview](../../runtime/interview/question-filter.md): authority, [grilling](../../runtime/interview/grilling.md), the question filter and the ledger record, shared by the commands that ask questions.
 - [Board](../../runtime/board/board.md): tracker conventions, scope, ticket slicing and the project loop.
 - [Diagnose](../diagnose/SKILL.md): a defect's cause and reproducer, for the user, review's reproduce job and blocked tickets.

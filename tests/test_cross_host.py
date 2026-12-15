@@ -161,15 +161,12 @@ class CrossHost(unittest.TestCase):
         # Codex 0.162 reads a root manifest declaring the Agent Plugins $schema as that format and drops
         # .codex-plugin hooks, so a copied install would register none.
         assert '$schema' not in portable, 'root plugin.json must not declare $schema'
-        # Three invocation policies: commands only the user types, a skill only the agent loads by its trigger, and
-        # skills both can start.
-        commands = {'align', 'refine', 'dispatch', 'review', 'pr', 'autopilot', 'remediate', 'setup', 'brief', 'huh'}
-        implicit_skills = {'housekeeping'}
-        both = {'diagnose', 'research', 'prototype', 'explain', 'system-design', 'tdd'}
-        assert {path.parent.name for path in (PLUGIN / 'skills').glob('*/SKILL.md')} == commands | implicit_skills | both
+        commands = {'align', 'refine', 'dispatch', 'review', 'pr', 'autopilot', 'remediate', 'setup', 'brief', 'huh', 'do'}
+        both = {'housekeeping', 'diagnose', 'research', 'prototype', 'explain', 'system-design', 'tdd'}
+        assert {path.parent.name for path in (PLUGIN / 'skills').glob('*/SKILL.md')} == commands | both
         for path in (PLUGIN / 'skills').glob('*/SKILL.md'):
             name = path.parent.name
-            implicit = name in implicit_skills | both
+            implicit = name in both
             text = path.read_text()
             # Every skill holds its procedure in SKILL.md; none is a thin entry over a lower doc.
             # huh is a short re-pitch trigger that launches nothing (tests/test_huh.py).
@@ -179,19 +176,14 @@ class CrossHost(unittest.TestCase):
             if name in {'huh', 'explain', 'system-design'}:
                 # They launch nothing, so they skip the bootstrap the session hook points to.
                 assert 'Skip the runtime bootstrap and the host session part' in ' '.join(first_read.split()), path
-            elif name not in implicit_skills:
+            elif name == 'housekeeping':
+                assert first_read.strip() == 'First read: this procedure only.', path
+            else:
                 assert first_read.startswith('First read: the runtime bootstrap (`../../bootstrap.md`), '
                                              'the host session part'), path
                 assert 'skip' not in first_read.lower(), path
-            if name in commands:
-                assert 'disable-model-invocation: true' in text, path
-                assert 'user-invocable: false' not in text, path
-            elif name in both:
-                assert 'disable-model-invocation: true' not in text, f'{path}: the agent may load it by its trigger'
-                assert 'user-invocable: false' not in text, f'{path}: the user may type it'
-            else:
-                assert 'disable-model-invocation: true' not in text, path
-                assert 'user-invocable: false' in text, f'{path}: only the commands appear in the typed menu'
+            assert 'user-invocable: false' not in text, f'{path}: the user may type it'
+            assert ('disable-model-invocation: true' in text) == (name in commands), path
             ui = (path.parent / 'agents/openai.yaml').read_text()
             assert f'policy:\n  allow_implicit_invocation: {str(implicit).lower()}\n' in ui, path
         # Agent and job structure is checked by agent_defs (tests/test_agent_definitions.py).
@@ -248,6 +240,29 @@ class CrossHost(unittest.TestCase):
                 continue
             for folder, script in re.findall(r'\b(scripts|hooks)/([A-Za-z0-9_.-]+\.(?:py|sh))\b', path.read_text()):
                 assert (PLUGIN / folder / script).is_file(), (name, folder, script)
+
+    def test_do_reads_all_principles_and_indexes_shared_methods(self):
+        import re
+        skill = PLUGIN / 'skills/do'
+        entry = (skill / 'SKILL.md').read_text()
+        first = entry.split('## Load every principle', 1)[1].split('## Choose the work', 1)[0]
+        methods = (skill / 'methods.md').read_text()
+
+        def targets(text):
+            return {(skill / link).resolve() for link in re.findall(r'\]\(([^)#]+)', text)}
+
+        required = targets(first)
+        self.assertIn(skill / 'methods.md', required)
+        for folder in ('agents', 'standards', 'runtime', 'skills'):
+            for path in (PLUGIN / folder).rglob('*.md'):
+                if '## Principles' in path.read_text().splitlines():
+                    self.assertIn(path, required)
+        indexed = required | targets(methods)
+        for path in (PLUGIN / 'standards').rglob('*.md'):
+            self.assertIn(path, indexed)
+        self.assertIn(PLUGIN / '.agents/skills/writing-agent-docs/practices.md', indexed)
+        for path in indexed:
+            self.assertTrue(path.is_file(), path)
 
     def test_every_named_command_is_a_skill_that_exists(self):
         import re
