@@ -11,6 +11,10 @@ from instruction_adapter import dispatch
 from instruction_v2 import parse, require
 
 
+class ProofDenied(ValueError):
+    """A paired endpoint explicitly declined this proof lookup."""
+
+
 def receiver(host, context, server_pin):
     """Use a pre-paired mTLS client context. Never follow redirects or retry consume."""
     require(context.minimum_version >= ssl.TLSVersion.TLSv1_3, 'TLS 1.3 required')
@@ -27,6 +31,8 @@ def receiver(host, context, server_pin):
                          None if body is None else rfc8785.dumps(body),
                          {'Host': f'{host}:9443', 'Content-Type': 'application/json', 'Connection': 'close'})
             with conn.getresponse() as reply:
+                if operation == 'proof' and reply.status == 403:
+                    raise ProofDenied('proof denied')
                 headers = {k.lower(): v for k, v in reply.getheaders()}
                 require(len(headers) == len(reply.getheaders()) and reply.status == 200 and
                         headers['content-type'] == 'application/json' and

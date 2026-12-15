@@ -156,3 +156,8 @@ dispatch requires the installed `subagent` tool (pi-subagents). See the
 [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents),
 [Claude plugin reference](https://code.claude.com/docs/en/plugins-reference),
 [Claude hooks](https://code.claude.com/docs/en/hooks).
+
+## Host-wide Instruction MCP
+
+The [receiver installation guide](instruction-mcp.md) covers separate OS identities,
+the restricted stdio launcher, host pairing, upgrade, checks and removal.

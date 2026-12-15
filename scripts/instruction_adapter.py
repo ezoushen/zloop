@@ -20,6 +20,10 @@ from instruction_v2 import decode, message, parse, require
 from instruction_verify import verify
 
 
+INSERT_CLAIM = 'INSERT INTO claims (rid,audience,nonce,digest,credential,counter,stage)'
+INSERT_AUDIT = 'INSERT INTO audit (at,rid,event,details)'
+
+
 def initialize(path):
     """Provision once in a protected directory, outside the plugin and checkout."""
     if path.exists():
@@ -47,7 +51,7 @@ def connect(path):
 
 
 def record(db, now, rid, event, **details):
-    db.execute('INSERT INTO audit VALUES (?,?,?,?)', (now, rid, event, json.dumps(details, sort_keys=True)))
+    db.execute(INSERT_AUDIT + ' VALUES (?,?,?,?)', (now, rid, event, json.dumps(details, sort_keys=True)))
 
 
 def inspect(db, envelope, pins, now, *, offline=False):
@@ -77,19 +81,20 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
         envelope = parse(raw)
         item, approval = envelope['instruction'], envelope['approval']
         pins = deepcopy(pairing())
-        plan = current_plan()
         with db:
             db.execute('BEGIN IMMEDIATE')
             now = int(clock())
             previous = db.execute("SELECT max(at) FROM audit WHERE event != 'denied'").fetchone()[0]
             require(previous is None or previous <= now, 'clock moved backwards')
+            rid = approval['requestId']
+            require(db.execute('SELECT 1 FROM claims WHERE rid=?', (rid,)).fetchone() is None,
+                    'already claimed')
             count, spent = inspect(db, envelope, pins, now)
-            instruction_policy.check(item, pins, plan)
+            instruction_policy.check(item, pins, current_plan())
             require(not spent, 'already claimed')
             claimed_at = int(clock())
             require(now <= claimed_at < item['expiresAt'], 'expired before claim')
-            rid = approval['requestId']
-            db.execute('INSERT INTO claims VALUES (?,?,?,?,?,?,?)',
+            db.execute(INSERT_CLAIM + ' VALUES (?,?,?,?,?,?,?)',
                        (rid, item['audience'], item['nonce'], item['digest'], pins['credentialId'],
                         count, 'uncertain'))
             record(db, claimed_at, rid, 'uncertain', digest=item['digest'], audience=item['audience'],
@@ -149,6 +154,16 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
         return result
 
 
+def rejection(error):
+    if isinstance(error, instruction_policy.Denied):
+        return 'POLICY_DENIED'
+    if isinstance(error, (OSError, sqlite3.Error)):
+        return 'UNAVAILABLE'
+    return {'already claimed': 'SPENT', 'outside validity interval': 'EXPIRED',
+            'expired before claim': 'EXPIRED', 'invalid time before execution': 'EXPIRED',
+            'stale receipt': 'EXPIRED'}.get(str(error), 'PROOF_INVALID')
+
+
 def main():
     parser = argparse.ArgumentParser(description='Offline diagnostics only. Never authorizes execution.')
     parser.add_argument('command', choices=['verify'])
@@ -166,10 +181,13 @@ def main():
                       ('digest', 'audience', 'proposer', 'requestId', 'approvedAt', 'ownerId', 'signerId')})
         instruction_policy.check(envelope['instruction'], pins, plan)
         report['policyAllowed'] = True
+        if spent:
+            report['code'] = 'SPENT'
         print(json.dumps(report))
         return int(spent)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, InvalidSignature, WebAuthnException,
-            sqlite3.Error, RecursionError):
+            sqlite3.Error, RecursionError) as error:
+        report['code'] = rejection(error)
         print(json.dumps(report))
         return 1
 
