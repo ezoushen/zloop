@@ -20,6 +20,10 @@ from instruction_v2 import decode, message, parse, require
 from instruction_verify import verify
 
 
+INSERT_CLAIM = 'INSERT INTO claims (rid,audience,nonce,digest,credential,counter,stage)'
+INSERT_AUDIT = 'INSERT INTO audit (at,rid,event,details)'
+
+
 def initialize(path):
     """Provision once in a protected directory, outside the plugin and checkout."""
     if path.exists():
@@ -47,7 +51,7 @@ def connect(path):
 
 
 def record(db, now, rid, event, **details):
-    db.execute('INSERT INTO audit VALUES (?,?,?,?)', (now, rid, event, json.dumps(details, sort_keys=True)))
+    db.execute(INSERT_AUDIT + ' VALUES (?,?,?,?)', (now, rid, event, json.dumps(details, sort_keys=True)))
 
 
 def inspect(db, envelope, pins, now, *, offline=False):
@@ -90,7 +94,7 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
             require(not spent, 'already claimed')
             claimed_at = int(clock())
             require(now <= claimed_at < item['expiresAt'], 'expired before claim')
-            db.execute('INSERT INTO claims VALUES (?,?,?,?,?,?,?)',
+            db.execute(INSERT_CLAIM + ' VALUES (?,?,?,?,?,?,?)',
                        (rid, item['audience'], item['nonce'], item['digest'], pins['credentialId'],
                         count, 'uncertain'))
             record(db, claimed_at, rid, 'uncertain', digest=item['digest'], audience=item['audience'],

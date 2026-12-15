@@ -157,18 +157,35 @@ def invoke(path, name, args):
     if not listing and (not isinstance(rid, str) or not re.fullmatch('[0-9a-f]{64}', rid)):
         return dict(code='INVALID_ARGUMENT')
     config = parse(path.read_bytes())
-    for audience in config['bindings']:
-        pairing(config, audience)
-    rows = claims(config, rid)
+    # Filter before the list limit. Dispatch still revalidates the selected pairing under lock.
+    active = {}
+    pairing_error = None
+    for audience, binding in config['bindings'].items():
+        try:
+            pairing(config, audience)
+        except Exception as error:
+            pairing_error = error
+            continue
+        active[audience] = binding
+    scoped = dict(config, bindings=active)
+    if len(config['bindings']) > 1:
+        # Filtering must never enable the single-repository TLS credential fallback.
+        scoped.pop('cert', None)
+        scoped.pop('key', None)
+    rows = claims(scoped, rid)
     if listing:
         return dict(claims=rows)
     if name == 'instruction_status':
         return rows[0] if rows else dict(code='NOT_FOUND_OR_DENIED')
     if rows:
         return dict(rows[0], code='SPENT')
-    match = lookup(config, rid)
+    if not active and pairing_error:
+        raise pairing_error
+    match = lookup(scoped, rid)
     if not match:
-        return dict(code='NOT_FOUND_OR_DENIED')
+        # The signer may have spent the proof while this caller was waiting for it.
+        rows = claims(scoped, rid)
+        return dict(rows[0], code='SPENT') if rows else dict(code='NOT_FOUND_OR_DENIED')
     audience, call, raw = match
     binding = config['bindings'][audience]
 
@@ -182,14 +199,14 @@ def invoke(path, name, args):
                                   lambda params: execute(binding, params),
                                   outcome=lambda body: call(rid, 'outcome', body))
     except Exception as error:
-        rows = claims(config, rid)
+        rows = claims(scoped, rid)
         if not rows:
             raise
         code = adapter.rejection(error)
         if code not in ('SPENT', 'POLICY_DENIED', 'EXPIRED'):
             code = 'CHECK_STATUS'
         return dict(rows[0], code=code)
-    row = claims(config, rid)[0]
+    row = claims(scoped, rid)[0]
     return row if result is not False else dict(row, code='EXECUTION_FAILED')
 
 
@@ -236,9 +253,8 @@ def main():
         with ledger.with_name(ledger.name + '.lock').open('rb') as lock, closing(adapter.connect(ledger)) as db:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             db.execute('BEGIN IMMEDIATE')
-            db.execute('INSERT INTO claims (rid,audience,nonce,digest,credential,counter,stage) '
-                       'SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL WHERE 0')
-            db.execute('INSERT INTO audit (at,rid,event,details) SELECT NULL,NULL,NULL,NULL WHERE 0')
+            db.execute(adapter.INSERT_CLAIM + ' SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL WHERE 0')
+            db.execute(adapter.INSERT_AUDIT + ' SELECT NULL,NULL,NULL,NULL WHERE 0')
             db.rollback()
         report['audiences'] = {a: pairing(config, a)['signerId'] for a in config['bindings']}
         require(report['audiences'], 'no bindings')

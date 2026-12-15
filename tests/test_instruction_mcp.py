@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from threading import Barrier
+from threading import Barrier, Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import test_instruction_adapter as fixture
 from instruction_v2 import parse
@@ -135,6 +135,34 @@ class Host(unittest.TestCase):
         self.assertEqual(listing['result']['structuredContent']['claims'], [row])
         self.assertEqual(server.claims(dict(self.config, bindings={'other': {}})), [])
 
+    def test_recovery_ignores_unrelated_inactive_pairing(self):
+        row = self.dispatch_local(self.endpoint)
+        self.assertEqual(row['status'], 'succeeded')
+        other = self.t.pins['audience'].replace(':zloop:', ':other:')
+        self.save('inactive', dict(self.t.pins, audience=other, active=False))
+        self.config['bindings'][other] = dict(self.binding, repoId='other', pins=str(self.root / 'inactive'))
+        self.save('host.json', self.config)
+        other_id = 'f1' * 32
+        with fixture.closing(fixture.adapter.connect(self.t.db)) as db, db:
+            db.execute("INSERT INTO claims (rid,audience,stage) VALUES (?,?,'succeeded')", (other_id, other))
+        status, listing, hidden = self.rpc([self.call('status', **self.args), self.call('list'),
+                                            self.call('status', requestId=other_id)])
+        self.assertEqual(status['result']['structuredContent'], row)
+        self.assertEqual(listing['result']['structuredContent'], dict(claims=[row]))
+        self.assertEqual(hidden['result']['structuredContent'], dict(code='NOT_FOUND_OR_DENIED'))
+        self.assertFalse((self.root / 'calls').exists())
+
+    def test_receive_uses_only_valid_repo_credentials(self):
+        other = self.t.pins['audience'].replace(':zloop:', ':other:')
+        self.config['bindings'][other] = dict(self.binding, repoId='other', pins=str(self.root / 'missing'))
+        self.binding.update(cert='active-cert', key='active-key')
+        self.save('host.json', self.config)
+        with patch.object(server, 'channel', return_value=self.endpoint) as channel:
+            result = server.invoke(self.root / 'host.json', 'instruction_receive', self.args)
+        self.assertEqual(result['status'], 'succeeded')
+        channel.assert_called_once()
+        self.assertEqual(channel.call_args.args[0]['cert'], 'active-cert')
+
     def test_cli_parity(self):
         self.save('plan', self.plan)
         for proof, expected in [(self.t.sign(flags=1), 'PROOF_INVALID'), (self.t.sign(), 'POLICY_DENIED')]:
@@ -165,7 +193,6 @@ class Host(unittest.TestCase):
             server.observed(self.binding)
 
     def test_multi_repo_only_uses_unique_paired_channel(self):
-        from unittest.mock import Mock
         aud = self.t.pins['audience']
         other = aud.replace(':zloop:', ':other:')
         proof = (self.root / 'proof').read_bytes()
@@ -288,6 +315,33 @@ class Host(unittest.TestCase):
         self.assertEqual(consumes, [self.rid])
         self.assertCountEqual([r.get('code', 'OK') for r in results], ['OK', 'SPENT'])
 
+    def test_late_proof_denial_returns_concurrent_claim(self):
+        waiting, release = Event(), Event()
+        path = self.root / 'host.json'
+
+        def denied(rid, operation, body=None):
+            self.assertEqual(operation, 'proof')
+            waiting.set()
+            self.assertTrue(release.wait(timeout=10))
+            raise server.ProofDenied()
+
+        with patch.object(server, 'channel', side_effect=[denied, self.endpoint]), ThreadPoolExecutor(1) as pool:
+            delayed = pool.submit(server.invoke, path, 'instruction_receive', self.args)
+            try:
+                self.assertTrue(waiting.wait(timeout=10))
+                winner = server.invoke(path, 'instruction_receive', self.args)
+            finally:
+                release.set()
+            self.assertEqual(winner['status'], 'succeeded')
+            self.assertEqual(delayed.result(), dict(winner, code='SPENT'))
+        self.assertEqual(self.t.stages(), ['uncertain', 'consumed', 'executing', 'succeeded'])
+
+    def test_proof_denial_without_claim_stays_denied(self):
+        with patch.object(server, 'channel', return_value=Mock(side_effect=server.ProofDenied())):
+            reply = server.invoke(self.root / 'host.json', 'instruction_receive', self.args)
+        self.assertEqual(reply, dict(code='NOT_FOUND_OR_DENIED'))
+        self.assertEqual(self.t.stages(), [])
+
     def test_zero_counter_race(self):
         self.check_race(0)
 
@@ -338,6 +392,25 @@ class Host(unittest.TestCase):
                 patch('sys.stdout', new_callable=StringIO) as output:
             self.assertEqual(server.main(), 1)
             self.assertEqual(json.loads(output.getvalue())['code'], 'CONFIG_INVALID')
+
+    def check_extra_column(self, table):
+        from io import StringIO
+        with fixture.closing(fixture.adapter.connect(self.t.db)) as db:
+            db.execute(f'ALTER TABLE {table} ADD COLUMN note TEXT')
+        path = self.root / 'host.json'
+        with patch.object(server, 'channel'), patch.object(sys, 'argv', ['host', 'doctor', '--config', str(path)]), \
+                patch('sys.stdout', new_callable=StringIO) as output:
+            self.assertEqual(server.main(), 0)
+            self.assertTrue(json.loads(output.getvalue())['ok'])
+        self.assertEqual(self.t.stages(), [])
+        self.assertEqual(self.dispatch_local(self.endpoint)['status'], 'succeeded')
+        self.assertEqual(self.t.stages(), ['uncertain', 'consumed', 'executing', 'succeeded'])
+
+    def test_doctor_then_dispatch_with_extra_audit_column(self):
+        self.check_extra_column('audit')
+
+    def test_doctor_then_dispatch_with_extra_claims_column(self):
+        self.check_extra_column('claims')
 
     def test_doctor_missing_counter(self):
         del self.t.pins['counter']

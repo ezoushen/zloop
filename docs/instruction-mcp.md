@@ -107,7 +107,9 @@ installer is enabled by default. Merge and deploy remain denied.
 
 Only `instruction_receive` can dispatch. It and `instruction_status` take one
 requestId. `instruction_list` takes no arguments and returns the latest 50
-local claims for configured audiences. Neither query contacts the signer.
+local claims for valid, active pairings. A broken or inactive pairing hides
+only its own rows. Neither query contacts the signer. Doctor still checks
+every configured pairing.
 On a lost reply or CHECK_STATUS, query status and reconcile the receipt.
 Never reset the ledger to retry. Tool refusals have isError and a structured
 code shared with offline diagnostics. Install `requirements-mcp.txt` before
