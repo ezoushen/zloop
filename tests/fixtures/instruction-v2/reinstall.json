@@ -1,0 +1,69 @@
+{
+  "instruction": {
+    "version": 2,
+    "text": "請以指定版本重裝這台 Mac 的 zloop@zloop-dev，重建該副本的 .venv，驗證失敗就還原。",
+    "params": {
+      "profile": "zloop.plugin.install/1",
+      "repo": "local:ezou/zloop",
+      "commit": "99a39c5046f9de2e2560cae9cf88aef205833057",
+      "tree": "0254d92fd6364baaadb6a9c1954154d67d62bef8",
+      "sourceSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "target": "/Users/ezou/.codex/plugins/cache/zloop-dev/zloop/0.3.0",
+      "beforeSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "python": "3.12.8",
+      "dependencies": {
+        "jsonschema": "4.23.0",
+        "Pillow": "11.1.0",
+        "cryptography": "44.0.0"
+      },
+      "wheelLockSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "recipeSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "allow": [
+        "stage-clean-export",
+        "backup-target",
+        "replace-target",
+        "rebuild-target-venv-offline",
+        "verify",
+        "restore-on-failure",
+        "cleanup-staging"
+      ],
+      "exclude": [
+        "marketplace-change",
+        "hook-trust",
+        "config-change",
+        "checkout-write",
+        "executors.json",
+        "other-plugins",
+        "run-state",
+        "push",
+        "merge",
+        "deploy",
+        "CT-100"
+      ]
+    },
+    "audience": "urn:t3:example:mac01:ezou:zloop:local",
+    "proposer": "urn:bot:example:relay01",
+    "issuedAt": 1800000000,
+    "expiresAt": 1800000300,
+    "nonce": "abababababababababababababababababababababababababababababababab",
+    "digest": "6f64e62d12205e0194564d06e0becd7b5500e01930db6185862d387ba22468c0"
+  },
+  "canonical": "{\"audience\":\"urn:t3:example:mac01:ezou:zloop:local\",\"expiresAt\":1800000300,\"issuedAt\":1800000000,\"nonce\":\"abababababababababababababababababababababababababababababababab\",\"params\":{\"allow\":[\"stage-clean-export\",\"backup-target\",\"replace-target\",\"rebuild-target-venv-offline\",\"verify\",\"restore-on-failure\",\"cleanup-staging\"],\"beforeSha256\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"commit\":\"99a39c5046f9de2e2560cae9cf88aef205833057\",\"dependencies\":{\"Pillow\":\"11.1.0\",\"cryptography\":\"44.0.0\",\"jsonschema\":\"4.23.0\"},\"exclude\":[\"marketplace-change\",\"hook-trust\",\"config-change\",\"checkout-write\",\"executors.json\",\"other-plugins\",\"run-state\",\"push\",\"merge\",\"deploy\",\"CT-100\"],\"profile\":\"zloop.plugin.install/1\",\"python\":\"3.12.8\",\"recipeSha256\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"repo\":\"local:ezou/zloop\",\"sourceSha256\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"target\":\"/Users/ezou/.codex/plugins/cache/zloop-dev/zloop/0.3.0\",\"tree\":\"0254d92fd6364baaadb6a9c1954154d67d62bef8\",\"wheelLockSha256\":\"3333333333333333333333333333333333333333333333333333333333333333\"},\"proposer\":\"urn:bot:example:relay01\",\"text\":\"請以指定版本重裝這台 Mac 的 zloop@zloop-dev，重建該副本的 .venv，驗證失敗就還原。\",\"version\":2}",
+  "context": {
+    "version": 2,
+    "audience": "urn:t3:example:mac01:ezou:zloop:local",
+    "proposer": "urn:bot:example:relay01",
+    "nonce": "abababababababababababababababababababababababababababababababab",
+    "digest": "6f64e62d12205e0194564d06e0becd7b5500e01930db6185862d387ba22468c0",
+    "requestId": "1212121212121212121212121212121212121212121212121212121212121212",
+    "signerId": "test-key",
+    "installationId": "mac01",
+    "ownerId": "test",
+    "credentialId": "AQID",
+    "keySha256": "3434343434343434343434343434343434343434343434343434343434343434",
+    "rpId": "example.test",
+    "origin": "https://example.test",
+    "challengeNonce": "5656565656565656565656565656565656565656565656565656565656565656"
+  },
+  "challenge": "579a96ebdb399dac4ff06a1c7372072e42148ac13715bc7a61e6d6d57415de11"
+}

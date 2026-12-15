@@ -1,0 +1,31 @@
+{
+  "instruction": {
+    "version": 2,
+    "text": "  Review\r\n同意？ é ",
+    "params": {},
+    "audience": "urn:t3:example:mac01:ezou:zloop:local",
+    "proposer": "urn:bot:example:relay01",
+    "issuedAt": 1800000000,
+    "expiresAt": 1800000300,
+    "nonce": "bcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+    "digest": "083f243569dd4cb1cd3b675499d32e46669c3f977dcda50fc5ede8ce9e244ab9"
+  },
+  "canonical": "{\"audience\":\"urn:t3:example:mac01:ezou:zloop:local\",\"expiresAt\":1800000300,\"issuedAt\":1800000000,\"nonce\":\"bcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc\",\"params\":{},\"proposer\":\"urn:bot:example:relay01\",\"text\":\"  Review\\r\\n同意？ é \",\"version\":2}",
+  "context": {
+    "version": 2,
+    "audience": "urn:t3:example:mac01:ezou:zloop:local",
+    "proposer": "urn:bot:example:relay01",
+    "nonce": "bcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+    "digest": "083f243569dd4cb1cd3b675499d32e46669c3f977dcda50fc5ede8ce9e244ab9",
+    "requestId": "1212121212121212121212121212121212121212121212121212121212121212",
+    "signerId": "test-key",
+    "installationId": "mac01",
+    "ownerId": "test",
+    "credentialId": "AQID",
+    "keySha256": "3434343434343434343434343434343434343434343434343434343434343434",
+    "rpId": "example.test",
+    "origin": "https://example.test",
+    "challengeNonce": "5656565656565656565656565656565656565656565656565656565656565656"
+  },
+  "challenge": "2de0f2c160c81d8f39f4b6d0e2e1a6de431921e90addea7b100f76b9cf00b19c"
+}

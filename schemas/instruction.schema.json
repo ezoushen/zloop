@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zloop:instruction:v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "text",
+    "params",
+    "issuedAt",
+    "expiresAt",
+    "audience",
+    "proposer",
+    "nonce",
+    "digest"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 2
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "params": {
+      "type": "object"
+    },
+    "issuedAt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "expiresAt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "audience": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^urn:t3:(?:[a-z0-9-]+:){4}[a-z0-9-]+(?![\\s\\S])"
+    },
+    "proposer": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^urn:bot:[a-z0-9-]+:[a-z0-9-]+(?![\\s\\S])"
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    }
+  }
+}
