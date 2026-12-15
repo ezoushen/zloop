@@ -86,12 +86,13 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
             count, spent = inspect(db, envelope, pins, now)
             instruction_policy.check(item, pins, plan)
             require(not spent, 'already claimed')
-            require(now <= int(clock()) < item['expiresAt'], 'expired before claim')
+            claimed_at = int(clock())
+            require(now <= claimed_at < item['expiresAt'], 'expired before claim')
             rid = approval['requestId']
             db.execute('INSERT INTO claims VALUES (?,?,?,?,?,?,?)',
                        (rid, item['audience'], item['nonce'], item['digest'], pins['credentialId'],
                         count, 'uncertain'))
-            record(db, now, rid, 'uncertain', digest=item['digest'], audience=item['audience'],
+            record(db, claimed_at, rid, 'uncertain', digest=item['digest'], audience=item['audience'],
                    proposer=item['proposer'], approvedAt=approval['approvedAt'], owner=pins['ownerId'],
                    keyId=pins['signerId'], credentialHash=approval['keySha256'], policy=1,
                    before=item['params'].get('beforeSha256'))
@@ -107,7 +108,6 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
                                 receiptId=receipt['receiptId']), 'wrong receipt')
         require(re.fullmatch('[0-9a-f]{64}', receipt['receiptId']), 'invalid receipt id')
         require(type(receipt['consumedAt']) is int, 'invalid receipt timestamp')
-        claimed_at = now
         now = int(clock())
         transition(db, rid, now, 'uncertain', 'consumed', signedReceipt=signed)
         reason = 'pairing'

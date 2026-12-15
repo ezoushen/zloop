@@ -278,6 +278,16 @@ class Adapter(unittest.TestCase):
             self.run_once(consume=revoke, pairing=lambda: self.pins)
         self.check_refusal('pairing')
 
+    def test_rollback_from_validated_claim_time(self):
+        moments = iter([self.now, self.now + 1] + [self.now] * 4)
+        with self.assertRaisesRegex(ValueError, 'clock moved backwards'):
+            self.run_once(clock=lambda: next(moments))
+        self.assertEqual(self.calls, ['consume'])
+        with closing(adapter.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT at FROM audit WHERE event='uncertain'").fetchone(),
+                             (self.now + 1,))
+        self.check_refusal('validity')
+
     def test_expiry_during_consume(self):
         moments = iter([self.now, self.now])
         with self.assertRaises(ValueError):
