@@ -82,12 +82,14 @@ def dispatch(path, raw, pairing, current_plan, consume, execute, clock=time.time
             now = int(clock())
             previous = db.execute("SELECT max(at) FROM audit WHERE event != 'denied'").fetchone()[0]
             require(previous is None or previous <= now, 'clock moved backwards')
+            rid = approval['requestId']
+            require(db.execute('SELECT 1 FROM claims WHERE rid=?', (rid,)).fetchone() is None,
+                    'already claimed')
             count, spent = inspect(db, envelope, pins, now)
             instruction_policy.check(item, pins, current_plan())
             require(not spent, 'already claimed')
             claimed_at = int(clock())
             require(now <= claimed_at < item['expiresAt'], 'expired before claim')
-            rid = approval['requestId']
             db.execute('INSERT INTO claims VALUES (?,?,?,?,?,?,?)',
                        (rid, item['audience'], item['nonce'], item['digest'], pins['credentialId'],
                         count, 'uncertain'))

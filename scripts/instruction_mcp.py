@@ -2,8 +2,11 @@
 import argparse
 import asyncio
 from contextlib import closing
+import fcntl
 from hashlib import sha256
 import json
+import os
+import pwd
 from pathlib import Path
 import re
 import sqlite3
@@ -67,6 +70,10 @@ def pairing(config, audience):
     parts = audience.split(':')
     require(parts[3] == config['installationId'] == pins['installationId'] and
             parts[5] == binding['repoId'] and audience == pins['audience'], 'wrong binding')
+    require(all(isinstance(pins.get(k), str) and pins[k] for k in ('ownerId', 'signerId', 'origin', 'rpId'))
+            and type(pins.get('counter')) is int and 0 <= pins['counter'] <= 0xffffffff
+            and isinstance(pins.get('roles'), list) and all(isinstance(r, str) for r in pins['roles']),
+            'invalid pairing fields')
     require(pins['active'] is True and len(decode(pins['public'])) == 32 and
             decode(pins['cose']) and decode(pins['credentialId']), 'invalid pins')
     decoded_public_key_to_cryptography(decode_credential_public_key(decode(pins['cose'])))
@@ -79,13 +86,15 @@ def observed(binding):
 
     def git(*args):
         return subprocess.check_output(['/usr/bin/git', '--no-replace-objects', '-C', str(root), *args],
-                                       env={'PATH': '/usr/bin:/bin'}, stdin=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL, timeout=10).decode().rstrip('\n')
+                                       env={'PATH': '/usr/bin:/bin', 'HOME': pwd.getpwuid(os.geteuid()).pw_dir},
+                                       stdin=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, timeout=10).decode().removesuffix('\n')
 
     try:
         if (str(root.resolve(strict=True)) != binding['workspace'] or
                 git('rev-parse', '--show-toplevel') != str(root) or
-                git('config', '--local', '--get', 'remote.origin.url') != binding['origin']):
+                git('config', '--local', '--null', '--get-all', 'remote.origin.url') != binding['origin'] + '\0' or
+                git('remote', 'get-url', '--all', 'origin') != binding['origin']):
             raise Denied('workspace mismatch')
         commit = git('rev-parse', '--verify', 'HEAD^{commit}')
         plan = parse(Path(binding['plan']).read_bytes())
@@ -119,8 +128,8 @@ def run_driver(driver, operation, data):
 
 
 def execute(binding, params):
-    if observed(binding)['params'] != params:
-        return False
+    # dispatch rechecks the complete plan under lock before its final clock sample.
+    # Never run another potentially blocking plan between that check and driver launch.
     if params['profile'] == 'zloop.read/2':
         return params['revisionSha256']
     return parse(run_driver(binding['driver'], 'execute', rfc8785.dumps(params)))
@@ -224,12 +233,20 @@ def main():
         list(channels(config))
         claims(config)
         ledger = Path(config['ledger'])
-        require(ledger.with_name(ledger.name + '.lock').is_file(), 'missing lock')
+        with ledger.with_name(ledger.name + '.lock').open('rb') as lock, closing(adapter.connect(ledger)) as db:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('INSERT INTO claims (rid,audience,nonce,digest,credential,counter,stage) '
+                       'SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL WHERE 0')
+            db.execute('INSERT INTO audit (at,rid,event,details) SELECT NULL,NULL,NULL,NULL WHERE 0')
+            db.rollback()
         report['audiences'] = {a: pairing(config, a)['signerId'] for a in config['bindings']}
         require(report['audiences'], 'no bindings')
         report['ok'] = True
-    except Exception as error:
-        report['code'] = adapter.rejection(error)
+    except BlockingIOError:
+        report['code'] = 'BUSY'
+    except Exception:
+        report['code'] = 'CONFIG_INVALID'
     print(json.dumps(report))
     return int(not report['ok'])
 

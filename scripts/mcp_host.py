@@ -11,13 +11,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def registration(home, remove=False):
-    server = dict(command=str(home / 'current/bin/python'),
-                  args=['-I', str(home / 'current/serve.py'), 'serve', '--config', str(home / 'host.json')])
-    return dict(name='zloop', server=None if remove else server)
-
-
-def change(home, action):
+def change(home, action, launcher=None):
+    if action != 'uninstall' and (not launcher or not launcher.is_absolute()):
+        raise ValueError('absolute restricted launcher required')
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     current = home / 'current'
     with (home / 'install.lock').open('a') as lock:
@@ -29,7 +25,7 @@ def change(home, action):
             for release in home.glob('release-*'):
                 if (release / '.zloop-mcp').is_file() and not release.is_symlink():
                     shutil.rmtree(release)
-            return registration(home, remove=True)
+            return dict(name='zloop', server=None)
         if action == 'install' and current.is_symlink():
             raise FileExistsError('already installed, use upgrade')
         release = Path(tempfile.mkdtemp(dir=home, prefix='release-'))
@@ -57,20 +53,22 @@ def change(home, action):
             if current.resolve() != release:
                 shutil.rmtree(release)
             raise
-        return registration(home)
+        return dict(name='zloop', server=dict(command=str(launcher), args=[]))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['install', 'upgrade', 'uninstall', 'doctor', 'serve'])
     parser.add_argument('--home', type=Path, default=Path.home() / '.local/share/zloop-mcp')
+    parser.add_argument('--launcher', type=Path, help='absolute path to the provisioned receiver launcher')
     args = parser.parse_args()
     home = args.home.resolve()
     if args.action in ('doctor', 'serve'):
-        command = registration(home)['server']
-        command['args'][2] = args.action
-        return subprocess.call([command['command'], *command['args']])
-    print(json.dumps(change(home, args.action)))
+        return subprocess.call([home / 'current/bin/python', '-I', home / 'current/serve.py',
+                                args.action, '--config', home / 'host.json'])
+    if args.action != 'uninstall' and (not args.launcher or not args.launcher.is_absolute()):
+        parser.error('install and upgrade require an absolute --launcher path')
+    print(json.dumps(change(home, args.action, args.launcher)))
 
 
 if __name__ == '__main__':

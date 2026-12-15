@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -108,7 +109,13 @@ class Host(unittest.TestCase):
             ('tools/list', {}), ('invalid/method', {}), self.call('status', **self.args),
             self.call('receive', **self.args, workspace='/tmp'), self.call('list', thread='fake'),
             self.call('receive', requestId='BAD'), self.call('other'), self.call('list')])
-        self.assertEqual({t['name'] for t in tools['result']['tools']}, set(server.TOOLS))
+        request = dict(type='object', properties={'requestId': {'type': 'string', 'pattern': '^[0-9a-f]{64}$'}},
+                       required=['requestId'], additionalProperties=False)
+        empty = dict(type='object', properties={}, required=[], additionalProperties=False)
+        entries = tools['result']['tools']
+        self.assertEqual(len(entries), 3)
+        self.assertEqual({t['name']: t['inputSchema'] for t in entries},
+                         {'instruction_receive': request, 'instruction_status': request, 'instruction_list': empty})
         self.assertEqual(unknown['error']['code'], -32602)
         for reply, code in zip(calls[:-1], ['NOT_FOUND_OR_DENIED'] + ['INVALID_ARGUMENT'] * 3 + ['UNKNOWN_TOOL']):
             self.assertTrue(reply['result']['isError'])
@@ -177,7 +184,7 @@ class Host(unittest.TestCase):
             for endpoint in (first, second):
                 self.assertEqual([c.args for c in endpoint.call_args_list], [(self.rid, 'proof')] * 3)
 
-    def test_driver_receives_only_verified_install_params(self):
+    def prepare_install(self):
         driver = self.root / 'driver'
         params = parse(fixture.FIXTURE.read_bytes())['instruction']['params']
         params['profile'] = 'zloop.plugin.install/2'
@@ -193,8 +200,109 @@ class Host(unittest.TestCase):
         self.save('proof', self.t.sign())
         (self.root / 'consume').write_bytes(self.t.consume(dict(requestId=self.rid, **{
             k: self.t.item[k] for k in ('digest', 'audience', 'nonce')})))
+
+    def test_driver_receives_only_verified_install_params(self):
+        self.prepare_install()
         self.assertEqual(self.receive()['status'], 'succeeded')
         self.assertEqual(parse((self.root / 'executed').read_bytes()), self.t.item['params'])
+
+    def dispatch_local(self, call):
+        with patch.object(server, 'channel', return_value=call):
+            return server.invoke(self.root / 'host.json', 'instruction_receive', self.args)
+
+    def endpoint(self, rid, operation, body=None):
+        if operation == 'outcome':
+            return fixture.pack(dict(status=body['status']))
+        return (self.root / operation).read_bytes()
+
+    def test_no_slow_plan_after_final_clock_check(self):
+        self.prepare_install()
+        driver = server.run_driver
+        operations = []
+        dispatch = fixture.adapter.dispatch
+        now = self.t.now
+        launches = []
+
+        def traced(path, operation, data):
+            nonlocal now
+            stage = self.t.stages()[-1:]
+            operations.append((operation, stage))
+            if operation == 'plan' and stage == ['executing']:
+                now = self.t.item['expiresAt']
+            if operation == 'execute':
+                launches.append(now)
+            return driver(path, operation, data)
+
+        with patch.object(server, 'run_driver', traced), patch.object(
+                fixture.adapter, 'dispatch', lambda *a, **kw: dispatch(*a, clock=lambda: now, **kw)):
+            self.assertEqual(self.dispatch_local(self.endpoint)['status'], 'succeeded')
+        self.assertEqual(launches, [self.t.now])
+        self.assertEqual(operations, [('plan', []), ('plan', ['consumed']), ('execute', ['executing'])])
+
+    def test_delayed_final_plan_refuses_expired_install(self):
+        self.prepare_install()
+        driver = server.run_driver
+        dispatch = fixture.adapter.dispatch
+        now = self.t.now
+
+        def delayed(path, operation, data):
+            nonlocal now
+            if operation == 'plan' and self.t.stages():
+                now = self.t.item['expiresAt']
+            return driver(path, operation, data)
+
+        with patch.object(server, 'run_driver', delayed), patch.object(
+                fixture.adapter, 'dispatch', lambda *a, **kw: dispatch(*a, clock=lambda: now, **kw)):
+            reply = self.dispatch_local(self.endpoint)
+        self.assertEqual((reply['status'], reply['code']), ('refused', 'EXPIRED'))
+        self.assertFalse((self.root / 'executed').exists())
+        self.assertEqual(self.t.stages(), ['uncertain', 'consumed', 'refused'])
+
+    def test_multiple_fetch_urls(self):
+        self.git('remote', 'set-url', 'origin', 'local:changed')
+        self.git('config', '--add', 'remote.origin.url', 'local:test')
+        with self.assertRaises(server.Denied):
+            server.observed(self.binding)
+
+    def test_rewritten_fetch_url(self):
+        self.git('config', 'url.local:changed.insteadOf', 'local:test')
+        with self.assertRaises(server.Denied):
+            server.observed(self.binding)
+
+    def check_race(self, counter):
+        barrier = Barrier(2)
+        proof = fixture.pack(self.t.sign(count=counter))
+        consumes = []
+
+        def call(rid, operation, body=None):
+            if operation == 'proof':
+                barrier.wait(timeout=10)
+                return proof
+            if operation == 'consume':
+                consumes.append(rid)
+            return self.endpoint(rid, operation, body)
+
+        with patch.object(server, 'channel', return_value=call), ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: server.invoke(self.root / 'host.json', 'instruction_receive',
+                                                           self.args), range(2)))
+        self.assertEqual(consumes, [self.rid])
+        self.assertCountEqual([r.get('code', 'OK') for r in results], ['OK', 'SPENT'])
+
+    def test_zero_counter_race(self):
+        self.check_race(0)
+
+    def test_advancing_counter_race(self):
+        self.check_race(2)
+
+    def test_lost_outcome_is_not_a_replay(self):
+        def call(rid, operation, body=None):
+            if operation == 'outcome':
+                raise TimeoutError
+            return self.endpoint(rid, operation, body)
+
+        reply = self.dispatch_local(call)
+        self.assertEqual((reply['status'], reply['code']), ('succeeded', 'CHECK_STATUS'))
+        self.assertEqual(self.dispatch_local(call)['code'], 'SPENT')
 
     def test_file_changed_during_consume(self):
         def call(rid, operation, body=None):
@@ -223,16 +331,49 @@ class Host(unittest.TestCase):
                         self.assertIn(self.t.pins['audience'], report['audiences'])
                         self.assertEqual(report['version'], server.VERSION)
 
+    def check_bad_config(self):
+        from io import StringIO
+        path = self.root / 'host.json'
+        with patch.object(server, 'channel'), patch.object(sys, 'argv', ['host', 'doctor', '--config', str(path)]), \
+                patch('sys.stdout', new_callable=StringIO) as output:
+            self.assertEqual(server.main(), 1)
+            self.assertEqual(json.loads(output.getvalue())['code'], 'CONFIG_INVALID')
+
+    def test_doctor_missing_counter(self):
+        del self.t.pins['counter']
+        self.save('pins', self.t.pins)
+        self.check_bad_config()
+
+    def test_doctor_missing_audit(self):
+        with fixture.closing(fixture.adapter.connect(self.t.db)) as db:
+            db.execute('DROP TABLE audit')
+        self.check_bad_config()
+
+    def test_doctor_unwritable_ledger(self):
+        with fixture.closing(fixture.adapter.connect(self.t.db)) as db:
+            db.execute('PRAGMA query_only=ON')
+            with patch.object(fixture.adapter, 'connect', return_value=db):
+                self.check_bad_config()
+
+    def test_registration_requires_restricted_launcher(self):
+        with patch.object(mcp_host.subprocess, 'run'), patch.object(sys, 'argv', [
+                'host', 'install', '--home', str(self.root)]), patch('sys.stderr'), patch('sys.stdout'):
+            with self.assertRaises(SystemExit):
+                mcp_host.main()
+        self.assertFalse((self.root / 'current').exists())
+
     def test_upgrade_failure_and_uninstall_preserve_ledger(self):
         with patch.object(mcp_host.subprocess, 'run') as run:
-            self.assertNotIn('projectId', mcp_host.change(self.root, 'install'))
+            launcher = Path('/usr/local/bin/zloop-stdio')
+            payload = mcp_host.change(self.root, 'install', launcher)
+            self.assertEqual(payload, dict(name='zloop', server=dict(command=str(launcher), args=[])))
             old = (self.root / 'current').resolve()
             run.side_effect = OSError
             with self.assertRaises(OSError):
-                mcp_host.change(self.root, 'upgrade')
+                mcp_host.change(self.root, 'upgrade', launcher)
             self.assertEqual((self.root / 'current').resolve(), old)
             run.side_effect = None
-            mcp_host.change(self.root, 'upgrade')
+            mcp_host.change(self.root, 'upgrade', launcher)
             self.assertNotEqual((self.root / 'current').resolve(), old)
             self.assertIsNone(mcp_host.change(self.root, 'uninstall')['server'])
             self.assertFalse((self.root / 'current').is_symlink())
