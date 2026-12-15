@@ -159,9 +159,7 @@ dispatch requires the installed `subagent` tool (pi-subagents). See the
 
 ## Host-wide Instruction MCP
 
-The plugin ships one stdio receiver for all repositories on a host. Use a
-trusted release and Python 3.10+ under a dedicated receiver account. Run one
-command per lifecycle operation from the plugin root.
+Run from a trusted plugin release with Python 3.10+ as a dedicated receiver user.
 
 ```sh
 python3 scripts/mcp_host.py install
@@ -172,9 +170,8 @@ python3 scripts/mcp_host.py uninstall
 
 Install and upgrade stage the SDK in a separate environment, smoke-test imports,
 then switch the current release atomically. Restart clients after switching.
-Both print the same environment registration for T3's `t3_mcp_server_update`
-without a project ID. Apply it once through the host's authorized integration.
-Other hosts use the same command and args. Stop clients before uninstall and
+Apply the printed payload once via T3’s `t3_mcp_server_update` without projectId.
+Reuse command and args on other hosts. Stop clients before uninstall and
 apply its removal payload. The installer never edits agent settings or trust.
 Uninstall removes managed releases and retains the configuration, keys and ledger.
 For rollback, run upgrade from the previous trusted release.
@@ -182,8 +179,7 @@ For rollback, run upgrade from the previous trusted release.
 Provision `~/.local/share/zloop-mcp/host.json` separately. Use absolute paths,
 one protected host ledger initialized once by `instruction_adapter.initialize`,
 and existing receiver pins and TLS credentials. Keep these, the installed code,
-plans and drivers outside agent-writable directories. The following is a shape
-example with placeholder credentials.
+plans and drivers outside agent-writable directories. Example with placeholders follows.
 
 ```json
 {
@@ -201,6 +197,10 @@ example with placeholder credentials.
   }
 }
 ```
+
+For 2–8 repos provide cert and key per binding. Only an explicit proof denial
+allows lookup to continue on another channel. An outage or ambiguous match
+stops dispatch. Only the matching channel receives consume and outcome.
 
 Doctor checks the local TLS material, public keys, audience bindings and
 ledger access, and reports the plugin version and adapter path. It does not

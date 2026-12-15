@@ -19,7 +19,7 @@ from webauthn.helpers.decoded_public_key_to_cryptography import decoded_public_k
 
 import instruction_adapter as adapter
 from instruction_policy import Denied
-from instruction_receiver import receiver
+from instruction_receiver import ProofDenied, receiver
 from instruction_v2 import INSTRUCTION, decode, parse, require
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +36,28 @@ def channel(config):
     tls.load_cert_chain(config['cert'], config['key'], password=lambda: b'')
     require(re.fullmatch('[0-9a-f]{64}', config['serverPin']), 'invalid TLS pin')
     return receiver(config['host'], tls, config['serverPin'])
+
+
+def channels(config):
+    bindings = config['bindings']
+    require(1 <= len(bindings) <= 8, 'invalid binding count')
+    for audience, binding in bindings.items():
+        credentials = binding if len(bindings) > 1 or 'cert' in binding else config
+        yield audience, channel(dict(config, cert=credentials['cert'], key=credentials['key']))
+
+
+def lookup(config, rid):
+    match = None
+    for audience, call in channels(config):
+        try:
+            raw = call(rid, 'proof')
+        except ProofDenied:
+            continue
+        approval = parse(raw)['approval']
+        if match or approval['requestId'] != rid or approval['audience'] != audience:
+            return None
+        match = audience, call, raw
+    return match
 
 
 def pairing(config, audience):
@@ -135,12 +157,10 @@ def invoke(path, name, args):
         return rows[0] if rows else dict(code='NOT_FOUND_OR_DENIED')
     if rows:
         return dict(rows[0], code='SPENT')
-    call = channel(config)
-    raw = call(rid, 'proof')
-    approval = parse(raw)['approval']
-    audience = approval['audience']
-    if approval['requestId'] != rid or audience not in config['bindings']:
+    match = lookup(config, rid)
+    if not match:
         return dict(code='NOT_FOUND_OR_DENIED')
+    audience, call, raw = match
     binding = config['bindings'][audience]
 
     def pins():
@@ -201,7 +221,7 @@ def main():
     report = dict(version=VERSION, adapter=adapter.__file__, ok=False)
     try:
         config = parse(args.config.read_bytes())
-        channel(config)
+        list(channels(config))
         claims(config)
         ledger = Path(config['ledger'])
         require(ledger.with_name(ledger.name + '.lock').is_file(), 'missing lock')

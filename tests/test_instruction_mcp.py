@@ -54,7 +54,7 @@ class Host(unittest.TestCase):
         t.pins['roles'] = ['reader']
         self.binding = dict(workspace=str(self.repo), origin='local:test', repo='local:test', repoId='zloop',
                             pins=str(self.root / 'pins'), plan=str(self.root / 'plan'))
-        self.config = dict(installationId=t.pins['installationId'], ledger=str(t.db),
+        self.config = dict(cert='cert', key='key', installationId=t.pins['installationId'], ledger=str(t.db),
                            bindings={t.pins['audience']: self.binding})
         self.save('host.json', self.config)
         self.save('pins', t.pins)
@@ -156,6 +156,26 @@ class Host(unittest.TestCase):
         (self.repo / 'file').symlink_to(self.root / 'pins')
         with self.assertRaises(server.Denied):
             server.observed(self.binding)
+
+    def test_multi_repo_only_uses_unique_paired_channel(self):
+        from unittest.mock import Mock
+        aud = self.t.pins['audience']
+        other = aud.replace(':zloop:', ':other:')
+        proof = (self.root / 'proof').read_bytes()
+        self.binding.update(cert='one', key='first')
+        self.config['bindings'][other] = dict(self.binding, cert='two', key='second')
+        first = Mock(return_value=proof)
+        second = Mock(side_effect=server.ProofDenied())
+        with patch.object(server, 'channel', side_effect=lambda c: {'one': first, 'two': second}[c['cert']]):
+            self.assertEqual(server.lookup(self.config, self.rid), (aud, first, proof))
+            second.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                server.lookup(self.config, self.rid)
+            second.side_effect = None
+            second.return_value = fixture.pack(dict(approval=dict(audience=other, requestId=self.rid)))
+            self.assertIsNone(server.lookup(self.config, self.rid))
+            for endpoint in (first, second):
+                self.assertEqual([c.args for c in endpoint.call_args_list], [(self.rid, 'proof')] * 3)
 
     def test_driver_receives_only_verified_install_params(self):
         driver = self.root / 'driver'
