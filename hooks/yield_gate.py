@@ -103,15 +103,20 @@ def script(name):
     return module
 
 
-def main_checkout(cwd):
-    """The main checkout holding cwd, None outside any repository; raises when git cannot tell."""
+def git_common_dir(cwd):
     result = subprocess.run(['git', '-C', str(cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
                             capture_output=True, text=True, timeout=5, env=dict(os.environ, LC_ALL='C'))
     if result.returncode == 0:
-        return Path(result.stdout.strip()).parent
+        return Path(result.stdout.strip())
     if 'not a git repository' in result.stderr:
         return None
     raise RuntimeError(f'git rev-parse exited {result.returncode}: {result.stderr.strip()}')
+
+
+def main_checkout(cwd):
+    """The main checkout holding cwd, None outside any repository; raises when git cannot tell."""
+    common = git_common_dir(cwd)
+    return common.parent if common else None
 
 
 def nested_checkouts(cwd):
@@ -136,14 +141,20 @@ def nested_checkouts(cwd):
         try:
             if not (path / '.git').exists():
                 return False
-            root = main_checkout(path)
+            common = git_common_dir(path)
             worktree = path.resolve()
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
             return False
-        if root is not None:
-            for checkout in (root, worktree):
-                if checkout not in roots:
-                    roots.append(checkout)
+        if common is not None:
+            if worktree not in roots:
+                roots.append(worktree)
+            # Separate metadata can live inside an unrelated repository.
+            candidate = common.parent
+            try:
+                if candidate not in roots and (candidate / '.git').exists() and git_common_dir(candidate) == common:
+                    roots.append(candidate)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                pass
         return True
 
     for child in children(Path(cwd) / '.scratch'):
@@ -163,7 +174,7 @@ def gaps(cwd, session=None):
         named = set()
         cards = []
         for nested in nested_checkouts(cwd):
-            cards += unfinished_runs(nested, session, named)
+            cards += unfinished_runs(nested, session, named, nested=True)
         return [], cards
     pane = os.environ.get('HERDR_PANE_ID')
     module, missing, runs = None, [], {}
@@ -436,12 +447,16 @@ def owns_run(session, state, path):
     return session in life.card_sessions(state) and (life.confirmed(state) or script('state_files').local_probe(state, path))
 
 
-def unfinished_runs(root, session, named):
+def unfinished_runs(root, session, named, *, nested=False):
     """Check this session's run cards for active waits, board gaps and delivery evidence, adding to `named` each
     workstream whose recorded delivery its local board refuses."""
     missing = []
     life, control_api, state_fields = lifecycle(), script('run_control'), script('state_files').state_fields
+    if nested and (root / '.scratch').is_symlink():
+        return []
     for path in control_api.cards(root):
+        if nested and (path.parent.is_symlink() or path.is_symlink() or control_api.location(path).is_symlink()):
+            continue
         try:
             control = control_api.read(path)
         except (OSError, ValueError) as error:
@@ -782,6 +797,8 @@ def count_hold(cwd, session, missing):
     pane = os.environ.get('HERDR_PANE_ID')
     key = f'session-{session}' if session else f'pane-{pane}' if pane else 'anonymous'
     path = root / HOLDS / f"{quote(key, safe='')}.json"
+    if any(part.is_symlink() for part in (root / '.scratch', path.parent, path, path.with_name(path.name + '.lock'))):
+        return bool(missing), None
     if not missing and not path.parent.is_dir():
         return False, None
     path.parent.mkdir(parents=True, exist_ok=True)

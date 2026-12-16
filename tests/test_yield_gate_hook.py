@@ -2372,6 +2372,56 @@ class AutopilotCardHold(GateRepo):
         path = support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
         self.assertEqual(self.check(cwd=scratch, session='host-1'), [self.gap(path)])
 
+    def test_a_scratch_cwd_does_not_scan_the_metadata_parent(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        repo = scratch / '.scratch/project'
+        repo.mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', '--separate-git-dir', str(scratch / 'metadata'), str(repo)], check=True)
+        support.run_card(scratch / '.scratch/stray/autopilot.md', 'stray', phase='refine', session='host-1')
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [])
+        self.card(session='host-1')
+        other = scratch / '.scratch/other'
+        support.git(scratch, 'init', '-q', '--separate-git-dir', str(self.repo / 'metadata'), str(other))
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [])
+
+    def test_a_scratch_cwd_checks_the_main_repo_of_a_linked_checkout(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        repo = scratch / '.scratch/project'
+        repo.parent.mkdir(parents=True)
+        support.git(self.repo, 'commit', '-q', '--allow-empty', '-m', 'start')
+        support.git(self.repo, 'worktree', 'add', '-q', '--detach', str(repo))
+        path = self.card(session='host-1')
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [self.gap(path)])
+
+    def test_a_scratch_cwd_ignores_a_linked_workstream_in_a_checkout(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        repo = scratch / '.scratch/project'
+        (repo / '.scratch').mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        (repo / '.scratch/link').symlink_to(self.card(session='host-1').parent)
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [])
+
+    def test_a_scratch_cwd_leaves_linked_counter_directories_untouched(self):
+        gate = support.load_script(HOOK)
+        for relative in ('.scratch', '.scratch/holds'):
+            with self.subTest(relative=relative):
+                scratch = Path(self.tmp.name) / ('scratch-' + Path(relative).name)
+                link = scratch / relative
+                link.parent.mkdir(parents=True, exist_ok=True)
+                target = Path(self.tmp.name) / link.name
+                target.mkdir()
+                link.symlink_to(target)
+                record = scratch / '.scratch/holds/session-host-1.json'
+                record.parent.mkdir(exist_ok=True)
+                saved = json.dumps({'gaps': ['gap'], 'holds': gate.MAX_HOLDS})
+                record.write_text(saved)
+                self.assertIsNone(self.stop(cwd=scratch, session='host-1'))
+                self.assertTrue(record.exists())
+                self.assertEqual(gate.count_hold(scratch, 'host-1', ['gap']), (True, None))
+                self.assertEqual(record.read_text(), saved)
+                self.assertEqual(list(record.parent.iterdir()), [record])
+                link.unlink()
+
     def test_a_scratch_cwd_ignores_directory_links_at_each_level(self):
         scratch = (Path(self.tmp.name) / 'scratch').resolve()
         self.card(session='host-1')
