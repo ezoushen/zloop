@@ -82,8 +82,9 @@ An `ok <UTC time> local` result requires a full or direct card with `confirmed-b
 a local board and no PR-only restriction. For direct mode use `confirm --confirmed-by human`
 with the user's words. In a committed checkout with no remotes, native confirmation saves
 `local-confirmation.json` beside the card. Check for it before adoption.
-If missing, confirm again before probing an unmanaged card. For a managed card without
-a receipt, record the blocker and start a fresh card for local delivery.
+If the receipt is missing, confirm again only on an unmanaged human or by-rule card
+in its original bound T3 thread. With no current binding or an adopted card, record
+the blocker and confirm a fresh card in T3. Preserve any PR-only restriction.
 A local success sets `publish-route: local`. Only a successful GitHub probe switches it
 back to GitHub. Phase changes to dispatch or pr and the Stop hook recheck
 eligibility and the [checkout](../../standards/pr.md#probe-the-publish-route-first).

@@ -369,6 +369,20 @@ def delivery_gap(root, slug, lead, tail):
     return [f"{lead}{'; '.join(problems)}{tail}"] if problems else []
 
 
+def diagnostic_states(path):
+    """Read canonical and visible State for attributing holds only, even when the projection is invalid."""
+    control, files = script('run_control'), script('state_files')
+    try:
+        saved = files.state_fields(control.canonical(path)['card_text'])
+    except (OSError, ValueError):
+        saved = {}
+    try:
+        view = files.state_fields(control.observed(path, errors='replace') or '', validate_authority=False)
+    except OSError:
+        view = {}
+    return saved, view
+
+
 def unfinished_runs(root, session, named):
     """Check this session's run cards for active waits, board gaps and delivery evidence, adding to `named` each
     workstream whose recorded delivery its local board refuses."""
@@ -378,14 +392,7 @@ def unfinished_runs(root, session, named):
         try:
             control = control_api.read(path)
         except (OSError, ValueError) as error:
-            try:
-                view = state_fields(control_api.observed(path, errors='replace') or '', validate_authority=False)
-            except OSError:
-                view = {}
-            try:
-                saved = state_fields(control_api.canonical(path)['card_text'])
-            except (OSError, ValueError):
-                saved = {}
+            saved, view = diagnostic_states(path)
             owned = session in life.card_sessions(saved) and life.confirmed(saved)
             if owned or (session in life.card_sessions(view) and life.confirmed(view)):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
@@ -774,10 +781,8 @@ def local_run_root(cwd, session, known=None):
         if root == known:
             break
         for path in control.cards(root):
-            try:
-                state = files.state_fields(control.canonical(path)['card_text'])
-            except (OSError, ValueError):
-                state = life.card_state(path)
+            saved, view = diagnostic_states(path)
+            state = saved or view
             if (session in life.card_sessions(state) and life.confirmed(state)
                     and files.local_probe(state) and state.get('terminal') not in life.PAUSED):
                 return root

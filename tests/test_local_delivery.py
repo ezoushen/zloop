@@ -218,8 +218,15 @@ class LocalDelivery(GateRepo):
         self.git('init', '-q', '--separate-git-dir', self.repo.parent / 'metadata.git')
         self.assertTrue(state_files.local_checkout(self.card))
         self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        original = self.card.read_text()
+        self.card.write_text(original + 'confirmed-by: human\n')
+        self.assertIn('Duplicate confirmed-by', self.stop(session='host-1')['reason'])
+        self.card.write_text(original)
         self.cli('run_control', 'adopt', self.card, '--source', 'confirmation')
         self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        (self.work / 'autopilot-control.json').unlink()
+        for _ in range(5):
+            self.assertIn('control record is missing', self.stop(session='host-1')['reason'])
 
     def test_git_discovery_failure_keeps_only_the_owners_local_hold(self):
         self.confirm()
