@@ -6,16 +6,16 @@ words>"`, `autopilot_card.py phase <card> <align|refine|dispatch|pr>`, or `autop
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
-A confirmation records its human, relayed, attested, or by-rule source and the words on `confirmed:`
-(on a `mode: direct` or `mode: assume` card, as `by rule` with
-what the user typed, since such a run asks nothing). An assume card confirmed by rule is refused words without
+A confirmation records its human, relayed, attested, or by-rule source and the words on `confirmed:`.
+Direct and assume cards default to `by rule`. Local delivery requires a verified human response, so direct
+runs use `--confirmed-by human` for that route. An assume card confirmed by rule is refused words without
 `--assume`, and a direct card words with it; an assume card is written `delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
 `intent-thread:` records the T3 conversation for later human decisions. A direct card whose local board holds more
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
 refused dispatch and pr until `confirm --words` records the user's words.
 
-Rewrites the lines of the card's `## State` section in place and nothing else, so a Goal quoting `auto-merge:` is
-left alone. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
+Only the card's `## State` section changes. Human confirmation on a local board in a committed checkout without
+remotes also saves `local-confirmation.json` beside the card. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
 its `terminal:` state and date to `history:` and clears `terminal:`. A card that has not ended keeps its history. `phase:` is left as
 recorded: a run that ends keeps the phase it stopped in.
 
@@ -52,7 +52,7 @@ PHASES = ('align', 'refine', 'dispatch', 'pr')
 TICKETS = Path(__file__).resolve().parent / 'next_tickets.py'
 PUBLISH_PROBE = Path(__file__).resolve().parent / 'publish_probe.py'
 MODES = ('full', 'direct', 'assume')
-BY_RULE = ('direct', 'assume')  # Confirmed by the rule that chose the path, not by the user's words.
+BY_RULE = ('direct', 'assume')  # Default when no explicit source is supplied.
 DIRECT_TICKETS = 2  # A direct run finishes at most this many tickets; more is the full path.
 
 

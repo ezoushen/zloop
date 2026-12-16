@@ -119,6 +119,11 @@ class LocalDelivery(GateRepo):
         review.write_bytes(b'\xff')
         for _ in range(5):
             self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        projection = self.card.read_bytes()
+        self.card.write_bytes(projection + b'\n')
+        for _ in range(5):
+            self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        self.card.write_bytes(projection)
         review.write_bytes(verified)
         self.assertIsNone(self.stop(session='host-1'))
         self.git('remote', 'add', 'late', 'unused')

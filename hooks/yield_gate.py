@@ -384,7 +384,9 @@ def unfinished_runs(root, session, named):
                 saved = {}
             owned = session in life.card_sessions(saved) and life.confirmed(saved)
             if owned or (session in life.card_sessions(view) and life.confirmed(view)):
-                gap_type = Required if owned and not saved.get('terminal') else Unchecked
+                # A diverged projection cannot establish a local delivery, even after a recorded end.
+                local = script('state_files').local_probe(saved or view)
+                gap_type = Required if local or (owned and not saved.get('terminal')) else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))
             continue
         state = state_fields(control['card_text']) if control else life.card_state(path)

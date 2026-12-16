@@ -60,7 +60,7 @@ Decisions made without the user are rows in `.scratch/<slug>/ledger.md`; open on
 confirmed: no | <date> "<the user's words>"
 session: <bound host session IDs, comma-separated>
 auto-merge: no
-mode: full | direct | assume   (`direct`: one or two tickets, no interview; `assume`: the user's `--assume`, no interview; `confirm` records both `by rule` with what the user typed)
+mode: full | direct | assume   (`direct`: one or two tickets, no interview; `assume`: the user's `--assume`, no interview; both default to `by rule`, but local direct delivery requires `--confirmed-by human`)
 board: local | <the tracker's URL>
 dispatch-effort: medium
 review-effort: high   (`low` on a direct card unless a level flag sets another)
@@ -75,7 +75,7 @@ resume: `autopilot --take-over` after <what the user must do>
 `confirmed-by:` and `delivery:` are optional State fields. Write each at most once.
 <!-- rule-ref: pr.publish-probe-before-dispatch -->
 `publish-probe:` is an optional State field that `publish_probe.py <card>` writes, as
-`<ok|failed> <UTC time> <remote or reason>`; `autopilot_card.py phase` enforces the
+`<ok|failed> <UTC time> <local, GitHub owner/repo or reason>`; `autopilot_card.py phase` enforces the
 [PR standard's rule](../../standards/pr.md#probe-the-publish-route-first) on it.
 
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
