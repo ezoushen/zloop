@@ -57,7 +57,7 @@ def state_fields(text, *, validate_authority=True):
 
 
 def local_checkout(card):
-    """Only an exact committed checkout root with a successful, empty remote listing qualifies."""
+    """Match the local board’s main checkout requirement, then require a commit and no remotes."""
     repo = Path(card).resolve().parents[2]
 
     def git(*args):
@@ -65,6 +65,7 @@ def local_checkout(card):
 
     try:
         return (git('rev-parse', '--show-toplevel') == f'{repo}\n'
+                and git('rev-parse', '--path-format=absolute', '--git-common-dir') == f'{repo}/.git\n'
                 and bool(git('rev-parse', '--verify', 'HEAD^{commit}').strip()) and not git('remote'))
     except (OSError, subprocess.SubprocessError, ValueError):
         return False

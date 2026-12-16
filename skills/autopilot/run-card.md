@@ -80,7 +80,7 @@ resume: `autopilot --take-over` after <what the user must do>
 
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
 a local board and no PR-only restriction. For direct mode use `confirm --confirmed-by human`
-with the user's words. In a committed checkout with no remotes, native confirmation saves
+with the user's words. In the local board’s main checkout with a commit and no remotes, native confirmation saves
 `local-confirmation.json` beside the card. Check for it before adoption.
 If the receipt is missing, confirm again only on an unmanaged human or by-rule card
 in its original bound T3 thread. With no current binding or an adopted card, record

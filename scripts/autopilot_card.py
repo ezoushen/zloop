@@ -14,8 +14,8 @@ runs use `--confirmed-by human` for that route. An assume card confirmed by rule
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
 refused dispatch and pr until `confirm --words` records the user's words.
 
-Only the card's `## State` section changes. Human confirmation on a local board in a committed checkout without
-remotes also saves `local-confirmation.json` beside the card. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
+Only the card's `## State` section changes. Human confirmation in a committed main checkout supported by the local
+board with no remotes also saves `local-confirmation.json` beside the card. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
 its `terminal:` state and date to `history:` and clears `terminal:`. A card that has not ended keeps its history. `phase:` is left as
 recorded: a run that ends keeps the phase it stopped in.
 

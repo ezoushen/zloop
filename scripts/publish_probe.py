@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Learn whether a run can publish its work before it does the work: `publish_probe.py <card>`.
 
-A human-confirmed local board in a committed checkout with no remotes can record local delivery eligibility.
+A human-confirmed local board in its supported main checkout with a commit and no remotes can deliver locally.
 Otherwise checks, from the repository holding the card's `.scratch/<slug>/` folder and without changing anything, local or
 remote, that `origin` names a GitHub repository, that `git push --dry-run --no-verify` (no push hook runs) of the
 workstream branch (`HEAD` while the branch does not exist yet) to `origin` succeeds over the SSH command the user
