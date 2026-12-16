@@ -73,7 +73,8 @@ take-over <card> [--effort <level>] [--dispatch-effort <level>]
 [--review-effort <level>]`. It keeps the card's levels unless a level flag is
 given. It moves the terminal state to `history:`, clears `terminal:` and its
 previous merge authorization, and retains the phase. It rewrites `session:` to the host sessions exported
-here and the T3 thread, and refuses a shell that exports no host session; run it even when the card is
+here and the T3 thread, and refuses a shell that exports no host session unless an attestation authorizes it;
+run it even when the card is
 active and its goal is unchanged, so the card names the host session that runs it.
 
 ## Take over a managed run

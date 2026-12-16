@@ -368,7 +368,7 @@ def main():
                     proof = human_intent.verify(args.card, original, 'take-over', 'autopilot --take-over', bound_thread,
                                                 target=target, provider_sessions=provider_sessions, consumed=consumed)
                     item = proof['item']
-                if not provider_sessions:
+                if args.attestation is None and not provider_sessions:
                     sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): take over from the '
                              'shell of the host session that runs this autopilot')
                 proposed = run_control.fields(proposed, {'take-over-item': item})
