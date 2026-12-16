@@ -211,6 +211,16 @@ class LocalDelivery(GateRepo):
         self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)
         self.assertIn('local publish probe', ' '.join(self.check(session='host-1')))
 
+    def test_separate_git_directory_preserves_the_local_hold(self):
+        self.confirm()
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+        self.git('init', '-q', '--separate-git-dir', self.repo.parent / 'metadata.git')
+        self.assertTrue(state_files.local_checkout(self.card))
+        self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        self.cli('run_control', 'adopt', self.card, '--source', 'confirmation')
+        self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+
     def test_git_discovery_failure_keeps_only_the_owners_local_hold(self):
         self.confirm()
         self.cli('publish_probe', self.card)

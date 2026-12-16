@@ -116,7 +116,7 @@ def gaps(cwd, session=None):
     how to clear it)."""
     root = main_checkout(cwd)
     if root is None:
-        if owns_local_run(cwd, session):
+        if local_run_root(cwd, session):
             return [], [Required('cannot verify the Git checkout for local delivery')]
         return [], []
     pane = os.environ.get('HERDR_PANE_ID')
@@ -152,6 +152,8 @@ def gaps(cwd, session=None):
     readable_runs = {state: run for state, run in runs.items() if not isinstance(run, Exception)}
     named = set()
     stale, cards = stale_tabs(pane, session, readable_runs), unfinished_runs(root, session, named)
+    if local_root := local_run_root(cwd, session, root):
+        cards += unfinished_runs(local_root, session, set())
     return (missing + unregistered(root, pane, session, readable_runs, siblings=not os.environ.get('ZLOOP_WORKER')),
             stale + undelivered(root, pane, session, named) + cards + unreviewed(root, pane, session))
 
@@ -762,13 +764,15 @@ def reason(workers, own, session=None):
     return message + ' '.join(advice)
 
 
-def owns_local_run(cwd, session):
-    """When Git cannot locate the checkout, a nearby card can require a hold, never authorize delivery."""
+def local_run_root(cwd, session, known=None):
+    """Locate an owned local card outside the inferred main checkout, including with separate Git metadata."""
     if not session:
-        return False
+        return None
     cwd = Path(cwd).resolve()
     life, control, files = lifecycle(), script('run_control'), script('state_files')
     for root in (cwd, *cwd.parents):
+        if root == known:
+            break
         for path in control.cards(root):
             try:
                 state = files.state_fields(control.canonical(path)['card_text'])
@@ -776,10 +780,10 @@ def owns_local_run(cwd, session):
                 state = life.card_state(path)
             if (session in life.card_sessions(state) and life.confirmed(state)
                     and files.local_probe(state) and state.get('terminal') not in life.PAUSED):
-                return True
+                return root
         if (root / '.git').exists():
             break
-    return False
+    return None
 
 
 def stop_gaps(cwd, session, closing=True):
@@ -788,7 +792,7 @@ def stop_gaps(cwd, session, closing=True):
     try:
         workers, own = gaps(cwd, session)
     except Exception as error:
-        gap_type = Required if owns_local_run(cwd, session) else Unchecked
+        gap_type = Required if local_run_root(cwd, session) else Unchecked
         workers, own = [gap_type(f'could not check workers: {error}')], []
     return workers, own + closed
 
