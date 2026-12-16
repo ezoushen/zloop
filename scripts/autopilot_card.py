@@ -348,6 +348,7 @@ def main():
                     proposed = run_control.fields(proposed, {'confirmation-item': proof['item']})
                     candidate_thread = proof['thread']
                     if values.get('board') == 'local' and state_files.local_checkout(args.card):
+                        proposed = run_control.fields(proposed, {'publish-route': 'pending-local', 'publish-probe': ''})
                         decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread})
                         receipt = {'binding': state_files.confirmation_binding(args.card, decision),
                                    'challenge': proof['challenge']}

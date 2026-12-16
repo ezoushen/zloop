@@ -48,12 +48,17 @@ def probe(card):
     repo, branch = card.resolve().parents[2], run_control.workstream_branch(card.parent)
     try:
         remote = pr_safety.repository(cwd=repo)
-    except human_intent.WaitingOnUser:
+    except human_intent.WaitingOnUser as error:
+        # get-url exits 2 for a missing remote. Other lookup failures cannot select a local route.
+        if not isinstance(error.__cause__, subprocess.CalledProcessError) or error.__cause__.returncode != 2:
+            return False, 'origin is not a GitHub repository'
         managed = run_control.read(card)
         fields = state_files.state_fields(managed['card_text'] if managed else card.read_text())
         if state_files.local_eligible(card, fields):
             return True, 'local'
         return False, 'origin is not a GitHub repository'
+    if not ssh_is_configured(repo):
+        os.environ['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
     try:
         pr_safety.command('git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}', cwd=repo)
         source = f'refs/heads/{branch}'
@@ -77,8 +82,6 @@ def main():
     args = parser.parse_args()
     # Nothing may wait for a person: git and gh fail instead of prompting.
     os.environ.update(GIT_TERMINAL_PROMPT='0', GH_PROMPT_DISABLED='1')
-    if not ssh_is_configured(args.card.resolve().parents[2]):
-        os.environ['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
     ok, detail = probe(args.card)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     value = f'{"ok" if ok else "failed"} {stamp} {" ".join(detail.split())}'

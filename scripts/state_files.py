@@ -97,7 +97,7 @@ def local_eligible(card, fields):
 def local_probe(fields):
     """The route survives a damaged result or failed reprobe until a successful GitHub probe."""
     probe = fields.get('publish-probe', '')
-    return (fields.get('publish-route') == 'local'
+    return (fields.get('publish-route') in ('pending-local', 'local')
             or (probe.startswith('ok') and not re.fullmatch(r'ok \S+ [\w.-]+/[\w.-]+', probe)
                 and bool(re.search(r'\slocal', probe, re.I))))
 
@@ -107,6 +107,9 @@ def local_problem(card, fields, terminal=''):
     probe = fields.get('publish-probe', '')
     if not local_probe(fields):
         return None
+    if fields.get('publish-route') == 'pending-local':
+        # Adoption before the first probe is allowed, delivery is not.
+        return 'local publish probe has not passed' if probe or terminal else None
     try:
         stamp = datetime.datetime.strptime(probe, 'ok %Y-%m-%dT%H:%M:%SZ local')
     except ValueError:

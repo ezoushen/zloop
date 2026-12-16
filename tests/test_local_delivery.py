@@ -187,8 +187,25 @@ class LocalDelivery(GateRepo):
         self.assertFalse(state_files.local_checkout(nested))
         self.cli('publish_probe', nested, code=1)
         wrapper = self.bin / 'git'
-        wrapper.write_text(wrapper.read_text().replace('#!/bin/sh\n', '#!/bin/sh\n[ "$*" = remote ] && exit 2\n'))
+        original = wrapper.read_text()
+        for query in ('remote', 'remote get-url origin'):
+            with self.subTest(query=query):
+                fail = f'#!/bin/sh\n[ "$*" = "{query}" ] && exit 128\n'
+                wrapper.write_text(original.replace('#!/bin/sh\n', fail))
+                self.cli('publish_probe', self.card, code=1)
+
+    def test_failed_first_probe_cannot_end_or_adopt_as_delivered(self):
+        self.confirm()
+        wrapper = self.bin / 'git'
+        original = wrapper.read_text()
+        wrapper.write_text(original.replace('#!/bin/sh\n', '#!/bin/sh\n[ "$*" = remote ] && exit 128\n'))
         self.cli('publish_probe', self.card, code=1)
+        wrapper.write_text(original)
+        failed = self.card.read_text()
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch', code=1)
+        self.card.write_text(failed.replace('terminal:', 'terminal: delivered-local').replace('evidence:', 'evidence: x'))
+        self.assertIn('local publish probe', self.stop(session='host-1')['reason'])
+        self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
 
     def test_local_result_is_rechecked_at_phase_stop_and_adoption(self):
         self.confirm()
