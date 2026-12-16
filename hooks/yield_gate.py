@@ -390,9 +390,8 @@ def unfinished_runs(root, session, named):
         state = state_fields(control['card_text']) if control else life.card_state(path)
         if not (session in life.card_sessions(state) and life.confirmed(state)):
             continue
-        # Before the terminal shortcut: a run that wrote its confirmation by hand can also end itself by hand. The probe
-        # holds only a live run, as the probe cannot change an ended one. A managed card's State is held to its canonical
-        # record instead, where neither named command could clear it.
+        # Check legacy confirmation before the terminal shortcut. A local result also limits
+        # which terminal can release Stop, including after adoption or a failed reprobe.
         local = script('state_files').local_probe(state)
         if not control:
             cards = script('autopilot_card')

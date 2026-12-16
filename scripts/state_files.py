@@ -56,32 +56,49 @@ def state_fields(text, *, validate_authority=True):
     return fields
 
 
-def local_eligible(card, fields):
-    """Require positive evidence of a human mandate and a committed checkout with no remotes."""
-    confirmed = fields.get('confirmed', '')
-    if (fields.get('mode') not in ('full', 'direct') or fields.get('board') != 'local'
-            or not fields.get('confirmation-item') or not fields.get('intent-thread')
-            or fields.get('delivery') or fields.get('confirmed-by') != 'human'
-            or not re.fullmatch(r'\d{4}-\d\d-\d\d "\S+(?: \S+)*"', confirmed)):
-        return False
+def local_checkout(card):
+    """Only an exact committed checkout root with a successful, empty remote listing qualifies."""
     repo = Path(card).resolve().parents[2]
 
     def git(*args):
         return subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True, text=True, timeout=5).stdout
 
     try:
-        datetime.date.fromisoformat(confirmed[:10])
         return (git('rev-parse', '--show-toplevel') == f'{repo}\n'
                 and bool(git('rev-parse', '--verify', 'HEAD^{commit}').strip()) and not git('remote'))
     except (OSError, subprocess.SubprocessError, ValueError):
         return False
 
 
+def confirmation_binding(card, fields):
+    """Bind the local intent receipt to the card and the human decision that confirm verified."""
+    keys = ('confirmed', 'confirmed-by', 'confirmation-item', 'intent-thread', 'mode', 'board', 'delivery')
+    return {'card': str(Path(card).resolve()), **{key: fields.get(key, '') for key in keys}}
+
+
+def local_eligible(card, fields):
+    """Recheck the verified decision without requiring the original T3 turn to still be active."""
+    confirmed = fields.get('confirmed', '')
+    if (not fields.get('confirmation-item') or not fields.get('intent-thread')
+            or not re.fullmatch(r'\d{4}-\d\d-\d\d "\S+(?: \S+)*"', confirmed)
+            or fields.get('mode') not in ('full', 'direct') or fields.get('board') != 'local'
+            or fields.get('delivery') or fields.get('confirmed-by') != 'human'):
+        return False
+    try:
+        datetime.date.fromisoformat(confirmed[:10])
+        receipt = json.loads(Path(card).with_name('local-confirmation.json').read_text())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(receipt, dict) and receipt.get('binding') == confirmation_binding(card, fields)
+            and bool(re.fullmatch('[a-f0-9]{64}', str(receipt.get('challenge')))) and local_checkout(card))
+
+
 def local_probe(fields):
-    """Recognize local results, including damaged ones, without claiming a GitHub owner/repository."""
+    """The route survives a damaged result or failed reprobe until a successful GitHub probe."""
     probe = fields.get('publish-probe', '')
-    return (probe.startswith('ok') and not re.fullmatch(r'ok \S+ [\w.-]+/[\w.-]+', probe)
-            and bool(re.search(r'\slocal', probe, re.I)))
+    return (fields.get('publish-route') == 'local'
+            or (probe.startswith('ok') and not re.fullmatch(r'ok \S+ [\w.-]+/[\w.-]+', probe)
+                and bool(re.search(r'\slocal', probe, re.I))))
 
 
 def local_problem(card, fields, terminal=''):

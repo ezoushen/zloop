@@ -78,8 +78,11 @@ resume: `autopilot --take-over` after <what the user must do>
 [PR standard's rule](../../standards/pr.md#probe-the-publish-route-first) on it.
 
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
-the confirmation item and intent thread, a local board and no PR-only restriction. For direct mode use
-`confirm --confirmed-by human` with the user’s words and native confirmation. Phase changes to dispatch or pr and the Stop hook recheck
+a local board and no PR-only restriction. For direct mode use `confirm --confirmed-by human`
+with the user's words. In a committed checkout with no remotes, native confirmation saves
+`local-confirmation.json` beside the card. If missing, confirm again before probing.
+A local success sets `publish-route: local`. Only a successful GitHub probe switches it
+back to GitHub. Phase changes to dispatch or pr and the Stop hook recheck
 eligibility and the [checkout](../../standards/pr.md#probe-the-publish-route-first).
 Repeat the probe after changes. Only [local delivery](../pr/SKILL.md#delivery-without-a-pr)
 can complete this route.

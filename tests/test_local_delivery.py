@@ -7,6 +7,7 @@ import sys
 import unittest
 
 import support
+import state_files
 from gate_case import GateRepo
 from t3_intent_fixture import T3Read
 
@@ -91,6 +92,15 @@ class LocalDelivery(GateRepo):
             self.card.write_text(ended)
             self.assertEqual(self.stop(session='host-1')['decision'], 'block')
             self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
+        self.git('branch', '-f', 'main', head)
+        self.git('switch', 'main')
+        self.git('branch', '-D', 'feat/run')
+        self.card.write_text(live.replace('terminal:', 'terminal: delivered-local').replace(
+            'evidence:', f'evidence: feat/run: {head} delivery passed'))
+        self.assertIn('local delivery branch', self.stop(session='host-1')['reason'])
+        self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
+        self.git('switch', '-c', 'feat/run')
+        self.git('branch', '-f', 'main', self.base)
         self.card.write_text(live)
         state = json.loads(self.cli('run_control', 'adopt', self.card, '--source', 'confirmed card'))
         (reports / 'dispatch.md').rename(reports / 'pending.md')
@@ -117,7 +127,8 @@ class LocalDelivery(GateRepo):
         return support.run_card(self.card, **fields)
 
     def test_only_human_local_cards_pass(self):
-        for changes in ({'mode': 'assume'}, {'confirmation-item': ''}, {'intent-thread': ''}, {'confirmed': 'no'}, {'confirmed': '2026-10-27 by rule "go"'},
+        for changes in ({}, {'mode': 'assume'}, {'confirmation-item': ''}, {'intent-thread': ''},
+                        {'confirmed': 'no'}, {'confirmed': '2026-10-27 by rule "go"'},
                         {'board': 'https://example.org'}, {'delivery': 'pr-only'}, {'confirmed-by': 'relayed(A)'},
                         {'confirmed-by': f'attested(chat:confirm:{"a"*64}:1:{"b"*32})'}):
             with self.subTest(changes=changes):
@@ -129,7 +140,7 @@ class LocalDelivery(GateRepo):
         self.cli('autopilot_card', 'phase', self.card, 'dispatch')
 
     def test_no_remote_is_a_positive_git_result(self):
-        self.human_card()
+        self.confirm()
         for name, url in [('other', 'https://github.com/acme/widgets'), ('origin', 'git@gitlab.com:a/b'),
                           ('origin', 'git@alias:a/b'), ('origin', 'https://github.com/a/b/tree/main'),
                           ('origin', str(self.bin / 'bare.git'))]:
@@ -137,34 +148,44 @@ class LocalDelivery(GateRepo):
                 self.git('remote', 'add', name, url)
                 self.cli('publish_probe', self.card, code=1)
                 self.git('remote', 'remove', name)
+        self.assertTrue(state_files.local_checkout(self.card))
         nested = self.repo / 'child/.scratch/run/autopilot.md'
         nested.parent.mkdir(parents=True)
         nested.write_text(self.card.read_text())
+        self.assertFalse(state_files.local_checkout(nested))
         self.cli('publish_probe', nested, code=1)
         self.git('init', '-q', 'child')
+        self.assertFalse(state_files.local_checkout(nested))
         self.cli('publish_probe', nested, code=1)
         wrapper = self.bin / 'git'
         wrapper.write_text(wrapper.read_text().replace('#!/bin/sh\n', '#!/bin/sh\n[ "$*" = remote ] && exit 2\n'))
         self.cli('publish_probe', self.card, code=1)
 
     def test_local_result_is_rechecked_at_phase_stop_and_adoption(self):
-        self.cli('publish_probe', self.human_card())
+        self.confirm()
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
         original = self.card.read_text()
         for old, new in [('board: local', 'board: https://example.org'), ('mode: full', 'mode: assume'),
                          ('confirmed-by: human', 'confirmed-by: relayed(A)'), ('session:', 'delivery: pr-only\nsession:'),
+                         ('Z local\n', 'Z locl\n'), ('Z local\n', 'Z\n'),
                          ('Z local\n', 'Z local-route\n'), ('Z local\n', 'Z local extra\n'), ('publish-probe: ok ', 'publish-probe: ok bad ')]:
             with self.subTest(new=new):
                 self.card.write_text(original.replace(old, new))
                 self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)
                 self.assertIn('local publish probe', ' '.join(self.check(session='host-1')))
                 self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
+        self.card.write_text(original.replace('confirmation-item: fixture-item-1', 'confirmation-item: unrelated'))
+        self.cli('publish_probe', self.card, code=1)
         self.card.write_text(original)
         self.git('remote', 'add', 'other', 'unused')
         self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)
         self.assertIn('local publish probe', ' '.join(self.check(session='host-1')))
 
     def test_local_terminal_must_match_in_both_control_modes(self):
-        self.cli('publish_probe', self.human_card())
+        self.confirm()
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
         original = self.card.read_text()
         for terminal in ('delivered', 'merged'):
             self.card.write_text(original.replace('terminal:', f'terminal: {terminal}').replace('evidence:', 'evidence: x'))
@@ -182,7 +203,19 @@ class LocalDelivery(GateRepo):
         self.cli('run_control', 'end', self.card, '--terminal', 'delivered-local', '--expect', '1',
                  '--source', 'host', '--reason', 'done', '--request-id', 'local', code=2)
 
+        self.cli('publish_probe', self.card, code=1)
+        reason = self.cli('run_control', 'end', self.card, '--terminal', 'delivered', '--expect', '2',
+                          '--source', 'host', '--reason', 'no PR', '--request-id', 'after-failure', code=2)
+        self.assertIn('local publish probe', reason)
+
     def test_managed_probe_uses_the_canonical_card_during_projection_recovery(self):
+        self.confirm()
+        self.cli('run_control', 'adopt', self.card, '--source', 'confirmation')
+        self.card.unlink()
+        self.cli('publish_probe', self.card)
+        self.assertIn('publish-route: local', self.card.read_text())
+
+    def test_managed_pr_only_cannot_recover_as_local(self):
         self.cli('run_control', 'adopt', self.human_card(delivery='pr-only'), '--source', 'confirmation')
         self.card.unlink()
         self.cli('publish_probe', self.card, code=1)

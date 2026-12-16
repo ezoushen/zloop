@@ -190,6 +190,11 @@ def local_delivery_problem(card, values, terminal, evidence, *, check_board=True
     head = review.get('review_head')
     if not head or evidence != f'{branch}: {head} delivery passed':
         return 'local delivery evidence must match the branch, reviewed head and passing delivery result'
+    try:
+        subprocess.run(['git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}'],
+                       cwd=card.resolve().parents[2], check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return 'local delivery branch is missing or unreadable'
     if not check_board:
         return None
     try:
@@ -625,18 +630,28 @@ def phase(card, text, expected, *, attestation=None):
 
 
 def record_field(card, key, value):
-    """Set one State field on a plain or a managed card, leaving every other line as it is; a managed card gets a
+    """Record a field and retain the route selected by a successful publish probe; a managed card gets a
     revision and an event, and an ended or paused run refuses it (`require_active`)."""
     card = Path(card)
+
+    def recorded(text):
+        updates = {key: value}
+        if key == 'publish-probe' and value.startswith('ok '):
+            if value.endswith(' local'):
+                updates['publish-route'] = 'local'
+            elif state_files.local_probe(state_files.state_fields(text)):
+                updates['publish-route'] = 'github'
+        return fields(text, updates)
+
     with state_files.locked(card):
         state = read(card)
         if state is None:
-            state_files.write_atomic(card, fields(card.read_text(), {key: value}))
+            state_files.write_atomic(card, recorded(card.read_text()))
             return None
         require_active(card)
         recover(card, state)
         previous = state['card_text']
-        state['card_text'] = fields(previous, {key: value})
+        state['card_text'] = recorded(previous)
         state['revision'] += 1
         state['events'].append(dict(id=uuid.uuid4().hex, actor='host', source={'kind': 'state', 'field': key},
                                     at=time.time()))

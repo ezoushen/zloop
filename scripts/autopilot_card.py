@@ -25,6 +25,7 @@ sets both, and a split flag overrides it for its own step. A card without either
 """
 import argparse
 import datetime
+import json
 import os
 import re
 import shlex
@@ -346,6 +347,12 @@ def main():
                                                 candidate_thread, provider_sessions=provider_sessions, consumed=consumed)
                     proposed = run_control.fields(proposed, {'confirmation-item': proof['item']})
                     candidate_thread = proof['thread']
+                    if values.get('board') == 'local' and state_files.local_checkout(args.card):
+                        decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread})
+                        receipt = {'binding': state_files.confirmation_binding(args.card, decision),
+                                   'challenge': proof['challenge']}
+                        state_files.write_atomic(args.card.with_name('local-confirmation.json'),
+                                                 json.dumps(receipt), mode=0o600)
                 if candidate_thread:
                     proposed = run_control.fields(proposed, {'intent-thread': candidate_thread})
                 proposed = run_control.fields(proposed, {'auto-merge': 'no'})
