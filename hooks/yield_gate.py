@@ -701,7 +701,8 @@ def unregistered(root, pane, session, runs, siblings=True):
 
 def count_hold(cwd, session, missing):
     """Record one more stop of this session with these gaps: (whether to hold it, the notice that the gate gave up or
-    None, said once). Required managed gaps do not expire. An identical legacy set holds up to MAX_HOLDS consecutive stops, one when every gap is a check that could
+    None, said once). Required gaps, including local delivery holds on legacy cards, do not expire.
+    Other identical gaps hold up to MAX_HOLDS consecutive stops, one when every gap is a check that could
     not run or a reminder; a changed or cleared set starts the count again."""
     if any(isinstance(gap, Required) for gap in missing):
         return True, None

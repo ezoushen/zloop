@@ -49,9 +49,11 @@ def review_fields(workstream):
     return (front_matter.parse(report.read_text()) or {}) if report.is_file() else None
 
 
-def workstream_branch(workstream):
+def workstream_branch(workstream, review=None):
     """Return the reviewed branch override or the workstream's default feature branch."""
-    branch = (review_fields(workstream) or {}).get('workstream_branch')
+    if review is None:
+        review = review_fields(workstream) or {}
+    branch = review.get('workstream_branch')
     return branch if branch not in (None, '', []) else f'feat/{workstream.name}'
 
 
@@ -185,8 +187,11 @@ def local_delivery_problem(card, values, terminal, evidence, *, check_board=True
         return problem
     if terminal != 'delivered-local' or not state_files.local_probe(values):
         return None
-    review = review_fields(card.parent) or {}
-    branch = workstream_branch(card.parent)
+    try:
+        review = review_fields(card.parent) or {}
+    except (OSError, ValueError):
+        return 'local delivery review report is unreadable'
+    branch = workstream_branch(card.parent, review)
     head = review.get('review_head')
     if not head or evidence != f'{branch}: {head} delivery passed':
         return 'local delivery evidence must match the branch, reviewed head and passing delivery result'

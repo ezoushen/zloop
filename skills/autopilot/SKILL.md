@@ -1,6 +1,6 @@
 ---
 name: autopilot
-description: "Run the loop hands-off: interview and confirm a run card (a small change skips both, --assume at any size), then refine, dispatch with autofix, review and open the PR; --pause takes control, --take-over returns it."
+description: "Run the loop hands-off: interview and confirm a run card (a small change skips both for PRs, --assume is PR-only), then refine, dispatch with autofix, review and deliver; --pause takes control, --take-over returns it."
 disable-model-invocation: true
 argument-hint: "<goal> [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] [--assume] | --take-over [--auto-merge] [--effort low|medium|high|xhigh|max] [--dispatch-effort low|medium|high|xhigh|max] [--review-effort low|medium|high|xhigh|max] | --pause"
 ---
@@ -16,13 +16,13 @@ Contents:
 
 First read: the runtime bootstrap (`../../bootstrap.md`), the host session part, [engineering judgment](../../standards/engineering.md).
 
-Goal: questions only in align's one interview and the user's one confirmation of the run card (the direct and assume paths have neither), then the rest of the loop with no
+Goal: questions only in align's one interview and the user's one confirmation of the run card (for PR delivery the direct and assume paths have neither), then the rest of the loop with no
 questions, ending in exactly one terminal state, with its evidence. Starts only when the user
 types the command; a message that mentions it is not one. Never widens native permissions.
 
 ## Start
 
-- **`autopilot <goal>`:** one or two tickets take the [direct path](run-card.md), which skips only the interview and confirmation; otherwise run [align](../align/SKILL.md) with its interview, settling what later phases would ask: goal, principles, acceptance criteria with
+- **`autopilot <goal>`:** one or two tickets take the [direct path](run-card.md), which skips only the interview and confirmation for PR delivery (only the interview for local delivery); otherwise run [align](../align/SKILL.md) with its interview, settling what later phases would ask: goal, principles, acceptance criteria with
   Verify lines that tell success from failure, and what the user reserves.
 - **`autopilot <goal> --assume`:** the [assume path](run-card.md) at any size: no interview and no confirmation;
   align settles what it would have asked as assumptions.
@@ -41,7 +41,8 @@ types the command; a message that mentions it is not one. Never widens native pe
 
 <!-- rule: autopilot.confirm-before-phases -->
 Then autopilot writes the [run card](run-card.md) to `.scratch/<slug>/autopilot.md`, records both effort levels,
-and the full path asks the user to confirm it once.
+and the full path asks the user to confirm it once. With no remotes, direct runs also
+require [human confirmation](run-card.md) before adoption or dispatch.
 The card, ledger and reports are workflow state: a principle about the project's files never keeps them out of `.scratch/`.
 No phase after align starts before that confirmation. Record the confirmation on the card
 as the [card procedure](run-card.md) specifies. Keep `terminal:` empty while waiting for it.

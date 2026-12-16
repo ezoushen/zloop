@@ -12,7 +12,8 @@ and records direct human confirmation. A named relay uses
 
 Size the work under [autopilot](SKILL.md). A direct run still writes `alignment.md`
 (the brief with its Crew rows) and runs refine; it skips only the interview and the
-confirmation round, keeping required checks and independent review.
+confirmation round for PR delivery. Local delivery still requires human confirmation.
+Both keep required checks and independent review.
 Record the original goal with `confirm`; a material question or pause-list action
 requires the full path.
 
@@ -80,7 +81,9 @@ resume: `autopilot --take-over` after <what the user must do>
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
 a local board and no PR-only restriction. For direct mode use `confirm --confirmed-by human`
 with the user's words. In a committed checkout with no remotes, native confirmation saves
-`local-confirmation.json` beside the card. If missing, confirm again before probing.
+`local-confirmation.json` beside the card. Check for it before adoption.
+If missing, confirm again before probing an unmanaged card. For a managed card without
+a receipt, record the blocker and start a fresh card for local delivery.
 A local success sets `publish-route: local`. Only a successful GitHub probe switches it
 back to GitHub. Phase changes to dispatch or pr and the Stop hook recheck
 eligibility and the [checkout](../../standards/pr.md#probe-the-publish-route-first).

@@ -115,24 +115,48 @@ class LocalDelivery(GateRepo):
                           '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{head} delivery passed')
         self.assertEqual(json.loads(result)['terminal'], 'delivered-local')
         self.assertIsNone(self.stop(session='host-1'))
+        verified = review.read_bytes()
+        review.write_bytes(b'\xff')
+        for _ in range(5):
+            self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        review.write_bytes(verified)
+        self.assertIsNone(self.stop(session='host-1'))
         self.git('remote', 'add', 'late', 'unused')
         self.assertIn('local publish probe', self.stop(session='host-1')['reason'])
         self.assertEqual(self.git('rev-parse', 'feat/run'), head)
         self.assertIn(f'evidence: feat/run: {head} delivery passed', self.card.read_text())
         self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
 
-    def human_card(self, **changes):
-        fields = {'mode': 'full', 'confirmed-by': 'human', 'confirmation-item': 'item-1',
-                  'intent-thread': 'host-1', **changes}
-        return support.run_card(self.card, **fields)
+    def change_decision(self, original, receipt, changes):
+        # Keep the fixture receipt consistent so each policy refusal must stand on its own.
+        text = original
+        for key, value in changes.items():
+            if key == 'delivery':
+                text += f'delivery: {value}\n'
+            else:
+                before = receipt['binding'][key]
+                self.assertIn(f'{key}: {before}\n', text)
+                text = text.replace(f'{key}: {before}\n', f'{key}: {value}\n')
+        self.card.write_text(text)
+        updated = dict(receipt, binding={**receipt['binding'], **changes})
+        self.card.with_name('local-confirmation.json').write_text(json.dumps(updated))
 
     def test_only_human_local_cards_pass(self):
-        for changes in ({}, {'mode': 'assume'}, {'confirmation-item': ''}, {'intent-thread': ''},
+        self.confirm()
+        original = self.card.read_text()
+        path = self.card.with_name('local-confirmation.json')
+        receipt = json.loads(path.read_text())
+        path.unlink()
+        self.cli('publish_probe', self.card, code=1)
+        for changes in ({'mode': 'assume'}, {'confirmation-item': ''}, {'intent-thread': ''},
                         {'confirmed': 'no'}, {'confirmed': '2026-10-27 by rule "go"'},
                         {'board': 'https://example.org'}, {'delivery': 'pr-only'}, {'confirmed-by': 'relayed(A)'},
                         {'confirmed-by': f'attested(chat:confirm:{"a"*64}:1:{"b"*32})'}):
             with self.subTest(changes=changes):
-                self.cli('publish_probe', self.human_card(**changes), code=1)
+                self.change_decision(original, receipt, changes)
+                self.cli('publish_probe', self.card, code=1)
+
+    def test_direct_with_native_confirmation(self):
         support.run_card(self.card, confirmed='no', session='', phase='align', mode='direct',
                          **{'dispatch-effort': 'medium', 'review-effort': 'low'})
         self.confirm('--confirmed-by', 'human')
@@ -216,7 +240,10 @@ class LocalDelivery(GateRepo):
         self.assertIn('publish-route: local', self.card.read_text())
 
     def test_managed_pr_only_cannot_recover_as_local(self):
-        self.cli('run_control', 'adopt', self.human_card(delivery='pr-only'), '--source', 'confirmation')
+        self.confirm()
+        receipt = json.loads(self.card.with_name('local-confirmation.json').read_text())
+        self.change_decision(self.card.read_text(), receipt, {'delivery': 'pr-only'})
+        self.cli('run_control', 'adopt', self.card, '--source', 'confirmation')
         self.card.unlink()
         self.cli('publish_probe', self.card, code=1)
         self.assertIn('delivery: pr-only', self.card.read_text())
