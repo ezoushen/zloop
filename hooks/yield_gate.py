@@ -115,32 +115,40 @@ def main_checkout(cwd):
 
 
 def nested_checkouts(cwd):
-    """Main checkouts of repositories nested under cwd's `.scratch` (a T3 scratch directory keeps its checkouts
-    there): only children of `.scratch` that are Git checkouts, so unrelated trees are never walked."""
-    scratch = Path(cwd) / '.scratch'
-    if not scratch.is_dir():
-        return []
+    """Checkouts under a scratch cwd and their main roots, at most two .scratch levels deep."""
     roots = []
 
-    def add(path):
-        if not path.is_dir() or not (path / '.git').exists():
-            return False
+    def children(directory):
         try:
+            if directory.is_symlink() or not directory.is_dir():
+                return
+            entries = sorted(directory.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            try:
+                if not entry.is_symlink() and entry.is_dir():
+                    yield entry
+            except OSError:
+                continue
+
+    def add(path):
+        try:
+            if not (path / '.git').exists():
+                return False
             root = main_checkout(path)
-        except Exception:
+            worktree = path.resolve()
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
             return False
-        if root is not None and root not in roots:
-            roots.append(root)
+        if root is not None:
+            for checkout in (root, worktree):
+                if checkout not in roots:
+                    roots.append(checkout)
         return True
 
-    for child in sorted(scratch.iterdir()):
-        if not child.is_dir():
-            continue
-        if add(child):
-            continue
-        inner = child / '.scratch'
-        if inner.is_dir():
-            for grandchild in sorted(inner.iterdir()):
+    for child in children(Path(cwd) / '.scratch'):
+        if not add(child):
+            for grandchild in children(child / '.scratch'):
                 add(grandchild)
     return roots
 

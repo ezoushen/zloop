@@ -41,7 +41,7 @@ import state_files  # noqa: E402
 import next_tickets  # noqa: E402
 import plugin_lag  # noqa: E402
 import run_control  # noqa: E402
-from worker_lifecycle import SESSION_VARIABLES, host_sessions, state_fields  # noqa: E402
+from worker_lifecycle import SESSION_VARIABLES, card_sessions, host_sessions, state_fields  # noqa: E402
 
 LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
 # The lines of the run card format's State, every one written before the user confirms the card.
@@ -319,6 +319,11 @@ def main():
             thread = os.environ.get('T3CODE_THREAD_ID')
             bound_thread = values.get('intent-thread')
             provider_sessions = host_sessions()
+            if args.command == 'take-over':
+                provider_sessions = [session for session in provider_sessions if card_sessions({'session': session})]
+                if thread and args.attestation is None and not provider_sessions:
+                    sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): take over from the '
+                             'shell of the host session that runs this autopilot')
             sessions = provider_sessions.copy()
             if thread and thread not in sessions:
                 sessions.append(thread)
@@ -368,9 +373,6 @@ def main():
                     proof = human_intent.verify(args.card, original, 'take-over', 'autopilot --take-over', bound_thread,
                                                 target=target, provider_sessions=provider_sessions, consumed=consumed)
                     item = proof['item']
-                if args.attestation is None and not provider_sessions:
-                    sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): take over from the '
-                             'shell of the host session that runs this autopilot')
                 proposed = run_control.fields(proposed, {'take-over-item': item})
             state_files.write_atomic(args.card, proposed)
     except human_intent.WaitingOnUser as error:

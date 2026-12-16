@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 import support
 from gate_case import GateRepo
@@ -2362,6 +2363,47 @@ class AutopilotCardHold(GateRepo):
         stray = scratch / '.scratch/unrelated/.scratch/other/autopilot.md'
         support.run_card(stray, 'other', phase='refine', session='01a27e39')
         self.assertEqual(self.check(cwd=scratch, session='01a27e39'), [self.gap(path)])
+
+    def test_a_scratch_cwd_checks_the_worktree_with_a_separate_git_dir(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        repo = scratch / '.scratch/project'
+        repo.mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', '--separate-git-dir', str(scratch / 'metadata'), str(repo)], check=True)
+        path = support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [self.gap(path)])
+
+    def test_a_scratch_cwd_ignores_directory_links_at_each_level(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        self.card(session='host-1')
+        for relative in ('.scratch', '.scratch/link', '.scratch/group/.scratch', '.scratch/group/.scratch/link'):
+            with self.subTest(relative=relative):
+                link = scratch / relative
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(self.repo.parent if link.name == '.scratch' else self.repo)
+                try:
+                    self.assertEqual(self.check(cwd=scratch, session='host-1'), [])
+                finally:
+                    link.unlink()
+
+    def test_a_scratch_cwd_keeps_owned_cards_across_an_unreadable_sibling(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        blocked = scratch / '.scratch/b/.scratch'
+        blocked.mkdir(parents=True)
+        paths = []
+        for name in ('a', 'c'):
+            repo = scratch / '.scratch' / name
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            paths.append(support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1'))
+        iterdir = Path.iterdir
+
+        def entries(path):
+            if path == blocked:
+                raise PermissionError(path)
+            return iterdir(path)
+
+        gate = support.load_script(HOOK)
+        with patch.object(Path, 'iterdir', entries):
+            self.assertEqual(gate.gaps(scratch, 'host-1'), ([], [self.gap(path) for path in paths]))
 
     def test_a_legacy_confirmation_confirm_could_not_have_written_holds_the_stop_until_confirm_records_it(self):
         # Rule: a legacy card this session owns reads as confirmed only through `confirm`; a `confirmed:` line in a
