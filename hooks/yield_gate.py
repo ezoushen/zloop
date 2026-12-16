@@ -790,24 +790,36 @@ def hold_path(root, key):
         state = Path.home() / '.local/state'
     identity = json.dumps([str(root.resolve()), key])
     digest = hashlib.sha256(identity.encode()).hexdigest()
-    directory = state / 'zloop/holds'
-    fallback = directory.parent / f'hold-{digest}.json'
-    if fallback.exists() or directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-        return fallback
-    return directory / f'{digest}.json'
+    # One location even while the old holds directory is inaccessible, replaced or restored.
+    return state / 'zloop' / f'hold-{digest}.json'
+
+
+def path_identity(path):
+    info = path.stat()
+    created = getattr(info, 'st_birthtime', None)
+    if created is None and sys.platform.startswith('linux'):
+        # GNU stat exposes filesystem birth time on Linux even when Python's stat_result does not.
+        try:
+            result = subprocess.run(['stat', '-c', '%w', '--', str(path)], capture_output=True, text=True,
+                                    timeout=2, env=dict(os.environ, TZ='UTC', LC_ALL='C'))
+            if result.returncode == 0 and result.stdout.strip() != '-':
+                created = result.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    # A bind mount can assign new inode numbers to the same path on each invocation.
+    return created if created is not None else [info.st_dev, info.st_ino]
 
 
 def checkout_identity(root):
-    """Distinguish a replacement at the same path without counting ordinary worktree edits."""
+    """Distinguish replacement of the checkout or its Git metadata from ordinary config writes."""
     try:
         marker = root / '.git'
-        info = (marker if marker.exists() else root).stat()
-        created = getattr(info, 'st_birthtime', None)
-        if created is None and marker.is_dir():
-            # A fresh init can reuse the same inode on filesystems without birth times.
-            created = (marker / 'config').stat().st_ctime_ns
-        return [info.st_dev, info.st_ino, created]
-    except OSError:
+        if marker.is_file():
+            common = git_common_dir(root)
+            if common is not None:
+                return [path_identity(marker), path_identity(common)]
+        return path_identity(marker if marker.exists() else root)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
         return None  # The checkout may disappear between scanning its cards and counting the stop.
 
 
@@ -844,7 +856,14 @@ def count_hold(cwd, session, missing, held_roots=()):
         root = Path(cwd)
     pane = os.environ.get('HERDR_PANE_ID')
     key = f'session-{session}' if session else f'pane-{pane}' if pane else 'anonymous'
-    path = hold_path(root, key)
+    try:
+        return update_hold(hold_path(root, key), root, missing, held_roots)
+    except OSError as error:
+        return bool(missing), (f'zloop could not persist the stop count: {error}. '
+                               'Restore writable counter storage or set XDG_STATE_HOME to a writable directory.')
+
+
+def update_hold(path, root, missing, held_roots):
     if not missing and not path.exists() and not path.with_name(path.name + '.lock').exists():
         return False, None
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -856,7 +875,7 @@ def count_hold(cwd, session, missing, held_roots=()):
         missing = sorted(missing)
         try:
             saved = json.loads(path.read_text())
-        except (OSError, ValueError):
+        except (FileNotFoundError, ValueError):
             saved = {}
         checkouts = [checkout_identity(directory) for directory in (root, *sorted(held_roots))]
         if saved.get('checkouts') != checkouts or saved.get('gaps') != missing:
@@ -865,10 +884,10 @@ def count_hold(cwd, session, missing, held_roots=()):
         if held >= (1 if all(isinstance(gap, Reminder) for gap in missing) else MAX_HOLDS):
             if saved.get('told'):
                 return False, None  # Said once; later stops of the same gaps pass quietly.
-            files.write_atomic(path, json.dumps(dict(saved, holds=held, told=True)))
+            files.write_atomic(path, json.dumps(dict(saved, holds=held, told=True)), mode=0o600)
             return False, (f"zloop yield gate gave up holding the stop after {held} {'hold' if held == 1 else 'holds'} "
                            'of the same gaps; stopping with:\n' + ''.join(f'- {gap}\n' for gap in missing))
-        files.write_atomic(path, json.dumps(dict(saved, holds=held + 1)))
+        files.write_atomic(path, json.dumps(dict(saved, holds=held + 1)), mode=0o600)
         return True, None
 
 
@@ -933,6 +952,8 @@ def main():
         if stop:
             hold, notice = count_hold(cwd, session, workers + own, held_roots)
             report.update(hold=hold, notice=notice)
+            if hold and notice:
+                report['reason'] += '\n' + notice
         print(json.dumps(report))
         return 0
     if sys.argv[1:] not in (['claude'], ['codex']):
@@ -942,7 +963,8 @@ def main():
     workers, own, held_roots = stop_gaps(cwd, session)
     hold, notice = count_hold(cwd, session, workers + own, held_roots)
     if hold:
-        print(json.dumps({'decision': 'block', 'reason': reason(workers, own, session)}))
+        message = reason(workers, own, session)
+        print(json.dumps({'decision': 'block', 'reason': message + ('\n' + notice if notice else '')}))
     elif notice:
         print(json.dumps({'systemMessage': notice}))
     return 0

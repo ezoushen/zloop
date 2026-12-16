@@ -529,16 +529,111 @@ class StopHolds(GateRepo):
     def test_clean_sessions_leave_no_locks_and_preserve_other_counts(self):
         self.launch_gap()
         self.assertTrue(self.held())
-        directory = Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds'
-        active = set(directory.iterdir())
+        directory = Path(os.environ['XDG_STATE_HOME']) / 'zloop'
+        active = set(directory.glob('hold-*'))
+        self.assertTrue(active)
         for index in range(10):
             self.assertFalse(self.held(f'clean-{index}'))
         with self.subTest('no new locks'):
-            self.assertEqual(set(directory.iterdir()), active)
+            self.assertEqual(set(directory.glob('hold-*')), active)
         self.assertEqual([self.held() for _ in range(3)], [True, True, False])
         self.clear_gap()
         self.assertFalse(self.held())
-        self.assertEqual(list(directory.iterdir()), [])
+        self.assertEqual(list(directory.glob('hold-*')), [])
+
+    def test_read_only_holds_keeps_stop_bounded_for_fresh_and_active_sessions(self):
+        directory = Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds'
+        directory.mkdir(parents=True)
+        self.launch_gap()
+        self.launch_gap('builder-2', 'w1:p6', session='host-2')
+        self.assertTrue(self.held())
+        directory.chmod(0o555)
+        try:
+            for session, remaining in (('host-2', 3), ('host-1', 2)):
+                with self.subTest(session=session):
+                    self.assertEqual([self.held(session) for _ in range(remaining + 2)],
+                                     [True] * remaining + [False, False])
+            self.clear_gap()
+            self.assertFalse(self.held())
+            self.launch_gap()
+            self.assertTrue(self.held())
+        finally:
+            directory.chmod(0o700)
+
+    def test_unavailable_counter_storage_blocks_with_a_diagnostic(self):
+        self.launch_gap()
+        gate = support.load_script(HOOK)
+        for kind in ('occupied', 'read-only', 'lock'):
+            with self.subTest(kind=kind):
+                state = Path(self.tmp.name) / kind
+                state.mkdir()
+                env = {'XDG_STATE_HOME': str(state)}
+                if kind == 'occupied':
+                    (state / 'zloop').write_text('keep')
+                elif kind == 'read-only':
+                    state.chmod(0o555)
+                    self.addCleanup(state.chmod, 0o700)
+                    if os.access(state, os.W_OK):
+                        self.skipTest('this user can write mode 0555 directories')
+                else:
+                    with patch.dict(os.environ, env):
+                        record = gate.hold_path(self.repo, 'session-host-1')
+                    lock = record.with_name(record.name + '.lock')
+                    lock.mkdir(parents=True)
+                    (lock / 'sentinel').write_text('keep')
+                result = self.verdict(env=env)
+                self.assertTrue(result['hold'], result)
+                self.assertTrue(result['missing'])
+                self.assertIn('XDG_STATE_HOME', result['reason'])
+                host = self.stop(session='host-1', env=env)
+                self.assertEqual(host['decision'], 'block')
+                self.assertIn('XDG_STATE_HOME', host['reason'])
+                if kind == 'occupied':
+                    self.assertEqual((state / 'zloop').read_text(), 'keep')
+                elif kind == 'read-only':
+                    self.assertEqual(list(state.iterdir()), [])
+                else:
+                    self.assertEqual((lock / 'sentinel').read_text(), 'keep')
+
+    def test_swapping_state_directory_cannot_revive_an_exhausted_count(self):
+        directory = Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds'
+        directory.mkdir(parents=True)
+        saved = directory.with_name('saved')
+        for kind in ('link', 'file'):
+            with self.subTest(kind=kind):
+                card = support.run_card(self.repo / '.scratch/run/autopilot.md', 'run', phase='refine', session=kind)
+                saved_card = card.read_text()
+                self.assertEqual([self.held(kind) for _ in range(5)], [True] * 3 + [False, False])
+                directory.rename(saved)
+                if kind == 'link':
+                    directory.symlink_to(saved)
+                else:
+                    directory.write_text('keep')
+                continued = self.held(kind)
+                card.unlink()
+                self.assertFalse(self.held(kind))
+                if kind == 'file':
+                    self.assertEqual(directory.read_text(), 'keep')
+                directory.unlink()
+                saved.rename(directory)
+                card.write_text(saved_card)
+                self.assertEqual((continued, self.held(kind)), (False, True))
+                card.unlink()
+
+    def test_config_edits_without_birthtime_do_not_restart_the_count(self):
+        gate = support.load_script(HOOK)
+        original = Path.stat
+
+        def stat(path, *args, **kwargs):
+            info = original(path, *args, **kwargs)
+            return os.stat_result(tuple(info)) if path == self.repo / '.git' else info
+
+        decisions = []
+        with patch.object(Path, 'stat', stat):
+            for number in range(5):
+                support.git(self.repo, 'config', 'review.round', str(number))
+                decisions.append(gate.count_hold(self.repo, 'host-1', ['gap'])[0])
+        self.assertEqual(decisions, [True, True, True, False, False])
 
     def test_an_occupied_state_directory_still_returns_a_bounded_stop_decision(self):
         self.launch_gap()
@@ -553,7 +648,7 @@ class StopHolds(GateRepo):
         self.launch_gap('builder-2', 'w1:p6', session='host-2')
         self.assertEqual([self.held('host-1') for _ in range(4)], [True, True, True, False])
         self.assertEqual([self.held('host-2') for _ in range(4)], [True, True, True, False])
-        records = sorted((Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds').glob('*.json'))
+        records = sorted((Path(os.environ['XDG_STATE_HOME']) / 'zloop').glob('hold-*.json'))
         self.assertEqual(len(records), 2, records)
         for record in records:
             self.assertEqual(json.loads(record.read_text())['holds'], 3)  # Written whole: each record parses.
@@ -566,7 +661,7 @@ class StopHolds(GateRepo):
         import state_files
         self.launch_gap()
         self.assertTrue(self.held())  # The record exists now.
-        record, = (Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds').glob('*.json')
+        record, = (Path(os.environ['XDG_STATE_HOME']) / 'zloop').glob('hold-*.json')
         with state_files.locked(record):
             stop = subprocess.Popen([sys.executable, str(HOOK), 'stop', str(self.repo), 'host-1'], env=self.env(),
                                     stdout=subprocess.PIPE, text=True)
@@ -2444,6 +2539,26 @@ class AutopilotCardHold(GateRepo):
                 self.assertEqual(record.read_text(), saved)
                 self.assertEqual(list(record.parent.iterdir()), [record])
                 link.unlink()
+
+    def test_replacing_external_metadata_restarts_only_its_own_count(self):
+        cwd = Path(self.tmp.name).resolve() / 'outer'
+        repo = cwd / '.scratch/project'
+        repo.mkdir(parents=True)
+        meta = cwd / 'metadata'
+        support.git(repo, 'init', '-q', '--separate-git-dir', str(meta))
+        pointer = (repo / '.git').stat()
+        other = repo.with_name('other')
+        other.mkdir()
+        support.git(other, 'init', '-q')
+        for checkout in (repo, other):
+            support.run_card(checkout / '.scratch/run/autopilot.md', 'run', phase='refine', session=checkout.name)
+            stops = [self.stop(cwd=cwd, session=checkout.name) for _ in range(5)]
+            self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 3 + [None, None])
+        meta.rename(cwd / 'previous')
+        support.git(cwd, '--git-dir', str(meta), 'init', '-q')
+        self.assertTrue(os.path.samestat(pointer, (repo / '.git').stat()))
+        self.assertIsNone(self.stop(cwd=cwd, session=other.name))
+        self.assertEqual((self.stop(cwd=cwd, session=repo.name) or {}).get('decision'), 'block')
 
     def test_a_rebuilt_checkout_does_not_inherit_a_previous_cards_exhausted_count(self):
         for nested in (False, True):
