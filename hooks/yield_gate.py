@@ -37,12 +37,13 @@ clears for a verified pending external wait on its current local feature head. A
 is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
 not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
 including when Git cannot identify the checkout but the session owns a local run there. Other legacy gaps hold up to three times in a row
-for an identical set (a count per session normally under .scratch/holds/); then the gate says it gave up. An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
+for an identical set (a count per checkout and session in the zloop state directory); then the gate says it gave up. An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
 hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
 ZLOOP_YIELD_HOOK=off to disable the check.
 """
 import functools
+import hashlib
 import importlib.util
 import json
 import os
@@ -53,7 +54,6 @@ import sqlite3
 import subprocess
 import sys
 import time
-from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 HERDR_SECONDS = 5  # What each Herdr call of a stop may wait.
@@ -64,9 +64,6 @@ RETIRE = ROOT / 'runtime/resources/retire.md'
 HANDOFF = ROOT / 'skills/dispatch/handoff.md'
 # hooks/herdr_launch.py appends each `herdr agent start` here, one JSON object per line.
 LAUNCHES = '.scratch/herdr-launches.jsonl'
-# A session's stop is held while its gaps stand, this many consecutive times for an identical set; its count of them
-# is kept in a file per session here.
-HOLDS = '.scratch/holds'
 MAX_HOLDS = 3
 
 
@@ -782,24 +779,13 @@ def unregistered(root, pane, session, runs, siblings=True):
 
 
 def hold_path(root, key):
-    """Keep counting beside a linked counter path without following the link."""
-    name = f"{quote(key, safe='')}.json"
-    path = root / HOLDS / name
-    scratch = root / '.scratch'
-    base = root if scratch.is_symlink() else scratch
-    index = 0
-    blocked = set()
-    while True:
-        parts = (path.parent, path, path.with_name(name + '.lock'))
-        if index == 0:
-            parts = (scratch, *parts)
-        link = next((part for part in parts if part.is_symlink()), None)
-        if link is not None:
-            blocked.add(os.path.realpath(link))
-        elif not blocked or all(os.path.realpath(part) not in blocked for part in parts):
-            return path
-        index += 1
-        path = base / f'.zloop-holds-{index}' / name
+    """Keep one counter per checkout and session, independent of links in the working tree."""
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state').expanduser()
+    if not state.is_absolute():
+        state = Path.home() / '.local/state'
+    identity = json.dumps([str(root.resolve()), key])
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    return state / 'zloop/holds' / f'{digest}.json'
 
 
 def count_hold(cwd, session, missing):
@@ -812,15 +798,15 @@ def count_hold(cwd, session, missing):
     try:
         root = main_checkout(cwd)
     except Exception:
-        root = Path(cwd)  # Git cannot place the checkout: the count lives in the session's own directory.
+        root = None
     if root is None:
-        root = Path(cwd)  # A scratch directory outside Git keeps its hold count in its own .scratch.
+        root = Path(cwd)
     pane = os.environ.get('HERDR_PANE_ID')
     key = f'session-{session}' if session else f'pane-{pane}' if pane else 'anonymous'
     path = hold_path(root, key)
     if not missing and not path.parent.is_dir():
         return False, None
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     files = script('state_files')
     with files.locked(path):  # Concurrent stops of one session are counted one at a time.
         if not missing:

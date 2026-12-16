@@ -526,12 +526,12 @@ class StopHolds(GateRepo):
         self.launch_gap()
         self.assertEqual([self.held() for _ in range(4)], [True, True, True, False])
 
-    def test_each_session_counts_its_own_holds_in_a_record_under_scratch_holds(self):
+    def test_each_session_counts_its_own_holds_in_a_separate_record(self):
         self.launch_gap(session='host-1')
         self.launch_gap('builder-2', 'w1:p6', session='host-2')
         self.assertEqual([self.held('host-1') for _ in range(4)], [True, True, True, False])
         self.assertEqual([self.held('host-2') for _ in range(4)], [True, True, True, False])
-        records = sorted((self.repo / '.scratch/holds').glob('*.json'))
+        records = sorted((Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds').glob('*.json'))
         self.assertEqual(len(records), 2, records)
         for record in records:
             self.assertEqual(json.loads(record.read_text())['holds'], 3)  # Written whole: each record parses.
@@ -544,7 +544,7 @@ class StopHolds(GateRepo):
         import state_files
         self.launch_gap()
         self.assertTrue(self.held())  # The record exists now.
-        record = self.repo / '.scratch/holds/session-host-1.json'
+        record, = (Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds').glob('*.json')
         with state_files.locked(record):
             stop = subprocess.Popen([sys.executable, str(HOOK), 'stop', str(self.repo), 'host-1'], env=self.env(),
                                     stdout=subprocess.PIPE, text=True)
@@ -2422,6 +2422,87 @@ class AutopilotCardHold(GateRepo):
                 self.assertEqual(record.read_text(), saved)
                 self.assertEqual(list(record.parent.iterdir()), [record])
                 link.unlink()
+
+    def linked_holds(self):
+        scratch = Path(self.tmp.name) / 'scratch'
+        repo = scratch / '.scratch/project'
+        repo.mkdir(parents=True)
+        support.git(repo, 'init', '-q')
+        card = support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+        target = scratch / 'external'
+        target.mkdir()
+        link = scratch / '.scratch/holds'
+        link.symlink_to(target)
+        return scratch, card, link, target
+
+    def test_switching_counter_links_preserves_the_count_and_a_clean_stop_resets_it(self):
+        scratch, card, link, target = self.linked_holds()
+
+        def stop():
+            return self.stop(cwd=scratch, session='host-1')
+
+        self.assertEqual([stop()['decision'] for _ in range(3)], ['block'] * 3)
+        link.unlink()
+        fourth = stop()
+        saved = card.read_text()
+        card.unlink()
+        self.assertIsNone(stop())
+        if link.is_dir():
+            link.rename(scratch / 'old-holds')
+        link.symlink_to(target)
+        card.write_text(saved)
+        fresh = stop()
+        with self.subTest('fourth stop'):
+            self.assertIn('gave up holding the stop after 3 holds', fourth.get('systemMessage', ''))
+        with self.subTest('after reset'):
+            self.assertEqual((fresh or {}).get('decision'), 'block', fresh)
+            self.assertNotIn('systemMessage', fresh)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_the_same_session_counts_identical_gaps_separately_per_checkout(self):
+        gate = support.load_script(HOOK)
+        other = Path(self.tmp.name) / 'other'
+        other.mkdir()
+        support.git(other, 'init', '-q')
+        for _ in range(gate.MAX_HOLDS):
+            self.assertEqual(gate.count_hold(self.repo, 'host-1', ['gap']), (True, None))
+        self.assertEqual(gate.count_hold(other, 'host-1', ['gap']), (True, None))
+        self.assertFalse(gate.count_hold(self.repo, 'host-1', ['gap'])[0])
+
+    def test_an_occupied_fallback_does_not_prevent_a_stop_decision(self):
+        scratch, _, link, target = self.linked_holds()
+        occupied = link.parent / '.zloop-holds-1'
+        occupied.write_text('untouched')
+        self.assertEqual(self.stop(cwd=scratch, session='host-1')['decision'], 'block')
+        self.assertEqual(occupied.read_text(), 'untouched')
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_a_tracked_scratch_link_keeps_the_check_head_after_a_clean_stop(self):
+        repo = Path(self.tmp.name) / 'linked'
+        repo.mkdir()
+        support.git(repo, 'init', '-q')
+        target = Path(self.tmp.name) / 'external'
+        target.mkdir()
+        (repo / '.scratch').symlink_to(target)
+        support.git(repo, 'add', '.scratch')
+        support.git(repo, 'commit', '-qm', 'track scratch link')
+        head = support.git(repo, 'rev-parse', 'HEAD')
+
+        def check(name):
+            log = Path(self.tmp.name) / name
+            result = subprocess.run([sys.executable, str(ROOT / 'scripts/run_check.py'), '--timeout', '10',
+                                     '--log', str(log), '--', sys.executable, '-c', 'pass'], cwd=repo,
+                                    capture_output=True, text=True, timeout=20, env=self.env())
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout).get('head'), head)
+
+        check('before.log')
+        card = support.run_card(target / 'run/autopilot.md', 'run', phase='refine', session='host-1')
+        self.assertEqual(self.stop(cwd=repo, session='host-1')['decision'], 'block')
+        card.unlink()
+        self.assertIsNone(self.stop(cwd=repo, session='host-1'))
+        check('after.log')
+        self.assertEqual(support.git(repo, 'status', '--porcelain'), '')
 
     def test_linked_counter_paths_still_bound_repeated_stops(self):
         gate = support.load_script(HOOK)
