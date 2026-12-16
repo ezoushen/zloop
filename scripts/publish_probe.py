@@ -42,7 +42,7 @@ def ssh_is_configured(repo):
 
 
 def probe(card):
-    """Whether `card`'s run can publish, and the remote (`<owner>/<repo>`) when it can, else why it cannot."""
+    """Return success with the GitHub owner/repository or local, otherwise failure with its reason."""
     card = Path(card)
     repo, branch = card.resolve().parents[2], run_control.workstream_branch(card.parent)
     try:

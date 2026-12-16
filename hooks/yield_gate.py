@@ -393,6 +393,7 @@ def unfinished_runs(root, session, named):
         # Before the terminal shortcut: a run that wrote its confirmation by hand can also end itself by hand. The probe
         # holds only a live run, as the probe cannot change an ended one. A managed card's State is held to its canonical
         # record instead, where neither named command could clear it.
+        local = script('state_files').local_probe(state)
         if not control:
             cards = script('autopilot_card')
             missing += [f'{path}: {problem}' for problem in [
@@ -401,7 +402,8 @@ def unfinished_runs(root, session, named):
                 and cards.publish_problem(path, state)] if problem]
         if state.get('terminal') in life.ENDED or (control and not state.get('terminal')
                                                     and state.get('phase') in ('dispatch', 'pr')):
-            if problem := script('state_files').local_problem(path, state, state.get('terminal')):
+            if problem := control_api.local_delivery_problem(path, state, state.get('terminal'),
+                                                             state.get('evidence'), check_board=False):
                 missing.append(Required(f'{path}: {problem}'))
         if control and not state.get('terminal'):
             try:
@@ -411,13 +413,13 @@ def unfinished_runs(root, session, named):
                 continue
         if state.get('terminal') in life.TERMINAL_STATES and state.get('evidence'):
             if state['terminal'] in life.ENDED and (found := delivery_gaps(root, path, state)):
-                missing += found
+                missing += [Required(gap) for gap in found] if local else found
                 named.add(path.parent.name)
             continue
         missing += board_gaps(root, path, state)
         if not (awaited(path.with_name('reports') / 'workers.sqlite')
                 or control and control.get('external_wait') and script('pr_watch').awaiting(path, control)):
-            missing.append((Required if control else str)(f"{path}: this session's autopilot run has no terminal state or no evidence; record "
+            missing.append((Required if control or local else str)(f"{path}: this session's autopilot run has no terminal state or no evidence; record "
                            "a terminal state only when the run has actually ended. Otherwise continue its phase "
                            "or arm a wake and keep `terminal:` empty. An actual end records exactly one of "
                            f"{', '.join(f'`{name}`' for name in life.TERMINAL_STATES)} and `evidence:` in the card's "

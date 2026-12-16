@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -178,6 +179,27 @@ def restore_view(card, expected_view, reference, request_id):
         return state
 
 
+def local_delivery_problem(card, values, terminal, evidence, *, check_board=True):
+    """Bind a local completion to the same branch and reviewed head the board verifies."""
+    if problem := state_files.local_problem(card, values, terminal):
+        return problem
+    if terminal != 'delivered-local' or not state_files.local_probe(values):
+        return None
+    review = review_fields(card.parent) or {}
+    branch = workstream_branch(card.parent)
+    head = review.get('review_head')
+    if not head or evidence != f'{branch}: {head} delivery passed':
+        return 'local delivery evidence must match the branch, reviewed head and passing delivery result'
+    if not check_board:
+        return None
+    try:
+        subprocess.run([sys.executable, str(Path(__file__).with_name('next_tickets.py')),
+                        '--repo', str(card.resolve().parents[2]), card.parent.name, '--delivery'],
+                       check=True, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return 'local delivery verification failed, run next_tickets.py --delivery'
+
+
 def adopt(card, reference, allow_resume=False):
     """Explicitly adopt a confirmed card; this does not grant new actions or hook trust."""
     card = Path(card)
@@ -200,7 +222,7 @@ def adopt(card, reference, allow_resume=False):
         values = state_files.state_fields(text)
         if re.match(r'no\b|$', values.get('confirmed', ''), re.I):
             raise ValueError('Only a confirmed card can be adopted')
-        if problem := state_files.local_problem(card, values, values.get('terminal')):
+        if problem := local_delivery_problem(card, values, values.get('terminal'), values.get('evidence')):
             raise ValueError(problem)
         if values.get('auto-merge') == 'yes':
             pr_safety.require_merge_authority(values)
@@ -398,8 +420,10 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             raise ValueError('Run is paused-by-user; a new user resume is required')
         if terminal == 'delivered-local' and values.get('delivery') == 'pr-only':
             raise ValueError('PR-only delivery requires a pull request')
-        if terminal in ENDED and (problem := state_files.local_problem(card, values, terminal)):
-            raise ValueError(problem)
+        if terminal in ENDED:
+            evidence = f'{source.get("reference")}: {reason}'
+            if problem := local_delivery_problem(card, values, terminal, evidence):
+                raise ValueError(problem)
         if terminal == 'merged':
             grant = require_grant(card, state, values)
             submission = used_merge_grant(state, grant)

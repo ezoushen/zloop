@@ -135,8 +135,7 @@ def board_problem(card, state):
 
 
 def publish_problem(card, fields):
-    """Why the run of `card`, whose State reads as `fields`, cannot enter dispatch or pr yet, or None: its
-    `publish-probe:` line is missing or does not say `ok`."""
+    """Refuse a missing or failed probe or a local result that no longer fits the card and checkout."""
     if fields.get('publish-probe', '').split(' ')[0] == 'ok':
         return state_files.local_problem(card, fields)
     probe = shlex.join(['python3', str(PUBLISH_PROBE), str(card)])

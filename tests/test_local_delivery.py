@@ -42,11 +42,12 @@ class LocalDelivery(GateRepo):
         return self.command('git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args).stdout.strip()
 
     def cli(self, script, *args, code=0):
-        return self.command(sys.executable, support.script(script + '.py'), *args, code=code).stdout
+        result = self.command(sys.executable, support.script(script + '.py'), *args, code=code)
+        return result.stderr if code else result.stdout
 
-    def confirm(self):
+    def confirm(self, *options):
         host = T3Read(self, self.bin, self.environment)
-        args = host.command(support.script('autopilot_card.py'), 'confirm', str(self.card), '--words', 'go')
+        args = host.command(support.script('autopilot_card.py'), 'confirm', str(self.card), '--words', 'go', *options)
         host.accept(self.command(*args, code=2), 'go')
         self.command(*args)
 
@@ -55,7 +56,9 @@ class LocalDelivery(GateRepo):
         self.cli('autopilot_card', 'phase', self.card, 'refine')
         self.cli('publish_probe', self.card)
         self.cli('autopilot_card', 'phase', self.card, 'dispatch')
-        self.assertIn('no terminal state', self.stop(session='host-1')['reason'])
+        for _ in range(5):
+            self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        self.assertFalse(any('publish probe' in gap for gap in self.check(session='host-1')))
         board = ('next_tickets', '--repo', self.repo, 'run')
         self.cli(*board, '--set', 'run/01', 'status=implementing', 'worker=inline')
         (self.repo / 'note').write_text('delivered\n')
@@ -70,7 +73,7 @@ class LocalDelivery(GateRepo):
         self.cli(*board, '--set', 'run/01', 'status=done')
         target = json.loads(self.cli('review_target', 'feat/run', '--repo', self.repo, '--base', self.base, '--resolve'))
         self.assertEqual((target['diff_base'], target['head'], target['files']), (self.base, head, ['note']))
-        self.cli(*board, '--delivery', code=1)
+        self.assertIn('no review report', self.cli(*board, '--delivery', code=1))
         (self.work.parent / 'crew.md').write_text('# Crew\n- run: builder\n')
         (reports / 'dispatch.md').write_text('## Candidate ADRs\n\nNone: fixture change.\n')
         review = reports / 'spec-review.md'
@@ -81,7 +84,23 @@ class LocalDelivery(GateRepo):
             support.collected_attempt(self.repo, 'run', attempt, review, job=job, head=head)
         self.cli('autopilot_card', 'phase', self.card, 'pr')
         self.cli(*board, '--delivery')
+        live = self.card.read_text()
+        for wrong in ('other: ' + head + ' delivery passed', f'feat/run: {self.base} delivery passed',
+                      f'feat/run: {head} delivery failed'):
+            ended = live.replace('terminal:', 'terminal: delivered-local').replace('evidence:', 'evidence: ' + wrong)
+            self.card.write_text(ended)
+            self.assertEqual(self.stop(session='host-1')['decision'], 'block')
+            self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
+        self.card.write_text(live)
         state = json.loads(self.cli('run_control', 'adopt', self.card, '--source', 'confirmed card'))
+        (reports / 'dispatch.md').rename(reports / 'pending.md')
+        refused = self.cli('run_control', 'end', self.card, '--expect', str(state['revision']), '--request-id', 'early',
+                           '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{head} delivery passed',
+                           code=2)
+        self.assertIn('local delivery verification failed', refused)
+        (reports / 'pending.md').rename(reports / 'dispatch.md')
+        self.cli('run_control', 'end', self.card, '--expect', str(state['revision']), '--request-id', 'bad',
+                 '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{self.base} delivery passed', code=2)
         result = self.cli('run_control', 'end', self.card, '--expect', str(state['revision']), '--request-id', 'end',
                           '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{head} delivery passed')
         self.assertEqual(json.loads(result)['terminal'], 'delivered-local')
@@ -93,16 +112,19 @@ class LocalDelivery(GateRepo):
         self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
 
     def human_card(self, **changes):
-        fields = {'mode': 'full', 'confirmed-by': 'human', **changes}
+        fields = {'mode': 'full', 'confirmed-by': 'human', 'confirmation-item': 'item-1',
+                  'intent-thread': 'host-1', **changes}
         return support.run_card(self.card, **fields)
 
     def test_only_human_local_cards_pass(self):
-        for changes in ({'mode': 'assume'}, {'confirmed': 'no'}, {'confirmed': '2026-10-27 by rule "go"'},
+        for changes in ({'mode': 'assume'}, {'confirmation-item': ''}, {'intent-thread': ''}, {'confirmed': 'no'}, {'confirmed': '2026-10-27 by rule "go"'},
                         {'board': 'https://example.org'}, {'delivery': 'pr-only'}, {'confirmed-by': 'relayed(A)'},
                         {'confirmed-by': f'attested(chat:confirm:{"a"*64}:1:{"b"*32})'}):
             with self.subTest(changes=changes):
                 self.cli('publish_probe', self.human_card(**changes), code=1)
-        self.human_card(mode='direct')
+        support.run_card(self.card, confirmed='no', session='', phase='align', mode='direct',
+                         **{'dispatch-effort': 'medium', 'review-effort': 'low'})
+        self.confirm('--confirmed-by', 'human')
         self.cli('publish_probe', self.card)
         self.cli('autopilot_card', 'phase', self.card, 'dispatch')
 
@@ -115,7 +137,9 @@ class LocalDelivery(GateRepo):
                 self.git('remote', 'add', name, url)
                 self.cli('publish_probe', self.card, code=1)
                 self.git('remote', 'remove', name)
-        nested = support.run_card(self.repo / 'child/.scratch/run/autopilot.md', mode='full', **{'confirmed-by': 'human'})
+        nested = self.repo / 'child/.scratch/run/autopilot.md'
+        nested.parent.mkdir(parents=True)
+        nested.write_text(self.card.read_text())
         self.cli('publish_probe', nested, code=1)
         self.git('init', '-q', 'child')
         self.cli('publish_probe', nested, code=1)
@@ -128,7 +152,7 @@ class LocalDelivery(GateRepo):
         original = self.card.read_text()
         for old, new in [('board: local', 'board: https://example.org'), ('mode: full', 'mode: assume'),
                          ('confirmed-by: human', 'confirmed-by: relayed(A)'), ('session:', 'delivery: pr-only\nsession:'),
-                         ('Z local\n', 'Z local extra\n'), ('publish-probe: ok ', 'publish-probe: ok bad ')]:
+                         ('Z local\n', 'Z local-route\n'), ('Z local\n', 'Z local extra\n'), ('publish-probe: ok ', 'publish-probe: ok bad ')]:
             with self.subTest(new=new):
                 self.card.write_text(original.replace(old, new))
                 self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)
@@ -149,8 +173,9 @@ class LocalDelivery(GateRepo):
         self.card.write_text(original)
         self.cli('run_control', 'adopt', self.card, '--source', 'confirmation')
         for terminal in ('delivered', 'merged'):
-            self.cli('run_control', 'end', self.card, '--terminal', terminal, '--expect', '1',
-                     '--source', 'host', '--reason', 'done', '--request-id', terminal, code=2)
+            reason = self.cli('run_control', 'end', self.card, '--terminal', terminal, '--expect', '1',
+                              '--source', 'host', '--reason', 'done', '--request-id', terminal, code=2)
+            self.assertIn('requires delivered-local', reason)
         self.git('remote', 'add', 'other', 'unused')
         self.assertIn('local publish probe', ' '.join(self.check(session='host-1')))
         self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)

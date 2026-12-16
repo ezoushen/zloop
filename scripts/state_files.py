@@ -60,6 +60,7 @@ def local_eligible(card, fields):
     """Require positive evidence of a human mandate and a committed checkout with no remotes."""
     confirmed = fields.get('confirmed', '')
     if (fields.get('mode') not in ('full', 'direct') or fields.get('board') != 'local'
+            or not fields.get('confirmation-item') or not fields.get('intent-thread')
             or fields.get('delivery') or fields.get('confirmed-by') != 'human'
             or not re.fullmatch(r'\d{4}-\d\d-\d\d "\S+(?: \S+)*"', confirmed)):
         return False
@@ -76,10 +77,17 @@ def local_eligible(card, fields):
         return False
 
 
+def local_probe(fields):
+    """Recognize local results, including damaged ones, without claiming a GitHub owner/repository."""
+    probe = fields.get('publish-probe', '')
+    return (probe.startswith('ok') and not re.fullmatch(r'ok \S+ [\w.-]+/[\w.-]+', probe)
+            and bool(re.search(r'\slocal', probe, re.I)))
+
+
 def local_problem(card, fields, terminal=''):
     """Recheck a local probe at each use, leaving older deliveries and GitHub probes alone."""
     probe = fields.get('publish-probe', '')
-    if not probe.startswith('ok') or not re.search(r'\slocal(?:\s|$)', probe, re.I):
+    if not local_probe(fields):
         return None
     try:
         stamp = datetime.datetime.strptime(probe, 'ok %Y-%m-%dT%H:%M:%SZ local')
