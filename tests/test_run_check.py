@@ -451,12 +451,14 @@ class RunCheckTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn('head', json.loads(Path(f'{dirty}.summary.json').read_text()))
             (repo / 'fix.txt').unlink()
-            # A commit made while the check runs is not the one it checked: the summary names no head.
+            # Move HEAD during the check without running commit hooks or automatic maintenance in its process group.
             moving = Path(tmp) / 'moving.log'
-            git = f"git -C {shlex.quote(str(repo))} -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved"
+            moved = support.git(repo, 'commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'moved')
             result = subprocess.run([sys.executable, str(RUNNER), '--timeout', '10', '--log', str(moving), '--',
-                                     'sh', '-c', git], cwd=repo, capture_output=True, text=True, timeout=20)
-            self.assertEqual(result.returncode, 0, result.stderr)
+                                     'git', 'update-ref', 'HEAD', moved, head], cwd=repo, capture_output=True,
+                                    text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(support.git(repo, 'rev-parse', 'HEAD'), moved)
             self.assertNotIn('head', json.loads(Path(f'{moving}.summary.json').read_text()))
             # Without git on PATH the check still runs and keeps its summary, with no head.
             bare = Path(tmp) / 'no-git.log'
