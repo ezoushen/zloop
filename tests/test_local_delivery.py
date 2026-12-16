@@ -60,7 +60,15 @@ class LocalDelivery(GateRepo):
         worker = support.attempt_row(self.repo, execution_snapshot={'native_dispatch': True}, startup_evidence=True)
         support.write_attempts(self.work / 'reports/workers.sqlite', [worker])
         self.assertIsNone(self.stop(session='host-1'))
-        self.card.write_text(self.card.read_text().replace('terminal:', 'terminal: delivered-local'))
+        self.git('remote', 'add', 'late', 'unused')
+        for _ in range(5):
+            self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        self.git('remote', 'remove', 'late')
+        ended = self.card.read_text().replace('terminal:', 'terminal: delivered-local')
+        confirmation = state_files.state_fields(ended)['confirmed']
+        self.card.write_text(ended.replace(f'confirmed: {confirmation}', 'confirmed: no'))
+        self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        self.card.write_text(ended)
         self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
 
     def test_local_flow(self):

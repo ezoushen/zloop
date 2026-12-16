@@ -229,7 +229,8 @@ def cycles(graph):
 def undelivered(slug, board=None, *, local_evidence=None):
     """What keeps workstream `slug` from delivered, [] when nothing does: its own problems on the board's check, its
     tickets not done, and the evidence `--delivery` judges, unless it finished (its branch deleted after the merge, its
-    reviewed heads in main). `board` is `judged()` when the caller has it."""
+    reviewed heads in main). With local_evidence, even a finished workstream needs a live branch and matching
+    evidence. `board` is `judged()` when the caller has it."""
     tickets, refused, found = board or judged()
     if bearing(refused, slug):
         return [f"it cannot be checked: {text}" for text in bearing(refused, slug)]

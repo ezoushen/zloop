@@ -384,6 +384,13 @@ def diagnostic_states(path):
     return saved, view
 
 
+def owns_run(session, state, path):
+    """A local delivery claim still needs verification if its confirmation has been cleared."""
+    life = lifecycle()
+    return session in life.card_sessions(state) and (life.confirmed(state) or
+        state.get('terminal') in life.ENDED and script('state_files').local_probe(state, path))
+
+
 def unfinished_runs(root, session, named):
     """Check this session's run cards for active waits, board gaps and delivery evidence, adding to `named` each
     workstream whose recorded delivery its local board refuses."""
@@ -394,22 +401,23 @@ def unfinished_runs(root, session, named):
             control = control_api.read(path)
         except (OSError, ValueError) as error:
             saved, view = diagnostic_states(path)
-            owned = session in life.card_sessions(saved) and life.confirmed(saved)
-            if owned or (session in life.card_sessions(view) and life.confirmed(view)):
+            owned = owns_run(session, saved, path)
+            if owned or owns_run(session, view, path):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
                 local = script('state_files').local_probe(saved or view, path)
                 gap_type = Required if local or (owned and not saved.get('terminal')) else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))
             continue
         state = state_fields(control['card_text']) if control else life.card_state(path)
-        if not (session in life.card_sessions(state) and life.confirmed(state)):
+        if not owns_run(session, state, path):
             continue
         # Check legacy confirmation before the terminal shortcut. A local result also limits
         # which terminal can release Stop, including after adoption or a failed reprobe.
         local = script('state_files').local_probe(state, path)
         if not control:
             cards = script('autopilot_card')
-            missing += [f'{path}: {problem}' for problem in [
+            gap_type = Required if local else str
+            missing += [gap_type(f'{path}: {problem}') for problem in [
                 cards.confirmed_problem(path, state),
                 not state.get('terminal') and state.get('phase') in ('dispatch', 'pr')
                 and cards.publish_problem(path, state)] if problem]
@@ -784,7 +792,7 @@ def local_run_root(cwd, session, known=None):
         for path in control.cards(root):
             saved, view = diagnostic_states(path)
             state = saved or view
-            if (session in life.card_sessions(state) and life.confirmed(state)
+            if (owns_run(session, state, path)
                     and files.local_probe(state, path) and state.get('terminal') not in life.PAUSED):
                 return root
         if (root / '.git').exists():
