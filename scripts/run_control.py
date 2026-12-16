@@ -193,7 +193,8 @@ def local_delivery_problem(card, values, terminal, evidence):
                         '--local-evidence=' + (evidence or '')],
                        check=True, capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
-        return 'local delivery verification failed, run next_tickets.py --delivery'
+        return ('local delivery verification failed, run next_tickets.py --repo <repo> <slug> --delivery '
+                '--local-evidence "<branch>: <full head SHA> delivery passed"')
 
 
 def adopt(card, reference, allow_resume=False):

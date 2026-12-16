@@ -52,6 +52,17 @@ class LocalDelivery(GateRepo):
         host.accept(self.command(*args, code=2), 'go')
         self.command(*args)
 
+    def test_wake_only_covers_an_active_run(self):
+        self.confirm()
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+        worker = support.attempt_row(self.repo, execution_snapshot={'native_dispatch': True}, startup_evidence=True)
+        support.write_attempts(self.work / 'reports/workers.sqlite', [worker])
+        self.assertIsNone(self.stop(session='host-1'))
+        self.card.write_text(self.card.read_text().replace('terminal:', 'terminal: delivered-local'))
+        self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+
     def test_local_flow(self):
         self.confirm()
         self.cli('autopilot_card', 'phase', self.card, 'refine')
@@ -112,6 +123,7 @@ class LocalDelivery(GateRepo):
                            '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{head} delivery passed',
                            code=2)
         self.assertIn('local delivery verification failed', refused)
+        self.assertIn('--local-evidence', refused)
         (reports / 'pending.md').rename(reports / 'dispatch.md')
         self.cli('run_control', 'end', self.card, '--expect', str(state['revision']), '--request-id', 'bad',
                  '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{self.base} delivery passed', code=2)

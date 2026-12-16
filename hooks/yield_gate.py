@@ -355,7 +355,7 @@ def delivery_gaps(root, path, state, local):
     return delivery_gap(root, slug, f"{path}: this session's autopilot run records `terminal: {terminal}` while its "
                                     'workstream is not delivered: ', '; finish what it names, or record the terminal state '
                                                                       'that fits',
-                        local_evidence=state['evidence'] if local else None)
+                        local_evidence=state.get('evidence', '') if local else None)
 
 
 def delivery_gap(root, slug, lead, tail, *, local_evidence=None):
@@ -423,7 +423,8 @@ def unfinished_runs(root, session, named):
             except (OSError, ValueError) as error:
                 missing.append(Required(f'{path}: {error}'))
                 continue
-        if state.get('terminal') in life.TERMINAL_STATES and state.get('evidence'):
+        if state.get('terminal') in life.TERMINAL_STATES and (state.get('evidence') or
+                                                               local and state['terminal'] in life.ENDED):
             if state['terminal'] in life.ENDED and (found := delivery_gaps(root, path, state, local)):
                 missing += [Required(gap) for gap in found] if local else found
                 named.add(path.parent.name)

@@ -32,9 +32,10 @@ before proceeding. Preserve artifacts used by the PR's claims.
 When the repository has no PR host, confirm delivery evidence as in step 1 and retain the
 local delivery report. Skip push, PR creation and the check watch. Do not merge.
 For an autopilot [local probe](../../standards/pr.md#probe-the-publish-route-first), pass the local base
-commit explicitly to `review_target.py --base <commit>` at review handoff. Record
-`delivered-local` with `evidence: <branch>: <full head SHA> delivery passed` after the
-board check passes. For managed runs use `--source <branch> --reason "<full head SHA> delivery passed"`.
+commit explicitly to `review_target.py --base <commit>` at review handoff. Add
+`--local-evidence "<branch>: <full head SHA> delivery passed"` to the step 1 board command
+so it checks the live branch against the reviewed head. Only after it passes, record
+`delivered-local` with `evidence: <branch>: <full head SHA> delivery passed`. For managed runs use `--source <branch> --reason "<full head SHA> delivery passed"`.
 A workstream the user ran directly on `main` has no branch to publish. Report its review and E2E evidence.
 Honor the delivery restriction on any governing run card.
 
