@@ -32,9 +32,9 @@ The review and autofix delivery holds, and a card's missing terminal state or ev
 wait that will wake the host (the lifecycle's `wake_gap`). An active managed PR card's own hold also
 clears for a verified pending external wait on its current local feature head. A stop
 is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
-not expire; a handwritten terminal cannot end an active canonical run. Legacy gaps hold up to three times in a row
-for an identical set (a count per session under .scratch/holds/); then the gate says it gave up. A check that cannot run is a named gap (marked `Unchecked` where it is made), never a
-pass, and holds one stop with the retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
+not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
+including when Git cannot identify the checkout but the session owns a local run there. Other legacy gaps hold up to three times in a row
+for an identical set (a count per session under .scratch/holds/); then the gate says it gave up. An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
 hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
 ZLOOP_YIELD_HOOK=off to disable the check.
@@ -76,7 +76,7 @@ class Unchecked(Reminder):
 
 
 class Required(str):
-    """A managed admission decision that must be reconciled, or explicitly paused, before yielding."""
+    """A non-expiring hold for managed admission or local delivery."""
 
 
 def lifecycle():
@@ -116,6 +116,8 @@ def gaps(cwd, session=None):
     how to clear it)."""
     root = main_checkout(cwd)
     if root is None:
+        if owns_local_run(cwd, session):
+            return [], [Required('cannot verify the Git checkout for local delivery')]
         return [], []
     pane = os.environ.get('HERDR_PANE_ID')
     module, missing, runs = None, [], {}
@@ -760,13 +762,34 @@ def reason(workers, own, session=None):
     return message + ' '.join(advice)
 
 
+def owns_local_run(cwd, session):
+    """When Git cannot locate the checkout, a nearby card can require a hold, never authorize delivery."""
+    if not session:
+        return False
+    cwd = Path(cwd).resolve()
+    life, control, files = lifecycle(), script('run_control'), script('state_files')
+    for root in (cwd, *cwd.parents):
+        for path in control.cards(root):
+            try:
+                state = files.state_fields(control.canonical(path)['card_text'])
+            except (OSError, ValueError):
+                state = life.card_state(path)
+            if (session in life.card_sessions(state) and life.confirmed(state)
+                    and files.local_probe(state) and state.get('terminal') not in life.PAUSED):
+                return True
+        if (root / '.git').exists():
+            break
+    return False
+
+
 def stop_gaps(cwd, session, closing=True):
     """(worker gaps, own gaps) of a stop, with the closures `reaped` could not make; `check` (closing False) settles none."""
     closed = reaped(cwd, session) if closing else []
     try:
         workers, own = gaps(cwd, session)
     except Exception as error:
-        workers, own = [Unchecked(f'could not check workers: {error}')], []
+        gap_type = Required if owns_local_run(cwd, session) else Unchecked
+        workers, own = [gap_type(f'could not check workers: {error}')], []
     return workers, own + closed
 
 

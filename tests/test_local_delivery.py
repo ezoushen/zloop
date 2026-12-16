@@ -211,6 +211,17 @@ class LocalDelivery(GateRepo):
         self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)
         self.assertIn('local publish probe', ' '.join(self.check(session='host-1')))
 
+    def test_git_discovery_failure_keeps_only_the_owners_local_hold(self):
+        self.confirm()
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+        wrapper = self.bin / 'git'
+        wrapper.write_text('#!/bin/sh\necho "fatal: unable to read index" >&2\nexit 128\n')
+        for _ in range(5):
+            self.assertEqual((self.stop(session='host-1', cwd=self.work) or {}).get('decision'), 'block')
+        self.assertEqual(self.stop(session='other')['decision'], 'block')
+        self.assertNotIn('decision', self.stop(session='other') or {})
+
     def test_local_terminal_must_match_in_both_control_modes(self):
         self.confirm()
         self.cli('publish_probe', self.card)
