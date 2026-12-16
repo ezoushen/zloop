@@ -14,8 +14,8 @@ runs use `--confirmed-by human` for that route. An assume card confirmed by rule
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
 refused dispatch and pr until `confirm --words` records the user's words.
 
-Only the card's `## State` section changes. Human confirmation in a committed main checkout supported by the local
-board with no remotes also saves `local-confirmation.json` beside the card. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
+Only the card's `## State` section changes. Human confirmation for a full or direct local board without a PR-only
+restriction also saves `local-confirmation.json` beside the card. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
 its `terminal:` state and date to `history:` and clears `terminal:`. A card that has not ended keeps its history. `phase:` is left as
 recorded: a run that ends keeps the phase it stopped in.
 
@@ -347,8 +347,8 @@ def main():
                                                 candidate_thread, provider_sessions=provider_sessions, consumed=consumed)
                     proposed = run_control.fields(proposed, {'confirmation-item': proof['item']})
                     candidate_thread = proof['thread']
-                    if values.get('board') == 'local' and state_files.local_checkout(args.card):
-                        proposed = run_control.fields(proposed, {'publish-route': 'pending-local', 'publish-probe': ''})
+                    if (values.get('board') == 'local' and not values.get('delivery')
+                            and values.get('mode') in ('full', 'direct')):
                         decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread})
                         receipt = {'binding': state_files.confirmation_binding(args.card, decision),
                                    'challenge': proof['challenge']}

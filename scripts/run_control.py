@@ -635,17 +635,20 @@ def phase(card, text, expected, *, attestation=None):
 
 
 def record_field(card, key, value):
-    """Record a field and retain the route selected by a successful publish probe; a managed card gets a
+    """Record a field and the publish route, keeping failed local probes blocked; a managed card gets a
     revision and an event, and an ended or paused run refuses it (`require_active`)."""
     card = Path(card)
 
     def recorded(text):
         updates = {key: value}
-        if key == 'publish-probe' and value.startswith('ok '):
-            if value.endswith(' local'):
-                updates['publish-route'] = 'local'
-            elif state_files.local_probe(state_files.state_fields(text)):
-                updates['publish-route'] = 'github'
+        if key == 'publish-probe':
+            if value.startswith('ok '):
+                if value.endswith(' local'):
+                    updates['publish-route'] = 'local'
+                elif state_files.local_probe(state_files.state_fields(text)):
+                    updates['publish-route'] = 'github'
+            elif card.with_name('local-confirmation.json').is_file():
+                updates['publish-route'] = 'pending-local'
         return fields(text, updates)
 
     with state_files.locked(card):

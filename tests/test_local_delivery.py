@@ -195,10 +195,10 @@ class LocalDelivery(GateRepo):
                 self.cli('publish_probe', self.card, code=1)
 
     def test_failed_first_probe_cannot_end_or_adopt_as_delivered(self):
-        self.confirm()
         wrapper = self.bin / 'git'
         original = wrapper.read_text()
         wrapper.write_text(original.replace('#!/bin/sh\n', '#!/bin/sh\n[ "$*" = remote ] && exit 128\n'))
+        self.confirm()
         self.cli('publish_probe', self.card, code=1)
         wrapper.write_text(original)
         failed = self.card.read_text()
@@ -206,6 +206,10 @@ class LocalDelivery(GateRepo):
         self.card.write_text(failed.replace('terminal:', 'terminal: delivered-local').replace('evidence:', 'evidence: x'))
         self.assertIn('local publish probe', self.stop(session='host-1')['reason'])
         self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
+
+        self.card.write_text(failed)
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
 
     def test_local_result_is_rechecked_at_phase_stop_and_adoption(self):
         self.confirm()

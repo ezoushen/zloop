@@ -108,8 +108,7 @@ def local_problem(card, fields, terminal=''):
     if not local_probe(fields):
         return None
     if fields.get('publish-route') == 'pending-local':
-        # Adoption before the first probe is allowed, delivery is not.
-        return 'local publish probe has not passed' if probe or terminal else None
+        return 'local publish probe has not passed'
     try:
         stamp = datetime.datetime.strptime(probe, 'ok %Y-%m-%dT%H:%M:%SZ local')
     except ValueError:
