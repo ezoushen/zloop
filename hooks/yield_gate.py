@@ -19,7 +19,8 @@ review report (before it records one, the binding) records autofix: true and no 
 every ticket done and delivery failing, until it is finished (branch deleted, reviewed head in
 main or on the remote's main, E2E passed at a head in main). A session is also held while a
 confirmed autopilot run card (.scratch/<slug>/autopilot.md) naming it lacks one terminal state or its
-evidence, or records delivered, delivered-local or merged while its workstream is not delivered on its local board
+evidence (a cwd outside any repository, such as a T3 scratch directory, is checked for the Git checkouts under its
+`.scratch`, whose owned cards hold the stop the same way), or records delivered, delivered-local or merged while its workstream is not delivered on its local board
 (another workstream's problems hold nothing; a workstream the autofix hold also names is named only here), and, for a
 legacy card (not adopted under managed control), while its `confirmed:` is not a value `autopilot_card.py confirm`
 writes, whatever its terminal state, or, with no terminal state, its phase is dispatch or pr without a passing
@@ -36,12 +37,17 @@ clears for a verified pending external wait on its current local feature head. A
 is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
 not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
 including when Git cannot identify the checkout but the session owns a local run there. Other legacy gaps hold up to three times in a row
-for an identical set (a count per session under .scratch/holds/); then the gate says it gave up. An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
+for an identical set (a count per checkout and session in the zloop state directory); then the gate says it gave up.
+An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands.
+If the count cannot be stored, pending gaps keep blocking until storage is writable again. `claude` and `codex` speak their shared Stop
 hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
 ZLOOP_YIELD_HOOK=off to disable the check.
 """
+from contextlib import contextmanager
+import fcntl
 import functools
+import hashlib
 import importlib.util
 import json
 import os
@@ -52,7 +58,6 @@ import sqlite3
 import subprocess
 import sys
 import time
-from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 HERDR_SECONDS = 5  # What each Herdr call of a stop may wait.
@@ -63,9 +68,6 @@ RETIRE = ROOT / 'runtime/resources/retire.md'
 HANDOFF = ROOT / 'skills/dispatch/handoff.md'
 # hooks/herdr_launch.py appends each `herdr agent start` here, one JSON object per line.
 LAUNCHES = '.scratch/herdr-launches.jsonl'
-# A session's stop is held while its gaps stand, this many consecutive times for an identical set; its count of them
-# is kept in a file per session here.
-HOLDS = '.scratch/holds'
 MAX_HOLDS = 3
 
 
@@ -102,25 +104,82 @@ def script(name):
     return module
 
 
-def main_checkout(cwd):
-    """The main checkout holding cwd, None outside any repository; raises when git cannot tell."""
+def git_common_dir(cwd):
     result = subprocess.run(['git', '-C', str(cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
                             capture_output=True, text=True, timeout=5, env=dict(os.environ, LC_ALL='C'))
     if result.returncode == 0:
-        return Path(result.stdout.strip()).parent
+        return Path(result.stdout.strip())
     if 'not a git repository' in result.stderr:
         return None
     raise RuntimeError(f'git rev-parse exited {result.returncode}: {result.stderr.strip()}')
 
 
-def gaps(cwd, session=None):
+def main_checkout(cwd):
+    """The main checkout holding cwd, None outside any repository; raises when git cannot tell."""
+    common = git_common_dir(cwd)
+    return common.parent if common else None
+
+
+def nested_checkouts(cwd):
+    """Checkouts under a scratch cwd and their main roots, at most two .scratch levels deep."""
+    roots = []
+
+    def children(directory):
+        try:
+            if directory.is_symlink() or not directory.is_dir():
+                return
+            entries = sorted(directory.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            try:
+                if not entry.is_symlink() and entry.is_dir():
+                    yield entry
+            except OSError:
+                continue
+
+    def add(path):
+        try:
+            if not (path / '.git').exists():
+                return False
+            common = git_common_dir(path)
+            worktree = path.resolve()
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            return False
+        if common is not None:
+            if worktree not in roots:
+                roots.append(worktree)
+            # Separate metadata can live inside an unrelated repository.
+            candidate = common.parent
+            try:
+                if candidate not in roots and (candidate / '.git').exists() and git_common_dir(candidate) == common:
+                    roots.append(candidate)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                pass
+        return True
+
+    for child in children(Path(cwd) / '.scratch'):
+        if not add(child):
+            for grandchild in children(child / '.scratch'):
+                add(grandchild)
+    return roots
+
+
+def gaps(cwd, session=None, held_roots=None):
     """(worker gaps, the orchestrator's own gaps: stale tabs, undelivered workstreams, unfinished run cards and unreviewed reports, each saying
     how to clear it)."""
     root = main_checkout(cwd)
     if root is None:
         if local_run_root(cwd, session):
             return [], [Required('cannot verify the Git checkout for local delivery')]
-        return [], []
+        named = set()
+        cards = []
+        for nested in nested_checkouts(cwd):
+            found = unfinished_runs(nested, session, named, nested=True)
+            if found and held_roots is not None:
+                held_roots.append(nested)
+            cards += found
+        return [], cards
     pane = os.environ.get('HERDR_PANE_ID')
     module, missing, runs = None, [], {}
     for state in states(root):
@@ -392,12 +451,16 @@ def owns_run(session, state, path):
     return session in life.card_sessions(state) and (life.confirmed(state) or script('state_files').local_probe(state, path))
 
 
-def unfinished_runs(root, session, named):
+def unfinished_runs(root, session, named, *, nested=False):
     """Check this session's run cards for active waits, board gaps and delivery evidence, adding to `named` each
     workstream whose recorded delivery its local board refuses."""
     missing = []
     life, control_api, state_fields = lifecycle(), script('run_control'), script('state_files').state_fields
+    if nested and (root / '.scratch').is_symlink():
+        return []
     for path in control_api.cards(root):
+        if nested and (path.parent.is_symlink() or path.is_symlink() or control_api.location(path).is_symlink()):
+            continue
         try:
             control = control_api.read(path)
         except (OSError, ValueError) as error:
@@ -722,7 +785,70 @@ def unregistered(root, pane, session, runs, siblings=True):
                'without a registered attempt' for agent in live] + still_open + unreadable + failed)
 
 
-def count_hold(cwd, session, missing):
+def hold_path(root, key):
+    """Keep one counter per checkout and session, independent of links in the working tree."""
+    state = Path(os.environ.get('XDG_STATE_HOME', ''))
+    if not state.is_absolute():
+        state = Path.home() / '.local/state'
+    identity = json.dumps([str(root.resolve()), key])
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    # One location even while the old holds directory is inaccessible, replaced or restored.
+    return state / 'zloop' / f'hold-{digest}.json'
+
+
+def path_identity(path):
+    info = path.stat()
+    created = getattr(info, 'st_birthtime', None)
+    if created is None and sys.platform.startswith('linux'):
+        # GNU stat exposes filesystem birth time on Linux even when Python's stat_result does not.
+        try:
+            result = subprocess.run(['stat', '-c', '%w', '--', str(path)], capture_output=True, text=True,
+                                    timeout=2, env=dict(os.environ, TZ='UTC', LC_ALL='C'))
+            if result.returncode == 0 and result.stdout.strip() != '-':
+                created = result.stdout.strip()
+                # Virtiofs can reassign inodes when the same share mounts in a new container.
+                device = f'{os.major(info.st_dev)}:{os.minor(info.st_dev)}'
+                with open('/proc/self/mountinfo', encoding='utf-8', errors='replace') as mounts:
+                    if any(' - virtiofs ' in line and line.split()[2] == device for line in mounts):
+                        return created
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return [info.st_dev, info.st_ino, created]
+
+
+def checkout_identity(root):
+    """Distinguish replacement of the checkout or its Git metadata from ordinary config writes."""
+    try:
+        marker = root / '.git'
+        if marker.is_file():
+            common = git_common_dir(root)
+            if common is not None:
+                return [path_identity(marker), path_identity(common)]
+        return path_identity(marker if marker.exists() else root)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return None  # The checkout may disappear between scanning its cards and counting the stop.
+
+
+@contextmanager
+def counter_lock(path):
+    """A clean stop removes the lock. Waiters on the removed inode must retry on the current one."""
+    lock = path.with_name(path.name + '.lock')
+    while True:
+        descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, 'w') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                if not os.path.samestat(os.fstat(handle.fileno()), lock.lstat()):
+                    continue
+            except FileNotFoundError:
+                continue
+            yield
+            if not path.exists():
+                lock.unlink(missing_ok=True)
+            return
+
+
+def count_hold(cwd, session, missing, held_roots=()):
     """Record one more stop of this session with these gaps: (whether to hold it, the notice that the gate gave up or
     None, said once). Required gaps, including local delivery holds on legacy cards, do not expire.
     Other identical gaps hold up to MAX_HOLDS consecutive stops, one when every gap is a check that could
@@ -732,33 +858,64 @@ def count_hold(cwd, session, missing):
     try:
         root = main_checkout(cwd)
     except Exception:
-        root = Path(cwd)  # Git cannot place the checkout: the count lives in the session's own directory.
+        root = None
     if root is None:
-        return False, None
+        root = Path(cwd)
     pane = os.environ.get('HERDR_PANE_ID')
     key = f'session-{session}' if session else f'pane-{pane}' if pane else 'anonymous'
-    path = root / HOLDS / f"{quote(key, safe='')}.json"
-    if not missing and not path.parent.is_dir():
+    try:
+        path = hold_path(root, key)
+        # Keep the session generation outside the directory that can hide an exhausted record.
+        generation = path.parent.parent / ('.zloop-' + path.stem)
+        try:
+            return update_hold(path, generation, root, missing, held_roots)
+        except OSError:
+            if not missing:
+                generation.unlink(missing_ok=True)
+            raise
+    except OSError as error:
+        return bool(missing), (f'zloop could not persist the stop count: {error}. '
+                               'Restore writable counter storage or set XDG_STATE_HOME to a writable directory.')
+
+
+def update_hold(path, generation, root, missing, held_roots):
+    if path.parent.is_symlink():
+        raise OSError(f'counter directory is a symbolic link: {path.parent}')
+    if not missing and not os.path.lexists(path) and not os.path.lexists(path.with_name(path.name + '.lock')):
+        generation.unlink(missing_ok=True)
         return False, None
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     files = script('state_files')
-    with files.locked(path):  # Concurrent stops of one session are counted one at a time.
+    with counter_lock(path):
         if not missing:
+            generation.unlink(missing_ok=True)
             path.unlink(missing_ok=True)
             return False, None
+        if path.is_symlink() or generation.is_symlink():
+            raise OSError(f'counter storage contains a symbolic link for {path}')
         missing = sorted(missing)
         try:
             saved = json.loads(path.read_text())
-        except (OSError, ValueError):
+        except (FileNotFoundError, ValueError):
             saved = {}
-        held = saved.get('holds', 0) if saved.get('gaps') == missing else 0
+        checkouts = [checkout_identity(directory) for directory in (root, *sorted(held_roots))]
+        try:
+            token = generation.read_text()
+        except FileNotFoundError:
+            token = None
+        if (not token or saved.get('generation') != token or saved.get('checkouts') != checkouts
+                or saved.get('gaps') != missing):
+            token = os.urandom(16).hex()
+            files.write_atomic(generation, token, mode=0o600)
+            saved = {'generation': token, 'checkouts': checkouts, 'gaps': missing}
+        held = saved.get('holds', 0)
         if held >= (1 if all(isinstance(gap, Reminder) for gap in missing) else MAX_HOLDS):
             if saved.get('told'):
                 return False, None  # Said once; later stops of the same gaps pass quietly.
-            files.write_atomic(path, json.dumps({'gaps': missing, 'holds': held, 'told': True}))
+            files.write_atomic(path, json.dumps(dict(saved, holds=held, told=True)), mode=0o600)
             return False, (f"zloop yield gate gave up holding the stop after {held} {'hold' if held == 1 else 'holds'} "
                            'of the same gaps; stopping with:\n' + ''.join(f'- {gap}\n' for gap in missing))
-        files.write_atomic(path, json.dumps({'gaps': missing, 'holds': held + 1}))
+        files.write_atomic(path, json.dumps(dict(saved, holds=held + 1)), mode=0o600)
         return True, None
 
 
@@ -802,14 +959,15 @@ def local_run_root(cwd, session, known=None):
 
 
 def stop_gaps(cwd, session, closing=True):
-    """(worker gaps, own gaps) of a stop, with the closures `reaped` could not make; `check` (closing False) settles none."""
+    """Worker gaps, own gaps including failed closures, and nested checkouts contributing gaps."""
+    held_roots = []
     closed = reaped(cwd, session) if closing else []
     try:
-        workers, own = gaps(cwd, session)
+        workers, own = gaps(cwd, session, held_roots)
     except Exception as error:
         gap_type = Required if local_run_root(cwd, session) else Unchecked
         workers, own = [gap_type(f'could not check workers: {error}')], []
-    return workers, own + closed
+    return workers, own + closed, held_roots
 
 
 def main():
@@ -817,21 +975,24 @@ def main():
         return 0
     if sys.argv[1:2] in (['check'], ['stop']) and len(sys.argv) in (3, 4):
         stop, cwd, session = sys.argv[1] == 'stop', Path(sys.argv[2]), (sys.argv[3:] or [None])[0]
-        workers, own = stop_gaps(cwd, session, stop)
+        workers, own, held_roots = stop_gaps(cwd, session, stop)
         report = {'missing': workers + own, 'reason': reason(workers, own, session)}
         if stop:
-            hold, notice = count_hold(cwd, session, workers + own)
+            hold, notice = count_hold(cwd, session, workers + own, held_roots)
             report.update(hold=hold, notice=notice)
+            if hold and notice:
+                report['reason'] += '\n' + notice
         print(json.dumps(report))
         return 0
     if sys.argv[1:] not in (['claude'], ['codex']):
         sys.exit('usage: yield_gate.py claude|codex < stop-hook-input, or yield_gate.py check|stop <cwd> [session]')
     payload = json.load(sys.stdin)
     cwd, session = Path(payload.get('cwd') or os.getcwd()), payload.get('session_id')
-    workers, own = stop_gaps(cwd, session)
-    hold, notice = count_hold(cwd, session, workers + own)
+    workers, own, held_roots = stop_gaps(cwd, session)
+    hold, notice = count_hold(cwd, session, workers + own, held_roots)
     if hold:
-        print(json.dumps({'decision': 'block', 'reason': reason(workers, own, session)}))
+        message = reason(workers, own, session)
+        print(json.dumps({'decision': 'block', 'reason': message + ('\n' + notice if notice else '')}))
     elif notice:
         print(json.dumps({'systemMessage': notice}))
     return 0

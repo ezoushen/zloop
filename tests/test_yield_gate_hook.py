@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 import support
 from gate_case import GateRepo
@@ -525,12 +526,236 @@ class StopHolds(GateRepo):
         self.launch_gap()
         self.assertEqual([self.held() for _ in range(4)], [True, True, True, False])
 
-    def test_each_session_counts_its_own_holds_in_a_record_under_scratch_holds(self):
+    def test_clean_sessions_leave_no_locks_and_preserve_other_counts(self):
+        self.launch_gap()
+        self.assertTrue(self.held())
+        directory = Path(os.environ['XDG_STATE_HOME']) / 'zloop'
+        active = set(directory.glob('hold-*'))
+        self.assertTrue(active)
+        for index in range(10):
+            self.assertFalse(self.held(f'clean-{index}'))
+        with self.subTest('no new locks'):
+            self.assertEqual(set(directory.glob('hold-*')), active)
+        self.assertEqual([self.held() for _ in range(3)], [True, True, False])
+        self.clear_gap()
+        self.assertFalse(self.held())
+        self.assertEqual(list(directory.glob('hold-*')), [])
+
+    def test_read_only_holds_keeps_stop_bounded_for_fresh_and_active_sessions(self):
+        directory = Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds'
+        directory.mkdir(parents=True)
+        self.launch_gap()
+        self.launch_gap('builder-2', 'w1:p6', session='host-2')
+        self.assertTrue(self.held())
+        directory.chmod(0o555)
+        try:
+            for session, remaining in (('host-2', 3), ('host-1', 2)):
+                with self.subTest(session=session):
+                    self.assertEqual([self.held(session) for _ in range(remaining + 2)],
+                                     [True] * remaining + [False, False])
+            self.clear_gap()
+            self.assertFalse(self.held())
+            self.launch_gap()
+            self.assertTrue(self.held())
+        finally:
+            directory.chmod(0o700)
+
+    def test_unavailable_counter_storage_blocks_with_a_diagnostic(self):
+        self.launch_gap()
+        gate = support.load_script(HOOK)
+        for kind in ('occupied', 'read-only', 'lock'):
+            with self.subTest(kind=kind):
+                state = Path(self.tmp.name) / kind
+                state.mkdir()
+                env = {'XDG_STATE_HOME': str(state)}
+                if kind == 'occupied':
+                    (state / 'zloop').write_text('keep')
+                elif kind == 'read-only':
+                    state.chmod(0o555)
+                    self.addCleanup(state.chmod, 0o700)
+                    if os.access(state, os.W_OK):
+                        self.skipTest('this user can write mode 0555 directories')
+                else:
+                    with patch.dict(os.environ, env):
+                        record = gate.hold_path(self.repo, 'session-host-1')
+                    lock = record.with_name(record.name + '.lock')
+                    lock.mkdir(parents=True)
+                    (lock / 'sentinel').write_text('keep')
+                result = self.verdict(env=env)
+                self.assertTrue(result['hold'], result)
+                self.assertTrue(result['missing'])
+                self.assertIn('XDG_STATE_HOME', result['reason'])
+                host = self.stop(session='host-1', env=env)
+                self.assertEqual(host['decision'], 'block')
+                self.assertIn('XDG_STATE_HOME', host['reason'])
+                if kind == 'occupied':
+                    self.assertEqual((state / 'zloop').read_text(), 'keep')
+                elif kind == 'read-only':
+                    self.assertEqual(list(state.iterdir()), [])
+                else:
+                    self.assertEqual((lock / 'sentinel').read_text(), 'keep')
+
+    def test_swapping_state_directory_cannot_revive_an_exhausted_count(self):
+        directory = Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds'
+        directory.mkdir(parents=True)
+        saved = directory.with_name('saved')
+        for kind in ('link', 'file'):
+            with self.subTest(kind=kind):
+                card = support.run_card(self.repo / '.scratch/run/autopilot.md', 'run', phase='refine', session=kind)
+                saved_card = card.read_text()
+                self.assertEqual([self.held(kind) for _ in range(5)], [True] * 3 + [False, False])
+                directory.rename(saved)
+                if kind == 'link':
+                    directory.symlink_to(saved)
+                else:
+                    directory.write_text('keep')
+                continued = self.held(kind)
+                card.unlink()
+                self.assertFalse(self.held(kind))
+                if kind == 'file':
+                    self.assertEqual(directory.read_text(), 'keep')
+                directory.unlink()
+                saved.rename(directory)
+                card.write_text(saved_card)
+                self.assertEqual((continued, self.held(kind)), (False, True))
+                card.unlink()
+
+    def test_equal_birth_times_do_not_merge_repositories(self):
+        gate = support.load_script(HOOK)
+        original = Path.stat
+
+        class SameBirth:
+            st_birthtime = 12345
+
+            def __init__(self, info):
+                self.info = info
+
+            def __getattr__(self, name):
+                return getattr(self.info, name)
+
+        def stat(path, *args, **kwargs):
+            return SameBirth(original(path, *args, **kwargs))
+
+        for separate in (False, True):
+            with self.subTest(separate=separate):
+                outer = Path(self.tmp.name) / f'outer-{separate}'
+                repo = outer / '.scratch/project'
+                repo.mkdir(parents=True)
+                meta = outer / 'metadata' if separate else repo / '.git'
+                support.git(repo, 'init', '-q', *(['--separate-git-dir', str(meta)] if separate else []))
+                replacement = outer / 'replacement'
+                support.git(outer, '--git-dir', str(replacement), 'init', '-q')
+                self.assertNotEqual(meta.stat().st_ino, replacement.stat().st_ino)
+                with patch.object(Path, 'stat', stat):
+                    def stop():
+                        return gate.count_hold(outer, 'host-1', ['gap'], [repo])[0]
+
+                    self.assertEqual([stop() for _ in range(5)], [True] * 3 + [False, False])
+                    meta.rename(outer / 'saved')
+                    replacement.rename(meta)
+                    self.assertTrue(stop())
+
+    def test_active_state_reset_survives_redirect_or_denied_cleanup(self):
+        gate = support.load_script(HOOK)
+        home = Path(os.environ['XDG_STATE_HOME'])
+        directory = home / 'zloop'
+        for kind in ('redirect', 'read-only', 'replacement'):
+            with self.subTest(kind=kind):
+                def stop(gaps):
+                    return gate.count_hold(self.repo, kind, gaps)
+
+                self.assertEqual([stop(['gap'])[0] for _ in range(5)], [True] * 3 + [False, False])
+                if kind == 'read-only':
+                    directory.chmod(0o555)
+                else:
+                    directory.rename(home / 'saved')
+                    if kind == 'redirect':
+                        (home / 'other').mkdir()
+                        directory.symlink_to(home / 'other')
+                    else:
+                        directory.mkdir()
+                try:
+                    if kind == 'redirect':
+                        held, notice = stop(['gap'])
+                    self.assertFalse(stop([])[0])
+                finally:
+                    if kind == 'read-only':
+                        directory.chmod(0o700)
+                    else:
+                        if directory.is_symlink():
+                            directory.unlink()
+                        else:
+                            directory.rmdir()
+                        (home / 'saved').rename(directory)
+                self.assertEqual(stop(['gap']), (True, None))
+                if kind == 'redirect':
+                    self.assertTrue(held)
+                    self.assertIn('XDG_STATE_HOME', notice)
+                    self.assertEqual(list((home / 'other').iterdir()), [])
+
+    def test_clean_stop_does_not_create_a_dangling_lock_target(self):
+        gate = support.load_script(HOOK)
+        self.assertTrue(gate.count_hold(self.repo, 'host-1', ['gap'])[0])
+        record = gate.hold_path(self.repo, 'session-host-1')
+        lock = record.with_name(record.name + '.lock')
+        target = Path(self.tmp.name) / 'outside'
+        lock.unlink()
+        lock.symlink_to(target)
+        result = self.verdict()
+        self.assertFalse(target.exists())
+        self.assertTrue(lock.is_symlink())
+        self.assertFalse(result['hold'])
+        self.assertIn('XDG_STATE_HOME', result['notice'])
+
+    def test_invalid_relative_state_home_uses_default(self):
+        self.launch_gap()
+        env = {'XDG_STATE_HOME': '~zloop_nonexistent_99999/state', 'HOME': self.tmp.name}
+        self.assertTrue(self.verdict(env=env)['hold'])
+        self.assertTrue(list((Path(self.tmp.name) / '.local/state/zloop').glob('hold-*.json')))
+
+    def test_storage_failure_keeps_blocking_until_repaired(self):
+        self.assertEqual(support.rule_owners('workers.stop-storage'), [(ROOT / 'runtime/workers/wait.md', None)])
+        gate = support.load_script(HOOK)
+        home = Path(os.environ['XDG_STATE_HOME'])
+        home.mkdir(exist_ok=True)
+        occupied = home / 'zloop'
+        occupied.write_text('keep')
+        for _ in range(5):
+            held, notice = gate.count_hold(self.repo, 'host-1', ['gap'])
+            self.assertTrue(held)
+            self.assertIn('XDG_STATE_HOME', notice)
+        occupied.unlink()
+        self.assertEqual([gate.count_hold(self.repo, 'host-1', ['gap'])[0] for _ in range(4)], [True] * 3 + [False])
+
+    def test_config_edits_without_birthtime_do_not_restart_the_count(self):
+        gate = support.load_script(HOOK)
+        original = Path.stat
+
+        def stat(path, *args, **kwargs):
+            info = original(path, *args, **kwargs)
+            return os.stat_result(tuple(info)) if path == self.repo / '.git' else info
+
+        decisions = []
+        with patch.object(Path, 'stat', stat):
+            for number in range(5):
+                support.git(self.repo, 'config', 'review.round', str(number))
+                decisions.append(gate.count_hold(self.repo, 'host-1', ['gap'])[0])
+        self.assertEqual(decisions, [True, True, True, False, False])
+
+    def test_an_occupied_state_directory_still_returns_a_bounded_stop_decision(self):
+        self.launch_gap()
+        occupied = Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds'
+        occupied.parent.mkdir(parents=True, exist_ok=True)
+        occupied.write_text('untouched')
+        self.assertEqual([self.held() for _ in range(5)], [True, True, True, False, False])
+        self.assertEqual(occupied.read_text(), 'untouched')
+
+    def test_each_session_counts_its_own_holds_in_a_separate_record(self):
         self.launch_gap(session='host-1')
         self.launch_gap('builder-2', 'w1:p6', session='host-2')
         self.assertEqual([self.held('host-1') for _ in range(4)], [True, True, True, False])
         self.assertEqual([self.held('host-2') for _ in range(4)], [True, True, True, False])
-        records = sorted((self.repo / '.scratch/holds').glob('*.json'))
+        records = sorted((Path(os.environ['XDG_STATE_HOME']) / 'zloop').glob('hold-*.json'))
         self.assertEqual(len(records), 2, records)
         for record in records:
             self.assertEqual(json.loads(record.read_text())['holds'], 3)  # Written whole: each record parses.
@@ -543,7 +768,7 @@ class StopHolds(GateRepo):
         import state_files
         self.launch_gap()
         self.assertTrue(self.held())  # The record exists now.
-        record = self.repo / '.scratch/holds/session-host-1.json'
+        record, = (Path(os.environ['XDG_STATE_HOME']) / 'zloop').glob('hold-*.json')
         with state_files.locked(record):
             stop = subprocess.Popen([sys.executable, str(HOOK), 'stop', str(self.repo), 'host-1'], env=self.env(),
                                     stdout=subprocess.PIPE, text=True)
@@ -2345,6 +2570,265 @@ class AutopilotCardHold(GateRepo):
         """The command a gap names in backticks, as argv run by this interpreter."""
         argv = shlex.split(re.search(r'`(python3 [^`]+)`', gap)[1])
         return [sys.executable, '-B', *argv[1:]]
+
+    def test_a_scratch_cwd_holds_for_a_nested_checkouts_owned_card(self):
+        # Rule: a T3 scratch directory is not a repository; the checkouts under its .scratch are, and a card this
+        # session owns there holds the stop like one in the cwd's own repository. A directory under .scratch that is
+        # not a checkout is not walked for cards.
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        nested = scratch / '.scratch/darling-a1'
+        nested.mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', str(nested)], check=True)
+        path = support.run_card(nested / '.scratch/oracle-ios-arm/autopilot.md', 'oracle-ios-arm', phase='refine',
+                                session='01a27e39')
+        self.assertEqual(self.check(cwd=scratch, session='01a27e39'), [self.gap(path)])
+        self.assertEqual(self.check(cwd=scratch, session='01a27d37'), [])
+        self.assertEqual(self.stop(cwd=scratch, session='01a27e39')['decision'], 'block')
+        stray = scratch / '.scratch/unrelated/.scratch/other/autopilot.md'
+        support.run_card(stray, 'other', phase='refine', session='01a27e39')
+        self.assertEqual(self.check(cwd=scratch, session='01a27e39'), [self.gap(path)])
+
+    def test_a_scratch_cwd_checks_the_worktree_with_a_separate_git_dir(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        repo = scratch / '.scratch/project'
+        repo.mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', '--separate-git-dir', str(scratch / 'metadata'), str(repo)], check=True)
+        path = support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [self.gap(path)])
+
+    def test_a_scratch_cwd_does_not_scan_the_metadata_parent(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        repo = scratch / '.scratch/project'
+        repo.mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', '--separate-git-dir', str(scratch / 'metadata'), str(repo)], check=True)
+        support.run_card(scratch / '.scratch/stray/autopilot.md', 'stray', phase='refine', session='host-1')
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [])
+        self.card(session='host-1')
+        other = scratch / '.scratch/other'
+        support.git(scratch, 'init', '-q', '--separate-git-dir', str(self.repo / 'metadata'), str(other))
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [])
+
+    def test_a_scratch_cwd_checks_the_main_repo_of_a_linked_checkout(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        repo = scratch / '.scratch/project'
+        repo.parent.mkdir(parents=True)
+        support.git(self.repo, 'commit', '-q', '--allow-empty', '-m', 'start')
+        support.git(self.repo, 'worktree', 'add', '-q', '--detach', str(repo))
+        path = self.card(session='host-1')
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [self.gap(path)])
+
+    def test_a_scratch_cwd_ignores_a_linked_workstream_in_a_checkout(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        repo = scratch / '.scratch/project'
+        (repo / '.scratch').mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        (repo / '.scratch/link').symlink_to(self.card(session='host-1').parent)
+        self.assertEqual(self.check(cwd=scratch, session='host-1'), [])
+
+    def test_a_scratch_cwd_leaves_linked_counter_directories_untouched(self):
+        gate = support.load_script(HOOK)
+        for relative in ('.scratch', '.scratch/holds'):
+            with self.subTest(relative=relative):
+                scratch = Path(self.tmp.name) / ('scratch-' + Path(relative).name)
+                link = scratch / relative
+                link.parent.mkdir(parents=True, exist_ok=True)
+                target = Path(self.tmp.name) / link.name
+                target.mkdir()
+                link.symlink_to(target)
+                record = scratch / '.scratch/holds/session-host-1.json'
+                record.parent.mkdir(exist_ok=True)
+                saved = json.dumps({'gaps': ['gap'], 'holds': gate.MAX_HOLDS})
+                record.write_text(saved)
+                self.assertIsNone(self.stop(cwd=scratch, session='host-1'))
+                self.assertTrue(record.exists())
+                decisions = [gate.count_hold(scratch, 'host-1', ['gap'])[0] for _ in range(5)]
+                self.assertEqual(decisions, [True, True, True, False, False])
+                self.assertEqual(record.read_text(), saved)
+                self.assertEqual(list(record.parent.iterdir()), [record])
+                link.unlink()
+
+    def test_replacing_external_metadata_restarts_only_its_own_count(self):
+        cwd = Path(self.tmp.name).resolve() / 'outer'
+        repo = cwd / '.scratch/project'
+        repo.mkdir(parents=True)
+        meta = cwd / 'metadata'
+        support.git(repo, 'init', '-q', '--separate-git-dir', str(meta))
+        pointer = (repo / '.git').stat()
+        other = repo.with_name('other')
+        other.mkdir()
+        support.git(other, 'init', '-q')
+        for checkout in (repo, other):
+            support.run_card(checkout / '.scratch/run/autopilot.md', 'run', phase='refine', session=checkout.name)
+            stops = [self.stop(cwd=cwd, session=checkout.name) for _ in range(5)]
+            self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 3 + [None, None])
+        meta.rename(cwd / 'previous')
+        support.git(cwd, '--git-dir', str(meta), 'init', '-q')
+        self.assertTrue(os.path.samestat(pointer, (repo / '.git').stat()))
+        self.assertIsNone(self.stop(cwd=cwd, session=other.name))
+        self.assertEqual((self.stop(cwd=cwd, session=repo.name) or {}).get('decision'), 'block')
+
+    def test_a_rebuilt_checkout_does_not_inherit_a_previous_cards_exhausted_count(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                cwd = Path(self.tmp.name) / ('outer' if nested else 'direct')
+                repo = cwd / '.scratch/project' if nested else cwd
+                for generation in range(2):
+                    repo.mkdir(parents=True)
+                    support.git(repo, 'init', '-q')
+                    support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+                    stops = [self.stop(cwd=cwd, session='host-1') for _ in range(5)]
+                    self.assertEqual([(stop or {}).get('decision') for stop in stops],
+                                     ['block'] * 3 + [None, None], generation)
+                    self.assertIn('gave up', stops[3]['systemMessage'])
+                    self.assertIsNone(stops[4])
+                    shutil.rmtree(repo)
+
+    def linked_holds(self):
+        scratch = Path(self.tmp.name) / 'scratch'
+        repo = scratch / '.scratch/project'
+        repo.mkdir(parents=True)
+        support.git(repo, 'init', '-q')
+        card = support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+        target = scratch / 'external'
+        target.mkdir()
+        link = scratch / '.scratch/holds'
+        link.symlink_to(target)
+        return scratch, card, link, target
+
+    def test_switching_counter_links_preserves_the_count_and_a_clean_stop_resets_it(self):
+        scratch, card, link, target = self.linked_holds()
+
+        def stop():
+            return self.stop(cwd=scratch, session='host-1')
+
+        self.assertEqual([stop()['decision'] for _ in range(3)], ['block'] * 3)
+        link.unlink()
+        fourth = stop()
+        saved = card.read_text()
+        card.unlink()
+        self.assertIsNone(stop())
+        if link.is_dir():
+            link.rename(scratch / 'old-holds')
+        link.symlink_to(target)
+        card.write_text(saved)
+        fresh = stop()
+        with self.subTest('fourth stop'):
+            self.assertIn('gave up holding the stop after 3 holds', fourth.get('systemMessage', ''))
+        with self.subTest('after reset'):
+            self.assertEqual((fresh or {}).get('decision'), 'block', fresh)
+            self.assertNotIn('systemMessage', fresh)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_the_same_session_counts_identical_gaps_separately_per_checkout(self):
+        gate = support.load_script(HOOK)
+        other = Path(self.tmp.name) / 'other'
+        other.mkdir()
+        support.git(other, 'init', '-q')
+        for _ in range(gate.MAX_HOLDS):
+            self.assertEqual(gate.count_hold(self.repo, 'host-1', ['gap']), (True, None))
+        self.assertEqual(gate.count_hold(other, 'host-1', ['gap']), (True, None))
+        self.assertFalse(gate.count_hold(self.repo, 'host-1', ['gap'])[0])
+
+    def test_an_occupied_fallback_does_not_prevent_a_stop_decision(self):
+        scratch, _, link, target = self.linked_holds()
+        occupied = link.parent / '.zloop-holds-1'
+        occupied.write_text('untouched')
+        self.assertEqual(self.stop(cwd=scratch, session='host-1')['decision'], 'block')
+        self.assertEqual(occupied.read_text(), 'untouched')
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_a_tracked_scratch_link_keeps_the_check_head_after_a_clean_stop(self):
+        repo = Path(self.tmp.name) / 'linked'
+        repo.mkdir()
+        support.git(repo, 'init', '-q')
+        target = Path(self.tmp.name) / 'external'
+        target.mkdir()
+        (repo / '.scratch').symlink_to(target)
+        support.git(repo, 'add', '.scratch')
+        support.git(repo, 'commit', '-qm', 'track scratch link')
+        head = support.git(repo, 'rev-parse', 'HEAD')
+
+        def check(name):
+            log = Path(self.tmp.name) / name
+            result = subprocess.run([sys.executable, str(ROOT / 'scripts/run_check.py'), '--timeout', '10',
+                                     '--log', str(log), '--', sys.executable, '-c', 'pass'], cwd=repo,
+                                    capture_output=True, text=True, timeout=20, env=self.env())
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout).get('head'), head)
+
+        check('before.log')
+        card = support.run_card(target / 'run/autopilot.md', 'run', phase='refine', session='host-1')
+        self.assertEqual(self.stop(cwd=repo, session='host-1')['decision'], 'block')
+        card.unlink()
+        self.assertIsNone(self.stop(cwd=repo, session='host-1'))
+        check('after.log')
+        self.assertEqual(support.git(repo, 'status', '--porcelain'), '')
+
+    def test_linked_counter_paths_still_bound_repeated_stops(self):
+        gate = support.load_script(HOOK)
+        for name in ('holds', 'session-host-1.json', 'session-host-1.json.lock'):
+            with self.subTest(name=name):
+                scratch = Path(self.tmp.name) / name
+                repo = scratch / '.scratch/project'
+                repo.mkdir(parents=True)
+                support.git(repo, 'init', '-q')
+                support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+                holds = scratch / '.scratch/holds'
+                target = scratch / 'external'
+                if name == 'holds':
+                    target = scratch / '.scratch/.zloop-holds-1'
+                    target.mkdir()
+                    holds.symlink_to(target)
+                else:
+                    holds.mkdir()
+                    target.write_text('untouched')
+                    (holds / name).symlink_to(target)
+                stops = [self.stop(cwd=scratch, session='host-1') for _ in range(5)]
+                self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 3 + [None, None])
+                self.assertIn('gave up holding the stop after 3 holds', stops[3]['systemMessage'])
+                self.assertIsNone(stops[4])
+                for _ in range(5):
+                    self.assertEqual(gate.count_hold(scratch, 'host-1', [gate.Required('required')]), (True, None))
+                self.assertEqual(gate.count_hold(scratch, 'host-1', []), (False, None))
+                self.assertEqual(self.stop(cwd=scratch, session='host-1')['decision'], 'block')
+                if name == 'holds':
+                    self.assertEqual(list(target.iterdir()), [])
+                else:
+                    self.assertEqual(target.read_text(), 'untouched')
+                    self.assertTrue((holds / name).is_symlink())
+
+    def test_a_scratch_cwd_ignores_directory_links_at_each_level(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        self.card(session='host-1')
+        for relative in ('.scratch', '.scratch/link', '.scratch/group/.scratch', '.scratch/group/.scratch/link'):
+            with self.subTest(relative=relative):
+                link = scratch / relative
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(self.repo.parent if link.name == '.scratch' else self.repo)
+                try:
+                    self.assertEqual(self.check(cwd=scratch, session='host-1'), [])
+                finally:
+                    link.unlink()
+
+    def test_a_scratch_cwd_keeps_owned_cards_across_an_unreadable_sibling(self):
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        blocked = scratch / '.scratch/b/.scratch'
+        blocked.mkdir(parents=True)
+        paths = []
+        for name in ('a', 'c'):
+            repo = scratch / '.scratch' / name
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            paths.append(support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1'))
+        iterdir = Path.iterdir
+
+        def entries(path):
+            if path == blocked:
+                raise PermissionError(path)
+            return iterdir(path)
+
+        gate = support.load_script(HOOK)
+        with patch.object(Path, 'iterdir', entries):
+            self.assertEqual(gate.gaps(scratch, 'host-1'), ([], [self.gap(path) for path in paths]))
 
     def test_a_legacy_confirmation_confirm_could_not_have_written_holds_the_stop_until_confirm_records_it(self):
         # Rule: a legacy card this session owns reads as confirmed only through `confirm`; a `confirmed:` line in a
