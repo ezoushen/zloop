@@ -19,7 +19,8 @@ review report (before it records one, the binding) records autofix: true and no 
 every ticket done and delivery failing, until it is finished (branch deleted, reviewed head in
 main or on the remote's main, E2E passed at a head in main). A session is also held while a
 confirmed autopilot run card (.scratch/<slug>/autopilot.md) naming it lacks one terminal state or its
-evidence, or records delivered, delivered-local or merged while its workstream is not delivered on its local board
+evidence (a cwd outside any repository, such as a T3 scratch directory, is checked for the Git checkouts under its
+`.scratch`, whose owned cards hold the stop the same way), or records delivered, delivered-local or merged while its workstream is not delivered on its local board
 (another workstream's problems hold nothing; a workstream the autofix hold also names is named only here), and, for a
 legacy card (not adopted under managed control), while its `confirmed:` is not a value `autopilot_card.py confirm`
 writes, whatever its terminal state, or, with no terminal state, its phase is dispatch or pr without a passing
@@ -113,6 +114,37 @@ def main_checkout(cwd):
     raise RuntimeError(f'git rev-parse exited {result.returncode}: {result.stderr.strip()}')
 
 
+def nested_checkouts(cwd):
+    """Main checkouts of repositories nested under cwd's `.scratch` (a T3 scratch directory keeps its checkouts
+    there): only children of `.scratch` that are Git checkouts, so unrelated trees are never walked."""
+    scratch = Path(cwd) / '.scratch'
+    if not scratch.is_dir():
+        return []
+    roots = []
+
+    def add(path):
+        if not path.is_dir() or not (path / '.git').exists():
+            return False
+        try:
+            root = main_checkout(path)
+        except Exception:
+            return False
+        if root is not None and root not in roots:
+            roots.append(root)
+        return True
+
+    for child in sorted(scratch.iterdir()):
+        if not child.is_dir():
+            continue
+        if add(child):
+            continue
+        inner = child / '.scratch'
+        if inner.is_dir():
+            for grandchild in sorted(inner.iterdir()):
+                add(grandchild)
+    return roots
+
+
 def gaps(cwd, session=None):
     """(worker gaps, the orchestrator's own gaps: stale tabs, undelivered workstreams, unfinished run cards and unreviewed reports, each saying
     how to clear it)."""
@@ -120,7 +152,11 @@ def gaps(cwd, session=None):
     if root is None:
         if local_run_root(cwd, session):
             return [], [Required('cannot verify the Git checkout for local delivery')]
-        return [], []
+        named = set()
+        cards = []
+        for nested in nested_checkouts(cwd):
+            cards += unfinished_runs(nested, session, named)
+        return [], cards
     pane = os.environ.get('HERDR_PANE_ID')
     module, missing, runs = None, [], {}
     for state in states(root):
@@ -734,7 +770,7 @@ def count_hold(cwd, session, missing):
     except Exception:
         root = Path(cwd)  # Git cannot place the checkout: the count lives in the session's own directory.
     if root is None:
-        return False, None
+        root = Path(cwd)  # A scratch directory outside Git keeps its hold count in its own .scratch.
     pane = os.environ.get('HERDR_PANE_ID')
     key = f'session-{session}' if session else f'pane-{pane}' if pane else 'anonymous'
     path = root / HOLDS / f"{quote(key, safe='')}.json"

@@ -2346,6 +2346,23 @@ class AutopilotCardHold(GateRepo):
         argv = shlex.split(re.search(r'`(python3 [^`]+)`', gap)[1])
         return [sys.executable, '-B', *argv[1:]]
 
+    def test_a_scratch_cwd_holds_for_a_nested_checkouts_owned_card(self):
+        # Rule: a T3 scratch directory is not a repository; the checkouts under its .scratch are, and a card this
+        # session owns there holds the stop like one in the cwd's own repository. A directory under .scratch that is
+        # not a checkout is not walked for cards.
+        scratch = (Path(self.tmp.name) / 'scratch').resolve()
+        nested = scratch / '.scratch/darling-a1'
+        nested.mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', str(nested)], check=True)
+        path = support.run_card(nested / '.scratch/oracle-ios-arm/autopilot.md', 'oracle-ios-arm', phase='refine',
+                                session='01a27e39')
+        self.assertEqual(self.check(cwd=scratch, session='01a27e39'), [self.gap(path)])
+        self.assertEqual(self.check(cwd=scratch, session='01a27d37'), [])
+        self.assertEqual(self.stop(cwd=scratch, session='01a27e39')['decision'], 'block')
+        stray = scratch / '.scratch/unrelated/.scratch/other/autopilot.md'
+        support.run_card(stray, 'other', phase='refine', session='01a27e39')
+        self.assertEqual(self.check(cwd=scratch, session='01a27e39'), [self.gap(path)])
+
     def test_a_legacy_confirmation_confirm_could_not_have_written_holds_the_stop_until_confirm_records_it(self):
         # Rule: a legacy card this session owns reads as confirmed only through `confirm`; a `confirmed:` line in a
         # shape the card scripts never write holds the stop, even behind a terminal state with evidence, and the command

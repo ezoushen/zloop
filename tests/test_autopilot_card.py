@@ -164,6 +164,32 @@ class TakeOver(unittest.TestCase):
         # Rule: a run nobody can tie to a session has no panel and no stop hold.
         self.assertEqual(self.take_over(sessions={}, code=2, error='no current T3 thread is bound'), CARD)
 
+    def test_a_take_over_without_a_host_session_fails_instead_of_writing_only_the_thread(self):
+        # Rule: a take-over names the current host session; a shell that exports only the T3 thread is refused
+        # rather than writing a card no host session can be held by.
+        env = support.without_host_sessions()
+        env['T3CODE_THREAD_ID'] = 'host-1'
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / 'autopilot.md'
+        path.write_text(CARD)
+        host = T3Read(self, Path(tmp.name), env)
+        preview = subprocess.run(host.command(COMMAND, 'take-over', str(path)), capture_output=True, text=True,
+                                 timeout=20, env=env)
+        host.accept(preview, 'autopilot --take-over')
+        result = subprocess.run(host.command(COMMAND, 'take-over', str(path)), capture_output=True, text=True,
+                                timeout=20, env=env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('no host session ID is exported here', result.stderr)
+        self.assertEqual(path.read_text(), CARD)
+
+    def test_a_take_over_replaces_a_stale_host_session_with_the_current_one(self):
+        # Rule: the card names the host session that runs the take-over, not the one that confirmed it earlier.
+        stale = CARD.replace('session: host-1', 'session: 01a27d37, host-1')
+        text = self.take_over(card=stale, sessions={'PI_SESSION_ID': '01a27e39'})
+        self.assertIn('\nsession: 01a27e39, host-1\n', text)
+        self.assertNotIn('01a27d37', text)
+
     def test_a_take_over_names_each_host_session_and_refuses_a_card_without_a_session_line(self):
         # Rule: a take-over names every host session the shell exports, a host started from another host's shell being
         # both, and refuses a card with no `session:` line.
