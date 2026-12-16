@@ -37,7 +37,7 @@ clears for a verified pending external wait on its current local feature head. A
 is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
 not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
 including when Git cannot identify the checkout but the session owns a local run there. Other legacy gaps hold up to three times in a row
-for an identical set (a count per session under .scratch/holds/); then the gate says it gave up. An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
+for an identical set (a count per session normally under .scratch/holds/); then the gate says it gave up. An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
 hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
 ZLOOP_YIELD_HOOK=off to disable the check.
@@ -781,6 +781,27 @@ def unregistered(root, pane, session, runs, siblings=True):
                'without a registered attempt' for agent in live] + still_open + unreadable + failed)
 
 
+def hold_path(root, key):
+    """Keep counting beside a linked counter path without following the link."""
+    name = f"{quote(key, safe='')}.json"
+    path = root / HOLDS / name
+    scratch = root / '.scratch'
+    base = root if scratch.is_symlink() else scratch
+    index = 0
+    blocked = set()
+    while True:
+        parts = (path.parent, path, path.with_name(name + '.lock'))
+        if index == 0:
+            parts = (scratch, *parts)
+        link = next((part for part in parts if part.is_symlink()), None)
+        if link is not None:
+            blocked.add(os.path.realpath(link))
+        elif not blocked or all(os.path.realpath(part) not in blocked for part in parts):
+            return path
+        index += 1
+        path = base / f'.zloop-holds-{index}' / name
+
+
 def count_hold(cwd, session, missing):
     """Record one more stop of this session with these gaps: (whether to hold it, the notice that the gate gave up or
     None, said once). Required gaps, including local delivery holds on legacy cards, do not expire.
@@ -796,9 +817,7 @@ def count_hold(cwd, session, missing):
         root = Path(cwd)  # A scratch directory outside Git keeps its hold count in its own .scratch.
     pane = os.environ.get('HERDR_PANE_ID')
     key = f'session-{session}' if session else f'pane-{pane}' if pane else 'anonymous'
-    path = root / HOLDS / f"{quote(key, safe='')}.json"
-    if any(part.is_symlink() for part in (root / '.scratch', path.parent, path, path.with_name(path.name + '.lock'))):
-        return bool(missing), None
+    path = hold_path(root, key)
     if not missing and not path.parent.is_dir():
         return False, None
     path.parent.mkdir(parents=True, exist_ok=True)

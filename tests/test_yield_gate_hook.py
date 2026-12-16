@@ -2417,10 +2417,44 @@ class AutopilotCardHold(GateRepo):
                 record.write_text(saved)
                 self.assertIsNone(self.stop(cwd=scratch, session='host-1'))
                 self.assertTrue(record.exists())
-                self.assertEqual(gate.count_hold(scratch, 'host-1', ['gap']), (True, None))
+                decisions = [gate.count_hold(scratch, 'host-1', ['gap'])[0] for _ in range(5)]
+                self.assertEqual(decisions, [True, True, True, False, False])
                 self.assertEqual(record.read_text(), saved)
                 self.assertEqual(list(record.parent.iterdir()), [record])
                 link.unlink()
+
+    def test_linked_counter_paths_still_bound_repeated_stops(self):
+        gate = support.load_script(HOOK)
+        for name in ('holds', 'session-host-1.json', 'session-host-1.json.lock'):
+            with self.subTest(name=name):
+                scratch = Path(self.tmp.name) / name
+                repo = scratch / '.scratch/project'
+                repo.mkdir(parents=True)
+                support.git(repo, 'init', '-q')
+                support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+                holds = scratch / '.scratch/holds'
+                target = scratch / 'external'
+                if name == 'holds':
+                    target = scratch / '.scratch/.zloop-holds-1'
+                    target.mkdir()
+                    holds.symlink_to(target)
+                else:
+                    holds.mkdir()
+                    target.write_text('untouched')
+                    (holds / name).symlink_to(target)
+                stops = [self.stop(cwd=scratch, session='host-1') for _ in range(5)]
+                self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 3 + [None, None])
+                self.assertIn('gave up holding the stop after 3 holds', stops[3]['systemMessage'])
+                self.assertIsNone(stops[4])
+                for _ in range(5):
+                    self.assertEqual(gate.count_hold(scratch, 'host-1', [gate.Required('required')]), (True, None))
+                self.assertEqual(gate.count_hold(scratch, 'host-1', []), (False, None))
+                self.assertEqual(self.stop(cwd=scratch, session='host-1')['decision'], 'block')
+                if name == 'holds':
+                    self.assertEqual(list(target.iterdir()), [])
+                else:
+                    self.assertEqual(target.read_text(), 'untouched')
+                    self.assertTrue((holds / name).is_symlink())
 
     def test_a_scratch_cwd_ignores_directory_links_at_each_level(self):
         scratch = (Path(self.tmp.name) / 'scratch').resolve()
