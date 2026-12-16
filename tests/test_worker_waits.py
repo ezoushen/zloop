@@ -380,6 +380,11 @@ class Waits(WorkerLifecycleCase):
             while not (pidfile.exists() and pidfile.read_text().strip()) and time.monotonic() < deadline:
                 time.sleep(.02)
             callback_pid = int(pidfile.read_text())
+            # The callback can announce itself before the watcher commits its process group.
+            while self.cli('status')['pending'][0]['payload']['delivery'].get('wait_pid') != callback_pid:
+                if time.monotonic() >= deadline:
+                    self.fail('Watcher did not record the live callback before teardown')
+                time.sleep(.02)
             watcher.kill()
             watcher.communicate(timeout=5)
             queued = self.cli('status')['pending'][0]

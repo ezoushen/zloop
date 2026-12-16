@@ -37,7 +37,9 @@ clears for a verified pending external wait on its current local feature head. A
 is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
 not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
 including when Git cannot identify the checkout but the session owns a local run there. Other legacy gaps hold up to three times in a row
-for an identical set (a count per checkout and session in the zloop state directory); then the gate says it gave up. An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
+for an identical set (a count per checkout and session in the zloop state directory); then the gate says it gave up.
+An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands.
+If the count cannot be stored, pending gaps keep blocking until storage is writable again. `claude` and `codex` speak their shared Stop
 hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
 ZLOOP_YIELD_HOOK=off to disable the check.
@@ -785,7 +787,7 @@ def unregistered(root, pane, session, runs, siblings=True):
 
 def hold_path(root, key):
     """Keep one counter per checkout and session, independent of links in the working tree."""
-    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state').expanduser()
+    state = Path(os.environ.get('XDG_STATE_HOME', ''))
     if not state.is_absolute():
         state = Path.home() / '.local/state'
     identity = json.dumps([str(root.resolve()), key])
@@ -804,10 +806,14 @@ def path_identity(path):
                                     timeout=2, env=dict(os.environ, TZ='UTC', LC_ALL='C'))
             if result.returncode == 0 and result.stdout.strip() != '-':
                 created = result.stdout.strip()
+                # Virtiofs can reassign inodes when the same share mounts in a new container.
+                device = f'{os.major(info.st_dev)}:{os.minor(info.st_dev)}'
+                with open('/proc/self/mountinfo', encoding='utf-8', errors='replace') as mounts:
+                    if any(' - virtiofs ' in line and line.split()[2] == device for line in mounts):
+                        return created
         except (OSError, subprocess.TimeoutExpired):
             pass
-    # A bind mount can assign new inode numbers to the same path on each invocation.
-    return created if created is not None else [info.st_dev, info.st_ino]
+    return [info.st_dev, info.st_ino, created]
 
 
 def checkout_identity(root):
@@ -828,10 +834,11 @@ def counter_lock(path):
     """A clean stop removes the lock. Waiters on the removed inode must retry on the current one."""
     lock = path.with_name(path.name + '.lock')
     while True:
-        with lock.open('a') as handle:
+        descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, 'w') as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             try:
-                if not os.path.samestat(os.fstat(handle.fileno()), lock.stat()):
+                if not os.path.samestat(os.fstat(handle.fileno()), lock.lstat()):
                     continue
             except FileNotFoundError:
                 continue
@@ -857,29 +864,50 @@ def count_hold(cwd, session, missing, held_roots=()):
     pane = os.environ.get('HERDR_PANE_ID')
     key = f'session-{session}' if session else f'pane-{pane}' if pane else 'anonymous'
     try:
-        return update_hold(hold_path(root, key), root, missing, held_roots)
+        path = hold_path(root, key)
+        # Keep the session generation outside the directory that can hide an exhausted record.
+        generation = path.parent.parent / ('.zloop-' + path.stem)
+        try:
+            return update_hold(path, generation, root, missing, held_roots)
+        except OSError:
+            if not missing:
+                generation.unlink(missing_ok=True)
+            raise
     except OSError as error:
         return bool(missing), (f'zloop could not persist the stop count: {error}. '
                                'Restore writable counter storage or set XDG_STATE_HOME to a writable directory.')
 
 
-def update_hold(path, root, missing, held_roots):
-    if not missing and not path.exists() and not path.with_name(path.name + '.lock').exists():
+def update_hold(path, generation, root, missing, held_roots):
+    if path.parent.is_symlink():
+        raise OSError(f'counter directory is a symbolic link: {path.parent}')
+    if not missing and not os.path.lexists(path) and not os.path.lexists(path.with_name(path.name + '.lock')):
+        generation.unlink(missing_ok=True)
         return False, None
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     files = script('state_files')
     with counter_lock(path):
         if not missing:
+            generation.unlink(missing_ok=True)
             path.unlink(missing_ok=True)
             return False, None
+        if path.is_symlink() or generation.is_symlink():
+            raise OSError(f'counter storage contains a symbolic link for {path}')
         missing = sorted(missing)
         try:
             saved = json.loads(path.read_text())
         except (FileNotFoundError, ValueError):
             saved = {}
         checkouts = [checkout_identity(directory) for directory in (root, *sorted(held_roots))]
-        if saved.get('checkouts') != checkouts or saved.get('gaps') != missing:
-            saved = {'checkouts': checkouts, 'gaps': missing}
+        try:
+            token = generation.read_text()
+        except FileNotFoundError:
+            token = None
+        if (not token or saved.get('generation') != token or saved.get('checkouts') != checkouts
+                or saved.get('gaps') != missing):
+            token = os.urandom(16).hex()
+            files.write_atomic(generation, token, mode=0o600)
+            saved = {'generation': token, 'checkouts': checkouts, 'gaps': missing}
         held = saved.get('holds', 0)
         if held >= (1 if all(isinstance(gap, Reminder) for gap in missing) else MAX_HOLDS):
             if saved.get('told'):

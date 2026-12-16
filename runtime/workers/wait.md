@@ -84,14 +84,16 @@ focused read, otherwise reconcile the run's full set of handles. It lists unackn
 receipts, attempts needing attention and unresolved design holds, including holds whose
 blocked worker is closed.
 
+<!-- rule: workers.stop-storage -->
 Before yielding, run `gate --state ... --stage yield` (no `--attempt`). It exits 1 and
 names each live worker without an armed wait that can wake you (a worker started as its own process is
 live from registration, submitted or not; a native child wakes you itself, once its recorded startup shows it
 exists), each lost wait and each
 undelivered receipt; fix those first. Claude Code and Codex (Stop hooks), Pi
 (extension) and OpenCode (plugin, after a turn succeeds) also run it when you stop, and
-send you back while the same gaps stand, up to three stops in a row, then let the stop through and say so;
-a managed admission gap or an owned managed run without a terminal holds every stop (`hooks/yield_gate.py`). `ZLOOP_YIELD_HOOK=off` disables the hooks. The stop hooks name what holds the session
+send you back while the same gaps stand, up to three stops in a row, then let the stop through and say so.
+If the gate cannot store the count, pending gaps keep blocking. Restore write access or
+set `XDG_STATE_HOME` to a writable absolute directory. A managed admission gap or an owned managed run without a terminal holds every stop (`hooks/yield_gate.py`). `ZLOOP_YIELD_HOOK=off` disables the hooks. The stop hooks name what holds the session
 (a worker, a Herdr launch no attempt accounts for, an uncollected tab, an unfinished
 autofix delivery or autopilot card) and the remedy; a check that cannot run is named, never passed. A retained
 worker nothing follows is a reminder: alone, it holds one stop.

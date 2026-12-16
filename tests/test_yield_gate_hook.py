@@ -620,6 +620,113 @@ class StopHolds(GateRepo):
                 self.assertEqual((continued, self.held(kind)), (False, True))
                 card.unlink()
 
+    def test_equal_birth_times_do_not_merge_repositories(self):
+        gate = support.load_script(HOOK)
+        original = Path.stat
+
+        class SameBirth:
+            st_birthtime = 12345
+
+            def __init__(self, info):
+                self.info = info
+
+            def __getattr__(self, name):
+                return getattr(self.info, name)
+
+        def stat(path, *args, **kwargs):
+            return SameBirth(original(path, *args, **kwargs))
+
+        for separate in (False, True):
+            with self.subTest(separate=separate):
+                outer = Path(self.tmp.name) / f'outer-{separate}'
+                repo = outer / '.scratch/project'
+                repo.mkdir(parents=True)
+                meta = outer / 'metadata' if separate else repo / '.git'
+                support.git(repo, 'init', '-q', *(['--separate-git-dir', str(meta)] if separate else []))
+                replacement = outer / 'replacement'
+                support.git(outer, '--git-dir', str(replacement), 'init', '-q')
+                self.assertNotEqual(meta.stat().st_ino, replacement.stat().st_ino)
+                with patch.object(Path, 'stat', stat):
+                    def stop():
+                        return gate.count_hold(outer, 'host-1', ['gap'], [repo])[0]
+
+                    self.assertEqual([stop() for _ in range(5)], [True] * 3 + [False, False])
+                    meta.rename(outer / 'saved')
+                    replacement.rename(meta)
+                    self.assertTrue(stop())
+
+    def test_active_state_reset_survives_redirect_or_denied_cleanup(self):
+        gate = support.load_script(HOOK)
+        home = Path(os.environ['XDG_STATE_HOME'])
+        directory = home / 'zloop'
+        for kind in ('redirect', 'read-only', 'replacement'):
+            with self.subTest(kind=kind):
+                def stop(gaps):
+                    return gate.count_hold(self.repo, kind, gaps)
+
+                self.assertEqual([stop(['gap'])[0] for _ in range(5)], [True] * 3 + [False, False])
+                if kind == 'read-only':
+                    directory.chmod(0o555)
+                else:
+                    directory.rename(home / 'saved')
+                    if kind == 'redirect':
+                        (home / 'other').mkdir()
+                        directory.symlink_to(home / 'other')
+                    else:
+                        directory.mkdir()
+                try:
+                    if kind == 'redirect':
+                        held, notice = stop(['gap'])
+                    self.assertFalse(stop([])[0])
+                finally:
+                    if kind == 'read-only':
+                        directory.chmod(0o700)
+                    else:
+                        if directory.is_symlink():
+                            directory.unlink()
+                        else:
+                            directory.rmdir()
+                        (home / 'saved').rename(directory)
+                self.assertEqual(stop(['gap']), (True, None))
+                if kind == 'redirect':
+                    self.assertTrue(held)
+                    self.assertIn('XDG_STATE_HOME', notice)
+                    self.assertEqual(list((home / 'other').iterdir()), [])
+
+    def test_clean_stop_does_not_create_a_dangling_lock_target(self):
+        gate = support.load_script(HOOK)
+        self.assertTrue(gate.count_hold(self.repo, 'host-1', ['gap'])[0])
+        record = gate.hold_path(self.repo, 'session-host-1')
+        lock = record.with_name(record.name + '.lock')
+        target = Path(self.tmp.name) / 'outside'
+        lock.unlink()
+        lock.symlink_to(target)
+        result = self.verdict()
+        self.assertFalse(target.exists())
+        self.assertTrue(lock.is_symlink())
+        self.assertFalse(result['hold'])
+        self.assertIn('XDG_STATE_HOME', result['notice'])
+
+    def test_invalid_relative_state_home_uses_default(self):
+        self.launch_gap()
+        env = {'XDG_STATE_HOME': '~zloop_nonexistent_99999/state', 'HOME': self.tmp.name}
+        self.assertTrue(self.verdict(env=env)['hold'])
+        self.assertTrue(list((Path(self.tmp.name) / '.local/state/zloop').glob('hold-*.json')))
+
+    def test_storage_failure_keeps_blocking_until_repaired(self):
+        self.assertEqual(support.rule_owners('workers.stop-storage'), [(ROOT / 'runtime/workers/wait.md', None)])
+        gate = support.load_script(HOOK)
+        home = Path(os.environ['XDG_STATE_HOME'])
+        home.mkdir(exist_ok=True)
+        occupied = home / 'zloop'
+        occupied.write_text('keep')
+        for _ in range(5):
+            held, notice = gate.count_hold(self.repo, 'host-1', ['gap'])
+            self.assertTrue(held)
+            self.assertIn('XDG_STATE_HOME', notice)
+        occupied.unlink()
+        self.assertEqual([gate.count_hold(self.repo, 'host-1', ['gap'])[0] for _ in range(4)], [True] * 3 + [False])
+
     def test_config_edits_without_birthtime_do_not_restart_the_count(self):
         gate = support.load_script(HOOK)
         original = Path.stat
