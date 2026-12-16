@@ -399,6 +399,10 @@ def unfinished_runs(root, session, named):
                 cards.confirmed_problem(path, state),
                 not state.get('terminal') and state.get('phase') in ('dispatch', 'pr')
                 and cards.publish_problem(path, state)] if problem]
+        if state.get('terminal') in life.ENDED or (control and not state.get('terminal')
+                                                    and state.get('phase') in ('dispatch', 'pr')):
+            if problem := script('state_files').local_problem(path, state, state.get('terminal')):
+                missing.append(Required(f'{path}: {problem}'))
         if control and not state.get('terminal'):
             try:
                 missing += [Required(f'{path}: {gap}') for gap in script('dispatch_state').gaps(path)]

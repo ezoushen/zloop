@@ -200,6 +200,8 @@ def adopt(card, reference, allow_resume=False):
         values = state_files.state_fields(text)
         if re.match(r'no\b|$', values.get('confirmed', ''), re.I):
             raise ValueError('Only a confirmed card can be adopted')
+        if problem := state_files.local_problem(card, values, values.get('terminal')):
+            raise ValueError(problem)
         if values.get('auto-merge') == 'yes':
             pr_safety.require_merge_authority(values)
             raise human_intent.WaitingOnUser('an older run card cannot supply a verified merge grant')
@@ -396,6 +398,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             raise ValueError('Run is paused-by-user; a new user resume is required')
         if terminal == 'delivered-local' and values.get('delivery') == 'pr-only':
             raise ValueError('PR-only delivery requires a pull request')
+        if terminal in ENDED and (problem := state_files.local_problem(card, values, terminal)):
+            raise ValueError(problem)
         if terminal == 'merged':
             grant = require_grant(card, state, values)
             submission = used_merge_grant(state, grant)

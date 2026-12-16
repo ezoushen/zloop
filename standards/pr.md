@@ -202,7 +202,11 @@ once the card holds its workstream, and again after changing the remote or crede
 python3 "<plugin_root>/scripts/publish_probe.py" "<card>"
 ```
 
-It dry-runs the push of the workstream branch to `origin`, checks write permission on
+For a local run the probe verifies the checkout root,
+a committed HEAD and an empty Git remote list. It makes no network call. A missing
+origin alone, an unsupported URL or a failed Git query cannot establish local delivery.
+
+For GitHub it dry-runs the push of the workstream branch to `origin`, checks write permission on
 the GitHub repository, records `publish-probe:` on the card and exits 1 when it fails.
 Fix what it reports before dispatching.
 

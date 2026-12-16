@@ -7,12 +7,14 @@ file. The new text goes to a temporary file in the same directory, then renames 
 concurrent commands runs one at a time and none loses another's update. The directory must exist.
 """
 import contextlib
+import datetime
 import fcntl
 import hashlib
 import json
 import os
 import re
 from pathlib import Path
+import subprocess
 import tempfile
 
 
@@ -52,6 +54,41 @@ def state_fields(text, *, validate_authority=True):
                     raise ValueError('Invalid delivery: expected pr-only')
             fields.setdefault(key, '' if value.startswith('<') else value)
     return fields
+
+
+def local_eligible(card, fields):
+    """Require positive evidence of a human mandate and a committed checkout with no remotes."""
+    confirmed = fields.get('confirmed', '')
+    if (fields.get('mode') not in ('full', 'direct') or fields.get('board') != 'local'
+            or fields.get('delivery') or fields.get('confirmed-by') != 'human'
+            or not re.fullmatch(r'\d{4}-\d\d-\d\d "\S+(?: \S+)*"', confirmed)):
+        return False
+    repo = Path(card).resolve().parents[2]
+
+    def git(*args):
+        return subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True, text=True, timeout=5).stdout
+
+    try:
+        datetime.date.fromisoformat(confirmed[:10])
+        return (git('rev-parse', '--show-toplevel') == f'{repo}\n'
+                and bool(git('rev-parse', '--verify', 'HEAD^{commit}').strip()) and not git('remote'))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
+def local_problem(card, fields, terminal=''):
+    """Recheck a local probe at each use, leaving older deliveries and GitHub probes alone."""
+    probe = fields.get('publish-probe', '')
+    if not probe.startswith('ok') or not re.search(r'\slocal(?:\s|$)', probe, re.I):
+        return None
+    try:
+        stamp = datetime.datetime.strptime(probe, 'ok %Y-%m-%dT%H:%M:%SZ local')
+    except ValueError:
+        return 'malformed local publish probe'
+    if stamp.strftime('ok %Y-%m-%dT%H:%M:%SZ local') != probe or not local_eligible(card, fields):
+        return 'local publish probe no longer valid for this card or checkout'
+    if terminal in ('delivered', 'merged'):
+        return 'local publish probe requires delivered-local'
 
 
 def write_atomic(path, text, mode=None):

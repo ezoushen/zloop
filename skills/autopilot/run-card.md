@@ -77,6 +77,13 @@ resume: `autopilot --take-over` after <what the user must do>
 `<ok|failed> <UTC time> <remote or reason>`; `autopilot_card.py phase` enforces the
 [PR standard's rule](../../standards/pr.md#probe-the-publish-route-first) on it.
 
+An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
+a local board and no PR-only restriction. A direct run confirmed by rule needs human
+confirmation for this route. Phase changes to dispatch or pr and the Stop hook recheck
+eligibility and the [checkout](../../standards/pr.md#probe-the-publish-route-first).
+Repeat the probe after changes. Only [local delivery](../pr/SKILL.md#delivery-without-a-pr)
+can complete this route.
+
 After the draft, only `confirm` records a confirmation and only `phase` moves the phase.
 On a card not adopted under managed control, the stop hook holds the session the card
 names on a `confirmed:` value `confirm` could not have written and, while the run has no

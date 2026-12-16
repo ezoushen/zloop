@@ -30,8 +30,11 @@ before proceeding. Preserve artifacts used by the PR's claims.
 ### Delivery without a PR
 
 When the repository has no PR host, confirm delivery evidence as in step 1 and retain the
-local delivery report. Skip push, PR creation and the check watch. A workstream the user
-ran directly on `main` has no branch to publish. Report its review and E2E evidence.
+local delivery report. Skip push, PR creation and the check watch. Do not merge.
+For an autopilot [local probe](../../standards/pr.md#probe-the-publish-route-first), pass the local base
+commit explicitly to `review_target.py --base <commit>` at review handoff. Record
+`delivered-local` with the local branch, full head SHA and delivery check result.
+A workstream the user ran directly on `main` has no branch to publish. Report its review and E2E evidence.
 Honor the delivery restriction on any governing run card.
 
 1. **Confirm delivery evidence**, from the main checkout, using the selected

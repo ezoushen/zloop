@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Learn whether a run can publish its work before it does the work: `publish_probe.py <card>`.
 
-Checks, from the repository holding the card's `.scratch/<slug>/` folder and without changing anything, local or
+A human-confirmed local board in a committed checkout with no remotes can record local delivery eligibility.
+Otherwise checks, from the repository holding the card's `.scratch/<slug>/` folder and without changing anything, local or
 remote, that `origin` names a GitHub repository, that `git push --dry-run --no-verify` (no push hook runs) of the
 workstream branch (`HEAD` while the branch does not exist yet) to `origin` succeeds over the SSH command the user
 configured, else over `ssh -o BatchMode=yes`, and that GitHub grants write permission on the repository, which opening a
@@ -20,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import human_intent  # noqa: E402
 import pr_safety  # noqa: E402
 import run_control  # noqa: E402
+import state_files  # noqa: E402
 
 KEY = 'publish-probe'
 
@@ -46,6 +48,10 @@ def probe(card):
     try:
         remote = pr_safety.repository(cwd=repo)
     except human_intent.WaitingOnUser:
+        managed = run_control.read(card)
+        fields = state_files.state_fields(managed['card_text'] if managed else card.read_text())
+        if state_files.local_eligible(card, fields):
+            return True, 'local'
         return False, 'origin is not a GitHub repository'
     try:
         pr_safety.command('git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}', cwd=repo)

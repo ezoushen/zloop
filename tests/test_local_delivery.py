@@ -1,0 +1,168 @@
+"""A remote-free autopilot run through the real board and Stop hook."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+
+import support
+from gate_case import GateRepo
+from t3_intent_fixture import T3Read
+
+
+class LocalDelivery(GateRepo):
+    def setUp(self):
+        super().setUp()
+        self.calls = self.bin / 'network'
+        for name in ('gh', 'ssh', 'git'):
+            stub = self.bin / name
+            guard = ''
+            if name == 'git':
+                guard = f'case " $* " in *" push "*|*" fetch "*|*" pull "*) ;; *) exec "{shutil.which("git")}" "$@";; esac\n'
+            stub.write_text(f'#!/bin/sh\n{guard}echo "$0 $*" >> "{self.calls}"\nexit 1\n')
+            stub.chmod(0o700)
+        self.environment = self.env(None, CODEX_SESSION_ID='host-1', GIT_CONFIG_GLOBAL=os.devnull,
+                                    GIT_CONFIG_NOSYSTEM='1')
+        self.work = self.repo / '.scratch/run'
+        self.card = support.run_card(self.work / 'autopilot.md', confirmed='no', session='', phase='align',
+                                     mode='full', **{'dispatch-effort': 'medium', 'review-effort': 'high'})
+        self.git('checkout', '-qB', 'main')
+        self.git('commit', '--allow-empty', '-m', 'base')
+        self.base = self.git('rev-parse', 'HEAD')
+        self.git('switch', '-c', 'feat/run')
+        support.ticket_file(self.repo, 'run/01', worker='')
+
+    def command(self, *args, code=0):
+        result = subprocess.run(args, cwd=self.repo, env=self.environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result
+
+    def git(self, *args):
+        return self.command('git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args).stdout.strip()
+
+    def cli(self, script, *args, code=0):
+        return self.command(sys.executable, support.script(script + '.py'), *args, code=code).stdout
+
+    def confirm(self):
+        host = T3Read(self, self.bin, self.environment)
+        args = host.command(support.script('autopilot_card.py'), 'confirm', str(self.card), '--words', 'go')
+        host.accept(self.command(*args, code=2), 'go')
+        self.command(*args)
+
+    def test_local_flow(self):
+        self.confirm()
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+        self.assertIn('no terminal state', self.stop(session='host-1')['reason'])
+        board = ('next_tickets', '--repo', self.repo, 'run')
+        self.cli(*board, '--set', 'run/01', 'status=implementing', 'worker=inline')
+        (self.repo / 'note').write_text('delivered\n')
+        self.git('add', 'note')
+        self.git('commit', '-m', 'add note')
+        head = self.git('rev-parse', 'HEAD')
+        reports = self.work / 'reports'
+        reports.mkdir(exist_ok=True)
+        (reports / '01.md').write_text(f'base: {self.base}\nbranch: feat/run\n## Implemented\n'
+                                       f'- Commit: {head}\n- [x] add note\n')
+        self.cli(*board, '--accept', 'run/01')
+        self.cli(*board, '--set', 'run/01', 'status=done')
+        target = json.loads(self.cli('review_target', 'feat/run', '--repo', self.repo, '--base', self.base, '--resolve'))
+        self.assertEqual((target['diff_base'], target['head'], target['files']), (self.base, head, ['note']))
+        self.cli(*board, '--delivery', code=1)
+        (self.work.parent / 'crew.md').write_text('# Crew\n- run: builder\n')
+        (reports / 'dispatch.md').write_text('## Candidate ADRs\n\nNone: fixture change.\n')
+        review = reports / 'spec-review.md'
+        review.write_text(f'---\nworkstream_branch: feat/run\nreview_status: clean\ndocumentation_status: passed\n'
+                          f'review_head: {head}\nreview_base: {self.base}\nreview_diff_base: {self.base}\n'
+                          f'e2e_status: passed\ne2e_head: {head}\nreview_by: review/run/1\ne2e_by: e2e/run/1\n---\n')
+        for job, attempt in [('diff-review', 'review/run/1'), ('e2e-gate', 'e2e/run/1')]:
+            support.collected_attempt(self.repo, 'run', attempt, review, job=job, head=head)
+        self.cli('autopilot_card', 'phase', self.card, 'pr')
+        self.cli(*board, '--delivery')
+        state = json.loads(self.cli('run_control', 'adopt', self.card, '--source', 'confirmed card'))
+        result = self.cli('run_control', 'end', self.card, '--expect', str(state['revision']), '--request-id', 'end',
+                          '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{head} delivery passed')
+        self.assertEqual(json.loads(result)['terminal'], 'delivered-local')
+        self.assertIsNone(self.stop(session='host-1'))
+        self.git('remote', 'add', 'late', 'unused')
+        self.assertIn('local publish probe', self.stop(session='host-1')['reason'])
+        self.assertEqual(self.git('rev-parse', 'feat/run'), head)
+        self.assertIn(f'evidence: feat/run: {head} delivery passed', self.card.read_text())
+        self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
+
+    def human_card(self, **changes):
+        fields = {'mode': 'full', 'confirmed-by': 'human', **changes}
+        return support.run_card(self.card, **fields)
+
+    def test_only_human_local_cards_pass(self):
+        for changes in ({'mode': 'assume'}, {'confirmed': 'no'}, {'confirmed': '2026-10-27 by rule "go"'},
+                        {'board': 'https://example.org'}, {'delivery': 'pr-only'}, {'confirmed-by': 'relayed(A)'},
+                        {'confirmed-by': f'attested(chat:confirm:{"a"*64}:1:{"b"*32})'}):
+            with self.subTest(changes=changes):
+                self.cli('publish_probe', self.human_card(**changes), code=1)
+        self.human_card(mode='direct')
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+
+    def test_no_remote_is_a_positive_git_result(self):
+        self.human_card()
+        for name, url in [('other', 'https://github.com/acme/widgets'), ('origin', 'git@gitlab.com:a/b'),
+                          ('origin', 'git@alias:a/b'), ('origin', 'https://github.com/a/b/tree/main'),
+                          ('origin', str(self.bin / 'bare.git'))]:
+            with self.subTest(url=url):
+                self.git('remote', 'add', name, url)
+                self.cli('publish_probe', self.card, code=1)
+                self.git('remote', 'remove', name)
+        nested = support.run_card(self.repo / 'child/.scratch/run/autopilot.md', mode='full', **{'confirmed-by': 'human'})
+        self.cli('publish_probe', nested, code=1)
+        self.git('init', '-q', 'child')
+        self.cli('publish_probe', nested, code=1)
+        wrapper = self.bin / 'git'
+        wrapper.write_text(wrapper.read_text().replace('#!/bin/sh\n', '#!/bin/sh\n[ "$*" = remote ] && exit 2\n'))
+        self.cli('publish_probe', self.card, code=1)
+
+    def test_local_result_is_rechecked_at_phase_stop_and_adoption(self):
+        self.cli('publish_probe', self.human_card())
+        original = self.card.read_text()
+        for old, new in [('board: local', 'board: https://example.org'), ('mode: full', 'mode: assume'),
+                         ('confirmed-by: human', 'confirmed-by: relayed(A)'), ('session:', 'delivery: pr-only\nsession:'),
+                         ('Z local\n', 'Z local extra\n'), ('publish-probe: ok ', 'publish-probe: ok bad ')]:
+            with self.subTest(new=new):
+                self.card.write_text(original.replace(old, new))
+                self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)
+                self.assertIn('local publish probe', ' '.join(self.check(session='host-1')))
+                self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
+        self.card.write_text(original)
+        self.git('remote', 'add', 'other', 'unused')
+        self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)
+        self.assertIn('local publish probe', ' '.join(self.check(session='host-1')))
+
+    def test_local_terminal_must_match_in_both_control_modes(self):
+        self.cli('publish_probe', self.human_card())
+        original = self.card.read_text()
+        for terminal in ('delivered', 'merged'):
+            self.card.write_text(original.replace('terminal:', f'terminal: {terminal}').replace('evidence:', 'evidence: x'))
+            self.assertIn('requires delivered-local', ' '.join(self.check(session='host-1')))
+            self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
+        self.card.write_text(original)
+        self.cli('run_control', 'adopt', self.card, '--source', 'confirmation')
+        for terminal in ('delivered', 'merged'):
+            self.cli('run_control', 'end', self.card, '--terminal', terminal, '--expect', '1',
+                     '--source', 'host', '--reason', 'done', '--request-id', terminal, code=2)
+        self.git('remote', 'add', 'other', 'unused')
+        self.assertIn('local publish probe', ' '.join(self.check(session='host-1')))
+        self.cli('autopilot_card', 'phase', self.card, 'pr', code=1)
+        self.cli('run_control', 'end', self.card, '--terminal', 'delivered-local', '--expect', '1',
+                 '--source', 'host', '--reason', 'done', '--request-id', 'local', code=2)
+
+    def test_managed_probe_uses_the_canonical_card_during_projection_recovery(self):
+        self.cli('run_control', 'adopt', self.human_card(delivery='pr-only'), '--source', 'confirmation')
+        self.card.unlink()
+        self.cli('publish_probe', self.card, code=1)
+        self.assertIn('delivery: pr-only', self.card.read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()

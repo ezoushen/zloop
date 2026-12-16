@@ -138,7 +138,7 @@ def publish_problem(card, fields):
     """Why the run of `card`, whose State reads as `fields`, cannot enter dispatch or pr yet, or None: its
     `publish-probe:` line is missing or does not say `ok`."""
     if fields.get('publish-probe', '').split(' ')[0] == 'ok':
-        return None
+        return state_files.local_problem(card, fields)
     probe = shlex.join(['python3', str(PUBLISH_PROBE), str(card)])
     return (f'the publish probe of {card.parent.name} is missing or failed: run `{probe}` and fix what it reports, '
             'then set the phase')
