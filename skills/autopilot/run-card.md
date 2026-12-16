@@ -81,12 +81,12 @@ resume: `autopilot --take-over` after <what the user must do>
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
 a local board and no PR-only restriction. For direct mode use `confirm --confirmed-by human`
 with the user's words. For these cards, native confirmation saves
-`local-confirmation.json` beside the card. Check for it before adoption.
+`local-confirmation.json` beside the card. Check for it before adoption. An active card may be adopted before probing, but delivery requires a passing probe.
 If the receipt is missing, confirm again only on an unmanaged human or by-rule card
 in its original bound T3 thread. With no current binding or an adopted card, record
 the blocker and confirm a fresh card in T3. Preserve any PR-only restriction.
 A failed probe with a local confirmation receipt sets `publish-route: pending-local`.
-Retry after fixing the checkout. Delivery requires a passing probe.
+Retry after fixing the checkout.
 A local success sets `publish-route: local`. Only a successful GitHub probe switches it
 back to GitHub. Phase changes to dispatch or pr and the Stop hook recheck
 eligibility and the [checkout](../../standards/pr.md#probe-the-publish-route-first).

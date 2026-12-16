@@ -194,6 +194,19 @@ class LocalDelivery(GateRepo):
                 wrapper.write_text(original.replace('#!/bin/sh\n', fail))
                 self.cli('publish_probe', self.card, code=1)
 
+    def test_new_confirmation_needs_a_probe_before_any_delivery(self):
+        self.confirm()
+        original = self.card.read_text()
+        for terminal in ('delivered-local', 'delivered', 'merged'):
+            self.card.write_text(original.replace('terminal:', f'terminal: {terminal}').replace('evidence:', 'evidence: x'))
+            self.assertIn('local publish probe', self.stop(session='host-1')['reason'])
+            self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
+        self.card.write_text(original)
+        self.cli('run_control', 'adopt', self.card, '--source', 'confirmation')
+        reason = self.cli('run_control', 'end', self.card, '--expect', '1', '--terminal', 'delivered-local',
+                          '--source', 'other', '--reason', 'bad', '--request-id', 'unprobed', code=2)
+        self.assertIn('local publish probe', reason)
+
     def test_failed_first_probe_cannot_end_or_adopt_as_delivered(self):
         wrapper = self.bin / 'git'
         original = wrapper.read_text()

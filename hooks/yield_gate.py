@@ -396,7 +396,7 @@ def unfinished_runs(root, session, named):
             owned = session in life.card_sessions(saved) and life.confirmed(saved)
             if owned or (session in life.card_sessions(view) and life.confirmed(view)):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
-                local = script('state_files').local_probe(saved or view)
+                local = script('state_files').local_probe(saved or view, path)
                 gap_type = Required if local or (owned and not saved.get('terminal')) else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))
             continue
@@ -405,7 +405,7 @@ def unfinished_runs(root, session, named):
             continue
         # Check legacy confirmation before the terminal shortcut. A local result also limits
         # which terminal can release Stop, including after adoption or a failed reprobe.
-        local = script('state_files').local_probe(state)
+        local = script('state_files').local_probe(state, path)
         if not control:
             cards = script('autopilot_card')
             missing += [f'{path}: {problem}' for problem in [
@@ -784,7 +784,7 @@ def local_run_root(cwd, session, known=None):
             saved, view = diagnostic_states(path)
             state = saved or view
             if (session in life.card_sessions(state) and life.confirmed(state)
-                    and files.local_probe(state) and state.get('terminal') not in life.PAUSED):
+                    and files.local_probe(state, path) and state.get('terminal') not in life.PAUSED):
                 return root
         if (root / '.git').exists():
             break

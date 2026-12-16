@@ -94,20 +94,25 @@ def local_eligible(card, fields):
             and bool(re.fullmatch('[a-f0-9]{64}', str(receipt.get('challenge')))) and local_checkout(card))
 
 
-def local_probe(fields):
+def local_probe(fields, card):
     """The route survives a damaged result or failed reprobe until a successful GitHub probe."""
     probe = fields.get('publish-probe', '')
-    return (fields.get('publish-route') in ('pending-local', 'local')
-            or (probe.startswith('ok') and not re.fullmatch(r'ok \S+ [\w.-]+/[\w.-]+', probe)
-                and bool(re.search(r'\slocal', probe, re.I))))
+    if fields.get('publish-route') in ('pending-local', 'local'):
+        return True
+    if re.fullmatch(r'ok \S+ [\w.-]+/[\w.-]+', probe):
+        return False
+    return (Path(card).with_name('local-confirmation.json').is_file()
+            or (probe.startswith('ok') and bool(re.search(r'\slocal', probe, re.I))))
 
 
 def local_problem(card, fields, terminal=''):
     """Recheck a local probe at each use, leaving older deliveries and GitHub probes alone."""
     probe = fields.get('publish-probe', '')
-    if not local_probe(fields):
+    if not local_probe(fields, card):
         return None
-    if fields.get('publish-route') == 'pending-local':
+    if not probe and not terminal and not fields.get('publish-route'):
+        return None  # An active card can be adopted before probing.
+    if fields.get('publish-route') != 'local':
         return 'local publish probe has not passed'
     try:
         stamp = datetime.datetime.strptime(probe, 'ok %Y-%m-%dT%H:%M:%SZ local')

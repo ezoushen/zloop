@@ -185,7 +185,7 @@ def local_delivery_problem(card, values, terminal, evidence, *, check_board=True
     """Bind a local completion to the same branch and reviewed head the board verifies."""
     if problem := state_files.local_problem(card, values, terminal):
         return problem
-    if terminal != 'delivered-local' or not state_files.local_probe(values):
+    if terminal != 'delivered-local' or not state_files.local_probe(values, card):
         return None
     try:
         review = review_fields(card.parent) or {}
@@ -645,7 +645,7 @@ def record_field(card, key, value):
             if value.startswith('ok '):
                 if value.endswith(' local'):
                     updates['publish-route'] = 'local'
-                elif state_files.local_probe(state_files.state_fields(text)):
+                elif state_files.state_fields(text).get('publish-route') in ('local', 'pending-local'):
                     updates['publish-route'] = 'github'
             elif card.with_name('local-confirmation.json').is_file():
                 updates['publish-route'] = 'pending-local'
