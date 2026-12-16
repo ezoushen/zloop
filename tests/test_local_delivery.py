@@ -64,10 +64,12 @@ class LocalDelivery(GateRepo):
         for _ in range(5):
             self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
         self.git('remote', 'remove', 'late')
-        ended = self.card.read_text().replace('terminal:', 'terminal: delivered-local')
-        confirmation = state_files.state_fields(ended)['confirmed']
-        self.card.write_text(ended.replace(f'confirmed: {confirmation}', 'confirmed: no'))
-        self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
+        active = self.card.read_text()
+        ended = active.replace('terminal:', 'terminal: delivered-local')
+        confirmation = state_files.state_fields(active)['confirmed']
+        for text in (active, ended):
+            self.card.write_text(text.replace(f'confirmed: {confirmation}', 'confirmed: no'))
+            self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
         self.card.write_text(ended)
         self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
 

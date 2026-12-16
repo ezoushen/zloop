@@ -29,7 +29,9 @@ diff-review attempt in its state settled at review_head failed, blocked or cance
 a reviewer count only where review_target.py found no reviewer route for the recorded host and the router, asked
 again, still finds none. Launch evidence is a Herdr placement, verified startup or recorded submission.
 The review and autofix delivery holds, and a card's missing terminal state or evidence, do not apply while a live worker of that state holds a running
-wait that will wake the host (the lifecycle's `wake_gap`). An active managed PR card's own hold also
+wait that will wake the host (the lifecycle's `wake_gap`). A local run still requires valid confirmation and a passing
+probe in dispatch and pr. A worker wake never excuses missing evidence for an ended local run. Clearing confirmation
+does not remove an owned run with a local probe or receipt from these checks. An active managed PR card's own hold also
 clears for a verified pending external wait on its current local feature head. A stop
 is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
 not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
@@ -385,10 +387,9 @@ def diagnostic_states(path):
 
 
 def owns_run(session, state, path):
-    """A local delivery claim still needs verification if its confirmation has been cleared."""
+    """A run with a local probe or receipt still needs verification if its confirmation is cleared."""
     life = lifecycle()
-    return session in life.card_sessions(state) and (life.confirmed(state) or
-        state.get('terminal') in life.ENDED and script('state_files').local_probe(state, path))
+    return session in life.card_sessions(state) and (life.confirmed(state) or script('state_files').local_probe(state, path))
 
 
 def unfinished_runs(root, session, named):
