@@ -29,12 +29,14 @@ diff-review attempt in its state settled at review_head failed, blocked or cance
 a reviewer count only where review_target.py found no reviewer route for the recorded host and the router, asked
 again, still finds none. Launch evidence is a Herdr placement, verified startup or recorded submission.
 The review and autofix delivery holds, and a card's missing terminal state or evidence, do not apply while a live worker of that state holds a running
-wait that will wake the host (the lifecycle's `wake_gap`). An active managed PR card's own hold also
+wait that will wake the host (the lifecycle's `wake_gap`). A local run still requires valid confirmation and a passing
+probe in dispatch and pr. A worker wake never excuses missing evidence for an ended local run. Clearing confirmation
+does not remove an owned run with a local probe or receipt from these checks. An active managed PR card's own hold also
 clears for a verified pending external wait on its current local feature head. A stop
 is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
-not expire; a handwritten terminal cannot end an active canonical run. Legacy gaps hold up to three times in a row
-for an identical set (a count per session under .scratch/holds/); then the gate says it gave up. A check that cannot run is a named gap (marked `Unchecked` where it is made), never a
-pass, and holds one stop with the retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
+not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
+including when Git cannot identify the checkout but the session owns a local run there. Other legacy gaps hold up to three times in a row
+for an identical set (a count per session under .scratch/holds/); then the gate says it gave up. An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands. `claude` and `codex` speak their shared Stop
 hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
 ZLOOP_YIELD_HOOK=off to disable the check.
@@ -76,7 +78,7 @@ class Unchecked(Reminder):
 
 
 class Required(str):
-    """A managed admission decision that must be reconciled, or explicitly paused, before yielding."""
+    """A non-expiring hold for managed admission or local delivery."""
 
 
 def lifecycle():
@@ -116,6 +118,8 @@ def gaps(cwd, session=None):
     how to clear it)."""
     root = main_checkout(cwd)
     if root is None:
+        if local_run_root(cwd, session):
+            return [], [Required('cannot verify the Git checkout for local delivery')]
         return [], []
     pane = os.environ.get('HERDR_PANE_ID')
     module, missing, runs = None, [], {}
@@ -150,6 +154,8 @@ def gaps(cwd, session=None):
     readable_runs = {state: run for state, run in runs.items() if not isinstance(run, Exception)}
     named = set()
     stale, cards = stale_tabs(pane, session, readable_runs), unfinished_runs(root, session, named)
+    if local_root := local_run_root(cwd, session, root):
+        cards += unfinished_runs(local_root, session, set())
     return (missing + unregistered(root, pane, session, readable_runs, siblings=not os.environ.get('ZLOOP_WORKER')),
             stale + undelivered(root, pane, session, named) + cards + unreviewed(root, pane, session))
 
@@ -339,7 +345,7 @@ def board_gaps(root, path, state):
             f'`{new}`']
 
 
-def delivery_gaps(root, path, state):
+def delivery_gaps(root, path, state, local):
     """What holds a run card that records a delivered terminal state: a board neither `local` nor a tracker's URL, or
     what keeps its workstream from delivered. Another workstream's problems are not this run's to fix."""
     terminal, slug, board = state['terminal'], path.parent.name, state.get('board', '')
@@ -350,19 +356,40 @@ def delivery_gaps(root, path, state):
                 "or the tracker's URL in the card's State"]
     return delivery_gap(root, slug, f"{path}: this session's autopilot run records `terminal: {terminal}` while its "
                                     'workstream is not delivered: ', '; finish what it names, or record the terminal state '
-                                                                      'that fits')
+                                                                      'that fits',
+                        local_evidence=state.get('evidence', '') if local else None)
 
 
-def delivery_gap(root, slug, lead, tail):
+def delivery_gap(root, slug, lead, tail, *, local_evidence=None):
     """The gap (a list of one, or none) naming what keeps workstream `slug` from delivered, as
     `next_tickets.undelivered` names it for both delivery holds and the panel, worded `lead`, the problems, `tail`. A
     board that could not be checked is a failed check."""
     try:
         board = pointed(root)
-        problems = board.undelivered(slug)
+        problems = board.undelivered(slug, local_evidence=local_evidence)
     except Exception as error:
         return [Unchecked(f"could not check delivery of {slug}: {error}")]
     return [f"{lead}{'; '.join(problems)}{tail}"] if problems else []
+
+
+def diagnostic_states(path):
+    """Read canonical and visible State for attributing holds only, even when the projection is invalid."""
+    control, files = script('run_control'), script('state_files')
+    try:
+        saved = files.state_fields(control.canonical(path)['card_text'])
+    except (OSError, ValueError):
+        saved = {}
+    try:
+        view = files.state_fields(control.observed(path, errors='replace') or '', validate_authority=False)
+    except OSError:
+        view = {}
+    return saved, view
+
+
+def owns_run(session, state, path):
+    """A run with a local probe or receipt still needs verification if its confirmation is cleared."""
+    life = lifecycle()
+    return session in life.card_sessions(state) and (life.confirmed(state) or script('state_files').local_probe(state, path))
 
 
 def unfinished_runs(root, session, named):
@@ -374,46 +401,47 @@ def unfinished_runs(root, session, named):
         try:
             control = control_api.read(path)
         except (OSError, ValueError) as error:
-            try:
-                view = state_fields(control_api.observed(path, errors='replace') or '', validate_authority=False)
-            except OSError:
-                view = {}
-            try:
-                saved = state_fields(control_api.canonical(path)['card_text'])
-            except (OSError, ValueError):
-                saved = {}
-            owned = session in life.card_sessions(saved) and life.confirmed(saved)
-            if owned or (session in life.card_sessions(view) and life.confirmed(view)):
-                gap_type = Required if owned and not saved.get('terminal') else Unchecked
+            saved, view = diagnostic_states(path)
+            owned = owns_run(session, saved, path)
+            if owned or owns_run(session, view, path):
+                # A diverged projection cannot establish a local delivery, even after a recorded end.
+                local = script('state_files').local_probe(saved or view, path)
+                gap_type = Required if local or (owned and not saved.get('terminal')) else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))
             continue
         state = state_fields(control['card_text']) if control else life.card_state(path)
-        if not (session in life.card_sessions(state) and life.confirmed(state)):
+        if not owns_run(session, state, path):
             continue
-        # Before the terminal shortcut: a run that wrote its confirmation by hand can also end itself by hand. The probe
-        # holds only a live run, as the probe cannot change an ended one. A managed card's State is held to its canonical
-        # record instead, where neither named command could clear it.
+        # Check legacy confirmation before the terminal shortcut. A local result also limits
+        # which terminal can release Stop, including after adoption or a failed reprobe.
+        local = script('state_files').local_probe(state, path)
         if not control:
             cards = script('autopilot_card')
-            missing += [f'{path}: {problem}' for problem in [
+            gap_type = Required if local else str
+            missing += [gap_type(f'{path}: {problem}') for problem in [
                 cards.confirmed_problem(path, state),
                 not state.get('terminal') and state.get('phase') in ('dispatch', 'pr')
                 and cards.publish_problem(path, state)] if problem]
+        if state.get('terminal') in life.ENDED or (control and not state.get('terminal')
+                                                    and state.get('phase') in ('dispatch', 'pr')):
+            if problem := script('state_files').local_problem(path, state, state.get('terminal')):
+                missing.append(Required(f'{path}: {problem}'))
         if control and not state.get('terminal'):
             try:
                 missing += [Required(f'{path}: {gap}') for gap in script('dispatch_state').gaps(path)]
             except (OSError, ValueError) as error:
                 missing.append(Required(f'{path}: {error}'))
                 continue
-        if state.get('terminal') in life.TERMINAL_STATES and state.get('evidence'):
-            if state['terminal'] in life.ENDED and (found := delivery_gaps(root, path, state)):
-                missing += found
+        if state.get('terminal') in life.TERMINAL_STATES and (state.get('evidence') or
+                                                               local and state['terminal'] in life.ENDED):
+            if state['terminal'] in life.ENDED and (found := delivery_gaps(root, path, state, local)):
+                missing += [Required(gap) for gap in found] if local else found
                 named.add(path.parent.name)
             continue
         missing += board_gaps(root, path, state)
         if not (awaited(path.with_name('reports') / 'workers.sqlite')
                 or control and control.get('external_wait') and script('pr_watch').awaiting(path, control)):
-            missing.append((Required if control else str)(f"{path}: this session's autopilot run has no terminal state or no evidence; record "
+            missing.append((Required if control or local else str)(f"{path}: this session's autopilot run has no terminal state or no evidence; record "
                            "a terminal state only when the run has actually ended. Otherwise continue its phase "
                            "or arm a wake and keep `terminal:` empty. An actual end records exactly one of "
                            f"{', '.join(f'`{name}`' for name in life.TERMINAL_STATES)} and `evidence:` in the card's "
@@ -696,7 +724,8 @@ def unregistered(root, pane, session, runs, siblings=True):
 
 def count_hold(cwd, session, missing):
     """Record one more stop of this session with these gaps: (whether to hold it, the notice that the gate gave up or
-    None, said once). Required managed gaps do not expire. An identical legacy set holds up to MAX_HOLDS consecutive stops, one when every gap is a check that could
+    None, said once). Required gaps, including local delivery holds on legacy cards, do not expire.
+    Other identical gaps hold up to MAX_HOLDS consecutive stops, one when every gap is a check that could
     not run or a reminder; a changed or cleared set starts the count again."""
     if any(isinstance(gap, Required) for gap in missing):
         return True, None
@@ -752,13 +781,34 @@ def reason(workers, own, session=None):
     return message + ' '.join(advice)
 
 
+def local_run_root(cwd, session, known=None):
+    """Locate an owned local card outside the inferred main checkout, including with separate Git metadata."""
+    if not session:
+        return None
+    cwd = Path(cwd).resolve()
+    life, control, files = lifecycle(), script('run_control'), script('state_files')
+    for root in (cwd, *cwd.parents):
+        if root == known:
+            break
+        for path in control.cards(root):
+            saved, view = diagnostic_states(path)
+            state = saved or view
+            if (owns_run(session, state, path)
+                    and files.local_probe(state, path) and state.get('terminal') not in life.PAUSED):
+                return root
+        if (root / '.git').exists():
+            break
+    return None
+
+
 def stop_gaps(cwd, session, closing=True):
     """(worker gaps, own gaps) of a stop, with the closures `reaped` could not make; `check` (closing False) settles none."""
     closed = reaped(cwd, session) if closing else []
     try:
         workers, own = gaps(cwd, session)
     except Exception as error:
-        workers, own = [Unchecked(f'could not check workers: {error}')], []
+        gap_type = Required if local_run_root(cwd, session) else Unchecked
+        workers, own = [gap_type(f'could not check workers: {error}')], []
     return workers, own + closed
 
 

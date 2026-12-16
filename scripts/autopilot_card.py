@@ -6,16 +6,16 @@ words>"`, `autopilot_card.py phase <card> <align|refine|dispatch|pr>`, or `autop
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
-A confirmation records its human, relayed, attested, or by-rule source and the words on `confirmed:`
-(on a `mode: direct` or `mode: assume` card, as `by rule` with
-what the user typed, since such a run asks nothing). An assume card confirmed by rule is refused words without
+A confirmation records its human, relayed, attested, or by-rule source and the words on `confirmed:`.
+Direct and assume cards default to `by rule`. Local delivery requires a verified human response, so direct
+runs use `--confirmed-by human` for that route. An assume card confirmed by rule is refused words without
 `--assume`, and a direct card words with it; an assume card is written `delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
 `intent-thread:` records the T3 conversation for later human decisions. A direct card whose local board holds more
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
 refused dispatch and pr until `confirm --words` records the user's words.
 
-Rewrites the lines of the card's `## State` section in place and nothing else, so a Goal quoting `auto-merge:` is
-left alone. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
+Only the card's `## State` section changes. Human confirmation for a full or direct local board without a PR-only
+restriction also saves `local-confirmation.json` beside the card. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
 its `terminal:` state and date to `history:` and clears `terminal:`. A card that has not ended keeps its history. `phase:` is left as
 recorded: a run that ends keeps the phase it stopped in.
 
@@ -25,6 +25,7 @@ sets both, and a split flag overrides it for its own step. A card without either
 """
 import argparse
 import datetime
+import json
 import os
 import re
 import shlex
@@ -51,7 +52,7 @@ PHASES = ('align', 'refine', 'dispatch', 'pr')
 TICKETS = Path(__file__).resolve().parent / 'next_tickets.py'
 PUBLISH_PROBE = Path(__file__).resolve().parent / 'publish_probe.py'
 MODES = ('full', 'direct', 'assume')
-BY_RULE = ('direct', 'assume')  # Confirmed by the rule that chose the path, not by the user's words.
+BY_RULE = ('direct', 'assume')  # Default when no explicit source is supplied.
 DIRECT_TICKETS = 2  # A direct run finishes at most this many tickets; more is the full path.
 
 
@@ -135,10 +136,9 @@ def board_problem(card, state):
 
 
 def publish_problem(card, fields):
-    """Why the run of `card`, whose State reads as `fields`, cannot enter dispatch or pr yet, or None: its
-    `publish-probe:` line is missing or does not say `ok`."""
+    """Refuse a missing or failed probe or a local result that no longer fits the card and checkout."""
     if fields.get('publish-probe', '').split(' ')[0] == 'ok':
-        return None
+        return state_files.local_problem(card, fields)
     probe = shlex.join(['python3', str(PUBLISH_PROBE), str(card)])
     return (f'the publish probe of {card.parent.name} is missing or failed: run `{probe}` and fix what it reports, '
             'then set the phase')
@@ -347,6 +347,13 @@ def main():
                                                 candidate_thread, provider_sessions=provider_sessions, consumed=consumed)
                     proposed = run_control.fields(proposed, {'confirmation-item': proof['item']})
                     candidate_thread = proof['thread']
+                    if (values.get('board') == 'local' and not values.get('delivery')
+                            and values.get('mode') in ('full', 'direct')):
+                        decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread})
+                        receipt = {'binding': state_files.confirmation_binding(args.card, decision),
+                                   'challenge': proof['challenge']}
+                        state_files.write_atomic(args.card.with_name('local-confirmation.json'),
+                                                 json.dumps(receipt), mode=0o600)
                 if candidate_thread:
                     proposed = run_control.fields(proposed, {'intent-thread': candidate_thread})
                 proposed = run_control.fields(proposed, {'auto-merge': 'no'})

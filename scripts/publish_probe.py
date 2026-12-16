@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Learn whether a run can publish its work before it does the work: `publish_probe.py <card>`.
 
-Checks, from the repository holding the card's `.scratch/<slug>/` folder and without changing anything, local or
+A human-confirmed local board in its supported main checkout with a commit and no remotes can deliver locally.
+Otherwise checks, from the repository holding the card's `.scratch/<slug>/` folder and without changing anything, local or
 remote, that `origin` names a GitHub repository, that `git push --dry-run --no-verify` (no push hook runs) of the
 workstream branch (`HEAD` while the branch does not exist yet) to `origin` succeeds over the SSH command the user
 configured, else over `ssh -o BatchMode=yes`, and that GitHub grants write permission on the repository, which opening a
-pull request needs. Records one State line on the card, `publish-probe: <ok|failed> <UTC time> <remote or reason>`,
-prints it and exits 1 when it says `failed`. `autopilot_card.py phase <card> dispatch` and `... pr` refuse a card whose
+pull request needs. Records and prints `publish-probe: <ok|failed> <UTC time> <route or reason>` and exits 1 on failure.
+A local success sets `publish-route: local`. Failure with a local receipt sets `pending-local` and blocks delivery.
+`autopilot_card.py phase <card> dispatch` and `... pr` refuse a card whose
 line is missing or failed.
 """
 import argparse
@@ -20,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import human_intent  # noqa: E402
 import pr_safety  # noqa: E402
 import run_control  # noqa: E402
+import state_files  # noqa: E402
 
 KEY = 'publish-probe'
 
@@ -40,13 +43,22 @@ def ssh_is_configured(repo):
 
 
 def probe(card):
-    """Whether `card`'s run can publish, and the remote (`<owner>/<repo>`) when it can, else why it cannot."""
+    """Return success with the GitHub owner/repository or local, otherwise failure with its reason."""
     card = Path(card)
     repo, branch = card.resolve().parents[2], run_control.workstream_branch(card.parent)
     try:
         remote = pr_safety.repository(cwd=repo)
-    except human_intent.WaitingOnUser:
+    except human_intent.WaitingOnUser as error:
+        # get-url exits 2 for a missing remote. Other lookup failures cannot select a local route.
+        if not isinstance(error.__cause__, subprocess.CalledProcessError) or error.__cause__.returncode != 2:
+            return False, 'origin is not a GitHub repository'
+        managed = run_control.read(card)
+        fields = state_files.state_fields(managed['card_text'] if managed else card.read_text())
+        if state_files.local_eligible(card, fields):
+            return True, 'local'
         return False, 'origin is not a GitHub repository'
+    if not ssh_is_configured(repo):
+        os.environ['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
     try:
         pr_safety.command('git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}', cwd=repo)
         source = f'refs/heads/{branch}'
@@ -70,8 +82,6 @@ def main():
     args = parser.parse_args()
     # Nothing may wait for a person: git and gh fail instead of prompting.
     os.environ.update(GIT_TERMINAL_PROMPT='0', GH_PROMPT_DISABLED='1')
-    if not ssh_is_configured(args.card.resolve().parents[2]):
-        os.environ['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
     ok, detail = probe(args.card)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     value = f'{"ok" if ok else "failed"} {stamp} {" ".join(detail.split())}'

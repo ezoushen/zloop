@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 import uuid
@@ -48,9 +49,11 @@ def review_fields(workstream):
     return (front_matter.parse(report.read_text()) or {}) if report.is_file() else None
 
 
-def workstream_branch(workstream):
+def workstream_branch(workstream, review=None):
     """Return the reviewed branch override or the workstream's default feature branch."""
-    branch = (review_fields(workstream) or {}).get('workstream_branch')
+    if review is None:
+        review = review_fields(workstream) or {}
+    branch = review.get('workstream_branch')
     return branch if branch not in (None, '', []) else f'feat/{workstream.name}'
 
 
@@ -178,6 +181,22 @@ def restore_view(card, expected_view, reference, request_id):
         return state
 
 
+def local_delivery_problem(card, values, terminal, evidence):
+    """Bind a local completion to the same branch and reviewed head the board verifies."""
+    if problem := state_files.local_problem(card, values, terminal):
+        return problem
+    if terminal != 'delivered-local' or not state_files.local_probe(values, card):
+        return None
+    try:
+        subprocess.run([sys.executable, str(Path(__file__).with_name('next_tickets.py')),
+                        '--repo', str(card.resolve().parents[2]), card.parent.name, '--delivery',
+                        '--local-evidence=' + (evidence or '')],
+                       check=True, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return ('local delivery verification failed, run next_tickets.py --repo <repo> <slug> --delivery '
+                '--local-evidence "<branch>: <full head SHA> delivery passed"')
+
+
 def adopt(card, reference, allow_resume=False):
     """Explicitly adopt a confirmed card; this does not grant new actions or hook trust."""
     card = Path(card)
@@ -200,6 +219,8 @@ def adopt(card, reference, allow_resume=False):
         values = state_files.state_fields(text)
         if re.match(r'no\b|$', values.get('confirmed', ''), re.I):
             raise ValueError('Only a confirmed card can be adopted')
+        if problem := local_delivery_problem(card, values, values.get('terminal'), values.get('evidence')):
+            raise ValueError(problem)
         if values.get('auto-merge') == 'yes':
             pr_safety.require_merge_authority(values)
             raise human_intent.WaitingOnUser('an older run card cannot supply a verified merge grant')
@@ -396,6 +417,10 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             raise ValueError('Run is paused-by-user; a new user resume is required')
         if terminal == 'delivered-local' and values.get('delivery') == 'pr-only':
             raise ValueError('PR-only delivery requires a pull request')
+        if terminal in ENDED:
+            evidence = f'{source.get("reference")}: {reason}'
+            if problem := local_delivery_problem(card, values, terminal, evidence):
+                raise ValueError(problem)
         if terminal == 'merged':
             grant = require_grant(card, state, values)
             submission = used_merge_grant(state, grant)
@@ -597,18 +622,31 @@ def phase(card, text, expected, *, attestation=None):
 
 
 def record_field(card, key, value):
-    """Set one State field on a plain or a managed card, leaving every other line as it is; a managed card gets a
+    """Record a field and the publish route, keeping failed local probes blocked; a managed card gets a
     revision and an event, and an ended or paused run refuses it (`require_active`)."""
     card = Path(card)
+
+    def recorded(text):
+        updates = {key: value}
+        if key == 'publish-probe':
+            if value.startswith('ok '):
+                if value.endswith(' local'):
+                    updates['publish-route'] = 'local'
+                elif state_files.state_fields(text).get('publish-route') in ('local', 'pending-local'):
+                    updates['publish-route'] = 'github'
+            elif card.with_name('local-confirmation.json').is_file():
+                updates['publish-route'] = 'pending-local'
+        return fields(text, updates)
+
     with state_files.locked(card):
         state = read(card)
         if state is None:
-            state_files.write_atomic(card, fields(card.read_text(), {key: value}))
+            state_files.write_atomic(card, recorded(card.read_text()))
             return None
         require_active(card)
         recover(card, state)
         previous = state['card_text']
-        state['card_text'] = fields(previous, {key: value})
+        state['card_text'] = recorded(previous)
         state['revision'] += 1
         state['events'].append(dict(id=uuid.uuid4().hex, actor='host', source={'kind': 'state', 'field': key},
                                     at=time.time()))

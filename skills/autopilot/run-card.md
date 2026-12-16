@@ -12,7 +12,8 @@ and records direct human confirmation. A named relay uses
 
 Size the work under [autopilot](SKILL.md). A direct run still writes `alignment.md`
 (the brief with its Crew rows) and runs refine; it skips only the interview and the
-confirmation round, keeping required checks and independent review.
+confirmation round for PR delivery. Local delivery still requires human confirmation.
+Both keep required checks and independent review.
 Record the original goal with `confirm`; a material question or pause-list action
 requires the full path.
 
@@ -59,7 +60,7 @@ Decisions made without the user are rows in `.scratch/<slug>/ledger.md`; open on
 confirmed: no | <date> "<the user's words>"
 session: <bound host session IDs, comma-separated>
 auto-merge: no
-mode: full | direct | assume   (`direct`: one or two tickets, no interview; `assume`: the user's `--assume`, no interview; `confirm` records both `by rule` with what the user typed)
+mode: full | direct | assume   (`direct`: one or two tickets, no interview; `assume`: the user's `--assume`, no interview; both default to `by rule`, but local direct delivery requires `--confirmed-by human`)
 board: local | <the tracker's URL>
 dispatch-effort: medium
 review-effort: high   (`low` on a direct card unless a level flag sets another)
@@ -74,8 +75,23 @@ resume: `autopilot --take-over` after <what the user must do>
 `confirmed-by:` and `delivery:` are optional State fields. Write each at most once.
 <!-- rule-ref: pr.publish-probe-before-dispatch -->
 `publish-probe:` is an optional State field that `publish_probe.py <card>` writes, as
-`<ok|failed> <UTC time> <remote or reason>`; `autopilot_card.py phase` enforces the
+`<ok|failed> <UTC time> <local, GitHub owner/repo or reason>`; `autopilot_card.py phase` enforces the
 [PR standard's rule](../../standards/pr.md#probe-the-publish-route-first) on it.
+
+An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
+a local board and no PR-only restriction. For direct mode use `confirm --confirmed-by human`
+with the user's words. For these cards, native confirmation saves
+`local-confirmation.json` beside the card. Check for it before adoption. An active card may be adopted before probing, but delivery requires a passing probe.
+If the receipt is missing, confirm again only on an unmanaged human or by-rule card
+in its original bound T3 thread. With no current binding or an adopted card, record
+the blocker and confirm a fresh card in T3. Preserve any PR-only restriction.
+A failed probe with a local confirmation receipt sets `publish-route: pending-local`.
+Retry after fixing the checkout.
+A local success sets `publish-route: local`. Only a successful GitHub probe switches it
+back to GitHub. Phase changes to dispatch or pr and the Stop hook recheck
+eligibility and the [checkout](../../standards/pr.md#probe-the-publish-route-first).
+Repeat the probe after changes. Only [local delivery](../pr/SKILL.md#delivery-without-a-pr)
+can complete this route.
 
 After the draft, only `confirm` records a confirmation and only `phase` moves the phase.
 On a card not adopted under managed control, the stop hook holds the session the card
