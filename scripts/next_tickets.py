@@ -229,7 +229,7 @@ def cycles(graph):
 def undelivered(slug, board=None):
     """What keeps workstream `slug` from delivered, [] when nothing does: its own problems on the board's check, its
     tickets not done, and the evidence `--delivery` judges, unless it finished (its branch deleted after the merge, its
-    reviewed heads in main). `board` is `judged()` when the caller has it."""
+    reviewed heads in main). Local probes require a live branch even then. `board` is `judged()` when the caller has it."""
     tickets, refused, found = board or judged()
     if bearing(refused, slug):
         return [f"it cannot be checked: {text}" for text in bearing(refused, slug)]
@@ -240,8 +240,19 @@ def undelivered(slug, board=None):
     undone = [f"{name} ({fm.get('status')})" for name, fm in tickets.items()
               if spec_of(name) == slug and fm.get('status') != 'done']
     problems += [f"tickets not done: {', '.join(undone)}"] if undone else []
-    if not finished(slug):
-        problems += delivery_problems(slug)
+    if finished(slug):
+        # A local result never authorizes the historical shortcut for a deleted, merged PR branch.
+        card = ISSUES / slug / 'autopilot.md'
+        if not run_control.present(card):
+            return problems
+        try:
+            control = run_control.read(card)
+            fields = state_files.state_fields(control['card_text'] if control else card.read_text())
+        except (OSError, ValueError) as error:
+            return problems + [f'cannot verify delivery route: {error}']
+        if not state_files.local_probe(fields, card):
+            return problems
+    problems += delivery_problems(slug)
     return problems
 
 

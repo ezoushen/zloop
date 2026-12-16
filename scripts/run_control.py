@@ -195,11 +195,6 @@ def local_delivery_problem(card, values, terminal, evidence, *, check_board=True
     head = review.get('review_head')
     if not head or evidence != f'{branch}: {head} delivery passed':
         return 'local delivery evidence must match the branch, reviewed head and passing delivery result'
-    try:
-        subprocess.run(['git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}'],
-                       cwd=card.resolve().parents[2], check=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return 'local delivery branch is missing or unreadable'
     if not check_board:
         return None
     try:

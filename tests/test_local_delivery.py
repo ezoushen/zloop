@@ -97,7 +97,8 @@ class LocalDelivery(GateRepo):
         self.git('branch', '-D', 'feat/run')
         self.card.write_text(live.replace('terminal:', 'terminal: delivered-local').replace(
             'evidence:', f'evidence: feat/run: {head} delivery passed'))
-        self.assertIn('local delivery branch', self.stop(session='host-1')['reason'])
+        self.assertIn('not an existing branch', self.cli(*board, '--delivery', code=1))
+        self.assertIn('not an existing branch', self.stop(session='host-1')['reason'])
         self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
         self.git('switch', '-c', 'feat/run')
         self.git('branch', '-f', 'main', self.base)
