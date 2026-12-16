@@ -88,6 +88,7 @@ class LocalDelivery(GateRepo):
         live = self.card.read_text()
         for wrong in ('other: ' + head + ' delivery passed', f'feat/run: {self.base} delivery passed',
                       f'feat/run: {head} delivery failed'):
+            self.assertIn('local delivery evidence', self.cli(*board, '--delivery', '--local-evidence', wrong, code=1))
             ended = live.replace('terminal:', 'terminal: delivered-local').replace('evidence:', 'evidence: ' + wrong)
             self.card.write_text(ended)
             self.assertEqual(self.stop(session='host-1')['decision'], 'block')
@@ -97,7 +98,9 @@ class LocalDelivery(GateRepo):
         self.git('branch', '-D', 'feat/run')
         self.card.write_text(live.replace('terminal:', 'terminal: delivered-local').replace(
             'evidence:', f'evidence: feat/run: {head} delivery passed'))
-        self.assertIn('not an existing branch', self.cli(*board, '--delivery', code=1))
+        self.cli(*board, '--delivery')  # Historical checks still allow a merged, deleted branch.
+        self.assertIn('not an existing branch', self.cli(*board, '--delivery', '--local-evidence',
+                                                       f'feat/run: {head} delivery passed', code=1))
         self.assertIn('not an existing branch', self.stop(session='host-1')['reason'])
         self.cli('run_control', 'adopt', self.card, '--source', 'confirmation', code=2)
         self.git('switch', '-c', 'feat/run')

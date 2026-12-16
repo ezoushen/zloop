@@ -343,7 +343,7 @@ def board_gaps(root, path, state):
             f'`{new}`']
 
 
-def delivery_gaps(root, path, state):
+def delivery_gaps(root, path, state, local):
     """What holds a run card that records a delivered terminal state: a board neither `local` nor a tracker's URL, or
     what keeps its workstream from delivered. Another workstream's problems are not this run's to fix."""
     terminal, slug, board = state['terminal'], path.parent.name, state.get('board', '')
@@ -354,16 +354,17 @@ def delivery_gaps(root, path, state):
                 "or the tracker's URL in the card's State"]
     return delivery_gap(root, slug, f"{path}: this session's autopilot run records `terminal: {terminal}` while its "
                                     'workstream is not delivered: ', '; finish what it names, or record the terminal state '
-                                                                      'that fits')
+                                                                      'that fits',
+                        local_evidence=state['evidence'] if local else None)
 
 
-def delivery_gap(root, slug, lead, tail):
+def delivery_gap(root, slug, lead, tail, *, local_evidence=None):
     """The gap (a list of one, or none) naming what keeps workstream `slug` from delivered, as
     `next_tickets.undelivered` names it for both delivery holds and the panel, worded `lead`, the problems, `tail`. A
     board that could not be checked is a failed check."""
     try:
         board = pointed(root)
-        problems = board.undelivered(slug)
+        problems = board.undelivered(slug, local_evidence=local_evidence)
     except Exception as error:
         return [Unchecked(f"could not check delivery of {slug}: {error}")]
     return [f"{lead}{'; '.join(problems)}{tail}"] if problems else []
@@ -414,8 +415,7 @@ def unfinished_runs(root, session, named):
                 and cards.publish_problem(path, state)] if problem]
         if state.get('terminal') in life.ENDED or (control and not state.get('terminal')
                                                     and state.get('phase') in ('dispatch', 'pr')):
-            if problem := control_api.local_delivery_problem(path, state, state.get('terminal'),
-                                                             state.get('evidence'), check_board=False):
+            if problem := script('state_files').local_problem(path, state, state.get('terminal')):
                 missing.append(Required(f'{path}: {problem}'))
         if control and not state.get('terminal'):
             try:
@@ -424,7 +424,7 @@ def unfinished_runs(root, session, named):
                 missing.append(Required(f'{path}: {error}'))
                 continue
         if state.get('terminal') in life.TERMINAL_STATES and state.get('evidence'):
-            if state['terminal'] in life.ENDED and (found := delivery_gaps(root, path, state)):
+            if state['terminal'] in life.ENDED and (found := delivery_gaps(root, path, state, local)):
                 missing += [Required(gap) for gap in found] if local else found
                 named.add(path.parent.name)
             continue

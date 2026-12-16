@@ -181,25 +181,16 @@ def restore_view(card, expected_view, reference, request_id):
         return state
 
 
-def local_delivery_problem(card, values, terminal, evidence, *, check_board=True):
+def local_delivery_problem(card, values, terminal, evidence):
     """Bind a local completion to the same branch and reviewed head the board verifies."""
     if problem := state_files.local_problem(card, values, terminal):
         return problem
     if terminal != 'delivered-local' or not state_files.local_probe(values, card):
         return None
     try:
-        review = review_fields(card.parent) or {}
-    except (OSError, ValueError):
-        return 'local delivery review report is unreadable'
-    branch = workstream_branch(card.parent, review)
-    head = review.get('review_head')
-    if not head or evidence != f'{branch}: {head} delivery passed':
-        return 'local delivery evidence must match the branch, reviewed head and passing delivery result'
-    if not check_board:
-        return None
-    try:
         subprocess.run([sys.executable, str(Path(__file__).with_name('next_tickets.py')),
-                        '--repo', str(card.resolve().parents[2]), card.parent.name, '--delivery'],
+                        '--repo', str(card.resolve().parents[2]), card.parent.name, '--delivery',
+                        '--local-evidence=' + (evidence or '')],
                        check=True, capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return 'local delivery verification failed, run next_tickets.py --delivery'

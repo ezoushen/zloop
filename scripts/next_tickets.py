@@ -226,10 +226,10 @@ def cycles(graph):
     return found
 
 
-def undelivered(slug, board=None):
+def undelivered(slug, board=None, *, local_evidence=None):
     """What keeps workstream `slug` from delivered, [] when nothing does: its own problems on the board's check, its
     tickets not done, and the evidence `--delivery` judges, unless it finished (its branch deleted after the merge, its
-    reviewed heads in main). Local probes require a live branch even then. `board` is `judged()` when the caller has it."""
+    reviewed heads in main). `board` is `judged()` when the caller has it."""
     tickets, refused, found = board or judged()
     if bearing(refused, slug):
         return [f"it cannot be checked: {text}" for text in bearing(refused, slug)]
@@ -240,19 +240,9 @@ def undelivered(slug, board=None):
     undone = [f"{name} ({fm.get('status')})" for name, fm in tickets.items()
               if spec_of(name) == slug and fm.get('status') != 'done']
     problems += [f"tickets not done: {', '.join(undone)}"] if undone else []
-    if finished(slug):
-        # A local result never authorizes the historical shortcut for a deleted, merged PR branch.
-        card = ISSUES / slug / 'autopilot.md'
-        if not run_control.present(card):
-            return problems
-        try:
-            control = run_control.read(card)
-            fields = state_files.state_fields(control['card_text'] if control else card.read_text())
-        except (OSError, ValueError) as error:
-            return problems + [f'cannot verify delivery route: {error}']
-        if not state_files.local_probe(fields, card):
-            return problems
-    problems += delivery_problems(slug)
+    # A local completion must verify a live branch, even if its commits are already on main.
+    if local_evidence is not None or not finished(slug):
+        problems += delivery_problems(slug, local_evidence=local_evidence)
     return problems
 
 
@@ -331,7 +321,7 @@ def merged(sha):
     return in_main(sha) or in_main(sha, 'refs/remotes/origin/main')
 
 
-def delivery_problems(slug):
+def delivery_problems(slug, *, local_evidence=None):
     """Structural delivery gate: each recorded field that fails it, [] when none does. The orchestrator must also
     judge the recorded evidence.
 
@@ -360,7 +350,9 @@ def delivery_problems(slug):
                                                for saved in workstream_attempts(slug)):
         problems.append('autofix: true but no collected readiness attempt; launch the readiness verifier named in '
                         'dispatch Setup')
-    branch = workstream_branch(slug)
+    branch = run_control.workstream_branch(ISSUES / slug, fm)
+    if local_evidence is not None and local_evidence != f"{branch}: {fm.get('review_head')} delivery passed":
+        problems.append('local delivery evidence must match the branch, reviewed head and passing delivery result')
     ref = branch_ref(branch)
     head = ref and subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--verify', f'{ref}^{{commit}}'],
                                   capture_output=True, text=True)
@@ -1353,6 +1345,7 @@ def main(argv):
     actions.add_argument("--board", action="store_true")
     actions.add_argument("--accept", metavar="TICKET")
     actions.add_argument("--can-verify", metavar="TICKET")
+    parser.add_argument("--local-evidence", help="bind --delivery to this local terminal's branch, SHA and result")
     actions.add_argument("--delivery", action="store_true", help="require done tickets and current review/E2E evidence")
     actions.add_argument("--set", nargs="+", metavar=("TICKET", "ASSIGNMENT"))
     actions.add_argument("--orchestrate", action="store_true", help="bind this session as the workstreams' orchestrator")
@@ -1365,6 +1358,8 @@ def main(argv):
     parser.add_argument("--counts", action="store_true")
     parser.add_argument("--autofix", action="store_true", help="with --orchestrate: repairs are authorized")
     args = parser.parse_args(argv)
+    if args.local_evidence is not None and not (args.delivery and args.slug):
+        parser.error("--local-evidence requires --delivery and a workstream")
     if args.counts and any((args.check, args.board, args.accept, args.can_verify, args.delivery, args.orchestrate)):
         parser.error("--counts may only be combined with --set")
     if args.delivered_by and not args.accept:
@@ -1395,7 +1390,8 @@ def main(argv):
         slugs = [args.slug] if args.slug else sorted({spec_of(t) for t in board[0]}.union(*(p.slugs for p in board[1])))
         if not slugs:
             parser.error(f"no tickets in requested scope under {ISSUES}")
-        bad = [f'{slug}: {problem}' for slug in slugs for problem in undelivered(slug, board)]
+        bad = [f'{slug}: {problem}' for slug in slugs for problem in
+               undelivered(slug, board, local_evidence=args.local_evidence)]
         if bad:
             sys.exit('\n'.join(bad))
         print('delivery evidence matches selected workstream heads; inspect the recorded artifacts')
