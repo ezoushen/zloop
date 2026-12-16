@@ -526,6 +526,28 @@ class StopHolds(GateRepo):
         self.launch_gap()
         self.assertEqual([self.held() for _ in range(4)], [True, True, True, False])
 
+    def test_clean_sessions_leave_no_locks_and_preserve_other_counts(self):
+        self.launch_gap()
+        self.assertTrue(self.held())
+        directory = Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds'
+        active = set(directory.iterdir())
+        for index in range(10):
+            self.assertFalse(self.held(f'clean-{index}'))
+        with self.subTest('no new locks'):
+            self.assertEqual(set(directory.iterdir()), active)
+        self.assertEqual([self.held() for _ in range(3)], [True, True, False])
+        self.clear_gap()
+        self.assertFalse(self.held())
+        self.assertEqual(list(directory.iterdir()), [])
+
+    def test_an_occupied_state_directory_still_returns_a_bounded_stop_decision(self):
+        self.launch_gap()
+        occupied = Path(os.environ['XDG_STATE_HOME']) / 'zloop/holds'
+        occupied.parent.mkdir(parents=True, exist_ok=True)
+        occupied.write_text('untouched')
+        self.assertEqual([self.held() for _ in range(5)], [True, True, True, False, False])
+        self.assertEqual(occupied.read_text(), 'untouched')
+
     def test_each_session_counts_its_own_holds_in_a_separate_record(self):
         self.launch_gap(session='host-1')
         self.launch_gap('builder-2', 'w1:p6', session='host-2')
@@ -2422,6 +2444,22 @@ class AutopilotCardHold(GateRepo):
                 self.assertEqual(record.read_text(), saved)
                 self.assertEqual(list(record.parent.iterdir()), [record])
                 link.unlink()
+
+    def test_a_rebuilt_checkout_does_not_inherit_a_previous_cards_exhausted_count(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                cwd = Path(self.tmp.name) / ('outer' if nested else 'direct')
+                repo = cwd / '.scratch/project' if nested else cwd
+                for generation in range(2):
+                    repo.mkdir(parents=True)
+                    support.git(repo, 'init', '-q')
+                    support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+                    stops = [self.stop(cwd=cwd, session='host-1') for _ in range(5)]
+                    self.assertEqual([(stop or {}).get('decision') for stop in stops],
+                                     ['block'] * 3 + [None, None], generation)
+                    self.assertIn('gave up', stops[3]['systemMessage'])
+                    self.assertIsNone(stops[4])
+                    shutil.rmtree(repo)
 
     def linked_holds(self):
         scratch = Path(self.tmp.name) / 'scratch'
