@@ -400,9 +400,9 @@ def grouped(responses, key):
     return {name: total(rows) for name, rows in sorted(groups.items(), key=lambda item: -total(item[1])['output'])}
 
 
-def gather(state, roots, hosts=(), since=None, until=None):
+def gather(state, roots, hosts=()):
     """What the report and the metrics both read: the state's attempts, each worker's responses by assignment and job,
-    the host's responses inside the window, and what could not be read."""
+    the host's responses, and what could not be read."""
     db = sqlite3.connect(f'file:{state}?mode=ro', uri=True)
     attempts = [json.loads(row[0]) for row in db.execute('SELECT data FROM attempts ORDER BY id')]
     seen, workers, missing, unreadable = set(), {}, [], []
@@ -425,13 +425,13 @@ def gather(state, roots, hosts=(), since=None, until=None):
             missing.append(dict(gap, reason='no transcript found'))
         responses = read(paths, unreadable)
         workers.setdefault((saved['assignment'], saved.get('job') or 'unknown'), []).extend(responses)
-    host = [response for path in hosts for response in host_reader(path)([path], unreadable)
-            if response['time'] and since <= timestamp(response['time']) < until]
+    host = [response for path in hosts for response in host_reader(path)([path], unreadable)]
     return db, attempts, workers, host, missing, unreadable
 
 
 def report(state, roots, hosts=(), since=None, until=None):
-    db, attempts, workers, host, missing, unreadable = gather(state, roots, hosts, since, until)
+    db, attempts, workers, host, missing, unreadable = gather(state, roots, hosts)
+    host = [response for response in host if response['time'] and since <= timestamp(response['time']) < until]
     by_assignment, by_job = {}, {}
     for (assignment, job), responses in workers.items():
         by_assignment.setdefault(assignment, []).extend(responses)
@@ -474,6 +474,18 @@ def first_verification(evidence):
             continue
         try:
             summary = json.loads(path.read_text())
+            log = path.with_name(path.name.removesuffix('.summary.json'))
+            if (not isinstance(summary, dict) or type(summary.get('exit_code')) is not int
+                    or type(summary.get('command_exit_code')) is not int
+                    or type(summary.get('timed_out')) is not bool or type(summary.get('cleanup_required')) is not bool
+                    or not isinstance(summary.get('missing_output'), list)
+                    or not isinstance(summary.get('exit_source'), str)
+                    or summary.get('log') != str(log) or not log.is_file()):
+                return None, path
+            if summary['exit_code'] == 0 and (summary['command_exit_code'] != 0 or summary['timed_out']
+                                              or summary['cleanup_required'] or summary['missing_output']
+                                              or summary['exit_source'] != 'command'):
+                return None, path
             if 'tdd' in summary:
                 continue
             return summary['exit_code'] == 0, path
@@ -493,7 +505,7 @@ def half_of(response, since, midpoint, until):
 def factory_metrics(state, roots, hosts=(), since=None, until=None):
     """Quality counts from recorded review defects, repair rounds and first verifications, and the same spend sources as
     the report split into two equal-elapsed-time halves [since, midpoint) and [midpoint, until)."""
-    db, attempts, workers, host, missing, unreadable = gather(state, roots, hosts, since, until)
+    db, attempts, workers, host, missing, unreadable = gather(state, roots, hosts)
     findings, gaps = dict.fromkeys((*SEVERITIES, 'unrated'), 0), []
     by_attempt = {saved['attempt']: saved for saved in attempts}
     tickets = sorted({saved['assignment'] for saved in attempts if outcomes.needs_acceptance(saved.get('job'))})

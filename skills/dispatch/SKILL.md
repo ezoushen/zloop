@@ -65,8 +65,8 @@ Reject an unknown flag or level value.
    selected for dispatch are already checked.
 5. On a local board, bind this session as the orchestrator before the first launch:
    `python3 "<plugin_root>/scripts/next_tickets.py" --repo "<repo>" [slug] --orchestrate`,
-   adding `--autofix` when repairs are authorized. The bind is a lease: the holder's rebind
-   renews it, another owner's is refused and changes nothing. A session resuming the dispatch
+   adding `--autofix` when repairs are authorized. The recorded primary owner can renew the lease.
+   Another owner is refused even if the shells share an inherited session. A session resuming the dispatch
    adds `--take-over`, which records both owners. Run it through the host's shell: it
    records the Herdr pane and the host session ID there, and the stop hooks hold that
    session alone ([handoff](handoff.md)). With no slug it binds only workstreams with active

@@ -534,15 +534,19 @@ def attribute(db, attempt, kind, count, evidence, incident_id=None, feedback=Non
         if found:
             event_id, payload = found
             require(payload['count'] == count, 'Incident count changed; reconcile the attribution')
+            require(severity is None or payload.get('severity', severity) == severity,
+                    'Incident severity changed; reconcile the attribution')
             require(all(key not in payload or payload[key] == value for key, value in feedback.items()),
                     'Incident feedback changed; reconcile its existing links')
             payload.update(feedback)
+            if severity is not None:
+                payload['severity'] = severity
             payload['evidence'] = list(dict.fromkeys([*payload['evidence'], *evidence]))
             db.execute('UPDATE events SET payload = ? WHERE id = ?', (json.dumps(payload), event_id))
         else:
             event_id = event(db, attempt, 'attribution', dict(kind=kind, count=count, evidence=evidence,
                             **({'incident_id': incident_id} if incident_id else {}),
-                            **({'severity': severity} if severity else {}), **feedback))
+                            **({'severity': severity} if severity is not None else {}), **feedback))
         signals = [json.loads(row[0]) for row in db.execute(
             "SELECT payload FROM events WHERE attempt = ? AND kind = 'attribution' ORDER BY id", (attempt,))]
     counts = {}

@@ -266,6 +266,7 @@ class BoardCLI(unittest.TestCase):
                criterion('Verify (code): `make check || exit 1` runs it.'),
                criterion('Verify (code): covers it in prose, with no command to read.'),
                criterion('Verify (code): `false || true && false` ends on a required command.'),
+               criterion('Verify (code): `false || exit 1; true` exits before the final success.'),
                criterion('Verify (code): `set -e; false; echo ok` stops at the first failure.'),
                criterion("Verify (code): `printf '%d' nope` fails on its bad number."),
                criterion('Verify (code): true to the spec; the report shows it | the panel reads it.'),
@@ -286,6 +287,10 @@ class BoardCLI(unittest.TestCase):
                              'criterion 1: `make check || exit 0` masks failure with `|| exit 0`'),
             'semicolon-exit': ([criterion('Verify (code): `make check; exit 0` runs it.')],
                                'criterion 1: `make check; exit 0` masks failure with `; exit 0`'),
+            'conditional-then-exit': ([criterion('Verify (code): `false && true; exit 0` runs it.')],
+                                      'criterion 1: `false && true; exit 0` masks failure with `; exit 0`'),
+            'conditional-then-fallback': ([criterion('Verify (code): `false && true || true` runs it.')],
+                                          'criterion 1: `false && true || true` masks failure with `|| true`'),
             'bare-true': ([criterion('Verify (code): true')], 'criterion 1: `true` cannot signal failure'),
             'bare-fallback': ([criterion('Verify (code): false || true')],
                               'criterion 1: `false || true` masks failure with `|| true`'),
@@ -573,11 +578,13 @@ class BoardCLI(unittest.TestCase):
         binding = json.loads((self.root / ".scratch/fx/reports/orchestrator.json").read_text())
         assert binding["sessions"] == ["opencode-1"], binding
 
-    def bind(self, slug, session, *flags, pane=None, code=0):
+    def bind(self, slug, session, *flags, pane=None, secondary=None, code=0):
         """`--orchestrate` through the normal command line, as one host session's shell runs it."""
         hosts = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID", "HERDR_PANE_ID")
         env = {key: value for key, value in os.environ.items() if key not in hosts}
         env.update({"CLAUDE_CODE_SESSION_ID": session, **({"HERDR_PANE_ID": pane} if pane else {})})
+        if secondary:
+            env["CODEX_SESSION_ID"] = secondary
         result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--repo", str(self.root), slug, "--orchestrate", *flags],
                                 capture_output=True, text=True, env=env)
         assert result.returncode == code, result.stdout + result.stderr
@@ -639,6 +646,21 @@ class BoardCLI(unittest.TestCase):
         held = json.loads((self.root / ".scratch/fy/reports/orchestrator.json").read_text())
         self.assertEqual((held["owner"], held["revision"]), (f"racer-{winners[0]}", 1))
         self.assertTrue(all("held by" in streams[1] for streams, code in outcomes if code))
+
+    def test_an_inherited_secondary_session_cannot_renew_someone_elses_lease(self):
+        self.write_ticket('fx/01')
+        path = self.root / '.scratch/fx/reports/orchestrator.json'
+        self.bind('fx', 'owner-A', secondary='shared')
+        before = path.read_bytes()
+        refused = self.bind('fx', 'owner-B', '--autofix', secondary='shared', code=1)
+        self.assertIn('held by owner-A', refused.stderr)
+        self.assertEqual(path.read_bytes(), before)
+        self.bind('fx', 'owner-A', secondary='new')
+        self.bind('fx', 'owner-B', '--take-over', secondary='new')
+        lease = json.loads(path.read_bytes())
+        self.assertEqual((lease['owner'], lease['sessions'], lease['revision']), ('owner-B', ['owner-B', 'new'], 3))
+        self.assertEqual({k: lease['transfer'][k] for k in ('from', 'to', 'revision')},
+                         {'from': 'owner-A', 'to': 'owner-B', 'revision': 3})
 
     def test_a_board_with_refused_files_exits_naming_the_first_of_them_alone(self):
         self.write_ticket('aa/01')
@@ -1517,6 +1539,37 @@ if {first!r} in sys.argv:
         self.assertEqual([path.name for path in panel.tied(self.root, 'S1')], ['alpha'])
         self.assertEqual([path.name for path in panel.tied(self.root, 'S2')], ['beta'])
         self.assertEqual(files(), before)
+
+    def test_factory_preserves_a_wal_handoff_and_includes_committed_wal_rows(self):
+        import sqlite3
+        card = self.root / '.scratch/fx/autopilot.md'
+        support.run_card(card, phase='dispatch', session='S1')
+        state = card.parent / 'reports/workers.sqlite'
+        row = support.attempt_row(self.root, attempt='fx/01/1', assignment='fx/01', agent='builder', sessions=['S1'])
+        support.write_attempts(state, [row])
+        control = support.script('run_control.py')
+
+        def snapshot(action):
+            run = subprocess.run([sys.executable, str(control), action, str(card)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            return json.loads(run.stdout)
+
+        writer = sqlite3.connect(state)
+        try:
+            writer.execute('PRAGMA journal_mode=wal')
+            writer.execute('PRAGMA wal_autocheckpoint=0')
+            writer.execute('UPDATE attempts SET data = json_set(data, "$.assignment", "fx/wal")')
+            writer.commit()
+            snapshot('pack')
+            workers = json.loads(self.cli('--factory').stdout)['workstreams'][0]['workers']
+            self.assertEqual([worker['assignment'] for worker in workers], ['fx/wal'])
+            self.assertTrue(snapshot('verify')['ok'])
+        finally:
+            writer.close()
+        snapshot('pack')
+        workers = json.loads(self.cli('--factory').stdout)['workstreams'][0]['workers']
+        self.assertEqual([worker['assignment'] for worker in workers], ['fx/wal'])
+        self.assertTrue(snapshot('verify')['ok'])
 
     def test_a_metric_worse_than_its_baseline_refuses_acceptance_and_names_it(self):
         # A measured regression is a refusal even when the report and branch are structurally fine.

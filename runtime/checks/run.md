@@ -55,12 +55,16 @@ before `--`: a failing check appends `kind`, `command`, `exit` and `log` to that
 ([schema](../../schemas/blockers.schema.json)), a passing one writes nothing, and
 `next_tickets.py --repo <checkout> <slug> --blockers` prints the stored JSON, and
 `next_tickets.py --repo <checkout> --factory` lists every workstream's phase, owner, those blockers and live workers
-([schema](../../schemas/factory.schema.json)) without writing state.
-The project's full gate also takes `--gate` before `--`: its summary then records the command and the log's digest
-([receipt schema](../../schemas/gate-receipt.schema.json)), which a workstream review requires for the integrated head;
-a check run without it, and a claimed test phase, never counts as the gate.
+([schema](../../schemas/factory.schema.json)) without writing state. Its worker read copies a stable SQLite
+database and its WAL to a temporary directory outside the workstream.
+For a workstream's full gate, set `git config --local zloop.fullGate '<JSON argv array>'` to the command the project
+requires. Run that exact argv with `--gate` before `--`. A passing run at a clean, unchanged commit receives a run ID.
+The runner keeps its [receipt](../../schemas/gate-receipt.schema.json) in Git's common directory and beside the log.
+Review compares both records, the configured argv, the commit and the log digest. The repository-local Git config
+and Git-directory records are trusted operator state.
 Acceptance's standing measurements pass these options themselves (`kind` measurement, the ticket's `worker` as
-`thread`). An unusable blockers file keeps the gate's exit; the summary names it in `blocker_error`.
+`thread`). The writer checks the entire existing blocker record before appending. Invalid bytes stay in place,
+the gate keeps its exit code, and the summary names the problem in `blocker_error`.
 Use a new attempt path on retry; inspect the saved log
 instead of rerunning a build merely to expose output hidden by a filter.
 Keep commands and their completion waits owned through the actual result; a

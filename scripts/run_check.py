@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 
 import check_receipts
 import state_files
@@ -99,6 +100,10 @@ def main():
     interrupted = None
     cleanup_required = False
     started = current_head(clean=True)  # What the check tests is the commit only when nothing else is there.
+    try:
+        gate_command = state_files.full_gate_command(Path.cwd()) if args.gate and started else None
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        parser.error(f'cannot read the configured full gate: {error}')
 
     def interrupt(signum, frame):
         nonlocal interrupted
@@ -162,12 +167,18 @@ def main():
                'log': os.path.abspath(args.log)}
     # The commit the check ran at, when it ran in a git checkout and nothing moved it meanwhile: a delivery gate
     # takes a run only at its head.
-    finished = current_head()
+    finished = current_head(clean=args.gate)
     if started and finished == started:
         summary['head'] = started
     if args.gate:
         with open(args.log, 'rb') as output:
             summary['gate'] = {'command': command, 'log_sha256': hashlib.sha256(output.read()).hexdigest()}
+        if started and finished == started and code == 0 and command == gate_command:
+            run_id = uuid.uuid4().hex
+            summary['gate']['run_id'] = run_id
+            records = state_files.full_gate_records(Path.cwd())
+            records.mkdir(mode=0o700, exist_ok=True)
+            state_files.write_atomic(records / f'{run_id}.json', json.dumps(summary), mode=0o600)
     if args.phase:
         log_path = Path(summary['log'])
         try:
@@ -207,10 +218,9 @@ def record_blocker(path, kind, command, code, log, thread):
         try:
             with open(path) as stored:
                 record = json.load(stored)
-            if not isinstance(record, dict) or not isinstance(record.get('blockers'), list):
-                raise ValueError('not a blockers record')
         except FileNotFoundError:
             record = {'blockers': []}
+        state_files.validate_blockers(record)
         record['blockers'].append({'kind': kind, 'command': command, 'exit': code, 'log': log, 'thread': thread})
         state_files.write_atomic(path, json.dumps(record, indent=2) + '\n')
 

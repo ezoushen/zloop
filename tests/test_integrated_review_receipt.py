@@ -31,6 +31,7 @@ class IntegratedReviewReceipt(unittest.TestCase):
         (self.repo / '.git/info/exclude').write_text('.scratch/\n')
         self.git('remote', 'add', 'origin', 'git@github.com:O/R.git')
         self.commit('base.txt', 'base\n')
+        self.git('config', '--local', 'zloop.fullGate', json.dumps(GATE))
         self.git('checkout', '-b', 'feat/fx')
         self.git('checkout', '-b', 'fx/01')
         self.commit('ticket.txt', 'ticket\n')
@@ -101,11 +102,11 @@ class IntegratedReviewReceipt(unittest.TestCase):
 
         accepted = self.start('--gate-log', str(good))
         binding = json.loads(Path(accepted['binding']).read_text())
+        receipt = json.loads(Path(f'{good}.summary.json').read_text())
         self.assertEqual(binding['integrated'], dict(
             branch='feat/fx', head=self.post, receipt=f'{good}.summary.json', command=GATE,
-            log_sha256=hashlib.sha256(good.read_bytes()).hexdigest()))
+            log_sha256=hashlib.sha256(good.read_bytes()).hexdigest(), run_id=receipt['gate']['run_id']))
         self.assertEqual(binding['resolution']['head'], self.post)
-        receipt = json.loads(Path(f'{good}.summary.json').read_text())
         Draft202012Validator(json.loads((support.ROOT / 'schemas/gate-receipt.schema.json').read_text())).validate(receipt)
 
         self.commit('later.txt', 'a change after the gate\n')
@@ -120,6 +121,20 @@ class IntegratedReviewReceipt(unittest.TestCase):
         accepted = self.start(workstream=False)
         self.assertNotIn('integrated', json.loads(Path(accepted['binding']).read_text()))
         self.start('--gate-log', str(self.pre_gate), workstream=False, code=2)
+
+    def test_review_refuses_a_noop_or_a_self_authored_gate_receipt(self):
+        noop = self.gate(command=['true'])
+        self.refused('does not match the configured full gate', '--gate-log', str(noop))
+        good = self.gate()
+        summary = Path(f'{good}.summary.json')
+        data = json.loads(summary.read_text())
+        good.write_text('edited output with a matching digest in the sidecar\n')
+        data['gate']['log_sha256'] = hashlib.sha256(good.read_bytes()).hexdigest()
+        summary.write_text(json.dumps(data))
+        self.refused('no matching runner record', '--gate-log', str(good))
+        data['gate']['run_id'] = 'f' * 32
+        summary.write_text(json.dumps(data))
+        self.refused('no matching runner record', '--gate-log', str(good))
 
 
 if __name__ == '__main__':

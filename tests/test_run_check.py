@@ -539,7 +539,7 @@ class RunCheckTests(unittest.TestCase):
                  '--kind', 'gate', '--thread', 't', '--', sys.executable, '-c', f'import sys; sys.exit({code})'],
                 capture_output=True, text=True, timeout=10)
 
-        for corrupt in ('{not json', '[]', '{"blockers": 1}'):
+        for corrupt in ('{not json', '[]', '{"blockers": 1}', '{"blockers": [{}]}', '{"blockers": [], "extra": 1}'):
             record.write_text(corrupt)
             result = gate('a.log', 3)
             self.assertEqual(result.returncode, 3, result.stderr)

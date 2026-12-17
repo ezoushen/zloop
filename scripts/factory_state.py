@@ -3,8 +3,10 @@
 workers. Imports no board module, so the board and the panel can both read it."""
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_control  # noqa: E402
@@ -27,6 +29,37 @@ def workstreams(repo):
     return found
 
 
+def snapshot_workers(state, target):
+    """Copy a stable main database and WAL generation so opening SQLite cannot write source sidecars."""
+    sources = (state, state.with_name(state.name + '-wal'))
+
+    def stamps():
+        found = []
+        for source in sources:
+            try:
+                info = source.stat()
+            except FileNotFoundError:
+                found.append(None)
+            else:
+                found.append((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+        return found
+
+    for _ in range(3):
+        try:
+            before = stamps()
+            shutil.copyfile(state, target)
+            wal = target.with_name(target.name + '-wal')
+            if before[1] is not None:
+                shutil.copyfile(sources[1], wal)
+            else:
+                wal.unlink(missing_ok=True)
+            if before == stamps():
+                return
+        except FileNotFoundError:
+            continue
+    raise ValueError('database or WAL changed while copying')
+
+
 def live_attempts(workstream, now, sessions):
     """The workstream's attempts, registered by one of these host sessions, that have no closure, most recently active
     first (all of them when `sessions` is None), each with what it waits on: `result ready` for an unacknowledged result, `wait ended` for an unconsumed
@@ -36,18 +69,21 @@ def live_attempts(workstream, now, sessions):
     if not state.is_file():
         return []
     try:
-        db = sqlite3.connect(f'file:{state}?mode=ro', uri=True)
-        try:
-            rows = [json.loads(row[0]) for row in db.execute('SELECT data FROM attempts')]
-            seen, registered = {}, []
-            for attempt, kind, payload in db.execute('SELECT attempt, kind, payload FROM events ORDER BY id'):
-                seen[attempt] = json.loads(payload).get('recorded_at')
-                if kind == 'register':
-                    registered.append(attempt)
-            unconsumed = db.execute("SELECT attempt, kind FROM events WHERE acknowledged = 0 "
-                                    "AND kind IN ('result', 'wait-finished')").fetchall()
-        finally:
-            db.close()
+        with tempfile.TemporaryDirectory(prefix='zloop-workers-') as directory:
+            copy = Path(directory) / state.name
+            snapshot_workers(state, copy)
+            db = sqlite3.connect(f'{copy.as_uri()}?mode=ro', uri=True)
+            try:
+                rows = [json.loads(row[0]) for row in db.execute('SELECT data FROM attempts')]
+                seen, registered = {}, []
+                for attempt, kind, payload in db.execute('SELECT attempt, kind, payload FROM events ORDER BY id'):
+                    seen[attempt] = json.loads(payload).get('recorded_at')
+                    if kind == 'register':
+                        registered.append(attempt)
+                unconsumed = db.execute("SELECT attempt, kind FROM events WHERE acknowledged = 0 "
+                                        "AND kind IN ('result', 'wait-finished')").fetchall()
+            finally:
+                db.close()
     except (sqlite3.DatabaseError, OSError, ValueError) as error:
         print(f'panel_state: workers.sqlite unreadable ({error}): {state}', file=sys.stderr)
         return []
@@ -94,14 +130,12 @@ def blocker_evidence(workstream):
     path = workstream / 'reports' / 'blockers.json'
     try:
         stored = json.loads(path.read_text())
+        state_files.validate_blockers(stored)
     except FileNotFoundError:
         return [], None
     except (OSError, ValueError) as error:
         return [], f'{path}: {error}'
-    entries = stored.get('blockers') if isinstance(stored, dict) else None
-    if not isinstance(entries, list):
-        return [], f'{path}: no "blockers" list'
-    return entries, None
+    return stored['blockers'], None
 
 
 def owner_of(workstream):

@@ -57,16 +57,16 @@ python3 /path/to/zloop/scripts/workstream_spend.py factory-metrics --state <work
 
 - `findings`: recorded `review-defect` attributions by severity. Record one with
   `worker_lifecycle.py attribute --kind review-defect --severity critical|high|medium|low`; one without
-  a severity counts as `unrated`.
+  a severity counts as `unrated`. Reuse an incident ID to add a missing severity without incrementing the count.
+  A conflicting severity for the same incident is refused.
 - `repairs`: recorded `repair-round` attributions per ticket assignment.
-- `first_pass_verification`: per ticket, the first check summary named in its first collected result's evidence,
-  a test-first phase receipt (red, green) excluded, searched across the ticket's collected results in order. A log
-  with no summary beside it is no verification. `rate` is passed over passed plus failed. A ticket with no
-  such verification, or whose summary cannot be read, is listed apart and leaves the denominator; with no
-  denominator `rate` is `null`.
+- `first_pass_verification`: per ticket, the first check summary named across collected results in order, excluding
+  test-first phase receipts. A lone log is skipped. A summary with an invalid integer status, inconsistent pass or
+  missing matching log leaves an evidence gap. `rate` is passed over passed plus failed, or `null` without a denominator.
 - `horizon`: with `--since` and `--until`, spend in two equal-elapsed-time halves, `[since, midpoint)` and
-  `[midpoint, until)`, from the same worker and host transcripts as the report. Responses without a time, or
-  outside the window, are counted apart. Without both bounds `horizon` is `null`.
+  `[midpoint, until)`, from the same worker and host transcripts as the report. Both sources count responses without
+  a time and responses outside the window before those rows are excluded from the halves. Without both bounds
+  `horizon` is `null`.
 - `coverage.gaps`: each missing denominator, verification or horizon in words.
 
 ## Interpretation

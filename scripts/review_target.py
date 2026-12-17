@@ -156,14 +156,26 @@ def integrated_binding(main, slug, resolved, gate_log):
         raise ValueError('gate receipt: the full gate recorded no clean commit (a dirty or moving checkout)')
     if summary['head'] != head:
         raise ValueError(f'gate receipt: the full gate ran at {summary["head"]}, not the integrated head {head}')
+    command = state_files.full_gate_command(main)
+    if command is None:
+        raise ValueError('gate receipt: configure the repository-local zloop.fullGate command before review')
+    if not isinstance(summary['gate'], dict) or summary['gate'].get('command') != command:
+        raise ValueError('gate receipt: command does not match the configured full gate')
     schema = json.loads((ROOT / 'schemas/gate-receipt.schema.json').read_text())
     problem = next(iter(Draft202012Validator(schema).iter_errors(summary)), None)
     if problem or summary['log'] != str(gate_log):
         raise ValueError(f'gate receipt: not a valid full-gate receipt ({problem.message if problem else "log path"})')
     if hashlib.sha256(log).hexdigest() != summary['gate']['log_sha256']:
         raise ValueError(f'gate receipt: the log changed since the gate ran: {gate_log}')
+    record = state_files.full_gate_records(main) / f"{summary['gate']['run_id']}.json"
+    try:
+        matched = json.loads(record.read_bytes()) == summary
+    except (OSError, ValueError):
+        matched = False
+    if not matched:
+        raise ValueError('gate receipt: no matching runner record in the repository Git directory')
     return dict(branch=branch, head=head, receipt=str(receipt), command=summary['gate']['command'],
-                log_sha256=summary['gate']['log_sha256'])
+                log_sha256=summary['gate']['log_sha256'], run_id=summary['gate']['run_id'])
 
 
 def orphaned_binding(report, main):

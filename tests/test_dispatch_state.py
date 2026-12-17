@@ -213,6 +213,14 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         ticket.write_text(text)
         self.assertEqual(self.freeze_verdict(legitimate), (0, []))
 
+    def test_pytest_selectors_protect_existing_files_but_allow_new_files(self):
+        _, worktree, _ = self.frozen_ticket(
+            '''      Verify (code): `pytest "tests/test_value.py::ValueTest::test_old" tests/test_new.py::test_new`\n''')
+        added = self.commit_in(worktree, 'new test', {'tests/test_new.py': 'def test_new(): assert True\n'})
+        self.assertEqual(self.freeze_verdict(added), (0, []))
+        changed = self.commit_in(worktree, 'weaken old test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
     def test_inspection_exposes_unplanned_board_work_without_creating_lifecycle_state(self):
         issues = self.card.parent / 'issues'
         issues.mkdir()

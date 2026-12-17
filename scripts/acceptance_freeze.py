@@ -7,6 +7,7 @@ tests, new named paths and implementation changes pass."""
 import hashlib
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import subprocess
 
 
@@ -55,7 +56,9 @@ def contract(document):
         claim = re.findall(r'^\s*Test claim:[ \t]*(.*)$', item, re.M)
         named = [line.strip() for line in re.findall(r'^\s*Test file:[ \t]*(.*)$', item, re.M)]
         for command in re.findall(r'`([^`\n]+)`', verify[1]):
-            named += [word.strip('\'"') for word in command.split()]
+            words = shlex.shlex(command, posix=True, punctuation_chars=True)
+            words.whitespace_split = True
+            named.extend(PurePosixPath(word.partition('::')[0]).as_posix() for word in words)
         checks.append(dict(criterion=number, verify=verify[1].strip(), claim=claim[0].strip() if len(claim) == 1 else '',
                            tests=sorted({path for path in named if valid_test_file(path)})))
     return {'criteria': hashlib.sha256((section or '').encode()).hexdigest(), 'checks': checks}
@@ -63,7 +66,7 @@ def contract(document):
 
 def entry_at(root, rev, path):
     """`path`'s Git mode and object ID at `rev` as (mode, oid), or (None, None) when `rev` has no such path."""
-    found = git(root, 'ls-tree', '-z', rev, '--', path).decode()
+    found = git(root, '--literal-pathspecs', 'ls-tree', '-z', rev, '--', path).decode()
     if not found:
         return None, None
     details, _, name = found.rstrip('\0').partition('\t')

@@ -28,7 +28,10 @@ class FactoryQualityMetrics(unittest.TestCase):
     def check(self, name, code, **extra):
         """A run_check summary file beside its log, as a worker's evidence names it."""
         path = self.root / f'{name}.log.summary.json'
-        path.write_text(json.dumps(dict({'exit_code': code, 'log': str(path)[:-len('.summary.json')]}, **extra)))
+        log = self.root / f'{name}.log'
+        log.write_text('check result\n')
+        path.write_text(json.dumps(dict(exit_code=code, command_exit_code=code, log=str(log), timed_out=False,
+                                        cleanup_required=False, missing_output=[], exit_source='command', **extra)))
         return str(path)
 
     def metrics(self, *args, code=0):
@@ -108,6 +111,41 @@ class FactoryQualityMetrics(unittest.TestCase):
         first = self.metrics()['first_pass_verification']
         self.assertEqual((first['failed'], first['passed'], first['without_verification'], first['unreadable_evidence']),
                          (['t1'], ['t2'], [], []))
+
+    def test_malformed_verification_summaries_do_not_count_as_passes(self):
+        for number, data in enumerate(({'exit_code': False}, {'exit_code': 0},
+                                       {'exit_code': 0, 'log': str(self.root / 'another.log')}), 1):
+            path = self.root / f'invalid-{number}.log.summary.json'
+            path.write_text(json.dumps(data))
+            self.fixture.attempt(f't{number}/1', f't{number}', f's{number}', evidence=[str(path)])
+        first = self.metrics()['first_pass_verification']
+        self.assertEqual((first['rate'], first['denominator'], first['passed'], first['unreadable_evidence']),
+                         (None, 0, [], ['t1', 't2', 't3']))
+
+    def test_host_horizon_counts_excluded_rows_without_changing_spend_report(self):
+        self.fixture.attempt('t1/1', 't1', 'a')
+        host = self.fixture.claude_host([(START, 'start', 5, []), (END, 'end', 6, []), (None, 'untimed', 7, [])])
+        args = ('--host', str(host), '--since', START, '--until', END)
+        horizon = self.metrics(*args)['horizon']
+        self.assertEqual([half['spend']['output'] for half in horizon['halves']], [5, 0])
+        self.assertEqual((horizon['outside_window_responses'], horizon['untimed_responses']), (1, 1))
+        self.assertEqual(self.fixture.report(*args)['host']['total']['output'], 5)
+
+    def test_an_existing_defect_can_gain_one_severity_but_cannot_change_it(self):
+        self.fixture.attempt('t1/1', 't1', 'a')
+        action = ('attribute', '--attempt', 't1/1', '--kind', 'review-defect',
+                  '--incident-id', 'known-defect', '--evidence', 'review')
+        self.fixture.lifecycle(*action)
+        self.fixture.lifecycle(*action, '--severity', 'high')
+        self.fixture.lifecycle(*action, '--severity', 'high')
+        findings = self.metrics()['findings']
+        self.assertEqual((findings['total'], findings['by_severity']['high'], findings['by_severity']['unrated']), (1, 1, 0))
+        refused = subprocess.run([sys.executable, '-B', str(spend.LIFECYCLE), *action,
+                                  '--state', str(self.fixture.state), '--severity', 'low'],
+                                 capture_output=True, text=True)
+        self.assertEqual(refused.returncode, 2, refused.stdout)
+        self.assertIn('Incident severity changed', refused.stderr)
+        self.assertEqual(self.metrics()['findings'], findings)
 
     def test_the_metrics_go_only_beside_the_state_and_never_over_it(self):
         self.fixture.attempt('t1/1', 't1', 'a')

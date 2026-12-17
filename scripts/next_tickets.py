@@ -662,10 +662,8 @@ def always_succeeds(tokens, strict=False):
 
 def masked_failure(command, strict=False):
     """Why `command` cannot signal failure, or None when it can, or when its shell syntax is too involved to say.
-    Reads the text only, over a conservative subset: the command succeeds whatever runs when every step cannot fail;
-    it masks failure when the steps that follow its last step able to fail (the one that decides the result) are
-    all steps that cannot fail, and a `||`, `;` or `|` joins them (`;` fails the command under `set -e`, so it
-    masks nothing there). `strict` is for unquoted text, which prose may be."""
+    Follow both success and failure through simple POSIX lists. Unknown commands can do either. `strict` is for
+    unquoted text, which prose may be."""
     try:
         tokens = shlex.shlex(command, posix=True, punctuation_chars=True)
         tokens.whitespace_split = True
@@ -679,20 +677,38 @@ def masked_failure(command, strict=False):
             steps.append([])
         else:
             steps[-1].append(token)
-    if any(op not in ("||", "&&", ";", "|") for op in operators) or len(steps) != len(operators) + 1:
+    if any(op not in ("||", "&&", ";", "|") for op in operators) or not all(steps):
         return None
-    sure = [always_succeeds(step, strict) for step in steps]
-    if all(sure):
-        return f"`{command}` cannot signal failure"
-    last = max(i for i, ok in enumerate(sure) if not ok)
-    first = last + 1
-    if first == len(steps):
+    if (any(step[0] in ("set", "trap", "eval", "exec") for step in steps)
+            or any(re.fullmatch(r'[()<>]+', token) for step in steps for token in step)):
         return None
-    errexit = any(step[:1] == ["set"] and any(w.startswith("-") and "e" in w or w == "errexit" for w in step[1:])
-                  for step in steps)
-    if operators[last] in ("||", "|") or (operators[last] == ";" and not errexit):
-        return f"`{command}` masks failure with `{operators[last]} {' '.join(steps[first])}`"
-    return None
+    statuses, exited, masked = {True}, set(), None
+    join = ";"
+    for i, step in enumerate(steps):
+        after = operators[i] if i < len(operators) else None
+        if after == "|":
+            continue  # In POSIX shell the last command supplies the pipeline's status.
+        in_pipeline = i > 0 and operators[i - 1] == "|"
+        eligible = statuses & ({"&&": {True}, "||": {False}}.get(join, {False, True}))
+        if eligible:
+            explicit_exit = step[0] == "exit" and len(step) == 2 and re.fullmatch(r"[0-9]{1,3}", step[1])
+            if explicit_exit:
+                possible = {int(step[1]) % 256 == 0}
+            else:
+                possible = ({True} if always_succeeds(step, strict) else {False} if step == ["false"] else {True, False})
+            if possible == {True} and (False in eligible or in_pipeline):
+                masked = ("|" if in_pipeline else join, ' '.join(step))
+            statuses -= eligible
+            if (explicit_exit or step == ["return", "0"]) and not in_pipeline:
+                exited |= possible
+            else:
+                statuses |= possible
+        join = after
+    if statuses | exited != {True}:
+        return None
+    if masked:
+        return f"`{command}` masks failure with `{masked[0]} {masked[1]}`"
+    return f"`{command}` cannot signal failure"
 
 
 def lint(tickets):
@@ -1420,7 +1436,8 @@ def orchestrate(slug, autofix, take_over):
         if held is not None:
             lease["revision"] = (held["revision"] if isinstance(held.get("revision"), int) else 0) + 1
             if state_files.held_by(held, sessions, pane):
-                lease["owner"] = state_files.binding_owner(held)
+                if held.get("owner") or held["sessions"]:
+                    lease["owner"] = state_files.binding_owner(held)
                 if "transfer" in held:
                     lease["transfer"] = held["transfer"]
             elif take_over:

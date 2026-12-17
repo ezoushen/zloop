@@ -34,6 +34,7 @@ class ReviewTarget(unittest.TestCase):
         self.git('init', '-b', 'trunk')
         self.git('config', 'user.name', 'Review Test')
         self.git('config', 'user.email', 'review@example.invalid')
+        self.git('config', '--local', 'zloop.fullGate', json.dumps([sys.executable, '-c', 'pass']))
         (self.repo / '.git/info/exclude').write_text('.scratch/\n')
         self.git('remote', 'add', 'origin', 'git@github.com:O/R.git')
         (self.repo / 'code.txt').write_text('base\n')

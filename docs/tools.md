@@ -30,12 +30,12 @@ python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-n
 python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --set feature-name/01 status=implementing --counts
 ```
 
-`--lint` reads each acceptance criterion's `Verify (code|agent|user):` line without running it and prints one
-line per criterion with no known observer or a code command that cannot signal failure (`true`, `echo`, or a
-failing step followed by `|| true` or `; exit 0`, with or without backticks around it) and reports a finding only when the
-last step able to fail is followed by steps that cannot, so `false || true && false` and `set -e; false; echo ok` pass. Unquoted text
-counts as a command only for exact `true`, `:`, `exit 0` steps; shell it cannot read is left alone. It exits 0 when clean, 1 with findings and 2 for invalid
-invocation; `--check` keeps its own exit codes.
+`--lint` reads each criterion's `Verify (code|agent|user):` line without running it. It prints a finding for a missing
+observer or a command that can only succeed. It follows success and failure through simple POSIX chains of
+`&&`, `||`, `;` and pipelines. Both `false && true; exit 0` and `false && true || true` hide the failure.
+Unquoted text recognizes only exact command steps such as `true`, `:` and `exit 0`. Shell options and complex
+syntax fall outside the check. Exit codes are 0 when clean, 1 with findings and 2 for invalid invocation.
+`--check` keeps its own exit codes.
 
 Omit the slug for all workstreams. An unknown slug or argument fails. Scope controls
 selection, board, counts and mutation; locks and validation still see other workstreams.
