@@ -122,6 +122,81 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Dispatch state changed'):
             self.check()
 
+    VERIFY = ('      Verify (code): `python -m unittest tests/test_value.py` expects one passing test.\n'
+              '      Test claim: test_value.ValueTest.test_new\n')
+
+    def frozen_ticket(self, verify=VERIFY):
+        """A local ticket naming `tests/test_value.py`, committed at the base of worker a's worktree and then planned."""
+        ticket = support.ticket_file(self.repo, 'run/01')
+        with ticket.open('a') as output:
+            output.write('## Acceptance criteria\n- [ ] The product exposes its value.\n' + verify)
+        (self.repo / 'tests').mkdir()
+        (self.repo / 'tests/test_value.py').write_text(
+            'import unittest\nfrom product import value\n'
+            'class ValueTest(unittest.TestCase):\n'
+            '    def test_old(self): self.assertEqual(value, 1)\n')
+        (self.repo / 'product.py').write_text('value = 1\n')
+        self.git('add', 'product.py', 'tests')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'product base')
+        base = self.git('rev-parse', 'HEAD')
+        item = self.items[0]
+        subprocess.run(['git', '-C', item['worktree'], 'checkout', '-q', '--detach', base], check=True)
+        packet, execution = Path(item['packet']), Path(item['execution'])
+        packet.write_text(packet.read_text().replace('ticket: fx/01', f'ticket: {ticket}'))
+        execution.write_text(json.dumps(self.dispatch.issue_route(
+            self.card, self.repo, item['attempt'], packet, item['worktree'], json.loads(execution.read_text()), [])))
+        item['assignment'] = 'run/01'
+        self.plan()
+        return ticket, Path(item['worktree']), base
+
+    def commit_in(self, worktree, message, files=()):
+        for name, text in dict(files).items():
+            path = worktree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        subprocess.run(['git', '-C', str(worktree), 'add', '-A'], check=True)
+        subprocess.run(['git', '-C', str(worktree), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', message,
+                        '--allow-empty'], check=True)
+        return subprocess.check_output(['git', '-C', str(worktree), 'rev-parse', 'HEAD'], text=True).strip()
+
+    def freeze_verdict(self, head):
+        """The scripted verification's exit code and findings for the dispatched attempt a/1 at `head`."""
+        verdict = subprocess.run([sys.executable, str(support.script('dispatch_state.py')), 'verify-freeze', '--card',
+                                  str(self.card), '--attempt', 'a/1', '--head', head], capture_output=True, text=True)
+        return verdict.returncode, json.loads(verdict.stdout)['problems'] if verdict.stdout else verdict.stderr
+
+    def test_acceptance_freeze_refuses_contract_or_test_edits(self):
+        from jsonschema import Draft202012Validator
+        ticket, worktree, base = self.frozen_ticket()
+        freeze = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']
+        Draft202012Validator(json.loads((support.ROOT / 'schemas/acceptance-freeze.schema.json').read_text())).validate(freeze)
+        self.assertEqual(freeze['base'], base)
+        self.assertEqual([entry['path'] for check in freeze['checks'] for entry in check['tests']],
+                         ['tests/test_value.py'])
+        old_test = (worktree / 'tests/test_value.py').read_text()
+        added = old_test + '    def test_new(self): self.assertEqual(value, 2)\n'
+        legitimate = self.commit_in(worktree, 'implement', {'product.py': 'value = 2\n', 'tests/test_value.py': added,
+                                                              'tests/test_more.py': 'import unittest\n'})
+        self.assertEqual(self.freeze_verdict(legitimate), (0, []))
+        weakened = self.commit_in(worktree, 'weaken', {'tests/test_value.py': added.replace('assertEqual(value, 1)', 'assertTrue(True)')})
+        code, problems = self.freeze_verdict(weakened)
+        self.assertEqual(code, 1)
+        self.assertRegex(' '.join(problems), 'tests/test_value.py.*changed')
+        removed = self.commit_in(worktree, 'remove', {'tests/test_value.py': old_test.replace(
+            '    def test_old(self): self.assertEqual(value, 1)\n', '')})
+        self.assertEqual(self.freeze_verdict(removed)[0], 1)
+        subprocess.run(['git', '-C', str(worktree), 'mv', 'tests/test_value.py', 'tests/test_renamed.py'], check=True)
+        renamed = self.commit_in(worktree, 'rename')
+        self.assertRegex(' '.join(self.freeze_verdict(renamed)[1]), 'tests/test_value.py.*(removed|renamed)')
+        text = ticket.read_text()
+        for change in ('python -m unittest', 'expects one passing test'):
+            ticket.write_text(text.replace(change, 'true #'))
+            code, problems = self.freeze_verdict(legitimate)
+            self.assertEqual(code, 1)
+            self.assertRegex(' '.join(problems), 'command or expected evidence')
+        ticket.write_text(text)
+        self.assertEqual(self.freeze_verdict(legitimate), (0, []))
+
     def test_inspection_exposes_unplanned_board_work_without_creating_lifecycle_state(self):
         issues = self.card.parent / 'issues'
         issues.mkdir()
@@ -404,18 +479,22 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         self.assertEqual(replay.returncode, 0, replay.stderr)
         self.assertTrue(json.loads(replay.stdout)['result']['already_collected'])
 
-    def claimed_ticket(self, declare=True, claim='test_value.ValueTest.test_wanted', test_file=None):
+    def claimed_ticket(self, declare=True, claim='test_value.ValueTest.test_wanted', test_file=None, frozen_test=None):
         ticket = support.ticket_file(self.repo, 'run/01')
         with ticket.open('a') as output:
             output.write('## Acceptance criteria\n'
                          '- [ ] The product exposes its expected value.\n'
-                         '      Verify (code): Run the value test.\n')
+                         f'      Verify (code): Run the value test{frozen_test and f" in `{frozen_test}`"}.\n')
             if declare:
                 output.write(f'      Test claim: {claim}\n')
             if test_file:
                 output.write(f'      Test file: {test_file}\n')
         (self.repo / 'product.py').write_text('value = 1\n')
-        self.git('add', 'product.py')
+        if frozen_test:
+            (self.repo / frozen_test).parent.mkdir(exist_ok=True)
+            (self.repo / frozen_test).write_text('import unittest\nclass Old(unittest.TestCase):\n'
+                                                 '    def test_old(self): self.assertEqual(1, 1)\n')
+        self.git('add', '-A')
         self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'product base')
         base = self.git('rev-parse', 'HEAD')
         item = self.items[0]
@@ -498,6 +577,15 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         ticket, item, claim, _ = self.claimed_ticket()
         request = self.completion(item)
         self.assert_claim_refused(item, ticket, request, f'{claim}: missing red receipt')
+
+    def test_managed_acceptance_refuses_an_edited_frozen_test(self):
+        ticket, item, claim, _ = self.claimed_ticket(frozen_test='tests/test_old.py')
+        self.write_claimed_test(item)
+        (Path(item['worktree']) / 'tests/test_old.py').write_text(
+            'import unittest\nclass Old(unittest.TestCase):\n    def test_old(self): pass\n')
+        self.worktree_git(item, 'add', 'tests/test_old.py')
+        request = self.fixed_result(item)
+        self.assert_claim_refused(item, ticket, request, 'tests/test_old.py has frozen tests that changed since dispatch')
 
     def test_managed_acceptance_pairs_an_unchanged_unittest_after_a_new_test_file_is_added(self):
         ticket, item, claim, base = self.claimed_ticket()

@@ -963,16 +963,13 @@ def assign_test_claims(saved, card):
     """Pin a managed local ticket's canonical criteria to this attempt."""
     if not saved.get('dispatch_assignment') or saved['job'] != 'ticket':
         return
-    ticket = saved['ticket']
-    issues = card.parent / 'issues'
-    if Path(ticket).is_absolute():
-        canonical = Path(ticket) if Path(ticket).is_file() else None
-    else:
-        canonical = next((path for path in sorted(issues.glob('*.md'))
-                          if (front_matter.parse(path.read_text()) or {}).get('ticket') == ticket), None)
+    canonical = dispatch_state.canonical_ticket(card, saved['ticket'])
     if canonical is not None:
+        sealed = dispatch_state.frozen(card, saved['attempt'])
+        require(sealed, f"{saved['attempt']}: no acceptance freeze was sealed at dispatch; plan the dispatch again")
         assigned = check_receipts.criteria(canonical)
-        saved['check_receipts'] = dict(assigned, ticket=str(canonical.resolve()), identity=uuid.uuid4().hex)
+        saved['check_receipts'] = dict(assigned, ticket=str(canonical.resolve()), identity=uuid.uuid4().hex,
+                                       freeze=sealed)
 
 
 def unmet_needs(saved, evidence):

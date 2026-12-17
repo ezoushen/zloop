@@ -37,6 +37,13 @@ python3 <plugin_root>/scripts/dispatch_state.py plan --card <card> \
   --expected-revision <revision> --input <batch.json>
 ```
 
+`plan` also seals each local ticket's acceptance contract, its `schemas/acceptance-freeze.schema.json`
+record: every code criterion's `Verify` line (command and expected evidence), its test claim and the
+named test paths, with the assigned base. Registration refuses a managed local ticket with no freeze. Acceptance
+verifies it at the returned head: an altered command, evidence or named path, or an edited, removed or renamed
+test in a named file, is refused; added tests and implementation changes pass. Check one yourself with
+`dispatch_state.py verify-freeze --card <card> --attempt <attempt> --head <sha>` (exit 1 lists the findings).
+
 Launch selected siblings through the active adapter without waiting for one another.
 The launcher records a claim for each assignment and packet digest before starting it.
 Registration keeps the matching claim; a missing or mismatched claim records
