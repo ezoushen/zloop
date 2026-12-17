@@ -76,7 +76,6 @@ def unit_environment(env, logs):
 def collect_batch(output, scripts):
     """Discover tests once per script in one interpreter, with a fresh home and import path each time."""
     import importlib.util
-    import unittest
     from unittest.mock import patch
 
     def walk(suite):
@@ -88,15 +87,20 @@ def collect_batch(output, scripts):
 
     found = {}
     cwd = os.getcwd()
+    # A fresh loader instance still inherits class settings changed by earlier scripts.
+    unittest_modules = [name for name in sys.modules if name == 'unittest' or name.startswith('unittest.')]
     for script in scripts:
         env = unit_environment(os.environ, Path(output).parent)
         with patch.dict(sys.modules), patch.dict(os.environ, env, clear=True), patch.object(tempfile, 'tempdir', None), \
                 patch.object(sys, 'path', sys.path.copy()), patch.object(sys, 'argv', ['-c', script]):
+            for name in unittest_modules:
+                del sys.modules[name]
+            import unittest
             try:
                 spec = importlib.util.spec_from_file_location('collected', script)
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
-                ids = list(walk(unittest.TestLoader().loadTestsFromModule(module)))
+                ids = list(walk(unittest.defaultTestLoader.loadTestsFromModule(module)))
             except (Exception, SystemExit):
                 ids = []  # Run the whole script so its own failure is reported.
             finally:

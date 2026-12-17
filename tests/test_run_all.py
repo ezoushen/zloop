@@ -512,6 +512,34 @@ class RunAll(unittest.TestCase):
         result = self.suite({'test_env.py': 'import os\nraise SystemExit(1 if "GIT_DIR" in os.environ else 0)\n'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_discovery_isolates_unittest_loader_settings(self):
+        first = """import unittest
+unittest.TestLoader.testMethodPrefix = 'check_'
+class Custom(unittest.TestCase):
+    def check_ok(self):
+        pass
+if __name__ == '__main__':
+    unittest.main()
+"""
+        later = """import unittest
+class Passing(unittest.TestCase):
+    def check_ok(self):
+        pass
+    def test_ok(self):
+        pass
+class Failing(unittest.TestCase):
+    def test_failure(self):
+        self.fail('default prefix restored')
+if __name__ == '__main__':
+    unittest.main()
+"""
+        result = self.suite({'test_a.py': first, 'test_b.py': later})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('3 units,', result.stdout)
+        self.assertIn('test_a.Custom', result.stdout)
+        self.assertIn('FAIL test_b.Failing', result.stdout)
+        self.assertIn('default prefix restored', result.stdout)
+
     def test_discovery_restores_cwd_even_after_import_failure(self):
         later = """import unittest
 from pathlib import Path
