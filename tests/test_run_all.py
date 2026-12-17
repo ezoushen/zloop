@@ -497,6 +497,32 @@ class RunAll(unittest.TestCase):
         result = self.suite({'test_env.py': 'import os\nraise SystemExit(1 if "GIT_DIR" in os.environ else 0)\n'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_batched_collection(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            body = f"""import os, tempfile, unittest
+from pathlib import Path
+if __name__ != '__main__':
+    import fixture_helper
+    assert fixture_helper.home == os.environ['HOME']
+    assert 'LEAK' not in os.environ
+    os.environ['LEAK'] = '1'
+    Path({scratch!r}, Path(__file__).stem).write_text(str(os.getpid()) + ' ' + tempfile.gettempdir())
+class Check(unittest.TestCase):
+    def test_one(self):
+        self.assertNotIn('LEAK', os.environ)
+if __name__ == '__main__':
+    unittest.main()
+"""
+            result = self.suite({'fixture_helper.py': 'import os\nhome = os.environ["HOME"]\n',
+                                 'test_a.py': body, 'test_b.py': body,
+                                 'test_error.py': 'if __name__ != "__main__": raise SystemExit(2)\n' + body})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            rows = [path.read_text().split(' ', 1) for path in Path(scratch).iterdir()]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(len({pid for pid, tmp in rows}), 1)
+            self.assertEqual(len({tmp for pid, tmp in rows}), 2)
+            self.assertIn('3 scheduled units passed', result.stdout)
+
     def test_collection_and_each_test_unit_get_a_fresh_environment(self):
         with tempfile.TemporaryDirectory() as scratch:
             markers = Path(scratch)

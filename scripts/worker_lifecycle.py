@@ -2,7 +2,7 @@
 """Retain worker attempts, wait receipts and design holds until the host collects them."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import errno
 import fcntl
 import hashlib
@@ -2564,7 +2564,7 @@ def status(db, attempt=None):
             'yield': {'complete': not missing, 'missing': missing}}
 
 
-def main():
+def main(*, reap_budget=REAP_SECONDS):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('record', 'watch', 'submit', 'collect', 'retire', 'deliver', 'escalate',
                                            'status', 'ack', 'gate', 'attribute', 'plan', 'reap', 'findings'))
@@ -2597,7 +2597,7 @@ def main():
     if args.accept_unclaimed is not None and (args.action != 'record' or not text(args.accept_unclaimed)):
         parser.error('--accept-unclaimed requires record accepted and a nonblank reason')
     try:
-        with connect(args.state) as db:
+        with closing(connect(args.state)) as db, db:
             code = 0
             if args.action in ('record', 'watch', 'submit', 'collect', 'retire', 'deliver', 'escalate'):
                 if args.action == 'escalate' and not args.input:
@@ -2633,7 +2633,7 @@ def main():
                 result = finding_totals(db)
             elif args.action == 'reap':
                 result = reap(db, args.state, lambda saved: not args.session
-                              or args.session in recorded_sessions(saved))
+                              or args.session in recorded_sessions(saved), budget=reap_budget)
             elif args.action == 'plan':
                 require(not (args.assignment and args.finding), 'Plan takes --assignment or --finding, not both')
                 # A repair plan replaced with nothing is emptied: repairs the user called off.

@@ -1,5 +1,7 @@
 """Shared test helpers: plugin paths, script loading and machine-state isolation."""
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import json
 import os
 import re
@@ -211,12 +213,20 @@ def code_samples(text):
                if not name.endswith('.md') and max(map(len, name.split('.'))) > 1])
 
 
+def lifecycle_setup(state, env, action, *args):
+    """Run a successful fixture transition without changing the next CLI action's inputs."""
+    from unittest.mock import patch
+    argv = [str(script('worker_lifecycle.py')), action, '--state', str(state), *args]
+    output = io.StringIO()
+    with patch.object(sys, 'argv', argv), patch.dict(os.environ, env, clear=True), redirect_stdout(output):
+        if worker_lifecycle.main():
+            raise AssertionError(output.getvalue())
+    return json.loads(output.getvalue())
+
+
 def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed'):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
-    lifecycle CLI: registered, started with the settings it was given, prompted, then its result recorded."""
-    import json
-    import subprocess
-    import sys
+    lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded."""
     import agent_defs
     state = Path(repo) / '.scratch' / slug / 'reports' / 'workers.sqlite'
     state.parent.mkdir(parents=True, exist_ok=True)
@@ -231,9 +241,7 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
     def record(kind, **fields):
         event = work / 'event.json'
         event.write_text(json.dumps(dict(kind=kind, attempt=attempt, **fields)))
-        done = subprocess.run([sys.executable, '-B', str(script('worker_lifecycle.py')), 'record', '--state', str(state),
-                               '--input', str(event)], check=True, capture_output=True, text=True, env=env)
-        return json.loads(done.stdout)
+        return lifecycle_setup(state, env, 'record', '--input', str(event))
 
     record('register', assignment=attempt.rpartition('/')[0] or attempt, repo=str(repo), worktree=str(repo),
            head=head, execution=str(execution), runtime='claude', worker=f'pane-{attempt}',
@@ -245,6 +253,5 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
     assistant_turn(native, 'claude')
     result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'])
     # Collection acknowledges the result receipt; a record that left it would be a yield gap of its own.
-    subprocess.run([sys.executable, '-B', str(script('worker_lifecycle.py')), 'ack', '--state', str(state),
-                    '--event-id', str(result['event_id'])], check=True, capture_output=True, text=True, env=env)
+    lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
     return state
