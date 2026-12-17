@@ -29,6 +29,13 @@ Supply the SHA-256 of the exact bytes reviewed. The command checks that hash bef
 it replaces the view and retains the displaced bytes in the private control record.
 Supervisors must leave divergent views for explicit reconciliation.
 
+To hand a workstream to another orchestrator, run `run_control.py pack <card>`. It writes
+`handoff.json` beside the card: the revision (`control:<n>` of a managed run, `card:<SHA-256 of the
+card bytes>` of a legacy card) and the SHA-256 of the exact bytes of the card, the ledger,
+`issues/*.md` and `reports/**/*.md` ([schema](../../schemas/handoff.schema.json)). The receiver runs
+`run_control.py verify <card>`: it prints `ok`, `stale`, `changed`, `missing` and `extra` and exits 1
+unless the revision matches and no file differs. A symlink or a manifest path outside that scope exits 2.
+
 For an actual user pause, use the bound host's native conversation record:
 
 ```sh

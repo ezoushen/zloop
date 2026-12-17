@@ -25,6 +25,8 @@ TERMINAL_STATES = ENDED + PAUSED
 DISPATCH_POLICY = dict(version=1, routing='configured', scheduling='independent-ready',
                        isolation='worktree-per-writer', integration='single-owner', max_live=8)
 CARD_NAME = 'autopilot.md'
+HANDOFF_NAME = 'handoff.json'
+HANDOFF_PATH = re.compile(r'autopilot\.md|ledger\.md|issues/[^/]+\.md|reports/(?:[^/]+/)*[^/]+\.md')
 CONTROL_NAME = state_files.CONTROL_NAME
 SESSION_VARIABLES = ('CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'PI_SESSION_ID', 'OPENCODE_SESSION_ID')
 
@@ -179,6 +181,62 @@ def restore_view(card, expected_view, reference, request_id):
                                     displaced_view=text, at=time.time()))
         save(card, state, text)
         return state
+
+
+def handoff_revision(card):
+    """The workstream's revision: `control:<n>` of a managed run's record, else (a legacy card, which has none)
+    `card:<SHA-256 of the card's bytes>`."""
+    state = read(card)
+    return f"control:{state['revision']}" if state else 'card:' + state_files.digest(Path(card).read_bytes())
+
+
+def handoff_inventory(card):
+    """Digest of each handoff file's exact bytes by workstream-relative path: the card, `ledger.md`, `issues/*.md`
+    and every `reports/**/*.md`. The manifest is never listed. A symlink anywhere in that scope is refused."""
+    root = Path(card).parent
+    if Path(card).name != CARD_NAME:
+        raise ValueError(f'Handoff needs the workstream card {CARD_NAME}')
+    paths = [CARD_NAME, 'ledger.md'] + [f'issues/{ticket.name}' for ticket in (root / 'issues').glob('*.md')]
+    for directory, names, files in os.walk(root / 'reports'):
+        relative = Path(directory).relative_to(root)
+        paths += [str(relative / name) for name in files if name.endswith('.md')]
+        paths += [str(relative / name) for name in names if (Path(directory) / name).is_symlink()]
+    inventory = {}
+    for path in sorted(paths):
+        if (root / path).is_symlink() or any((root / parent).is_symlink() for parent in Path(path).parents):
+            raise ValueError(f'Handoff refuses a symlink: {path}')
+        if (root / path).is_file():
+            inventory[path] = state_files.digest((root / path).read_bytes())
+    return inventory
+
+
+def pack_handoff(card):
+    """Write `handoff.json` beside the card, recording the revision and the exact-byte digests, and return it."""
+    manifest = dict(schema=1, revision=handoff_revision(card),
+                    files=[dict(path=path, sha256=sha) for path, sha in handoff_inventory(card).items()])
+    state_files.write_atomic(Path(card).with_name(HANDOFF_NAME), json.dumps(manifest, indent=2) + '\n')
+    return manifest
+
+
+def verify_handoff(card):
+    """Compare the workstream with its `handoff.json`: ok only when the revision matches and no file is changed,
+    missing or extra. A manifest path outside the handoff scope is an invalid manifest."""
+    try:
+        manifest = json.loads(Path(card).with_name(HANDOFF_NAME).read_bytes())
+        recorded = {entry['path']: entry['sha256'] for entry in manifest['files']}
+        valid = (manifest['schema'] == 1 and isinstance(manifest['revision'], str)
+                 and len(recorded) == len(manifest['files'])
+                 and all(HANDOFF_PATH.fullmatch(path) and not {'.', '..'} & set(path.split('/'))
+                         and re.fullmatch('[0-9a-f]{64}', sha) for path, sha in recorded.items()))
+    except (TypeError, KeyError):
+        valid = False
+    if not valid:
+        raise ValueError('Invalid handoff manifest')
+    actual = handoff_inventory(card)
+    result = dict(stale=manifest['revision'] != handoff_revision(card),
+                  changed=sorted(path for path in actual if path in recorded and actual[path] != recorded[path]),
+                  missing=sorted(set(recorded) - set(actual)), extra=sorted(set(actual) - set(recorded)))
+    return dict(ok=not any(result.values()), **result)
 
 
 def local_delivery_problem(card, values, terminal, evidence):
@@ -656,7 +714,7 @@ def record_field(card, key, value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['adopt', 'status', 'pause', 'resume', 'end', 'restore-view', 'merge'])
+    parser.add_argument('command', choices=['adopt', 'status', 'pause', 'resume', 'end', 'restore-view', 'merge', 'pack', 'verify'])
     parser.add_argument('card', type=Path)
     parser.add_argument('--source', help='confirmation or host evidence reference')
     parser.add_argument('--allow-resume', action='store_true', help='record an existing unattended-resume grant')
@@ -686,6 +744,13 @@ def main():
         if args.command == 'merge':
             print(merge(args.card, args.expect, args.merge_pr, args.head, args.method), end='')
             return
+        if args.command == 'pack':
+            print(json.dumps(pack_handoff(args.card), indent=2))
+            return
+        if args.command == 'verify':
+            result = verify_handoff(args.card)
+            print(json.dumps(result, indent=2))
+            sys.exit(0 if result['ok'] else 1)
         if args.command == 'adopt':
             if args.merge_base is not None or args.merge_pr is not None:
                 raise human_intent.WaitingOnUser('adoption cannot record a verified merge grant; use managed take-over')

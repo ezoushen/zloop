@@ -210,6 +210,76 @@ class RunControl(unittest.TestCase):
         self.assertEqual(self.card.read_bytes(), changed)
         self.assertEqual(record.read_bytes(), saved)
 
+    def handoff(self, action, card=None):
+        command = [sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), action, str(card or self.card)]
+        return subprocess.run(command, capture_output=True, text=True)
+
+    def test_handoff_rejects_changed_bytes_or_revision(self):
+        # Rule: a pack records the workstream's card, ledger, reports and tickets by exact-byte SHA-256 under the
+        # revision; verification exits 1 for any changed byte (a CRLF change included), missing or extra file or
+        # stale revision, and exits 2 for a path outside the workstream.
+        from jsonschema import Draft202012Validator
+        schema = Draft202012Validator(json.loads((support.ROOT / 'schemas/handoff.schema.json').read_text()))
+        state = {'ledger.md': b'# Ledger\r\nU1 keep\r\n', 'reports/01.md': b'base: abc\n',
+                 'reports/evidence/01/note.md': b'\xff\xfe raw\n', 'issues/01-x.md': b'---\nticket: x/01\n---\n'}
+        manifest = self.root / 'handoff.json'
+
+        def reset(managed):
+            for name, data in state.items():
+                (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / name).write_bytes(data)
+            (self.root / 'reports/02.md').unlink(missing_ok=True)
+            manifest.unlink(missing_ok=True)
+            if managed:
+                self.control.adopt(self.card, 'confirmed run')
+            return {**state, 'autopilot.md': self.card.read_bytes()}
+
+        for managed, revision in ((False, None), (True, 'control:1')):
+            with self.subTest(managed=managed):
+                original = reset(managed)
+                revision = revision or 'card:' + hashlib.sha256(original['autopilot.md']).hexdigest()
+                packed = self.handoff('pack')
+                self.assertEqual(packed.returncode, 0, packed.stderr)
+                recorded = json.loads(manifest.read_bytes())
+                schema.validate(recorded)
+                self.assertEqual(recorded['revision'], revision)
+                self.assertEqual({entry['path']: entry['sha256'] for entry in recorded['files']},
+                                 {name: hashlib.sha256(data).hexdigest() for name, data in original.items()})
+                self.assertEqual({name: (self.root / name).read_bytes() for name in original}, original)
+                good = self.handoff('verify')
+                self.assertEqual(good.returncode, 0, good.stderr)
+                self.assertEqual(json.loads(good.stdout), dict(ok=True, stale=False, changed=[], missing=[], extra=[]))
+
+                def verdict(**expected):
+                    result = self.handoff('verify')
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertEqual(json.loads(result.stdout),
+                                     dict(ok=False, stale=False, changed=[], missing=[], extra=[]) | expected)
+
+                (self.root / 'reports/01.md').write_bytes(b'base: abd\n')
+                verdict(changed=['reports/01.md'])
+                (self.root / 'reports/01.md').write_bytes(original['reports/01.md'])
+                (self.root / 'ledger.md').write_bytes(original['ledger.md'].replace(b'\r\n', b'\n'))
+                verdict(changed=['ledger.md'])
+                (self.root / 'ledger.md').write_bytes(original['ledger.md'])
+                (self.root / 'issues/01-x.md').unlink()
+                verdict(missing=['issues/01-x.md'])
+                (self.root / 'issues/01-x.md').write_bytes(original['issues/01-x.md'])
+                (self.root / 'reports/02.md').write_bytes(b'new\n')
+                verdict(extra=['reports/02.md'])
+                (self.root / 'reports/02.md').unlink()
+                recorded['revision'] = 'control:9' if managed else 'card:' + '0' * 64
+                manifest.write_text(json.dumps(recorded))
+                verdict(stale=True)
+
+                (self.root / 'reports/link.md').symlink_to(self.root / 'ledger.md')
+                self.assertEqual(self.handoff('pack').returncode, 2)
+                self.assertEqual(self.handoff('verify').returncode, 2)
+                (self.root / 'reports/link.md').unlink()
+                recorded['files'][0]['path'] = '../outside.md'
+                manifest.write_text(json.dumps(recorded))
+                self.assertEqual(self.handoff('verify').returncode, 2)
+
     def test_interrupted_reconciliation_archives_manual_edit_only_once(self):
         self.control.adopt(self.card, 'confirmed run')
         canonical = self.card.read_bytes()
