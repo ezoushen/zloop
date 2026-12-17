@@ -100,7 +100,12 @@ interruption too; a background descendant can retain the build lock after its la
 
 ## External reviewer
 
-If configured, record its actual invocation, model selection, applicability and
+A reviewer named outside the effective diff-review pool and its pins is external.
+Record the required evidence form at intake or refuse the card. For example,
+Heimdallr may require a written mergeable verdict naming the full head SHA.
+Keep unavailable candidates subject to their routing restrictions.
+
+For a project or mandate reviewer, record its actual invocation, model selection, applicability and
 whether it is a required gate. Describe how its supported interface receives the
 pinned revision and scope, and its access/input limits; do not assume particular
 flags or prompt support. Otherwise record "none".

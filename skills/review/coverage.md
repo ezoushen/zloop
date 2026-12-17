@@ -43,6 +43,10 @@ in-scope documentation defect blocks approval/delivery whatever its priority.
 Another reviewer's approval does not waive these gates or change the user's priority
 standard. Choosing not to post a finding does not change its evidence or gate status.
 
+For a mandated [external reviewer](../../runtime/board/project-loop.md#external-reviewer),
+require the agreed evidence on this exact head before delivery. A new head needs a
+fresh verdict. External evidence neither fills `review_by` nor permits local review.
+
 If the project configures an external reviewer and its applicability condition
 holds, run it once for this pinned revision with the exact project command/model
 and scope. Keep its raw output and model in the report; apply the same scope and

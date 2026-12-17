@@ -265,8 +265,10 @@ class ReviewHold(GateRepo):
             'agents': {'reviewer': {'candidates': ['first', 'second']}}}))
         gaps = self.check(session='host-1', env=env)
         self.assertEqual(len(gaps), 1)
-        self.assertIn('review_by: local, but the router has reviewers for codex to choose from (first, second): choose '
-                      'one with --candidate on the route command, launch it and name its attempt in review_by', gaps[0])
+        self.assertIn('review_by: local, but the router has reviewers for codex to choose from (first, second)', gaps[0])
+        self.assertIn('--assignment', gaps[0])
+        self.assertIn('--selection', gaps[0])
+        self.assertNotIn('--candidate', gaps[0])
 
     def test_a_live_reviewer_with_an_armed_wait_yields_until_its_wait_is_lost(self):
         self.collected()

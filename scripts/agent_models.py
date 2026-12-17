@@ -452,6 +452,10 @@ class NoRoute(ValueError):
     """The one refusal, by its exit status, under which a review may be local: no reachable runtime."""
     exit_status = 3
 
+    def __init__(self, message, *, pin=None):
+        super().__init__(message)
+        self.pin = pin
+
 
 def review_worktree(repo, reports):
     """The review's own worktree: .worktrees/review-<workstream>, or review-<id> for a standalone review's reports."""
@@ -663,7 +667,7 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
             raise ValueError(f'Model {name!r}: {TRAINING}')
         resolved, detail = expand_model(name, catalog, transports, host, target_runtime, target_provider)
         if resolved is None:
-            raise NoRoute(f'Model {name!r}: {detail}')
+            raise NoRoute(f'Model {name!r}: {detail}', pin=name)
         if spent(name, detail['target_runtime']):
             raise ValueError(f'Model {name!r}: {critical(name, detail["target_runtime"])}')
         instance = resolved
@@ -696,8 +700,8 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
                     instance=None if pooled else instance)
     if pooled:
         validate_settings(task, 'task', runtime_labels=True)
-        decision_requested = (router['type'] == 'decision-model' and assignment is not None
-                              and candidate is None and selection is None)
+        decision_route = router['type'] == 'decision-model' and candidate is None and selection is None
+        decision_requested = decision_route and assignment is not None
         if 'unavailable_candidates' in metadata:
             unavailable = metadata['unavailable_candidates']
             expanded = instance['candidates']
@@ -734,7 +738,7 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
             eligible_candidates = [name for name in eligible_candidates if name in pool['candidates']]
             if not eligible_candidates:
                 allowance_refusal(metadata.get('unavailable_candidates', {}))
-        if decision_requested and router.get('consult') == 'after-failure' and after_failure is None:
+        if decision_route and router.get('consult') == 'after-failure' and after_failure is None:
             # Rule first: the configured profile settles routine routes; System One sees failures.
             rule_profile = router.get('fallback_profile')
             if rule_profile is None:

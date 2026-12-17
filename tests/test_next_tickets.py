@@ -39,6 +39,17 @@ def names(tickets):
 
 
 class Scheduling(unittest.TestCase):
+    def test_review_selection_continues_without_a_user_pin(self):
+        with patch('agent_models.ask_route') as ask:
+            ask.return_value = {'status': 'selection_required', 'result': {'eligible_candidates': ['a', 'b']}}
+            message, = nt.rerouted('codex', Path('reports'))
+            self.assertIn('--assignment', message)
+            self.assertIn('--selection', message)
+            self.assertNotIn('--candidate', message)
+            ask.return_value = {'status': 'no_route'}
+            self.assertEqual(nt.rerouted('codex', Path('reports')), [])
+
+
     def test_a_device_is_held_only_while_its_holder_is_verifying(self):
         # An unrelated ticket may start work on a device it will not touch until its own E2E run...
         verifying_on_ios = {

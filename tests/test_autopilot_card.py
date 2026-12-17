@@ -233,6 +233,47 @@ OK_PROBE = 'publish-probe: ok 2026-11-27T09:00:00Z acme/widgets'
 
 
 class Confirm(unittest.TestCase):
+    def test_external_reviewer_intake_requires_evidence_outside_the_review_pool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / '.zloop').mkdir()
+            route = {'models': {'opus': {'description': 'Reviewer', 'roles': ['reviewer'],
+                                         'bindings': [{'runtime': 'codex', 'id': 'test/opus'}]}},
+                     'transports': {'codex': ['subagent']}}
+            config = repo / '.zloop/executors.json'
+            config.write_text(json.dumps(route))
+
+            def intake(name, *args):
+                return subprocess.run([sys.executable, str(COMMAND.with_name('reviewer_intake.py')),
+                                       '--repo', tmp, '--host', 'codex', name, *args],
+                                      env=dict(support.isolated_env(repo), HOME=tmp, ZLOOP_SESSION=''),
+                                      text=True, capture_output=True)
+
+            evidence = 'Written verdict on the exact head SHA'
+            external = intake('Heimdallr', '--evidence', evidence)
+            self.assertEqual(external.returncode, 0, external.stderr)
+            self.assertIn('External reviewer: Heimdallr', external.stdout)
+            self.assertIn(evidence, external.stdout)
+            refused = intake('Heimdallr')
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('--evidence', refused.stderr)
+            self.assertIn('candidate: opus', intake('opus').stdout)
+            route['jobs'] = {'diff-review': {'model': 'opus'}}
+            config.write_text(json.dumps(route))
+            self.assertIn('pin: opus', intake('opus').stdout)
+
+            route['models']['opus']['bindings'][0]['runtime'] = 'pi'
+            route['transports'] = {'pi': ['subagent']}
+            config.write_text(json.dumps(route))
+            external = intake('Heimdallr', '--evidence', evidence)
+            self.assertEqual(external.returncode, 0, external.stderr)
+            self.assertIn('External reviewer: Heimdallr', external.stdout)
+            self.assertIn(evidence, external.stdout)
+            self.assertNotEqual(intake('Heimdallr').returncode, 0)
+            self.assertNotEqual(intake('opus', '--evidence', evidence).returncode, 0)
+            config.write_text('{')
+            self.assertNotEqual(intake('Heimdallr', '--evidence', evidence).returncode, 0)
+
     def confirm(self, *args, card=DRAFT, sessions=None, code=0, scratch=None):
         """Run `confirm` on a copy of `card` at `.scratch/run/autopilot.md`, beside the files `scratch` maps from their
         path under `.scratch` to their text, from a shell exporting only `sessions` (a SESSIONS name to its value); the

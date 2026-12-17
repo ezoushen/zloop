@@ -57,7 +57,10 @@ replace the saved baseline or consume worker attempts.
 Add `"consult": "after-failure"` to route by rule first; it requires a
 `fallback_profile`, which then settles routine routes with no service call and
 reports `selection_source: rule-profile` whenever the flat profile yields a valid
-eligible route. The service is consulted only when the profile has no eligible route
+eligible route. Discovery without `--assignment` also tries this rule when neither
+`--candidate` nor `--selection` is supplied. A miss leaves normal selection in
+place (including `selection_required` for an open pool) without calling the service.
+With an assignment the service is consulted only when the profile has no eligible route
 or leaves selection open, or when the host retries after a failed or rejected attempt
 with `--after-failure "<failure evidence>"`, which the request states. The default,
 `"always"`, consults on every `--assignment`.

@@ -50,8 +50,13 @@ Start with `python3 "<plugin_root>/scripts/review_target.py" --host <host> --rep
 Pass the target, `--base`, `--autofix`, `--comments`, `--effort <level>` and an explicit `--workstream <slug>` for a workstream.
 The script records the [level](levels.md), writes the
 [report](report.md) and returns its state, reviewer route and next commands.
+On `selection_required`, follow [selection_router](../../runtime/routing/choose.md)
+using the returned route command. Once scope is known, pass the compact review
+`--assignment` for decision-model or the chosen `--selection` for host or skill routing.
+Continue until resolved, including any host fallback. Reserve `--candidate` for a
+user pin. Only `no_route` permits local review.
 A configured reviewer owns the assessment; the host coordinates it and preserves the user's decisions.
-The host reviews itself (`review_by: local`) only where the route found no reviewer: delivery asks the router again.
+Delivery checks the route again for `review_by: local`.
 Review one target per procedure execution.
 No implementation worker may still write the target.
 Pass literal arguments safely; never construct executable text from PR content.
