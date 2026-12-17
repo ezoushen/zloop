@@ -58,10 +58,11 @@ before `--`: a failing check appends `kind`, `command`, `exit` and `log` to that
 ([schema](../../schemas/factory.schema.json)) without writing state. Its worker read copies a stable SQLite
 database and its WAL to a temporary directory outside the workstream.
 For a workstream's full gate, set `git config --local zloop.fullGate '<JSON argv array>'` to the command the project
-requires. Run that exact argv with `--gate` before `--`. A passing run at a clean, unchanged commit receives a run ID.
-The runner keeps its [receipt](../../schemas/gate-receipt.schema.json) in Git's common directory and beside the log.
-Review compares both records, the configured argv, the commit and the log digest. The repository-local Git config
-and Git-directory records are trusted operator state.
+requires. Run that exact argv from the root of the worktree under test, including a linked worktree, with
+`--gate` before `--`. Relative paths are resolved from that root. A passing run at a clean, unchanged commit
+receives a run ID. The runner keeps its [receipt](../../schemas/gate-receipt.schema.json), including the worktree
+root, in Git's common directory and beside the log. Review compares both records, the configured argv, the
+commit and the log digest. The repository-local Git config and Git-directory records are trusted operator state.
 Acceptance's standing measurements pass these options themselves (`kind` measurement, the ticket's `worker` as
 `thread`). The writer checks the entire existing blocker record before appending. Invalid bytes stay in place,
 the gate keeps its exit code, and the summary names the problem in `blocker_error`.

@@ -199,6 +199,9 @@ def handoff_inventory(card):
     root = Path(card).parent
     if Path(card).name != CARD_NAME:
         raise ValueError(f'Handoff needs the workstream card {CARD_NAME}')
+    for directory in ('issues', 'reports'):
+        if (root / directory).is_symlink():
+            raise ValueError(f'Handoff refuses a symlink: {directory}')
     paths = [CARD_NAME, 'ledger.md'] + [f'issues/{ticket.name}' for ticket in (root / 'issues').glob('*.md')]
     for directory, names, files in os.walk(root / 'reports'):
         relative = Path(directory).relative_to(root)

@@ -61,8 +61,9 @@ python3 /path/to/zloop/scripts/workstream_spend.py factory-metrics --state <work
   A conflicting severity for the same incident is refused.
 - `repairs`: recorded `repair-round` attributions per ticket assignment.
 - `first_pass_verification`: per ticket, the first check summary named across collected results in order, excluding
-  test-first phase receipts. A lone log is skipped. A summary with an invalid integer status, inconsistent pass or
-  missing matching log leaves an evidence gap. `rate` is passed over passed plus failed, or `null` without a denominator.
+  test-first phase receipts. A lone log is skipped. Invalid exit statuses, passes with an interruption or other
+  failure evidence, and summaries without a matching log leave evidence gaps. `rate` is passed over passed plus
+  failed, or `null` without a denominator.
 - `horizon`: with `--since` and `--until`, spend in two equal-elapsed-time halves, `[since, midpoint)` and
   `[midpoint, until)`, from the same worker and host transcripts as the report. Both sources count responses without
   a time and responses outside the window before those rows are excluded from the halves. Without both bounds

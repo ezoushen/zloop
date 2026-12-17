@@ -122,6 +122,17 @@ class FactoryQualityMetrics(unittest.TestCase):
         self.assertEqual((first['rate'], first['denominator'], first['passed'], first['unreadable_evidence']),
                          (None, 0, [], ['t1', 't2', 't3']))
 
+    def test_an_interrupted_zero_status_is_an_evidence_gap(self):
+        invalid = self.check('interrupted', 0, interrupted_signal=15)
+        self.fixture.attempt('t1/1', 't1', 'a', evidence=[invalid])
+        first = self.metrics()['first_pass_verification']
+        self.assertEqual((first['rate'], first['denominator'], first['passed'], first['unreadable_evidence']),
+                         (None, 0, [], ['t1']))
+        self.fixture.attempt('t2/1', 't2', 'b', evidence=[self.check('old-summary', 0)])
+        first = self.metrics()['first_pass_verification']
+        self.assertEqual((first['rate'], first['denominator'], first['passed'], first['unreadable_evidence']),
+                         (1.0, 1, ['t2'], ['t1']))
+
     def test_host_horizon_counts_excluded_rows_without_changing_spend_report(self):
         self.fixture.attempt('t1/1', 't1', 'a')
         host = self.fixture.claude_host([(START, 'start', 5, []), (END, 'end', 6, []), (None, 'untimed', 7, [])])

@@ -6,6 +6,7 @@ contract, a commit not based on that base, and any byte, mode, removal or rename
 tests, new named paths and implementation changes pass."""
 import hashlib
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import shlex
 import subprocess
@@ -43,6 +44,17 @@ def acceptance_items(section):
     return re.split(r'^\s*[-*] \[[ xX]\][ \t]+', section, flags=re.M)[1:]
 
 
+# A hash begins a shell comment only at the start of an unquoted word.
+SHELL_WORD = re.compile(r"""#[^\n]*|(?:[^\s();<>|&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
+
+
+def verify_words(command):
+    comment = next((word.start() for word in SHELL_WORD.finditer(command) if word[0].startswith('#')), len(command))
+    words = shlex.shlex(command[:comment], posix=True, punctuation_chars=True)
+    words.whitespace_split = True
+    words.commenters = ''
+    return words
+
 def contract(document):
     """Each code criterion's frozen contract, from a ticket's text: the exact Verify line (its command and expected
     evidence), the test claim, and the repo-relative test paths it names (its Test file and the test files in its
@@ -54,13 +66,18 @@ def contract(document):
         if not verify:
             continue
         claim = re.findall(r'^\s*Test claim:[ \t]*(.*)$', item, re.M)
-        named = [line.strip() for line in re.findall(r'^\s*Test file:[ \t]*(.*)$', item, re.M)]
+        declared = {line.strip() for line in re.findall(r'^\s*Test file:[ \t]*(.*)$', item, re.M)}
+        named = {path for path in declared if valid_test_file(path)}
         for command in re.findall(r'`([^`\n]+)`', verify[1]):
-            words = shlex.shlex(command, posix=True, punctuation_chars=True)
-            words.whitespace_split = True
-            named.extend(PurePosixPath(word.partition('::')[0]).as_posix() for word in words)
+            for word in verify_words(command):
+                path = PurePosixPath(word.partition('::')[0])
+                normalized = posixpath.normpath(path.as_posix())
+                if valid_test_file(normalized):
+                    if '..' in path.parts and normalized not in declared:
+                        raise ValueError(f'criterion {number}: ambiguous test path {path}; declare Test file: {normalized}')
+                    named.add(normalized)
         checks.append(dict(criterion=number, verify=verify[1].strip(), claim=claim[0].strip() if len(claim) == 1 else '',
-                           tests=sorted({path for path in named if valid_test_file(path)})))
+                           tests=sorted(named)))
     return {'criteria': hashlib.sha256((section or '').encode()).hexdigest(), 'checks': checks}
 
 

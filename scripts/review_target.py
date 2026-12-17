@@ -175,7 +175,7 @@ def integrated_binding(main, slug, resolved, gate_log):
     if not matched:
         raise ValueError('gate receipt: no matching runner record in the repository Git directory')
     return dict(branch=branch, head=head, receipt=str(receipt), command=summary['gate']['command'],
-                log_sha256=summary['gate']['log_sha256'], run_id=summary['gate']['run_id'])
+                cwd=summary['gate']['cwd'], log_sha256=summary['gate']['log_sha256'], run_id=summary['gate']['run_id'])
 
 
 def orphaned_binding(report, main):

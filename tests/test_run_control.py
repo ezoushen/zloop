@@ -288,6 +288,8 @@ class RunControl(unittest.TestCase):
         durable = {'reports/orchestrator.json': json.dumps({'pane': 'p1', 'sessions': ['host-1']}).encode(),
                    'reports/blockers.json': json.dumps({'blockers': []}).encode(),
                    'reports/evidence/04/1/abc/receipt.json': b'{"exit": 0}\n',
+                   'reports/deps.lock/data.json': b'{"durable": true}\n',
+                   'reports/deps.lock/cache-shm/.staged.tmp/data.json': b'{"nested": true}\n',
                    'reports/workers.sqlite': b'SQLite format 3\x00 rows', 'reports/workers.sqlite-wal': b'\x37\x7f wal'}
         transient = {'reports/orchestrator.json.lock': b'', 'reports/workers.sqlite-shm': b'shm',
                      'reports/.orchestrator.json.k3j.tmp': b'half'}
@@ -297,6 +299,8 @@ class RunControl(unittest.TestCase):
         self.assertEqual(self.handoff('pack').returncode, 0)
         recorded = json.loads((self.root / 'handoff.json').read_bytes())
         schema.validate(recorded)
+        for path in (*transient, 'reports/deps.lock/../data.json', 'reports/deps.lock/./data.json'):
+            self.assertFalse(schema.is_valid(dict(recorded, files=[{'path': path, 'sha256': '0' * 64}])), path)
         self.assertEqual({entry['path']: entry['sha256'] for entry in recorded['files']},
                          {name: hashlib.sha256(data).hexdigest() for name, data in durable.items()}
                          | {'autopilot.md': hashlib.sha256(self.card.read_bytes()).hexdigest()})
@@ -319,6 +323,27 @@ class RunControl(unittest.TestCase):
         (self.root / 'reports/blockers.json').write_bytes(durable['reports/blockers.json'])
         (self.root / 'reports/factory.json').write_bytes(b'{}')
         verdict(extra=['reports/factory.json'])
+
+    def test_handoff_refuses_empty_and_dangling_directory_links(self):
+        self.assertEqual(self.handoff('pack').returncode, 0)  # Both optional roots are absent.
+        empty = self.root / 'empty-target'
+        empty.mkdir()
+        manifest = self.root / 'handoff.json'
+        before = manifest.read_bytes()
+        for name in ('reports', 'issues'):
+            path = self.root / name
+            for target in (empty, self.root / 'missing-target'):
+                with self.subTest(root=name, target=target.name):
+                    path.symlink_to(target, target_is_directory=True)
+                    try:
+                        for action in ('pack', 'verify'):
+                            result = self.handoff(action)
+                            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                            self.assertIn(f'Handoff refuses a symlink: {name}', result.stderr)
+                        self.assertEqual(manifest.read_bytes(), before)
+                    finally:
+                        path.unlink()
+        self.assertEqual(self.handoff('verify').returncode, 0)
 
     def test_interrupted_reconciliation_archives_manual_edit_only_once(self):
         self.control.adopt(self.card, 'confirmed run')

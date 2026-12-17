@@ -33,10 +33,12 @@ To hand a workstream to another orchestrator, run `run_control.py pack <card>`. 
 `handoff.json` beside the card: the revision (`control:<n>` of a managed run, `card:<SHA-256 of the
 card bytes>` of a legacy card) and the SHA-256 of the exact bytes of the card, the ledger,
 `issues/*.md` and every file under `reports/` of any extension, such as machine state, receipts and the
-worker database with its WAL, except lock, shared-memory and atomic-write staging files
+worker database with its WAL. The final filename determines whether a file is a lock, shared-memory or
+atomic-write staging file. Durable files under a directory ending in `.lock` are included
 ([schema](../../schemas/handoff.schema.json)). Pack while writers are idle. The receiver runs
 `run_control.py verify <card>`: it prints `ok`, `stale`, `changed`, `missing` and `extra` and exits 1
-unless the revision matches and no file differs. A symlink or a manifest path outside that scope exits 2.
+unless the revision matches and no file differs. A symlink in scope or a manifest path outside that scope exits 2.
+This includes empty or dangling symlinks at either optional directory root.
 
 For an actual user pause, use the bound host's native conversation record:
 

@@ -15,9 +15,10 @@
     "head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
     "gate": {
       "type": "object", "additionalProperties": false,
-      "required": ["command", "log_sha256", "run_id"],
+      "required": ["command", "cwd", "log_sha256", "run_id"],
       "properties": {
         "command": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "cwd": {"type": "string", "pattern": "^/[^\\u0000]*$"},
         "log_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "run_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
       }

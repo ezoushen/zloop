@@ -104,7 +104,7 @@ class IntegratedReviewReceipt(unittest.TestCase):
         binding = json.loads(Path(accepted['binding']).read_text())
         receipt = json.loads(Path(f'{good}.summary.json').read_text())
         self.assertEqual(binding['integrated'], dict(
-            branch='feat/fx', head=self.post, receipt=f'{good}.summary.json', command=GATE,
+            branch='feat/fx', head=self.post, receipt=f'{good}.summary.json', command=GATE, cwd=str(self.repo),
             log_sha256=hashlib.sha256(good.read_bytes()).hexdigest(), run_id=receipt['gate']['run_id']))
         self.assertEqual(binding['resolution']['head'], self.post)
         Draft202012Validator(json.loads((support.ROOT / 'schemas/gate-receipt.schema.json').read_text())).validate(receipt)
@@ -135,6 +135,32 @@ class IntegratedReviewReceipt(unittest.TestCase):
         data['gate']['run_id'] = 'f' * 32
         summary.write_text(json.dumps(data))
         self.refused('no matching runner record', '--gate-log', str(good))
+
+    def test_full_gate_runs_only_from_the_selected_worktree_root(self):
+        (self.repo / 'sub').mkdir()
+        self.commit('sub/gate.sh', 'echo sub-check; exit 0\n')
+        self.commit('gate.sh', 'echo root-gate; exit 1\n')
+        self.git('config', '--local', 'zloop.fullGate', '["sh", "gate.sh"]')
+        head = self.git('rev-parse', 'HEAD')
+
+        def check(directory, name, *options):
+            log = self.logs / f'{name}.log'
+            result = subprocess.run([sys.executable, str(RUNNER), '--timeout', '60', '--log', str(log),
+                                     *options, '--', 'sh', 'gate.sh'], cwd=directory, capture_output=True, text=True)
+            return result, log
+
+        failing, log = check(self.repo, 'root', '--gate')
+        self.assertEqual(failing.returncode, 1, failing.stderr)
+        self.assertEqual(log.read_text().strip(), 'root-gate')
+        focused, log = check(self.repo / 'sub', 'focused')
+        self.assertEqual(focused.returncode, 0, focused.stderr)
+        self.assertEqual(log.read_text().strip(), 'sub-check')
+        self.assertEqual(json.loads(focused.stdout)['head'], head)
+        refused, log = check(self.repo / 'sub', 'sub-gate', '--gate')
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn('worktree root', refused.stderr)
+        self.assertFalse(log.exists())
+        self.refused('cannot read', '--gate-log', str(log))
 
 
 if __name__ == '__main__':

@@ -51,7 +51,7 @@ Pass the target, `--base`, `--autofix`, `--comments`, `--effort <level>` and an 
 A workstream review also passes `--gate-log <absolute log>` from the [configured full gate](../../runtime/checks/run.md)
 at the workstream's clean integrated head. Start requires the runner's matching record in Git's common directory,
 the configured command, a passing exit code, the integrated commit and the retained log digest. It records the
-branch, head and receipt in the binding after those checks pass.
+branch, head, gate working directory and receipt in the binding after those checks pass.
 The script records the [level](levels.md), writes the
 [report](report.md) and returns its state, reviewer route and next commands.
 A configured reviewer owns the assessment; the host coordinates it and preserves the user's decisions.

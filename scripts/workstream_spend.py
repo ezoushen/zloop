@@ -484,6 +484,7 @@ def first_verification(evidence):
                 return None, path
             if summary['exit_code'] == 0 and (summary['command_exit_code'] != 0 or summary['timed_out']
                                               or summary['cleanup_required'] or summary['missing_output']
+                                              or summary.get('interrupted_signal') is not None
                                               or summary['exit_source'] != 'command'):
                 return None, path
             if 'tdd' in summary:

@@ -100,8 +100,16 @@ def main():
     interrupted = None
     cleanup_required = False
     started = current_head(clean=True)  # What the check tests is the commit only when nothing else is there.
+    worktree = Path.cwd()
+    if args.gate:
+        try:
+            root = subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).rstrip('\n')
+        except (OSError, subprocess.SubprocessError):
+            parser.error('--gate requires a Git worktree root')
+        if worktree != Path(root).resolve():
+            parser.error(f'--gate must run from the worktree root: {root}')
     try:
-        gate_command = state_files.full_gate_command(Path.cwd()) if args.gate and started else None
+        gate_command = state_files.full_gate_command(worktree) if args.gate and started else None
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.error(f'cannot read the configured full gate: {error}')
 
@@ -172,11 +180,12 @@ def main():
         summary['head'] = started
     if args.gate:
         with open(args.log, 'rb') as output:
-            summary['gate'] = {'command': command, 'log_sha256': hashlib.sha256(output.read()).hexdigest()}
+            summary['gate'] = {'command': command, 'cwd': str(worktree),
+                               'log_sha256': hashlib.sha256(output.read()).hexdigest()}
         if started and finished == started and code == 0 and command == gate_command:
             run_id = uuid.uuid4().hex
             summary['gate']['run_id'] = run_id
-            records = state_files.full_gate_records(Path.cwd())
+            records = state_files.full_gate_records(worktree)
             records.mkdir(mode=0o700, exist_ok=True)
             state_files.write_atomic(records / f'{run_id}.json', json.dumps(summary), mode=0o600)
     if args.phase:

@@ -670,17 +670,20 @@ def masked_failure(command, strict=False):
         tokens = list(tokens)
     except ValueError:
         return None
+    if tokens[-1:] == [";"]:
+        tokens.pop()
     steps, operators = [[]], []
     for token in tokens:
-        if token in ("||", "&&", ";", "|", "&", ";;"):
+        if token in ("||", "&&", ";", "|"):
             operators.append(token)
             steps.append([])
+        elif re.fullmatch(r"[();<>|&]+", token):
+            return None
         else:
             steps[-1].append(token)
-    if any(op not in ("||", "&&", ";", "|") for op in operators) or not all(steps):
+    if not all(steps):
         return None
-    if (any(step[0] in ("set", "trap", "eval", "exec") for step in steps)
-            or any(re.fullmatch(r'[()<>]+', token) for step in steps for token in step)):
+    if any(step[0] in ("set", "trap", "eval", "exec") for step in steps):
         return None
     statuses, exited, masked = {True}, set(), None
     join = ";"
