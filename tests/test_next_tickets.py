@@ -159,6 +159,36 @@ class BoardProblems(unittest.TestCase):
         self.assertEqual(nt.bearing(found, 'a'), ['x', 'y'])
 
 
+class PerformanceContract(unittest.TestCase):
+    def test_fresh_branch_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                subprocess.run(['git', '-C', tmp, '-c', 'user.name=t', '-c', 'user.email=t@t', *args], check=True)
+
+            git('init', '-q', '-b', 'main')
+            git('commit', '-q', '--allow-empty', '-m', 'start')
+            git('branch', 'feat/name')
+            git('pack-refs', '--all')
+            support.ticket_file(root, 'demo/01')
+            board = support.load_script('next_tickets.py')
+            def read(*args):
+                return [board.branch_ref(name) for name in ('main', 'feat/name', 'HEAD', '-x', 'main~1', None)]
+
+            for expected in ('refs/heads/feat/name', None):
+                observed = []
+                with patch.object(board, 'ready', side_effect=read), patch('builtins.print', side_effect=observed.append), \
+                        patch.object(subprocess, 'run', wraps=subprocess.run) as calls:
+                    board.main(['--repo', str(root)])
+                self.assertEqual(json.loads(observed[-1]), ['refs/heads/main', expected, None, None, None, None])
+                commands = [call.args[0] for call in calls.call_args_list]
+                self.assertEqual(sum('for-each-ref' in cmd for cmd in commands), 1)
+                self.assertEqual(sum('rev-parse' in cmd for cmd in commands), 1)
+                self.assertFalse(any('show-ref' in cmd or 'check-ref-format' in cmd for cmd in commands))
+                if expected:
+                    git('branch', '-D', 'feat/name')
+
+
 class BoardCLI(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='zloop-board-')
