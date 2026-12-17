@@ -82,8 +82,8 @@ Leave the full suite to pre-push. CI remains authoritative.
 
 `run_clean.py` uses a clean environment
 and a minimal PATH that keeps the caller's `git`, `claude` and `node` directories, in
-caller order, ahead of the system paths. When macOS selects `/usr/bin/git`, the runner puts the directory
-reported by `xcrun -f git` first for test processes. For individually executed tests,
+caller order, ahead of the system paths. When macOS selects `/usr/bin/git`, the runner prepends a private directory
+containing only a `git` symlink to the binary from `xcrun -f git`. For individually executed tests,
 `tests/support.py` supplies temporary zloop state, configuration and Codex home and
 provides fixtures with their own host IDs where needed.
 

@@ -114,7 +114,7 @@ def interpreter(env):
     return shutil.which('python3') or sys.executable
 
 
-def prefer_developer_git(env):
+def prefer_developer_git(env, logs):
     """Resolve the macOS shim once, preserving Git installations selected by the caller."""
     if sys.platform != 'darwin' or shutil.which('git', path=env.get('PATH')) != '/usr/bin/git':
         return
@@ -124,7 +124,13 @@ def prefer_developer_git(env):
     except (OSError, subprocess.CalledProcessError):
         return
     if git.is_absolute() and git.name == 'git' and git.is_file() and os.access(git, os.X_OK):
-        env['PATH'] = str(git.parent) + os.pathsep + env.get('PATH', os.defpath)
+        tools = Path(logs, 'bin')
+        tools.mkdir()
+        (tools / 'git').symlink_to(git)
+        # Apple Git locates helpers and templates relative to the bin directory it was launched from.
+        for name in ('libexec', 'share'):
+            (tools.parent / name).symlink_to(git.parent.parent / name, target_is_directory=True)
+        env['PATH'] = str(tools) + os.pathsep + env.get('PATH', os.defpath)
 
 
 def default_slots(quota=Path('/sys/fs/cgroup/cpu.max')):
@@ -227,7 +233,6 @@ def main(argv=()):
         print(f'run_all: temporary directory resolves inside a Git worktree: {inside}', file=sys.stderr)
         return 2
     python = interpreter(env)
-    prefer_developer_git(env)
     # Units run with -B, which writes no bytecode: compile the checkout's Python once, so no process a test starts in a
     # fresh checkout compiles what it imports. A file that does not compile fails in its own test instead.
     listed = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.py'],
@@ -237,6 +242,7 @@ def main(argv=()):
         subprocess.run([python, '-m', 'compileall', '-q', '-i', '-'], cwd=ROOT, env=env, input='\n'.join(sources),
                        text=True, errors='surrogateescape', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory(dir=temp) as logs:
+        prefer_developer_git(env, logs)
         slots = int(os.environ.get('ZLOOP_TEST_SLOTS') or default_slots())
         env['ZLOOP_TEST_SLOTS'] = str(slots)
         if os.environ.get('ZLOOP_TEST_SLOT_HELD'):

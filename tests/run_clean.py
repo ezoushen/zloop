@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the suite runner with the arguments given here, under only a minimal tool path and the nested slot marker.
+"""Run the suite with a minimal PATH, forwarding the nested slot marker and any explicit ZLOOP_TEST_SLOTS.
 
 `--parity` runs it with hosted network restrictions, on the Python that launched it: Python processes cannot look up
 network hosts (loopback still resolves), the runner shares its usual slot policy, and
