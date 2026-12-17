@@ -646,18 +646,26 @@ def ticket_branch(slug, path):
 
 
 OBSERVERS = ("code", "agent", "user")
-CANNOT_FAIL = {"true", ":", "echo", "printf"}  # Commands that succeed whatever they are given.
+CANNOT_FAIL = {"true", ":", "echo"}  # Commands that succeed whatever they are given.
+EXACT_SUCCESS = (["true"], [":"], ["exit", "0"], ["return", "0"])  # The only steps recognized in unquoted text.
 
 
-def always_succeeds(tokens):
-    """Whether a command, split by shlex with punctuation, is a command that cannot fail."""
-    return bool(tokens) and (tokens[0] in CANNOT_FAIL or tokens[:2] == ["exit", "0"] or tokens[:2] == ["return", "0"])
+def always_succeeds(tokens, strict=False):
+    """Whether a command, split by shlex with punctuation, is one that cannot fail. `strict` recognizes only the exact
+    steps of EXACT_SUCCESS, for text that may be prose; otherwise also `echo ...` and a `printf` whose words hold no `%`
+    conversion (`printf '%d' nope` fails)."""
+    if strict:
+        return tokens in EXACT_SUCCESS
+    return bool(tokens) and (tokens[0] in CANNOT_FAIL or tokens in EXACT_SUCCESS[2:]
+                             or (tokens[0] == "printf" and not any("%" in word for word in tokens[1:])))
 
 
-def masked_failure(command):
+def masked_failure(command, strict=False):
     """Why `command` cannot signal failure, or None when it can, or when its shell syntax is too involved to say.
-    Reads the text only: a failing step followed by a `||` fallback, a `;` step, or a pipe into a command that cannot
-    fail, hides the failure; so does a command made of such steps alone."""
+    Reads the text only, over a conservative subset: the command succeeds whatever runs when every step cannot fail;
+    it masks failure when the steps that follow its last step able to fail (the one that decides the result) are
+    all steps that cannot fail, and a `||`, `;` or `|` joins them (`;` fails the command under `set -e`, so it
+    masks nothing there). `strict` is for unquoted text, which prose may be."""
     try:
         tokens = shlex.shlex(command, posix=True, punctuation_chars=True)
         tokens.whitespace_split = True
@@ -673,11 +681,17 @@ def masked_failure(command):
             steps[-1].append(token)
     if any(op not in ("||", "&&", ";", "|") for op in operators) or len(steps) != len(operators) + 1:
         return None
-    if all(always_succeeds(step) for step in steps):
+    sure = [always_succeeds(step, strict) for step in steps]
+    if all(sure):
         return f"`{command}` cannot signal failure"
-    for before, step in zip(operators, steps[1:]):
-        if before in ("||", ";", "|") and always_succeeds(step):
-            return f"`{command}` masks failure with `{before} {' '.join(step)}`"
+    last = max(i for i, ok in enumerate(sure) if not ok)
+    first = last + 1
+    if first == len(steps):
+        return None
+    errexit = any(step[:1] == ["set"] and any(w.startswith("-") and "e" in w or w == "errexit" for w in step[1:])
+                  for step in steps)
+    if operators[last] in ("||", "|") or (operators[last] == ";" and not errexit):
+        return f"`{command}` masks failure with `{operators[last]} {' '.join(steps[first])}`"
     return None
 
 
@@ -693,8 +707,10 @@ def lint(tickets):
                 found.append((name, f"criterion {number}: no `Verify (code|agent|user):` line"))
             elif verify[1] not in OBSERVERS:
                 found.append((name, f"criterion {number}: unknown observer {verify[1]!r}; use one of {', '.join(OBSERVERS)}"))
-            elif verify[1] == "code" and (command := re.search(r"`([^`\n]+)`", verify[2])):
-                if reason := masked_failure(command[1].strip()):
+            elif verify[1] == "code":
+                command = re.search(r"`([^`\n]+)`", verify[2])
+                reason = masked_failure(command[1].strip()) if command else masked_failure(verify[2].strip(), strict=True)
+                if reason:
                     found.append((name, f"criterion {number}: {reason}"))
     return found
 

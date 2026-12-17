@@ -32,7 +32,9 @@ python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-n
 
 `--lint` reads each acceptance criterion's `Verify (code|agent|user):` line without running it and prints one
 line per criterion with no known observer or a code command that cannot signal failure (`true`, `echo`, or a
-failing step followed by `|| true` or `; exit 0`). It exits 0 when clean, 1 with findings and 2 for invalid
+failing step followed by `|| true` or `; exit 0`, with or without backticks around it) and reports a finding only when the
+last step able to fail is followed by steps that cannot, so `false || true && false` and `set -e; false; echo ok` pass. Unquoted text
+counts as a command only for exact `true`, `:`, `exit 0` steps; shell it cannot read is left alone. It exits 0 when clean, 1 with findings and 2 for invalid
 invocation; `--check` keeps its own exit codes.
 
 Omit the slug for all workstreams. An unknown slug or argument fails. Scope controls

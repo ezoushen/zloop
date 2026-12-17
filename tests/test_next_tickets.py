@@ -265,6 +265,10 @@ class BoardCLI(unittest.TestCase):
                criterion('Verify (code): `test -f a && grep -q b a` finds it.'),
                criterion('Verify (code): `make check || exit 1` runs it.'),
                criterion('Verify (code): covers it in prose, with no command to read.'),
+               criterion('Verify (code): `false || true && false` ends on a required command.'),
+               criterion('Verify (code): `set -e; false; echo ok` stops at the first failure.'),
+               criterion("Verify (code): `printf '%d' nope` fails on its bad number."),
+               criterion('Verify (code): true to the spec; the report shows it | the panel reads it.'),
                criterion('Verify (agent): a reviewer reads the report.'),
                criterion('Verify (user): the operator sees the panel.'))
         bad = {
@@ -282,6 +286,9 @@ class BoardCLI(unittest.TestCase):
                              'criterion 1: `make check || exit 0` masks failure with `|| exit 0`'),
             'semicolon-exit': ([criterion('Verify (code): `make check; exit 0` runs it.')],
                                'criterion 1: `make check; exit 0` masks failure with `; exit 0`'),
+            'bare-true': ([criterion('Verify (code): true')], 'criterion 1: `true` cannot signal failure'),
+            'bare-fallback': ([criterion('Verify (code): false || true')],
+                              'criterion 1: `false || true` masks failure with `|| true`'),
             'second-bad': ([criterion('Verify (code): `make check` runs it.'), criterion('Verify (agent): reads it.'),
                             criterion('Verify (code): `pytest | true` runs it.')],
                            'criterion 3: `pytest | true` masks failure with `| true`'),
