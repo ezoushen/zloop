@@ -23,6 +23,12 @@ PARITY_SITE = support.ROOT / 'tests/parity_site'
 
 
 class PerformanceContract(unittest.TestCase):
+    def test_lookup_failure_keeps_the_original_path(self):
+        env = {'PATH': '/usr/bin:/bin'}
+        with patch.object(sys, 'platform', 'darwin'), patch.object(subprocess, 'check_output', side_effect=OSError):
+            run_all.prefer_developer_git(env)
+        self.assertEqual(env['PATH'], '/usr/bin:/bin')
+
     def test_bounded_slots(self):
         with tempfile.TemporaryDirectory() as root, patch.object(os, 'cpu_count', return_value=24):
             quota = Path(root, 'cpu.max')
@@ -148,6 +154,15 @@ class RunAll(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('git version 2.39.5 (Apple Git-154) is older than git 2.40', result.stderr)
         self.assertNotIn('scripts passed', result.stdout)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS Git shim')
+    def test_resolved_git(self):
+        expected = subprocess.check_output(['/usr/bin/xcrun', '-f', 'git'], text=True).strip()
+        script = ('import shutil, subprocess\n'
+                  f'assert shutil.which("git") == {expected!r}, shutil.which("git")\n'
+                  'assert subprocess.check_output(["git", "rev-parse", "--is-inside-work-tree"]).strip() == b"true"\n')
+        result = self.suite({'test_git.py': script}, {'PATH': '/usr/bin:/bin'}, clean=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_clean_shell_keeps_the_callers_git_and_node(self):
         git = shutil.which('git')

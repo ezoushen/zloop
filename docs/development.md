@@ -81,7 +81,8 @@ including a symlink to one, and reports passed and failed script and unit counts
 
 Run `.venv/bin/python tests/run_clean.py` for the full suite with a clean environment
 and a minimal PATH that keeps the caller's `git`, `claude` and `node` directories, in
-caller order, ahead of the system paths. For individually executed tests,
+caller order, ahead of the system paths. When macOS selects `/usr/bin/git`, the runner puts the directory
+reported by `xcrun -f git` first for test processes. For individually executed tests,
 `tests/support.py` supplies temporary zloop state, configuration and Codex home and
 provides fixtures with their own host IDs where needed.
 

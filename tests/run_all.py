@@ -93,6 +93,19 @@ def interpreter(env):
     return shutil.which('python3') or sys.executable
 
 
+def prefer_developer_git(env):
+    """Resolve the macOS shim once, preserving Git installations selected by the caller."""
+    if sys.platform != 'darwin' or shutil.which('git', path=env.get('PATH')) != '/usr/bin/git':
+        return
+    try:
+        git = Path(subprocess.check_output(['/usr/bin/xcrun', '-f', 'git'], env=env, text=True,
+                                           stderr=subprocess.DEVNULL).strip())
+    except (OSError, subprocess.CalledProcessError):
+        return
+    if git.is_absolute() and git.name == 'git' and git.is_file() and os.access(git, os.X_OK):
+        env['PATH'] = str(git.parent) + os.pathsep + env.get('PATH', os.defpath)
+
+
 def default_slots(quota=Path('/sys/fs/cgroup/cpu.max')):
     """Cap parallelism at eight and round fractional cgroup v2 quotas up to a whole slot."""
     slots = min(8, os.cpu_count() or 1)
@@ -193,6 +206,7 @@ def main(argv=()):
         print(f'run_all: temporary directory resolves inside a Git worktree: {inside}', file=sys.stderr)
         return 2
     python = interpreter(env)
+    prefer_developer_git(env)
     # Units run with -B, which writes no bytecode: compile the checkout's Python once, so no process a test starts in a
     # fresh checkout compiles what it imports. A file that does not compile fails in its own test instead.
     listed = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.py'],
