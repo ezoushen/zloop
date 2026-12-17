@@ -696,8 +696,8 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
                     instance=None if pooled else instance)
     if pooled:
         validate_settings(task, 'task', runtime_labels=True)
-        decision_requested = (router['type'] == 'decision-model' and assignment is not None
-                              and candidate is None and selection is None)
+        decision_route = router['type'] == 'decision-model' and candidate is None and selection is None
+        decision_requested = decision_route and assignment is not None
         if 'unavailable_candidates' in metadata:
             unavailable = metadata['unavailable_candidates']
             expanded = instance['candidates']
@@ -734,7 +734,7 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
             eligible_candidates = [name for name in eligible_candidates if name in pool['candidates']]
             if not eligible_candidates:
                 allowance_refusal(metadata.get('unavailable_candidates', {}))
-        if decision_requested and router.get('consult') == 'after-failure' and after_failure is None:
+        if decision_route and router.get('consult') == 'after-failure' and after_failure is None:
             # Rule first: the configured profile settles routine routes; System One sees failures.
             rule_profile = router.get('fallback_profile')
             if rule_profile is None:

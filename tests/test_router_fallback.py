@@ -8,6 +8,20 @@ from router_case import RouterCase, models
 
 
 class Fallbacks(RouterCase):
+    def test_offline_rule_hit_and_miss_never_consult_without_assignment(self):
+        self.decision_router()
+        self.data['profiles'] = {'balanced': {'builder': {'candidate': 'sol'}}}
+        self.data['router'].update(fallback_profile='balanced', consult='after-failure')
+        self.save()
+        hit = self.resolve()
+        self.assertEqual((hit.get('candidate'), hit.get('selection_source')), ('sol', 'rule-profile'))
+        miss = self.resolve(excluded_candidates={'sol': 'Unavailable for this review.'})
+        self.assertEqual(miss['status'], 'selection_required')
+        self.assertEqual(miss['selection_router']['type'], 'decision-model')
+        self.assertEqual(self.resolve(candidate='luna')['candidate'], 'luna')
+        self.assertEqual(self.resolve(selection=self.choose('opus'))['candidate'], 'opus')
+        self.assertEqual(self.requests, [])
+
     def test_decision_failure_uses_the_configured_fallback_profile(self):
         self.fallback_router()
         result = self.resolve(assignment='Underspecified task.', target_runtime='codex')
