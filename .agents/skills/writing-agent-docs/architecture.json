@@ -124,7 +124,8 @@
     "skills/autopilot/**/*.md"
    ],
    "code": [
-    "scripts/autopilot_card.py"
+    "scripts/autopilot_card.py",
+    "scripts/reviewer_intake.py"
    ]
   },
   "brief": {

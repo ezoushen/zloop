@@ -1,5 +1,11 @@
 # Run card
 
+Before writing any card with a named reviewer, run
+`python3 "<plugin_root>/scripts/reviewer_intake.py" --repo "<repo>" --host <host> "<name>"`.
+For an [external reviewer](../../runtime/board/project-loop.md#external-reviewer), supply
+`--evidence "<required verdict form>"`. Refuse the card on failure. Record the result
+in the existing mandate and preserve each required exact-head verdict as a separate gate.
+
 <!-- rule-ref: board.relayed-card-delivers-pr-only -->
 The file autopilot writes to `.scratch/<slug>/autopilot.md` before it goes hands-off.
 It holds what the run may do and when it ends, so the stop condition survives

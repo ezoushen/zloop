@@ -40,7 +40,7 @@ types the command; a message that mentions it is not one. Never widens native pe
 - **`--auto-merge`:** follow the [approval path](../../runtime/board/approval-path.md).
 
 <!-- rule: autopilot.confirm-before-phases -->
-Then autopilot writes the [run card](run-card.md) to `.scratch/<slug>/autopilot.md`, records both effort levels,
+Then autopilot follows [reviewer intake and the run card](run-card.md) and writes the card to `.scratch/<slug>/autopilot.md`, records both effort levels,
 and the full path asks the user to confirm it once. With no remotes, direct runs also
 require [human confirmation](run-card.md) before adoption or dispatch.
 The card, ledger and reports are workflow state: a principle about the project's files never keeps them out of `.scratch/`.
