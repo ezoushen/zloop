@@ -34,11 +34,26 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_UNIT_TESTS = 8
 # The summary at the end of a run lists this many of the slowest units.
 SLOWEST_UNITS = 10
+# Keep discovery output separate from anything a script prints during import.
 COLLECT = """
-import sys
-sys.path.insert(0, sys.argv[2].rpartition('/')[0])
-from run_all import collect_batch
-collect_batch(sys.argv[1], sys.argv[2:])
+import importlib.util, json, sys, unittest
+output = sys.argv.pop()
+sys.path.insert(0, sys.argv[1].rpartition('/')[0])
+def walk(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from walk(test)
+        else:
+            yield type(test).__qualname__ + '.' + test._testMethodName
+try:
+    spec = importlib.util.spec_from_file_location('collected', sys.argv[1])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    ids = list(walk(unittest.defaultTestLoader.loadTestsFromModule(module)))
+except (Exception, SystemExit):
+    ids = []
+with open(output, 'w') as stream:
+    json.dump(ids, stream)
 """
 # A Git hook exports these; the tests' temporary repositories must not inherit them.
 GIT_VARIABLES = ('GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR',
@@ -71,42 +86,6 @@ def unit_environment(env, logs):
         unit[name] = str(path)
     unit.update(TEMP=unit['TMPDIR'], TMP=unit['TMPDIR'], GIT_CEILING_DIRECTORIES=str(root))
     return unit
-
-
-def collect_batch(output, scripts):
-    """Discover tests once per script in one interpreter, with a fresh home and import path each time."""
-    import importlib.util
-    from unittest.mock import patch
-
-    def walk(suite):
-        for test in suite:
-            if isinstance(test, unittest.TestSuite):
-                yield from walk(test)
-            else:
-                yield type(test).__qualname__ + '.' + test._testMethodName
-
-    found = {}
-    cwd = os.getcwd()
-    # A fresh loader instance still inherits class settings changed by earlier scripts.
-    unittest_modules = [name for name in sys.modules if name == 'unittest' or name.startswith('unittest.')]
-    for script in scripts:
-        env = unit_environment(os.environ, Path(output).parent)
-        with patch.dict(sys.modules), patch.dict(os.environ, env, clear=True), patch.object(tempfile, 'tempdir', None), \
-                patch.object(sys, 'path', sys.path.copy()), patch.object(sys, 'argv', ['-c', script]):
-            for name in unittest_modules:
-                del sys.modules[name]
-            import unittest
-            try:
-                spec = importlib.util.spec_from_file_location('collected', script)
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
-                ids = list(walk(unittest.defaultTestLoader.loadTestsFromModule(module)))
-            except (Exception, SystemExit):
-                ids = []  # Run the whole script so its own failure is reported.
-            finally:
-                os.chdir(cwd)
-            found[Path(script).stem] = ids
-    Path(output).write_text(json.dumps(found))
 
 
 def interpreter(env):
@@ -289,20 +268,28 @@ def main(argv=()):
             return process
 
         scripts = sorted(named or (ROOT / 'tests').glob('test_*.py'))
-        collect = [str(test) for test in scripts if 'unittest.main(' in test.read_text(errors='replace')]
-        found = {}
-        if collect:
-            output = Path(logs) / 'ids.json'
-            with open(Path(logs) / 'collect.log', 'w+') as log:
-                process = launch([python, '-B', '-c', COLLECT, str(output), *collect], log)
-                if process.wait() or not output.is_file():
-                    log.seek(0)
-                    print('test collection failed', log.read(), file=sys.stderr)
-                    return 1
-            found = json.loads(output.read_text())
-        pending = []
+        # Imports can change process-wide state even when the module cache is restored.
+        collectors = {}
         for test in scripts:
-            pending += units(test.stem, found.get(test.stem, [])) or [(test.stem, [], 1)]
+            if 'unittest.main(' in test.read_text(errors='replace'):
+                output = Path(logs) / f'{test.stem}.json'
+                process = launch([python, '-B', '-c', COLLECT, str(test), str(output)], subprocess.DEVNULL)
+                collectors[test] = process, output
+        pending = []
+        collection_failed = False
+        for test in scripts:
+            ids = []
+            if test in collectors:
+                process, output = collectors[test]
+                if process.wait() or not output.is_file():
+                    print(f'test collection failed: {test.name}', file=sys.stderr)
+                    collection_failed = True
+                    continue
+                ids = json.loads(output.read_text())
+            # An import failure or empty discovery runs the whole script.
+            pending += units(test.stem, ids) or [(test.stem, [], 1)]
+        if collection_failed:
+            return 1
         pending.sort(key=lambda unit: -unit[2])
         if shard:
             pending = partition(pending, shard[1])[shard[0] - 1]

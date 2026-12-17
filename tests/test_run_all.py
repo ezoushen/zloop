@@ -512,6 +512,49 @@ class RunAll(unittest.TestCase):
         result = self.suite({'test_env.py': 'import os\nraise SystemExit(1 if "GIT_DIR" in os.environ else 0)\n'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_collector_exit_without_results_fails_the_run(self):
+        body = """import os, unittest
+if __name__ != '__main__':
+    os._exit(0)
+class Passing(unittest.TestCase):
+    def test_ok(self):
+        pass
+if __name__ == '__main__':
+    unittest.main()
+"""
+        result = self.suite({'test_crash.py': body})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('test collection failed: test_crash.py', result.stderr)
+
+    def test_discovery_isolates_import_time_process_state(self):
+        for change, condition in [('socket.setdefaulttimeout(1)', 'socket.getdefaulttimeout() is None'),
+                                  ('logging.disable(logging.WARNING)', 'logging.getLogger().isEnabledFor(logging.WARNING)')]:
+            with self.subTest(change=change):
+                first = f"""import logging, socket, unittest
+{change}
+class First(unittest.TestCase):
+    def test_one(self):
+        pass
+if __name__ == '__main__':
+    unittest.main()
+"""
+                later = f"""import logging, socket, unittest
+class Passing(unittest.TestCase):
+    def test_ok(self):
+        pass
+if {condition}:
+    class Broken(unittest.TestCase):
+        def test_failure(self):
+            self.fail('import state isolated')
+if __name__ == '__main__':
+    unittest.main()
+"""
+                result = self.suite({'test_a.py': first, 'test_b.py': later})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('3 units,', result.stdout)
+                self.assertIn('FAIL test_b.Broken', result.stdout)
+                self.assertIn('import state isolated', result.stdout)
+
     def test_discovery_isolates_unittest_loader_settings(self):
         first = """import unittest
 unittest.TestLoader.testMethodPrefix = 'check_'
@@ -573,7 +616,7 @@ if __name__ == '__main__':
                             {'ZLOOP_TEST_SLOTS': '2'}, clean=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_batched_collection(self):
+    def test_collection_uses_distinct_processes_and_homes(self):
         with tempfile.TemporaryDirectory() as scratch:
             body = f"""import os, tempfile, unittest
 from pathlib import Path
@@ -595,7 +638,7 @@ if __name__ == '__main__':
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             rows = [path.read_text().split(' ', 1) for path in Path(scratch).iterdir()]
             self.assertEqual(len(rows), 2)
-            self.assertEqual(len({pid for pid, tmp in rows}), 1)
+            self.assertEqual(len({pid for pid, tmp in rows}), 2)
             self.assertEqual(len({tmp for pid, tmp in rows}), 2)
             self.assertIn('3 scheduled units passed', result.stdout)
 
