@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run a noninteractive POSIX check with a deadline and a private output log."""
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -42,6 +43,9 @@ def main():
                         help='absolute decisions journal: journal a hidden failure-cause label when the check fails')
     parser.add_argument('--assignment-id', help='with --classify-failure: stable assignment/check identity')
     parser.add_argument('--repo', help='with --classify-failure: canonical project checkout')
+    parser.add_argument('--gate', action='store_true',
+                        help='mark this run as the project\'s full gate: the summary then records its command and '
+                        'the log digest, the receipt a workstream review requires')
     parser.add_argument('--phase', choices=('red', 'green', 'revert'),
                         help='verify a claimed test for a managed ticket')
     parser.add_argument('--revert', nargs='+', metavar='PATH',
@@ -71,6 +75,8 @@ def main():
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command:
         parser.error('a command is required after --')
+    if args.gate and args.phase:
+        parser.error('--gate marks a full gate; a claimed test phase is a focused check')
     if (args.phase == 'revert') != bool(args.revert):
         parser.error('--phase revert requires --revert, which no other phase takes')
     if args.phase:
@@ -159,6 +165,9 @@ def main():
     finished = current_head()
     if started and finished == started:
         summary['head'] = started
+    if args.gate:
+        with open(args.log, 'rb') as output:
+            summary['gate'] = {'command': command, 'log_sha256': hashlib.sha256(output.read()).hexdigest()}
     if args.phase:
         log_path = Path(summary['log'])
         try:

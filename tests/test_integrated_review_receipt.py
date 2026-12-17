@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""A workstream review binds to the integrated head and the full-gate run on it, through the real CLIs."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from jsonschema import Draft202012Validator
+
+import support
+
+REVIEW = support.script('review_target.py')
+RUNNER = support.script('run_check.py')
+GATE = [sys.executable, '-c', 'print("full gate ok")']
+
+
+class IntegratedReviewReceipt(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='zloop gate ')
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name).resolve()
+        self.repo, self.logs = root / 'repo', root / 'logs'
+        self.logs.mkdir()
+        self.repo.mkdir()
+        self.git('init', '-b', 'trunk')
+        self.git('config', 'user.name', 'Gate Test')
+        self.git('config', 'user.email', 'gate@example.invalid')
+        (self.repo / '.git/info/exclude').write_text('.scratch/\n')
+        self.git('remote', 'add', 'origin', 'git@github.com:O/R.git')
+        self.commit('base.txt', 'base\n')
+        self.git('checkout', '-b', 'feat/fx')
+        self.git('checkout', '-b', 'fx/01')
+        self.commit('ticket.txt', 'ticket\n')
+        self.pre = self.git('rev-parse', 'HEAD')
+        self.pre_gate = self.gate()  # The ticket branch's own gate run, before it joins the workstream.
+        self.git('checkout', 'feat/fx')
+        self.commit('other.txt', 'another ticket\n')
+        self.git('checkout', 'fx/01')
+        self.git('rebase', 'feat/fx')
+        self.git('checkout', 'feat/fx')
+        self.git('merge', '--ff-only', 'fx/01')
+        self.post = self.git('rev-parse', 'HEAD')
+
+    def git(self, *args):
+        return subprocess.check_output(['git', '-C', str(self.repo), *args], text=True).strip()
+
+    def commit(self, name, text):
+        (self.repo / name).write_text(text)
+        self.git('add', name)
+        self.git('commit', '-m', f'add {name}')
+
+    def gate(self, *, full=True, command=GATE):
+        """Run a check at the checked-out commit through run_check.py, as the orchestrator runs the gate."""
+        log = self.logs / f'check-{len(list(self.logs.iterdir()))}.log'
+        subprocess.run([sys.executable, str(RUNNER), '--timeout', '60', '--log', str(log),
+                        *(['--gate'] if full else []), '--', *command],
+                       cwd=self.repo, capture_output=True, text=True)
+        return log
+
+    def start(self, *extra, workstream=True, target='feat/fx', code=0):
+        env = {**support.without_host_sessions(support.isolated_env(self.repo)), 'HOME': str(self.repo),
+               'CODEX_SESSION_ID': 'gate-session', 'HERDR_PANE_ID': 'w1:p9'}
+        result = subprocess.run([sys.executable, str(REVIEW), '--repo', str(self.repo), '--host', 'codex',
+                                 target, '--base', 'trunk', *(['--workstream', 'fx'] if workstream else []), *extra],
+                                capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return json.loads(result.stdout) if code == 0 else result.stderr
+
+    def refused(self, reason, *extra, target='feat/fx'):
+        error = self.start(*extra, target=target, code=2)
+        self.assertIn(reason, error)
+        self.assertFalse((self.repo / '.scratch/fx').exists(), 'a refused start wrote review state')
+
+    def test_requires_passing_receipt_at_rebased_head(self):
+        self.assertNotEqual(self.pre, self.post)
+        self.assertEqual(self.git('rev-parse', 'feat/fx'), self.post)
+        self.refused('requires --gate-log')
+        self.refused('cannot read', '--gate-log', str(self.logs / 'absent.log'))
+        self.refused(f'ran at {self.pre}, not the integrated head {self.post}', '--gate-log', str(self.pre_gate))
+        self.refused('not a full-gate run', '--gate-log', str(self.gate(full=False)))
+        self.refused('exited 3', '--gate-log',
+                     str(self.gate(command=[sys.executable, '-c', 'raise SystemExit(3)'])))
+        (self.repo / 'dirty.txt').write_text('uncommitted\n')
+        self.refused('recorded no clean commit', '--gate-log', str(self.gate()))
+        (self.repo / 'dirty.txt').unlink()
+
+        good = self.gate()
+        self.git('branch', 'other', self.pre)
+        self.refused('does not match the integrated branch', '--gate-log', str(good), target='other')
+        tampered = self.gate()
+        tampered.write_text('full gate ok, edited afterwards\n')
+        self.refused('log changed since the gate ran', '--gate-log', str(tampered))
+
+        accepted = self.start('--gate-log', str(good))
+        binding = json.loads(Path(accepted['binding']).read_text())
+        self.assertEqual(binding['integrated'], dict(
+            branch='feat/fx', head=self.post, receipt=f'{good}.summary.json', command=GATE,
+            log_sha256=hashlib.sha256(good.read_bytes()).hexdigest()))
+        self.assertEqual(binding['resolution']['head'], self.post)
+        receipt = json.loads(Path(f'{good}.summary.json').read_text())
+        Draft202012Validator(json.loads((support.ROOT / 'schemas/gate-receipt.schema.json').read_text())).validate(receipt)
+
+        self.commit('later.txt', 'a change after the gate\n')
+        later = self.git('rev-parse', 'HEAD')
+        stale = self.start('--gate-log', str(good), code=2)
+        self.assertIn(f'ran at {self.post}, not the integrated head {later}', stale)
+        self.start('--gate-log', str(self.gate()))
+        refreshed = json.loads(Path(accepted['binding']).read_text())
+        self.assertEqual(refreshed['integrated']['head'], later)
+
+    def test_standalone_review_needs_no_receipt(self):
+        accepted = self.start(workstream=False)
+        self.assertNotIn('integrated', json.loads(Path(accepted['binding']).read_text()))
+        self.start('--gate-log', str(self.pre_gate), workstream=False, code=2)
+
+
+if __name__ == '__main__':
+    unittest.main()

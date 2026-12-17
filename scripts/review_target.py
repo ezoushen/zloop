@@ -12,7 +12,10 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
+from jsonschema import Draft202012Validator
+
 import agent_models
+import run_control
 import state_files
 import worker_lifecycle
 
@@ -36,6 +39,8 @@ def parser():
     p.add_argument('--base', help='explicit comparison ref')
     p.add_argument('--host', choices=('claude', 'codex', 'pi', 'opencode'), help='host named by SessionStart')
     p.add_argument('--workstream', help='explicit workstream slug; otherwise start a standalone review')
+    p.add_argument('--gate-log', type=Path,
+                   help='a workstream review: the run_check.py --gate log of the full gate at the integrated head')
     p.add_argument('--resolve', action='store_true', help='print the target resolution without starting a review')
     p.add_argument('--effort', choices=('low', 'medium', 'high', 'xhigh', 'max'), default='high',
                    help='review thoroughness, independent of the reviewer model thinking setting')
@@ -127,6 +132,43 @@ def resolve(args):
                 autofix=args.autofix, comments=args.comments, review_level=args.effort)
 
 
+def integrated_binding(main, slug, resolved, gate_log):
+    """The workstream's integrated head with the full-gate run on it, or why the review cannot be bound to it. A
+    workstream whose integrated branch is not a local branch has no candidate to bind and starts as before."""
+    branch = run_control.workstream_branch(main / '.scratch' / slug)
+    if subprocess.run(['git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}'], cwd=main).returncode:
+        if gate_log:
+            raise ValueError(f'--gate-log: {slug} has no local integrated branch {branch}')
+        return None
+    head = run(main, 'git', 'rev-parse', '--verify', f'refs/heads/{branch}^{{commit}}')
+    if resolved['head'] != head:
+        raise ValueError(f'target head {resolved["head"]} does not match the integrated branch {branch} at {head}')
+    if not gate_log or not gate_log.is_absolute():
+        raise ValueError(f'a workstream review requires --gate-log, the absolute log of the full gate run at {head}')
+    receipt = Path(f'{gate_log}.summary.json')
+    try:
+        summary = json.loads(receipt.read_text())
+        log = gate_log.read_bytes()
+    except (OSError, ValueError):
+        raise ValueError(f'gate receipt: cannot read {gate_log} and its summary') from None
+    if not isinstance(summary, dict) or 'gate' not in summary:
+        raise ValueError(f'gate receipt: {gate_log} is not a full-gate run (run_check.py --gate)')
+    if summary.get('exit_code') != 0:
+        raise ValueError(f'gate receipt: the full gate exited {summary.get("exit_code")}')
+    if not summary.get('head'):
+        raise ValueError('gate receipt: the full gate recorded no clean commit (a dirty or moving checkout)')
+    if summary['head'] != head:
+        raise ValueError(f'gate receipt: the full gate ran at {summary["head"]}, not the integrated head {head}')
+    schema = json.loads((ROOT / 'schemas/gate-receipt.schema.json').read_text())
+    problem = next(iter(Draft202012Validator(schema).iter_errors(summary)), None)
+    if problem or summary['log'] != str(gate_log):
+        raise ValueError(f'gate receipt: not a valid full-gate receipt ({problem.message if problem else "log path"})')
+    if hashlib.sha256(log).hexdigest() != summary['gate']['log_sha256']:
+        raise ValueError(f'gate receipt: the log changed since the gate ran: {gate_log}')
+    return dict(branch=branch, head=head, receipt=str(receipt), command=summary['gate']['command'],
+                log_sha256=summary['gate']['log_sha256'])
+
+
 def orphaned_binding(report, main):
     """The binding of a report left without one (its start stopped between the two writes), with no session bound
     yet; a report that is not whole is refused."""
@@ -150,6 +192,9 @@ def start(args):
         raise ValueError('--workstream must be a filesystem-safe slug')
     repo = Path(resolved['repo'])
     main = Path(run(repo, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir')).parent
+    if args.workstream is None and args.gate_log:
+        raise ValueError('--gate-log belongs to a workstream review (--workstream)')
+    integrated = integrated_binding(main, args.workstream, resolved, args.gate_log) if args.workstream else None
     identity = hashlib.sha256((str(main) + '\0' + args.target).encode()).hexdigest()[:20]
     directory = (main / '.scratch' / args.workstream / 'reports' if args.workstream
                  else main / '.scratch/reviews' / identity)
@@ -202,6 +247,8 @@ def start(args):
             state_files.write_atomic(report, content)
         binding = dict(pane=pane, sessions=sessions, report=str(report), state=str(state), repo=str(main),
                        target=args.target, resolution=resolved, host=args.host, route=route, next_commands=commands)
+        if integrated:
+            binding['integrated'] = integrated
         state_files.write_atomic(binding_path, json.dumps(binding, indent=2) + '\n')
         if 'result' in route:
             state_files.write_atomic(directory / 'execution.json', json.dumps(route['result'], indent=2) + '\n')

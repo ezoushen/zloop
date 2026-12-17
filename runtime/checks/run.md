@@ -56,6 +56,9 @@ before `--`: a failing check appends `kind`, `command`, `exit` and `log` to that
 `next_tickets.py --repo <checkout> <slug> --blockers` prints the stored JSON, and
 `next_tickets.py --repo <checkout> --factory` lists every workstream's phase, owner, those blockers and live workers
 ([schema](../../schemas/factory.schema.json)) without writing state.
+The project's full gate also takes `--gate` before `--`: its summary then records the command and the log's digest
+([receipt schema](../../schemas/gate-receipt.schema.json)), which a workstream review requires for the integrated head;
+a check run without it, and a claimed test phase, never counts as the gate.
 Acceptance's standing measurements pass these options themselves (`kind` measurement, the ticket's `worker` as
 `thread`). An unusable blockers file keeps the gate's exit; the summary names it in `blocker_error`.
 Use a new attempt path on retry; inspect the saved log

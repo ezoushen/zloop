@@ -48,6 +48,9 @@ Stages after this one, in order: [coverage and findings](coverage.md),
 
 Start with `python3 "<plugin_root>/scripts/review_target.py" --host <host> --repo "<checkout>" <arguments>`.
 Pass the target, `--base`, `--autofix`, `--comments`, `--effort <level>` and an explicit `--workstream <slug>` for a workstream.
+A workstream review also passes `--gate-log <absolute log>` of the `run_check.py --gate` run of the full gate at the
+workstream's clean integrated head. A start refuses, before writing review state, a log that is missing, failing, at another commit,
+changed since its run or not from `--gate`, and records the integrated branch, head and receipt in its binding.
 The script records the [level](levels.md), writes the
 [report](report.md) and returns its state, reviewer route and next commands.
 A configured reviewer owns the assessment; the host coordinates it and preserves the user's decisions.
