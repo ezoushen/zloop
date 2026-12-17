@@ -475,8 +475,9 @@ def rerouted(host, reports):
         return []
     if route['status'] == 'selection_required':
         return [f"review_by: local, but the router has reviewers for {host} to choose from "
-                f"({', '.join(found.get('eligible_candidates') or [])}): choose one with --candidate on the route "
-                'command, launch it and name its attempt in review_by']
+                f"({', '.join(found.get('eligible_candidates') or [])}): follow selection_router with "
+                '--assignment for decision-model or --selection for host or skill routing, '
+                'then launch the reviewer and name its attempt in review_by']
     where = (f'a {host} native subagent' if found.get('native_dispatch') else
              f"{found.get('target_runtime', 'its runtime')} ({(found.get('settings') or {}).get('model', 'its model')}) "
              f"through {found.get('executor')}")
