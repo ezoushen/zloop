@@ -68,7 +68,8 @@ only accepted ADRs bind, and a change that conflicts with one is raised, not wor
 `python3 tests/run_all.py` runs every `tests/test_*.py` as per-class units with the plugin
 `.venv` and exits 1 on failure. Runs share slots (`ZLOOP_TEST_SLOTS`, `ZLOOP_TEST_SLOT_DIR`).
 The default is the minimum of eight, CPU count and any numeric cgroup v2 quota
-(`/sys/fs/cgroup/cpu.max`, rounded up). Explicit slots win. Both runners accept named
+(`/sys/fs/cgroup/cpu.max`, rounded up). Explicit slots must be positive integers.
+Both runners accept named
 `tests/test_*.py` scripts and reject other paths. The default suite needs
 an installed `claude` for `test_claude_effort.py`, which runs it against a local fake
 API. Collection and test units each get a private temporary directory and fresh home,

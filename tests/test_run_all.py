@@ -60,7 +60,7 @@ class RunAll(unittest.TestCase):
             pass
         runner.wait()
 
-    def suite(self, scripts, env=None, args=(), *, clean=False):
+    def suite(self, scripts, env=None, args=(), *, clean=False, timeout=60):
         directory = tempfile.TemporaryDirectory(prefix='run all ')
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -81,7 +81,7 @@ class RunAll(unittest.TestCase):
             env['ZLOOP_TEST_SLOT_HELD'] = '1'
         self.root = root
         return subprocess.run([sys.executable, str(root / launcher), *args], env=env, cwd=root,
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=timeout)
 
     def test_every_script_passing_exits_zero_and_counts_them(self):
         result = self.suite({'test_one.py': 'pass\n', 'test_two.py': 'pass\n', 'helper.py': 'raise SystemExit(1)\n'})
@@ -400,7 +400,14 @@ class RunAll(unittest.TestCase):
 
     def test_no_more_scripts_run_at_once_than_the_machine_has_cpus(self):
         # Rule: starting every script at once starves the timing-sensitive ones, so at most one per CPU runs.
-        cpus = os.cpu_count()
+        self.check_concurrency({}, min(8, os.cpu_count() or 1))
+
+    def test_large_host_with_one_slot(self):
+        with patch.object(os, 'cpu_count', return_value=128):
+            self.check_concurrency({'ZLOOP_TEST_SLOTS': '1'}, 1, delay=0.05)
+
+    def check_concurrency(self, env, limit, delay=0.5):
+        cpus = os.cpu_count() or 1
         running = Path(tempfile.mkdtemp(prefix='run all running '))
         self.addCleanup(shutil.rmtree, running)
         script = ('import os,time\nfrom pathlib import Path\n'
@@ -408,13 +415,13 @@ class RunAll(unittest.TestCase):
                   '(running / str(os.getpid())).touch()\n'
                   'seen = sum(1 for path in running.iterdir() if not path.name.startswith("seen-"))\n'
                   '(running / f"seen-{os.getpid()}").write_text(str(seen))\n'
-                  'time.sleep(0.5)\n'
+                  f'time.sleep({delay})\n'
                   '(running / str(os.getpid())).unlink()\n')
-        result = self.suite({f'test_{index:02}.py': script for index in range(cpus + 4)})
+        result = self.suite({f'test_{index:02}.py': script for index in range(min(12, cpus + 4))}, env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         seen = [int(path.read_text()) for path in running.glob('seen-*')]
-        self.assertEqual(len(seen), cpus + 4)
-        self.assertLessEqual(max(seen), min(8, cpus))
+        self.assertEqual(len(seen), min(12, cpus + 4))
+        self.assertLessEqual(max(seen), limit)
 
     def start(self, scripts, env):
         """Start a runner over `scripts` in its own copy of the tests directory, without waiting for it."""
@@ -503,6 +510,39 @@ class RunAll(unittest.TestCase):
 
     def test_scripts_do_not_inherit_the_git_hook_environment(self):
         result = self.suite({'test_env.py': 'import os\nraise SystemExit(1 if "GIT_DIR" in os.environ else 0)\n'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_discovery_restores_cwd_even_after_import_failure(self):
+        later = """import unittest
+from pathlib import Path
+class Passing(unittest.TestCase):
+    def test_pass(self):
+        pass
+if Path('tests/test_b.py').is_file():
+    class Failing(unittest.TestCase):
+        def test_fail(self):
+            self.fail('discovered from the original directory')
+if __name__ == '__main__':
+    unittest.main()
+"""
+        for ending in ('', '    raise RuntimeError()'):
+            with self.subTest(ending=ending):
+                first = ("import os, unittest\nclass First(unittest.TestCase):\n    def test_ok(self): pass\n"
+                         "if __name__ == '__main__':\n    unittest.main()\n"
+                         "else:\n    os.chdir('tests')\n" + ending)
+                result = self.suite({'test_a.py': first, 'test_b.py': later})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('FAIL test_b.Failing', result.stdout)
+                self.assertIn('discovered from the original directory', result.stdout)
+
+    def test_clean_slot_override_must_be_positive(self):
+        for value in ('0', '-1', 'bad'):
+            with self.subTest(value=value):
+                result = self.suite({'test_one.py': 'pass'}, {'ZLOOP_TEST_SLOTS': value}, clean=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('ZLOOP_TEST_SLOTS must be a positive integer', result.stderr)
+        result = self.suite({'test_one.py': 'import os\nassert os.environ["ZLOOP_TEST_SLOTS"] == "2"'},
+                            {'ZLOOP_TEST_SLOTS': '2'}, clean=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_batched_collection(self):

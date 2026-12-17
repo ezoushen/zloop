@@ -87,6 +87,7 @@ def collect_batch(output, scripts):
                 yield type(test).__qualname__ + '.' + test._testMethodName
 
     found = {}
+    cwd = os.getcwd()
     for script in scripts:
         env = unit_environment(os.environ, Path(output).parent)
         with patch.dict(sys.modules), patch.dict(os.environ, env, clear=True), patch.object(tempfile, 'tempdir', None), \
@@ -98,6 +99,8 @@ def collect_batch(output, scripts):
                 ids = list(walk(unittest.TestLoader().loadTestsFromModule(module)))
             except (Exception, SystemExit):
                 ids = []  # Run the whole script so its own failure is reported.
+            finally:
+                os.chdir(cwd)
             found[Path(script).stem] = ids
     Path(output).write_text(json.dumps(found))
 
@@ -220,6 +223,13 @@ def main(argv=()):
     named = chosen(paths)
     if named is None:
         return 2
+    try:
+        slots = int(os.environ.get('ZLOOP_TEST_SLOTS') or default_slots())
+        if slots < 1:
+            raise ValueError
+    except ValueError:
+        print('run_all: ZLOOP_TEST_SLOTS must be a positive integer', file=sys.stderr)
+        return 2
     # Exit through the context manager on a hook's teardown, so the log directory is removed.
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda number, frame: sys.exit(128 + number))
@@ -243,7 +253,6 @@ def main(argv=()):
                        text=True, errors='surrogateescape', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory(dir=temp) as logs:
         prefer_developer_git(env, logs)
-        slots = int(os.environ.get('ZLOOP_TEST_SLOTS') or default_slots())
         env['ZLOOP_TEST_SLOTS'] = str(slots)
         if os.environ.get('ZLOOP_TEST_SLOT_HELD'):
             directory = Path(logs) / 'slots'
