@@ -81,13 +81,17 @@ resume: `autopilot --take-over` after <what the user must do>
 ```
 
 `confirmed-by:` and `delivery:` are optional State fields. Write each at most once.
+`delivery:` is `pr-only` or `local`. A run chooses `delivery: local` in the draft, before confirmation, to deliver
+locally in a repository that has remotes; without the field, only a repository with no remotes takes the local route.
+A failed GitHub probe never selects it.
 <!-- rule-ref: pr.publish-probe-before-dispatch -->
 `publish-probe:` is an optional State field that `publish_probe.py <card>` writes, as
 `<ok|failed> <UTC time> <local, GitHub owner/repo or reason>`; `autopilot_card.py phase` enforces the
 [PR standard's rule](../../standards/pr.md#probe-the-publish-route-first) on it.
 
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
-a local board and no PR-only restriction. For direct mode use `confirm --confirmed-by human`
+a local board and no PR-only restriction. `confirm` refuses a relayed, by-rule, assume or attested confirmation
+of a `delivery: local` card. For direct mode use `confirm --confirmed-by human`
 with the user's words. For these cards, native confirmation saves
 `local-confirmation.json` beside the card. Check for it before adoption. An active card may be adopted before probing, but delivery requires a passing probe.
 If the receipt is missing, confirm again only on an unmanaged human or by-rule card
