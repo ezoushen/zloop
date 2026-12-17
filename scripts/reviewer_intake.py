@@ -18,6 +18,10 @@ def main():
     try:
         route = agent_models.resolve_execution(args.repo.resolve(), Path.home() / '.config/zloop/executors.json',
                                                args.host, 'reviewer', {}, job='diff-review', list_candidates=True)
+    except agent_models.NoRoute as error:
+        if args.name == error.pin:
+            parser.error(str(error))
+        route = {'candidates': {}}
     except ValueError as error:
         parser.error(str(error))
     if args.name in route['candidates']:

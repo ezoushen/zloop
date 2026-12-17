@@ -358,9 +358,20 @@ class ReviewTarget(unittest.TestCase):
         self.assertNotIn('--assignment', command)
         assignment = self.repo / 'review scope.txt'
         assignment.write_text(f"Review {review['diff_base']}..{review['head']} for regressions in {review['files']}.")
-        # Herdr is available at launch. Discovery with the same availability can also settle offline.
-        env = support.isolated_env(self.repo, HOME=self.directory, HERDR_ENV='1', ZLOOP_SESSION='', ZLOOP_PROFILE='')
-        result = json.loads(subprocess.check_output([*command, '--assignment', str(assignment)], env=env))
+        env = support.isolated_env(self.repo, HOME=self.directory, HERDR_ENV='', ZLOOP_SESSION='', ZLOOP_PROFILE='')
+        scoped = [*command, '--assignment', str(assignment)]
+        # With the same pool the scoped decision hits the unavailable backend and falls back to the host.
+        fallback = json.loads(subprocess.check_output(scoped, env=env))
+        self.assertEqual(fallback['status'], 'selection_required')
+        self.assertEqual(fallback['selection_router']['type'], 'host')
+        self.assertTrue(fallback['selection_error'])
+        choice = json.dumps({'candidate': 'second', 'reason': 'Available on the review host.'})
+        selected = json.loads(subprocess.check_output([*command, '--selection', choice], env=env))
+        self.assertEqual(selected['candidate'], 'second')
+
+        # If Herdr becomes available, the same scoped command can settle by rule instead.
+        env['HERDR_ENV'] = '1'
+        result = json.loads(subprocess.check_output(scoped, env=env))
         self.assertEqual((result['selection_source'], result['candidate']), ('rule-profile', 'opus'))
         offline = self.launch('--workstream', 'fx', HERDR_ENV='1')['route']['result']
         self.assertEqual((offline.get('selection_source'), offline.get('candidate')), ('rule-profile', 'opus'))

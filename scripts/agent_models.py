@@ -452,6 +452,10 @@ class NoRoute(ValueError):
     """The one refusal, by its exit status, under which a review may be local: no reachable runtime."""
     exit_status = 3
 
+    def __init__(self, message, *, pin=None):
+        super().__init__(message)
+        self.pin = pin
+
 
 def review_worktree(repo, reports):
     """The review's own worktree: .worktrees/review-<workstream>, or review-<id> for a standalone review's reports."""
@@ -663,7 +667,7 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
             raise ValueError(f'Model {name!r}: {TRAINING}')
         resolved, detail = expand_model(name, catalog, transports, host, target_runtime, target_provider)
         if resolved is None:
-            raise NoRoute(f'Model {name!r}: {detail}')
+            raise NoRoute(f'Model {name!r}: {detail}', pin=name)
         if spent(name, detail['target_runtime']):
             raise ValueError(f'Model {name!r}: {critical(name, detail["target_runtime"])}')
         instance = resolved

@@ -262,6 +262,17 @@ class Confirm(unittest.TestCase):
             config.write_text(json.dumps(route))
             self.assertIn('pin: opus', intake('opus').stdout)
 
+            route['models']['opus']['bindings'][0]['runtime'] = 'pi'
+            route['transports'] = {'pi': ['subagent']}
+            config.write_text(json.dumps(route))
+            external = intake('Heimdallr', '--evidence', evidence)
+            self.assertEqual(external.returncode, 0, external.stderr)
+            self.assertIn('External reviewer: Heimdallr', external.stdout)
+            self.assertIn(evidence, external.stdout)
+            self.assertNotEqual(intake('Heimdallr').returncode, 0)
+            self.assertNotEqual(intake('opus', '--evidence', evidence).returncode, 0)
+            config.write_text('{')
+            self.assertNotEqual(intake('Heimdallr', '--evidence', evidence).returncode, 0)
 
     def confirm(self, *args, card=DRAFT, sessions=None, code=0, scratch=None):
         """Run `confirm` on a copy of `card` at `.scratch/run/autopilot.md`, beside the files `scratch` maps from their
