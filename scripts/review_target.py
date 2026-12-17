@@ -133,13 +133,10 @@ def resolve(args):
 
 
 def integrated_binding(main, slug, resolved, gate_log):
-    """The workstream's integrated head with the full-gate run on it, or why the review cannot be bound to it. A
-    workstream whose integrated branch is not a local branch has no candidate to bind and starts as before."""
+    """The workstream's integrated head with the full-gate run on it, or why the review cannot be bound to it."""
     branch = run_control.workstream_branch(main / '.scratch' / slug)
     if subprocess.run(['git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}'], cwd=main).returncode:
-        if gate_log:
-            raise ValueError(f'--gate-log: {slug} has no local integrated branch {branch}')
-        return None
+        raise ValueError(f'workstream {slug} has no local integrated branch {branch}; integrate its tickets first')
     head = run(main, 'git', 'rev-parse', '--verify', f'refs/heads/{branch}^{{commit}}')
     if resolved['head'] != head:
         raise ValueError(f'target head {resolved["head"]} does not match the integrated branch {branch} at {head}')

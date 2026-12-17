@@ -4,6 +4,7 @@ import json
 import shlex
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -61,6 +62,7 @@ class ReviewTarget(unittest.TestCase):
         env.update(HOME=str(self.repo), **env_extra)
         if identified:
             env.update(CODEX_SESSION_ID=session, HERDR_PANE_ID='w1:p9')
+        extra = self.integrated(target, extra)
         # An interrupted start: every rename over a target fails, as when the process dies at that step.
         runner = [sys.executable, '-c', INTERRUPTED, str(script)] if interrupted else [sys.executable, str(script)]
         result = subprocess.run([*runner, '--repo', self.directory,
@@ -68,6 +70,23 @@ class ReviewTarget(unittest.TestCase):
                                  target, '--base', 'trunk', *extra], capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout) if code == 0 else result.stderr
+
+    def integrated(self, target, extra):
+        """A workstream start's integrated branch at the target and the full gate's run_check.py receipt for it."""
+        if '--workstream' not in extra or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]*', extra[extra.index('--workstream') + 1]):
+            return extra
+        head = subprocess.run(['git', '-C', self.directory, 'rev-parse', '--verify', '--end-of-options', f'refs/heads/{target}^{{commit}}'],
+                              capture_output=True, text=True).stdout.strip()
+        if not head:
+            return extra
+        self.git('branch', '-f', f'feat/{extra[extra.index("--workstream") + 1]}', head)
+        clean = Path(self.tmp.name) / 'gate-checkout'  # The repository has an untracked file, so the gate runs in a clean checkout.
+        self.git('worktree', 'add', '--detach', '--force', str(clean), head)
+        log = Path(self.tmp.name) / f'gate-{len(list(Path(self.tmp.name).glob("gate-*.log")))}.log'
+        subprocess.run([sys.executable, str(support.script('run_check.py')), '--timeout', '60', '--log', str(log), '--gate', '--',
+                        sys.executable, '-c', 'pass'], cwd=clean, check=True, capture_output=True)
+        self.git('worktree', 'remove', '--force', str(clean))
+        return (*extra, '--gate-log', str(log))
 
     def rejects(self, fn):
         with self.assertRaises((ValueError, SystemExit)):

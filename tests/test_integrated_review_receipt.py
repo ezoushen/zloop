@@ -60,11 +60,11 @@ class IntegratedReviewReceipt(unittest.TestCase):
                        cwd=self.repo, capture_output=True, text=True)
         return log
 
-    def start(self, *extra, workstream=True, target='feat/fx', code=0):
+    def start(self, *extra, workstream=True, slug='fx', target='feat/fx', code=0):
         env = {**support.without_host_sessions(support.isolated_env(self.repo)), 'HOME': str(self.repo),
                'CODEX_SESSION_ID': 'gate-session', 'HERDR_PANE_ID': 'w1:p9'}
         result = subprocess.run([sys.executable, str(REVIEW), '--repo', str(self.repo), '--host', 'codex',
-                                 target, '--base', 'trunk', *(['--workstream', 'fx'] if workstream else []), *extra],
+                                 target, '--base', 'trunk', *(['--workstream', slug] if workstream else []), *extra],
                                 capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout) if code == 0 else result.stderr
@@ -77,6 +77,11 @@ class IntegratedReviewReceipt(unittest.TestCase):
     def test_requires_passing_receipt_at_rebased_head(self):
         self.assertNotEqual(self.pre, self.post)
         self.assertEqual(self.git('rev-parse', 'feat/fx'), self.post)
+        # `nobranch` has no feat/nobranch: the review cannot be bound, with or without a receipt.
+        for extra in ((), ('--gate-log', str(self.pre_gate))):
+            error = self.start(*extra, slug='nobranch', code=2)
+            self.assertIn('no local integrated branch feat/nobranch', error)
+            self.assertFalse((self.repo / '.scratch/nobranch').exists(), 'a refused start wrote review state')
         self.refused('requires --gate-log')
         self.refused('cannot read', '--gate-log', str(self.logs / 'absent.log'))
         self.refused(f'ran at {self.pre}, not the integrated head {self.post}', '--gate-log', str(self.pre_gate))
