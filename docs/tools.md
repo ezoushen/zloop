@@ -25,9 +25,15 @@ The scheduler runs from any directory and is not used for remote trackers:
 
 ```sh
 python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --check
+python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --lint
 python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --max-live 3
 python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --set feature-name/01 status=implementing --counts
 ```
+
+`--lint` reads each acceptance criterion's `Verify (code|agent|user):` line without running it and prints one
+line per criterion with no known observer or a code command that cannot signal failure (`true`, `echo`, or a
+failing step followed by `|| true` or `; exit 0`). It exits 0 when clean, 1 with findings and 2 for invalid
+invocation; `--check` keeps its own exit codes.
 
 Omit the slug for all workstreams. An unknown slug or argument fails. Scope controls
 selection, board, counts and mutation; locks and validation still see other workstreams.

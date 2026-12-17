@@ -250,6 +250,56 @@ class BoardCLI(unittest.TestCase):
         self.assertEqual(sorted(self.root.glob('.scratch/*/issues/*.md')), before)
         self.assertTrue(Path(self.cli('other', '--new', 'Fix the typo').stdout.strip()).is_file())
 
+    def test_lint_reports_unobservable_or_always_passing_verify(self):
+        # Rule: a criterion needs a known observer (code, agent, user), and a code Verify command must be able to
+        # signal failure. Valid tickets exit 0, findings exit 1, invalid invocation exit 2; --check keeps its contract.
+        def criterion(*lines):
+            return '- [ ] Given a, when b, then c.\n' + ''.join(f'      {line}\n' for line in lines)
+
+        def ticket(slug, *items):
+            path = self.write_ticket(f'{slug}/01')
+            path.write_text(path.read_text() + '## Acceptance criteria\n\n' + '\n'.join(items))
+
+        ran = self.root / 'ran'
+        ticket('good', criterion('Verify (code): `.venv/bin/python tests/run_clean.py tests/test_x.py` covers it.'),
+               criterion('Verify (code): `test -f a && grep -q b a` finds it.'),
+               criterion('Verify (code): `make check || exit 1` runs it.'),
+               criterion('Verify (code): covers it in prose, with no command to read.'),
+               criterion('Verify (agent): a reviewer reads the report.'),
+               criterion('Verify (user): the operator sees the panel.'))
+        bad = {
+            'no-observer': ([criterion('The panel shows it.')],
+                            'criterion 1: no `Verify (code|agent|user):` line'),
+            'unknown-observer': ([criterion('Verify (robot): checks it.')],
+                                 "criterion 1: unknown observer 'robot'; use one of code, agent, user"),
+            'always-true': ([criterion('Verify (code): `true` passes.')], 'criterion 1: `true` cannot signal failure'),
+            'echo-only': ([criterion('Verify (code): `echo ok` passes.')], 'criterion 1: `echo ok` cannot signal failure'),
+            'or-true': ([criterion(f'Verify (code): `touch {ran}; make check || true` runs it.')],
+                        f'criterion 1: `touch {ran}; make check || true` masks failure with `|| true`'),
+            'or-colon': ([criterion('Verify (code): `make check || :` runs it.')],
+                         'criterion 1: `make check || :` masks failure with `|| :`'),
+            'or-exit-zero': ([criterion('Verify (code): `make check || exit 0` runs it.')],
+                             'criterion 1: `make check || exit 0` masks failure with `|| exit 0`'),
+            'semicolon-exit': ([criterion('Verify (code): `make check; exit 0` runs it.')],
+                               'criterion 1: `make check; exit 0` masks failure with `; exit 0`'),
+            'second-bad': ([criterion('Verify (code): `make check` runs it.'), criterion('Verify (agent): reads it.'),
+                            criterion('Verify (code): `pytest | true` runs it.')],
+                           'criterion 3: `pytest | true` masks failure with `| true`'),
+        }
+        for slug, (items, _) in bad.items():
+            ticket(slug, *items)
+        self.assertEqual(self.cli('good', '--lint').stdout, '')
+        for slug, (_, finding) in bad.items():
+            with self.subTest(slug=slug):
+                self.assertEqual(self.cli(slug, '--lint', code=1).stdout, f'{slug}/01: {finding}\n')
+        self.assertFalse(ran.exists(), 'lint ran a ticket command')
+        self.assertEqual(self.cli('--lint', code=1).stdout.count('\n'), len(bad))
+        for args in (('good', '--lint', '--check'), ('good', '--lint', '--counts'), ('nope', '--lint')):
+            with self.subTest(args=args):
+                self.cli(*args, code=2)
+        for slug in ('good', *bad):
+            self.cli(slug, '--check')
+
     def test_a_ready_ticket_names_its_branch_and_worktree(self):
         # The names come from the ticket's file name, not its heading, so the host takes them from the board.
         made = Path(self.cli('fx', '--new', 'Format money').stdout.strip())

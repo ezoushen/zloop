@@ -4,7 +4,7 @@
   next_tickets.py --repo /path/to/repo [slug] [--max-live N] [action]
 
 No action: JSON candidates. No slug: all workstreams. Other workstreams still hold locks.
-Actions: --board, --blockers, --factory, --counts, --check, --accept TICKET,
+Actions: --board, --blockers, --factory, --counts, --check, --lint, --accept TICKET,
          --can-verify TICKET, --delivery, --set TICKET status=VALUE (or worker=ID, start=SHA), --orchestrate.
 --set TICKET status=blocked also needs blocker=REASON, which the ticket's front matter keeps. Entering implementing
 records start: (the workstream branch head) when the ticket has none; start never changes once recorded. A passing
@@ -16,6 +16,9 @@ Only --set may be combined with --counts. --accept of a delegated ticket (its br
 needs the report a collected worker attempt of the workstream returned completed, unchanged since. It also runs the
 standing measurements (.scratch/<slug>/measurements.json) at the ticket head, in a clean checkout, and refuses a
 missing or worse value.
+--lint prints one line per acceptance criterion whose Verify line names no known observer (code, agent or user) or whose
+code command cannot signal failure (it only succeeds, or masks failure with `|| true`, `; exit 0` and the like); it
+never runs a command. Exit 0 when clean, 1 with findings, 2 for an invalid invocation.
 --blockers prints a workstream's failing-gate evidence (reports/blockers.json, written by run_check.py --blockers).
 --factory prints every workstream's phase, owner, blockers and live workers as JSON (schemas/factory.schema.json), whatever
 session asks, and writes nothing; it takes no slug.
@@ -640,6 +643,60 @@ def ticket_branch(slug, path):
     """A delegated ticket's branch: <slug>/<its ticket file's stem without NN->; its worktree turns the / into --, which
     title words never hold, so two workstreams never share one."""
     return f"{slug}/{path.stem.partition('-')[2] or path.stem}"
+
+
+OBSERVERS = ("code", "agent", "user")
+CANNOT_FAIL = {"true", ":", "echo", "printf"}  # Commands that succeed whatever they are given.
+
+
+def always_succeeds(tokens):
+    """Whether a command, split by shlex with punctuation, is a command that cannot fail."""
+    return bool(tokens) and (tokens[0] in CANNOT_FAIL or tokens[:2] == ["exit", "0"] or tokens[:2] == ["return", "0"])
+
+
+def masked_failure(command):
+    """Why `command` cannot signal failure, or None when it can, or when its shell syntax is too involved to say.
+    Reads the text only: a failing step followed by a `||` fallback, a `;` step, or a pipe into a command that cannot
+    fail, hides the failure; so does a command made of such steps alone."""
+    try:
+        tokens = shlex.shlex(command, posix=True, punctuation_chars=True)
+        tokens.whitespace_split = True
+        tokens = list(tokens)
+    except ValueError:
+        return None
+    steps, operators = [[]], []
+    for token in tokens:
+        if token in ("||", "&&", ";", "|", "&", ";;"):
+            operators.append(token)
+            steps.append([])
+        else:
+            steps[-1].append(token)
+    if any(op not in ("||", "&&", ";", "|") for op in operators) or len(steps) != len(operators) + 1:
+        return None
+    if all(always_succeeds(step) for step in steps):
+        return f"`{command}` cannot signal failure"
+    for before, step in zip(operators, steps[1:]):
+        if before in ("||", ";", "|") and always_succeeds(step):
+            return f"`{command}` masks failure with `{before} {' '.join(step)}`"
+    return None
+
+
+def lint(tickets):
+    """One finding per acceptance criterion with no known observer or a code check that cannot fail, as
+    (ticket, text). Reads the tickets' text only; no ticket command runs."""
+    found = []
+    for name, fm in sorted(tickets.items()):
+        section = check_receipts.acceptance_section((ROOT / fm["path"]).read_text())
+        for number, item in enumerate(check_receipts.acceptance_items(section or ""), 1):
+            verify = re.search(r"^\s*Verify \(([^)\n]*)\):[ \t]*(.*)$", item, re.M)
+            if not verify:
+                found.append((name, f"criterion {number}: no `Verify (code|agent|user):` line"))
+            elif verify[1] not in OBSERVERS:
+                found.append((name, f"criterion {number}: unknown observer {verify[1]!r}; use one of {', '.join(OBSERVERS)}"))
+            elif verify[1] == "code" and (command := re.search(r"`([^`\n]+)`", verify[2])):
+                if reason := masked_failure(command[1].strip()):
+                    found.append((name, f"criterion {number}: {reason}"))
+    return found
 
 
 def accept(tickets, name, accept_unclaimed=None):
@@ -1376,6 +1433,7 @@ def main(argv):
     parser.add_argument("--max-live", type=int)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--check", action="store_true")
+    actions.add_argument("--lint", action="store_true", help="reject criteria with no known observer or a check that cannot fail")
     actions.add_argument("--board", action="store_true")
     actions.add_argument("--accept", metavar="TICKET")
     actions.add_argument("--can-verify", metavar="TICKET")
@@ -1397,7 +1455,7 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.local_evidence is not None and not (args.delivery and args.slug):
         parser.error("--local-evidence requires --delivery and a workstream")
-    if args.counts and any((args.check, args.board, args.accept, args.can_verify, args.delivery, args.blockers, args.factory, args.orchestrate)):
+    if args.counts and any((args.check, args.lint, args.board, args.accept, args.can_verify, args.delivery, args.blockers, args.factory, args.orchestrate)):
         parser.error("--counts may only be combined with --set")
     if args.delivered_by and not args.accept:
         parser.error("--delivered-by goes with --accept")
@@ -1501,6 +1559,11 @@ def main(argv):
                 sys.exit(f"{args.set[0]}: set as asked; no counts while the board fails its check")
             print(counts({t: fm for t, fm in board.items() if t in selected}))
         return
+    if args.lint:
+        found = lint(selected)
+        for name, text in found:
+            print(f"{name}: {text}")
+        sys.exit(1 if found else 0)
     if not check(tickets, bool(args.accept)):
         sys.exit(1)
     if args.check:

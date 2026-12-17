@@ -179,15 +179,24 @@ def receipt(saved, phase, claim, snapshot, started_ns, finished_ns, log, output_
                 log_sha256=hashlib.sha256(log.read_bytes()).hexdigest())
 
 
+def acceptance_section(document):
+    """The text of a ticket's `## Acceptance criteria` section, or None."""
+    section = re.search(r'^## Acceptance criteria[ \t]*\n(.*?)(?=^## |\Z)', document, re.M | re.S)
+    return section[1] if section else None
+
+
+def acceptance_items(section):
+    """The checkbox items of an acceptance section, in order; criterion N is item N."""
+    return re.split(r'^\s*[-*] \[[ xX]\][ \t]+', section, flags=re.M)[1:]
+
+
 def criteria(path):
     """Read declared test claims and identify the canonical acceptance criteria."""
-    document = path.read_text()
-    section = re.search(r'^## Acceptance criteria[ \t]*\n(.*?)(?=^## |\Z)', document, re.M | re.S)
-    if not section:
+    section = acceptance_section(path.read_text())
+    if section is None:
         return {'criteria': None, 'claims': [], 'test_files': {}, 'problems': []}
     claims, test_files, problems = [], {}, []
-    items = re.split(r'^\s*[-*] \[[ xX]\][ \t]+', section[1], flags=re.M)
-    for number, item in enumerate(items[1:], 1):
+    for number, item in enumerate(acceptance_items(section), 1):
         if not re.search(r'^\s*Verify \(code\):', item, re.M):
             continue
         values = re.findall(r'^\s*Test claim:[ \t]*(.*)$', item, re.M)
@@ -203,7 +212,7 @@ def criteria(path):
             claims.append(claim)
             if files:
                 test_files[claim] = files[0].strip()
-    return {'criteria': hashlib.sha256(section[1].encode()).hexdigest(), 'claims': claims,
+    return {'criteria': hashlib.sha256(section.encode()).hexdigest(), 'claims': claims,
             'test_files': test_files, 'problems': problems}
 
 
