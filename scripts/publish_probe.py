@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Learn whether a run can publish its work before it does the work: `publish_probe.py <card>`.
 
-A human-confirmed local board in its supported main checkout with a commit and no remotes can deliver locally.
-Otherwise checks, from the repository holding the card's `.scratch/<slug>/` folder and without changing anything, local or
+A human-confirmed local board in its supported main checkout with a commit can deliver locally: automatically with no
+remotes, or with remotes when the card chooses `delivery: local`, which never touches the network. Otherwise checks, from the repository holding the card's `.scratch/<slug>/` folder and without changing anything, local or
 remote, that `origin` names a GitHub repository, that `git push --dry-run --no-verify` (no push hook runs) of the
 workstream branch (`HEAD` while the branch does not exist yet) to `origin` succeeds over the SSH command the user
 configured, else over `ssh -o BatchMode=yes`, and that GitHub grants write permission on the repository, which opening a
@@ -46,14 +46,18 @@ def probe(card):
     """Return success with the GitHub owner/repository or local, otherwise failure with its reason."""
     card = Path(card)
     repo, branch = card.resolve().parents[2], run_control.workstream_branch(card.parent)
+    managed = run_control.read(card)
+    fields = state_files.state_fields(managed['card_text'] if managed else card.read_text())
+    if fields.get('delivery') == 'local':
+        if state_files.local_eligible(card, fields):
+            return True, 'local'
+        return False, 'delivery: local needs a human-confirmed local board in its main checkout'
     try:
         remote = pr_safety.repository(cwd=repo)
     except human_intent.WaitingOnUser as error:
         # get-url exits 2 for a missing remote. Other lookup failures cannot select a local route.
         if not isinstance(error.__cause__, subprocess.CalledProcessError) or error.__cause__.returncode != 2:
             return False, 'origin is not a GitHub repository'
-        managed = run_control.read(card)
-        fields = state_files.state_fields(managed['card_text'] if managed else card.read_text())
         if state_files.local_eligible(card, fields):
             return True, 'local'
         return False, 'origin is not a GitHub repository'

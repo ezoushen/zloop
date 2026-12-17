@@ -356,8 +356,8 @@ class Confirm(unittest.TestCase):
                 ('confirmed-by: relayed()', 'Invalid confirmed-by: expected human or relayed(agent)'),
                 ('confirmed-by: <source>', 'Invalid confirmed-by: expected human or relayed(agent)'),
                 ('confirmed-by: human\nconfirmed-by: relayed(Grok Bot)', 'Duplicate confirmed-by in card State'),
-                ('delivery:', 'Invalid delivery: expected pr-only'),
-                ('delivery: local', 'Invalid delivery: expected pr-only'),
+                ('delivery:', 'Invalid delivery: expected pr-only or local'),
+                ('delivery: remote', 'Invalid delivery: expected pr-only or local'),
                 ('delivery: pr-only\ndelivery: pr-only', 'Duplicate delivery in card State')):
             with self.subTest(field=field):
                 card = DRAFT.replace('confirmed: no', f'confirmed: no\n{field}')
