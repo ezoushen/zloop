@@ -93,8 +93,8 @@ Hosted CI (`.github/workflows/ci.yml`) runs once per change: `pull_request`, and
 cancels the older run. `fast` runs the whole-repository doc check and the workflow contract test. `suite` runs the
 parity lane as 4 shards on `ubuntu-latest`; re-pick from the slowest units. `macos`
 runs the parity lane on the scripts that branch on `darwin` or reach `sandbox-exec`, even indirectly; `tests/test_ci_workflow.py` lists them.
-`minimum` installs dependencies and tests attestations and vectors on Python 3.9 and 3.10.
-It also tests the Instruction v2 adapter on 3.10. `ci-ok` passes only when all jobs succeed.
+`minimum` installs dependencies and tests attestations on Python 3.9 and 3.10.
+`ci-ok` passes only when all jobs succeed.
 
 Enable the Git hooks once per clone with `git config core.hooksPath .githooks`:
 - `pre-commit` (about a second) runs the doc checker on changed files and checks the
