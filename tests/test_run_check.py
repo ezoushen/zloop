@@ -475,6 +475,49 @@ class RunCheckTests(unittest.TestCase):
             kept = Path(f'{reused}.summary.json')
             self.assertFalse(kept.exists() and json.loads(kept.read_text())['exit_code'] == 0)
 
+    def test_failing_gate_records_board_blocker(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name) / 'repo'
+        subprocess.run(['git', 'init', '-q', '-b', 'main', str(repo)], check=True)
+        reports = repo / '.scratch' / 'ws' / 'reports'
+        reports.mkdir(parents=True)
+        record = reports / 'blockers.json'
+        board = [sys.executable, '-B', str(support.script('next_tickets.py')), '--repo', str(repo), 'ws', '--blockers']
+
+        def gate(name, *command):
+            return subprocess.run(
+                [sys.executable, str(RUNNER), '--timeout', '5', '--log', str(Path(tmp.name) / name), '--blockers', str(record),
+                 '--kind', 'gate', '--thread', 'thread-7', '--', *command], capture_output=True, text=True, timeout=10)
+
+        passing = gate('pass.log', sys.executable, '-c', 'print("fine")')
+        self.assertEqual(passing.returncode, 0, passing.stderr)
+        self.assertFalse(record.exists())
+        self.assertEqual(json.loads(subprocess.check_output(board, text=True)), {'blockers': []})
+
+        command = [sys.executable, '-c', 'import sys; print("broke"); sys.exit(3)']
+        failing = gate('fail.log', *command)
+        self.assertEqual(failing.returncode, 3, failing.stderr)
+        stored = json.loads(record.read_text())
+        log = str(Path(tmp.name) / 'fail.log')
+        self.assertEqual(stored, {'blockers': [{'kind': 'gate', 'command': command, 'exit': 3, 'log': log,
+                                                'thread': 'thread-7'}]})
+        schema = json.loads((support.ROOT / 'schemas/blockers.schema.json').read_text())
+        from jsonschema import Draft202012Validator
+        Draft202012Validator(schema).validate(stored)
+        self.assertIn('broke', Path(log).read_text())
+        self.assertEqual(json.loads(subprocess.check_output(board, text=True)), stored)
+
+        gate('fail-again.log', sys.executable, '-c', 'import sys; sys.exit(4)')
+        self.assertEqual([entry['exit'] for entry in json.loads(record.read_text())['blockers']], [3, 4])
+
+    def test_blocker_options_come_together_with_an_absolute_record(self):
+        for options in (['--blockers', '/x/blockers.json'], ['--kind', 'gate', '--thread', 't'],
+                        ['--blockers', 'rel.json', '--kind', 'gate', '--thread', 't']):
+            result = subprocess.run([sys.executable, str(RUNNER), '--timeout', '5', '--log', '/nonexistent/x.log',
+                                     *options, '--', 'true'], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_failed_check_retains_both_streams_and_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'check.log'

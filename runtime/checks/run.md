@@ -50,6 +50,10 @@ enabled, run required gates with `--classify-failure <absolute-session-decisions
 --assignment-id <assignment/attempt/check> --repo <canonical-project>` before `--`,
 with a new ID for each retry. A failed check then journals a hidden label; the
 summary gains `failure_cause` with its `status` and `decision_id`, never the label.
+A workstream gate adds `--blockers <absolute .scratch/slug/reports/blockers.json> --kind <gate> --thread <worker thread>`
+before `--`: a failing check appends `kind`, `command`, `exit` and `log` to that file
+([schema](../../schemas/blockers.schema.json)), a passing one writes nothing, and
+`next_tickets.py --repo <checkout> <slug> --blockers` prints the stored JSON.
 Use a new attempt path on retry; inspect the saved log
 instead of rerunning a build merely to expose output hidden by a filter.
 Keep commands and their completion waits owned through the actual result; a

@@ -12,6 +12,7 @@ import sys
 import time
 
 import check_receipts
+import state_files
 
 
 def stop_group(process):
@@ -51,11 +52,17 @@ def main():
                         help='phase output format, default: exact FAIL/PASS marker')
     parser.add_argument('--state', type=Path, help='absolute worker lifecycle state for a phase check')
     parser.add_argument('--attempt', help='worker attempt for a phase check')
+    parser.add_argument('--blockers', help='absolute blockers.json: record a failing check there as blocker evidence')
+    parser.add_argument('--kind', help='with --blockers: what the check gates')
+    parser.add_argument('--thread', help='with --blockers: the worker thread running the check')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if bool(args.classify_failure) != bool(args.assignment_id and args.repo) or (
             args.classify_failure and not os.path.isabs(args.classify_failure)):
         parser.error('--classify-failure takes an absolute journal, with --assignment-id and --repo')
+    if bool(args.blockers) != bool(args.kind and args.thread) or (
+            args.blockers and not os.path.isabs(args.blockers)):
+        parser.error('--blockers takes an absolute file, with --kind and --thread')
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('--timeout must be finite and greater than zero')
     if any(not value.strip() or '\n' in value or '\r' in value for value in args.require_output):
@@ -172,8 +179,22 @@ def main():
     if code and args.classify_failure:
         summary['failure_cause'] = classify(summary, args)
         keep(summary)
+    if code and args.blockers:
+        record_blocker(args.blockers, args.kind, command, code, summary['log'], args.thread)
     print(json.dumps(summary))
     return code
+
+
+def record_blocker(path, kind, command, code, log, thread):
+    """Append the failing check to the workstream's blocker evidence, schema: schemas/blockers.schema.json."""
+    with state_files.locked(path):
+        try:
+            with open(path) as stored:
+                record = json.load(stored)
+        except FileNotFoundError:
+            record = {'blockers': []}
+        record['blockers'].append({'kind': kind, 'command': command, 'exit': code, 'log': log, 'thread': thread})
+        state_files.write_atomic(path, json.dumps(record, indent=2) + '\n')
 
 
 def current_head(clean=False):

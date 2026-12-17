@@ -4,7 +4,7 @@
   next_tickets.py --repo /path/to/repo [slug] [--max-live N] [action]
 
 No action: JSON candidates. No slug: all workstreams. Other workstreams still hold locks.
-Actions: --board, --counts, --check, --accept TICKET,
+Actions: --board, --blockers, --counts, --check, --accept TICKET,
          --can-verify TICKET, --delivery, --set TICKET status=VALUE (or worker=ID, start=SHA), --orchestrate.
 --set TICKET status=blocked also needs blocker=REASON, which the ticket's front matter keeps. Entering implementing
 records start: (the workstream branch head) when the ticket has none; start never changes once recorded. A passing
@@ -16,6 +16,7 @@ Only --set may be combined with --counts. --accept of a delegated ticket (its br
 needs the report a collected worker attempt of the workstream returned completed, unchanged since. It also runs the
 standing measurements (.scratch/<slug>/measurements.json) at the ticket head, in a clean checkout, and refuses a
 missing or worse value.
+--blockers prints a workstream's failing-gate evidence (reports/blockers.json, written by run_check.py --blockers).
 --delivery names each failing field. --orchestrate [--autofix] records the calling session (its Herdr pane and host
 session IDs) and the repair authorization in .scratch/<slug>/reports/orchestrator.json for the stop hooks; with no slug
 only workstreams with active work (a live workstream branch, or a ticket not done), and it refuses a session it cannot
@@ -1349,6 +1350,7 @@ def main(argv):
     parser.add_argument("--local-evidence", help="bind --delivery to this local terminal's branch, SHA and result")
     actions.add_argument("--delivery", action="store_true", help="require done tickets and current review/E2E evidence")
     actions.add_argument("--set", nargs="+", metavar=("TICKET", "ASSIGNMENT"))
+    actions.add_argument("--blockers", action="store_true", help="print the workstream's failing-gate evidence")
     actions.add_argument("--orchestrate", action="store_true", help="bind this session as the workstreams' orchestrator")
     actions.add_argument("--new", metavar="TITLE", help="write the workstream's next ticket from the template")
     parser.add_argument("--blocked-by", action="append", default=[], metavar="TICKET", help="with --new")
@@ -1361,7 +1363,7 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.local_evidence is not None and not (args.delivery and args.slug):
         parser.error("--local-evidence requires --delivery and a workstream")
-    if args.counts and any((args.check, args.board, args.accept, args.can_verify, args.delivery, args.orchestrate)):
+    if args.counts and any((args.check, args.board, args.accept, args.can_verify, args.delivery, args.blockers, args.orchestrate)):
         parser.error("--counts may only be combined with --set")
     if args.delivered_by and not args.accept:
         parser.error("--delivered-by goes with --accept")
@@ -1386,6 +1388,14 @@ def main(argv):
     common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
     if root.returncode or Path(root.stdout.strip()).resolve() != ROOT or (ROOT / common.stdout.strip()).resolve() != ROOT / ".git":
         parser.error("--repo must name the main Git checkout, not a subdirectory or linked worktree")
+    if args.blockers:
+        if not args.slug:
+            parser.error("--blockers needs the workstream slug")
+        try:
+            print((ISSUES / args.slug / "reports" / "blockers.json").read_text(), end="")
+        except FileNotFoundError:
+            print(json.dumps({"blockers": []}))
+        return
     if args.delivery:  # The stop hold's reader, so another workstream's refused file or problem does not fail this one.
         board = judged()
         slugs = [args.slug] if args.slug else sorted({spec_of(t) for t in board[0]}.union(*(p.slugs for p in board[1])))
