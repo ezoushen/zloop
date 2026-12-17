@@ -1,9 +1,6 @@
 # Installation
 
 Requirements: Python **3.9+**, Git, Bash, and a Unix platform with `fcntl` (macOS/Linux).
-Instruction v2 verification and receipt handling require **Python 3.10+**. Use that
-interpreter to create the receiver's virtual environment and install `requirements.txt`.
-Python 3.9 installations skip WebAuthn and retain the existing plugin workflows.
 The plugin needs no other skill package: its methods ship in this tree.
 
 This is the maintained source tree. Package-manager cache copies are deployments;
@@ -160,8 +157,3 @@ dispatch requires the installed `subagent` tool (pi-subagents). See the
 [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents),
 [Claude plugin reference](https://code.claude.com/docs/en/plugins-reference),
 [Claude hooks](https://code.claude.com/docs/en/hooks).
-
-## Host-wide Instruction MCP
-
-The [receiver installation guide](instruction-mcp.md) covers separate OS identities,
-the restricted stdio launcher, host pairing, upgrade, checks and removal.

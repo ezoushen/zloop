@@ -138,14 +138,13 @@ class CIWorkflow(unittest.TestCase):
                          if MACOS_ONLY.search(path.read_text()) or path.name in INDIRECT_SANDBOX)
         self.assertEqual(in_lane, needing)
 
-    def test_minimum_plugin_and_receiver_versions(self):
+    def test_minimum_python_versions(self):
         minimum = self.job('minimum')
         self.assertIn('runs-on: ubuntu-24.04', minimum)
         self.assertIn("python: ['3.9', '3.10']", minimum)
         self.assertIn('python-version: ${{ matrix.python }}', minimum)
         self.assertIn('python -m pip install -r requirements.txt', self.commands(minimum))
         self.assertIn('python tests/test_attestations.py', self.commands(minimum))
-        self.assertIn("if: matrix.python == '3.10'\n        run: python tests/test_instruction_adapter.py", minimum)
 
     def test_ci_ok_passes_only_when_every_other_job_succeeded(self):
         # Rule: one stable check name that is red when any job failed, was cancelled or was skipped, and green only
