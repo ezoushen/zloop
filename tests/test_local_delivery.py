@@ -400,6 +400,24 @@ class LocalDelivery(GateRepo):
             dict(receipt, binding=dict(receipt['binding'], card=str(linked.resolve())))))
         self.assertFalse(state_files.local_eligible(linked, state_files.state_fields(live)))
 
+    def test_unconfirmed_explicit_local_card_fails_the_probe_offline(self):
+        # Rule: `delivery: local` without a valid human confirmation fails the probe, never downgrades and stays offline.
+        for mode in ('full', 'assume'):
+            with self.subTest(mode=mode):
+                self.explicit_local_card(mode=mode)
+                try:
+                    probed = self.command(sys.executable, support.script('publish_probe.py'), self.card, code=1).stdout
+                finally:
+                    self.git('remote', 'remove', 'origin')
+                self.assertRegex(probed, r'publish-probe: failed \S+Z delivery: local needs a human-confirmed local board')
+                self.assertNotIn('publish-route:', self.card.read_text())
+                self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
+        self.explicit_local_card(mode='assume')
+        assumed = self.card.read_bytes()
+        refused = self.cli('autopilot_card', 'confirm', self.card, '--words', 'go', '--confirmed-by', 'human', code=1)
+        self.assertIn('delivery: local', refused)
+        self.assertEqual(self.card.read_bytes(), assumed)
+
     def test_only_human_confirmation_binds_explicit_local_delivery(self):
         # Rule: only a person's native confirmation can choose local delivery; other sources are refused unchanged.
         self.explicit_local_card(mode='assume')
