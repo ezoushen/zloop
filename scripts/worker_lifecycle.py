@@ -967,6 +967,8 @@ def assign_test_claims(saved, card):
     if canonical is not None:
         sealed = dispatch_state.frozen(card, saved['attempt'])
         require(sealed, f"{saved['attempt']}: no acceptance freeze was sealed at dispatch; plan the dispatch again")
+        require(sealed['base'] == saved['head'],
+                f"{saved['attempt']}: the acceptance freeze was sealed at {sealed['base']}, not the assigned base {saved['head']}")
         assigned = check_receipts.criteria(canonical)
         saved['check_receipts'] = dict(assigned, ticket=str(canonical.resolve()), identity=uuid.uuid4().hex,
                                        freeze=sealed)

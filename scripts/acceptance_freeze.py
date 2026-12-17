@@ -1,13 +1,10 @@
 """Seal a ticket's acceptance contract at dispatch and check a returned diff against it.
 
-A freeze records each code criterion's `Verify` line (command and expected evidence), test claim and named test
-paths with the blobs they hold at the assigned base; verification reports an altered contract and any edited, removed
-or renamed frozen test, and lets added tests and implementation changes pass."""
-import ast
-from collections import Counter
-import copy
+A freeze records the acceptance section's digest, each code criterion's `Verify` line, test claim and named test
+paths, the assigned base, and the Git mode and blob each named path holds there. Verification refuses a changed
+contract, a commit not based on that base, and any byte, mode, removal or rename of a named path; it lets other
+tests, new named paths and implementation changes pass."""
 import hashlib
-import itertools
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -45,13 +42,6 @@ def acceptance_items(section):
     return re.split(r'^\s*[-*] \[[ xX]\][ \t]+', section, flags=re.M)[1:]
 
 
-def blob_at(root, rev, path):
-    """The bytes of `path` at `rev`, or None when that revision has no such file."""
-    found = subprocess.run(['git', '-C', str(root), 'cat-file', 'blob', f'{rev}:{path}'],
-                           capture_output=True, stdin=subprocess.DEVNULL)
-    return found.stdout if found.returncode == 0 else None
-
-
 def contract(document):
     """Each code criterion's frozen contract, from a ticket's text: the exact Verify line (its command and expected
     evidence), the test claim, and the repo-relative test paths it names (its Test file and the test files in its
@@ -71,76 +61,57 @@ def contract(document):
     return {'criteria': hashlib.sha256((section or '').encode()).hexdigest(), 'checks': checks}
 
 
+def entry_at(root, rev, path):
+    """`path`'s Git mode and object ID at `rev` as (mode, oid), or (None, None) when `rev` has no such path."""
+    found = git(root, 'ls-tree', '-z', rev, '--', path).decode()
+    if not found:
+        return None, None
+    details, _, name = found.rstrip('\0').partition('\t')
+    mode, _, oid = details.split()
+    return (mode, oid) if name == path else (None, None)
+
+
 def freeze(ticket, worktree):
-    """Seal a ticket's acceptance contract at the worktree's HEAD, its assigned base: each named test path keeps its
-    blob there, or None when the base lacks it."""
+    """Seal a ticket's acceptance contract at the worktree's HEAD, its assigned base: the digest of its whole
+    acceptance section, each criterion's contract, and each named path's Git mode and blob there (None when the base
+    lacks it)."""
     base = git(worktree, 'rev-parse', '--verify', 'HEAD').decode().strip()
     sealed = contract(Path(ticket).read_text())
     for check in sealed['checks']:
-        check['tests'] = [dict(path=path, blob=subprocess.run(
-            ['git', '-C', str(worktree), 'rev-parse', '--verify', '-q', f'{base}:{path}'],
-            capture_output=True, text=True).stdout.strip() or None) for path in check['tests']]
+        check['tests'] = [dict(path=path, **dict(zip(('mode', 'blob'), entry_at(worktree, base, path))))
+                          for path in check['tests']]
     return dict(schema=1, ticket=str(Path(ticket).resolve()), base=base, worktree=str(Path(worktree).resolve()),
                 **sealed)
 
 
-def members(source):
-    """A Python module's statements as a multiset of (scope, kind, nth same-named sibling, dump) entries; a class
-    contributes its header and, in its own scope, its members, so adding a member leaves the others' entries intact."""
-    found = Counter()
-
-    def walk(body, scope):
-        seen = Counter()
-        for node in body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                seen[node.name] += 1
-                header = copy.copy(node)
-                if isinstance(node, ast.ClassDef):
-                    header.body = []
-                found[(scope, node.name, seen[node.name], ast.dump(header))] += 1
-                if isinstance(node, ast.ClassDef):
-                    walk(node.body, f'{scope}{node.name}.')
-            else:
-                found[(scope, '', 0, ast.dump(node))] += 1
-
-    walk(ast.parse(source).body, '')
-    return found
-
-
-def changed_test(worktree, base_blob, head, path):
-    """Why a frozen test path no longer holds what dispatch froze at `head`, or None."""
-    current = blob_at(worktree, head, path)
-    original = subprocess.run(['git', '-C', str(worktree), 'cat-file', 'blob', base_blob], capture_output=True).stdout
-    if current is None:
-        return f'{path} was removed or renamed since dispatch'
-    if current == original:
-        return None
-    if path.endswith('.py'):
-        try:
-            if not members(original.decode()) - members(current.decode()):
-                return None  # Only additions: a frozen test's statements are all still there.
-        except (SyntaxError, ValueError):
-            pass
-    return f'{path} has frozen tests that changed since dispatch'
-
-
 def freeze_problems(sealed, head, ticket=None):
-    """What differs between the acceptance freeze and the ticket now and the tests at `head`: an altered command,
-    expected evidence or named test path, and an edited, removed or renamed frozen test. Added tests and
-    implementation changes pass."""
+    """What differs from the acceptance freeze: the ticket's acceptance section, command, expected evidence or named
+    paths changed since dispatch; a commit not based on the frozen base; a path the acceptance names that exists at
+    the base and now differs in any byte or mode, was removed or was renamed. A path the base lacks, and tests
+    outside the named paths, may be added."""
     try:
         required = ('schema', 'ticket', 'base', 'worktree', 'criteria', 'checks')
         if not isinstance(sealed, dict) or sealed.get('schema') != 1 or any(key not in sealed for key in required):
             return ['the acceptance freeze is unreadable']
-        now = contract(Path(ticket or sealed['ticket']).read_text())['checks']
+        problems = []
+        now = contract(Path(ticket or sealed['ticket']).read_text())
         then = [dict(check, tests=[entry['path'] for entry in check['tests']]) for check in sealed['checks']]
-        problems = [f'acceptance command or expected evidence of criterion {(a or b)["criterion"]} changed since dispatch'
-                    for a, b in itertools.zip_longest(then, now) if a != b]
+        if now['criteria'] != sealed['criteria'] or now['checks'] != then:
+            problems.append('acceptance criteria, command or expected evidence changed since dispatch')
+        root = sealed['worktree']
+        if subprocess.run(['git', '-C', root, 'merge-base', '--is-ancestor', sealed['base'], head],
+                          capture_output=True).returncode != 0:
+            problems.append(f'{head} is not based on the frozen base {sealed["base"]}')
+            return problems
         for check in sealed['checks']:
             for entry in check['tests']:
-                problem = entry['blob'] and changed_test(sealed['worktree'], entry['blob'], head, entry['path'])
-                if problem and problem not in problems:
-                    problems.append(problem)
+                if entry['blob'] is None:
+                    continue
+                current = entry_at(root, head, entry['path'])
+                if current == (None, None):
+                    problems.append(f'{entry["path"]} was removed or renamed since dispatch')
+                elif current != (entry['mode'], entry['blob']) and f'{entry["path"]} changed' not in problems:
+                    problems.append(f'{entry["path"]} changed since dispatch')
         return problems
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         return [f'cannot verify the acceptance freeze: {error}']

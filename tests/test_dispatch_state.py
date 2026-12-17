@@ -122,11 +122,13 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Dispatch state changed'):
             self.check()
 
-    VERIFY = ('      Verify (code): `python -m unittest tests/test_value.py` expects one passing test.\n'
-              '      Test claim: test_value.ValueTest.test_new\n')
+    VERIFY = ('      Expected evidence: one passing test per file.\n'
+              '      Verify (code): `python -m unittest tests/test_value.py tests/test_new.py` expects passing tests.\n'
+              '      Test claim: test_new.NewTest.test_new\n')
 
     def frozen_ticket(self, verify=VERIFY):
-        """A local ticket naming `tests/test_value.py`, committed at the base of worker a's worktree and then planned."""
+        """A local ticket naming `tests/test_value.py` and a new `tests/test_new.py`, committed at the base of worker
+        a's worktree and then planned."""
         ticket = support.ticket_file(self.repo, 'run/01')
         with ticket.open('a') as output:
             output.write('## Acceptance criteria\n- [ ] The product exposes its value.\n' + verify)
@@ -171,29 +173,43 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         freeze = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']
         Draft202012Validator(json.loads((support.ROOT / 'schemas/acceptance-freeze.schema.json').read_text())).validate(freeze)
         self.assertEqual(freeze['base'], base)
-        self.assertEqual([entry['path'] for check in freeze['checks'] for entry in check['tests']],
-                         ['tests/test_value.py'])
-        old_test = (worktree / 'tests/test_value.py').read_text()
-        added = old_test + '    def test_new(self): self.assertEqual(value, 2)\n'
-        legitimate = self.commit_in(worktree, 'implement', {'product.py': 'value = 2\n', 'tests/test_value.py': added,
-                                                              'tests/test_more.py': 'import unittest\n'})
+        self.assertEqual([(entry['path'], entry['blob'] is not None) for check in freeze['checks'] for entry in check['tests']],
+                         [('tests/test_new.py', False), ('tests/test_value.py', True)])
+        original = (worktree / 'tests/test_value.py').read_text()
+        new_test = 'import unittest\nfrom product import value\nclass NewTest(unittest.TestCase):\n' \
+                   '    def test_new(self): self.assertEqual(value, 2)\n'
+        legitimate = self.commit_in(worktree, 'implement', {
+            'product.py': 'value = 2\n', 'tests/test_new.py': new_test, 'tests/test_other.py': 'import unittest\n'})
         self.assertEqual(self.freeze_verdict(legitimate), (0, []))
-        weakened = self.commit_in(worktree, 'weaken', {'tests/test_value.py': added.replace('assertEqual(value, 1)', 'assertTrue(True)')})
-        code, problems = self.freeze_verdict(weakened)
-        self.assertEqual(code, 1)
-        self.assertRegex(' '.join(problems), 'tests/test_value.py.*changed')
-        removed = self.commit_in(worktree, 'remove', {'tests/test_value.py': old_test.replace(
-            '    def test_old(self): self.assertEqual(value, 1)\n', '')})
-        self.assertEqual(self.freeze_verdict(removed)[0], 1)
+        for name, files, reason in (
+                ('appended statement', {'tests/test_value.py': original + 'extra = 1\n'}, 'test_value.py changed'),
+                ('weakened test', {'tests/test_value.py': original.replace('assertEqual(value, 1)', 'pass')},
+                 'test_value.py changed')):
+            head = self.commit_in(worktree, name, files)
+            code, problems = self.freeze_verdict(head)
+            self.assertEqual(code, 1, name)
+            self.assertRegex(' '.join(problems), reason, name)
+            subprocess.run(['git', '-C', str(worktree), 'reset', '-q', '--hard', legitimate], check=True)
+        (worktree / 'tests/test_value.py').chmod(0o755)
+        self.assertEqual(self.freeze_verdict(self.commit_in(worktree, 'mode'))[0], 1)
+        subprocess.run(['git', '-C', str(worktree), 'reset', '-q', '--hard', legitimate], check=True)
+        subprocess.run(['git', '-C', str(worktree), 'rm', '-q', 'tests/test_value.py'], check=True)
+        removed = self.commit_in(worktree, 'remove')
+        self.assertRegex(' '.join(self.freeze_verdict(removed)[1]), 'test_value.py was removed or renamed')
+        subprocess.run(['git', '-C', str(worktree), 'reset', '-q', '--hard', legitimate], check=True)
         subprocess.run(['git', '-C', str(worktree), 'mv', 'tests/test_value.py', 'tests/test_renamed.py'], check=True)
-        renamed = self.commit_in(worktree, 'rename')
-        self.assertRegex(' '.join(self.freeze_verdict(renamed)[1]), 'tests/test_value.py.*(removed|renamed)')
+        self.assertEqual(self.freeze_verdict(self.commit_in(worktree, 'rename'))[0], 1)
+        unrelated = subprocess.check_output(['git', '-C', str(worktree), 'commit-tree', f'{legitimate}^{{tree}}',
+                                             '-m', 'unrelated'], text=True,
+                                            env=dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t',
+                                                     GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')).strip()
+        self.assertRegex(' '.join(self.freeze_verdict(unrelated)[1]), 'not based on the frozen base')
         text = ticket.read_text()
-        for change in ('python -m unittest', 'expects one passing test'):
+        for change in ('python -m unittest', 'expects passing tests', 'one passing test per file', 'test_new.NewTest'):
             ticket.write_text(text.replace(change, 'true #'))
             code, problems = self.freeze_verdict(legitimate)
-            self.assertEqual(code, 1)
-            self.assertRegex(' '.join(problems), 'command or expected evidence')
+            self.assertEqual(code, 1, change)
+            self.assertRegex(' '.join(problems), 'command or expected evidence', change)
         ticket.write_text(text)
         self.assertEqual(self.freeze_verdict(legitimate), (0, []))
 
@@ -585,7 +601,7 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
             'import unittest\nclass Old(unittest.TestCase):\n    def test_old(self): pass\n')
         self.worktree_git(item, 'add', 'tests/test_old.py')
         request = self.fixed_result(item)
-        self.assert_claim_refused(item, ticket, request, 'tests/test_old.py has frozen tests that changed since dispatch')
+        self.assert_claim_refused(item, ticket, request, 'tests/test_old.py changed since dispatch')
 
     def test_managed_acceptance_pairs_an_unchanged_unittest_after_a_new_test_file_is_added(self):
         ticket, item, claim, base = self.claimed_ticket()
@@ -883,7 +899,10 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
                                           json.loads(execution.read_text()), [])
         execution.write_text(json.dumps(routed))
         self.plan()
-        registration = self.lifecycle('record', self.registration(item))
+        wrong = self.lifecycle('record', self.registration(item))
+        self.assertEqual(wrong.returncode, 2, wrong.stdout)
+        self.assertIn('not the assigned base head-1', wrong.stderr)
+        registration = self.lifecycle('record', dict(self.registration(item), head=self.worktree_git(item, 'rev-parse', 'HEAD')))
         self.assertEqual(registration.returncode, 0, registration.stderr)
         request = self.completion(item)
         collected = self.lifecycle('collect', request, '--attempt', 'a/1')

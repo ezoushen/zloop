@@ -22,9 +22,10 @@
             "type": "array",
             "items": {
               "type": "object", "additionalProperties": false,
-              "required": ["path", "blob"],
+              "required": ["path", "mode", "blob"],
               "properties": {
                 "path": {"type": "string", "pattern": "^[^/\\u0000][^\\u0000]*$"},
+                "mode": {"type": ["string", "null"], "pattern": "^[0-7]{6}$"},
                 "blob": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"}
               }
             }

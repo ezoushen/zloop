@@ -37,11 +37,13 @@ python3 <plugin_root>/scripts/dispatch_state.py plan --card <card> \
   --expected-revision <revision> --input <batch.json>
 ```
 
-`plan` also seals each local ticket's acceptance contract, its `schemas/acceptance-freeze.schema.json`
-record: every code criterion's `Verify` line (command and expected evidence), its test claim and the
-named test paths, with the assigned base. Registration refuses a managed local ticket with no freeze. Acceptance
-verifies it at the returned head: an altered command, evidence or named path, or an edited, removed or renamed
-test in a named file, is refused; added tests and implementation changes pass. Check one yourself with
+`plan` also seals each local ticket's acceptance contract, the `schemas/acceptance-freeze.schema.json`
+record: the digest of its acceptance section, every code criterion's `Verify` line, test claim and named test
+paths, the assigned base, and the mode and blob each named path holds there. Registration refuses a managed local
+ticket with no freeze or one sealed at another base. Acceptance verifies it at the returned head: a changed
+criterion, command or expected evidence, a commit not based on the frozen base, or any byte, mode, removal or
+rename of a path the acceptance names is refused. Tests in other paths and new named files pass, so put the
+claimed test in a new file the criterion names. Check one yourself with
 `dispatch_state.py verify-freeze --card <card> --attempt <attempt> --head <sha>` (exit 1 lists the findings).
 
 Launch selected siblings through the active adapter without waiting for one another.
