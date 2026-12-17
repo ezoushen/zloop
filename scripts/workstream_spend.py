@@ -4,7 +4,6 @@
 import argparse
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import re
 import shlex
@@ -13,6 +12,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import outcomes  # noqa: E402
+import state_files  # noqa: E402
 
 
 FIELDS = ('responses', 'input', 'cache_write', 'cache_read', 'output')
@@ -459,13 +459,17 @@ SEVERITIES = ('critical', 'high', 'medium', 'low')
 
 def first_verification(evidence):
     """The first verification a result's evidence names: a check summary, or the log beside one, that is not a
-    test-first phase receipt (the red and green runs a worker keeps are exploratory). Returns (passed, path) with
-    passed None when that summary cannot be read, and None when the evidence names no verification."""
+    test-first phase receipt (the red and green runs a worker keeps are exploratory). A log with no summary beside it
+    is no verification. Returns (passed, path) with passed None when a named summary cannot be read, and None when
+    the evidence names no verification."""
     for value in evidence:
         path = Path(value)
         if not path.is_absolute():
             continue
-        path = path.with_name(path.name + '.summary.json') if path.suffix == '.log' else path
+        if path.suffix == '.log':
+            path = path.with_name(path.name + '.summary.json')
+            if not path.exists():
+                continue
         if not path.name.endswith('.summary.json'):
             continue
         try:
@@ -504,10 +508,10 @@ def factory_metrics(state, roots, hosts=(), since=None, until=None):
         elif kind == 'attribution' and payload['kind'] == 'repair-round':
             repairs[saved['assignment']] = repairs.get(saved['assignment'], 0) + payload['count']
         elif kind == 'result' and outcomes.needs_acceptance(saved.get('job')):
-            results.setdefault(saved['assignment'], payload.get('evidence', []))
+            results.setdefault(saved['assignment'], []).append(payload.get('evidence', []))
     verdicts = {'passed': [], 'failed': [], 'without_verification': [], 'unreadable_evidence': []}
     for ticket in tickets:
-        found = first_verification(results.get(ticket, []))
+        found = next((found for found in map(first_verification, results.get(ticket, [])) if found), None)
         bucket = ('without_verification' if found is None else 'unreadable_evidence' if found[0] is None
                   else 'passed' if found[0] else 'failed')
         verdicts[bucket].append(ticket)
@@ -540,19 +544,19 @@ def factory_metrics(state, roots, hosts=(), since=None, until=None):
             'horizon': horizon, 'coverage': {'gaps': gaps, 'missing': missing, 'unreadable_lines': unreadable}}
 
 
-def publish(path, document):
-    """Write the metrics file whole or not at all."""
-    temporary = path.with_name(path.name + '.tmp')
-    temporary.write_text(json.dumps(document, indent=2) + '\n')
-    os.replace(temporary, path)
+def publish(state, document):
+    """Write factory-metrics.json beside the state, whole or not at all, and never over the state itself."""
+    path = state.with_name('factory-metrics.json')
+    if path.resolve() == state.resolve():
+        raise ValueError('the state file may not be named factory-metrics.json')
+    state_files.write_atomic(path, json.dumps(document, indent=2) + '\n')
+    return path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('verb', nargs='?', choices=('report', 'factory-metrics'), default='report',
                         help='report (default) prints spend; factory-metrics writes the quality metrics file')
-    parser.add_argument('--output', type=Path,
-                        help='factory-metrics: the file to write, default factory-metrics.json beside the state')
     parser.add_argument('--state', type=Path, required=True, help="the workstream's workers.sqlite")
     parser.add_argument('--host', type=Path, action='append', default=[],
                         help='an orchestrator transcript (Claude, Codex or Pi); repeatable, needs --since/--until')
@@ -574,9 +578,7 @@ def main():
             if since >= until:
                 raise ValueError('--since must be before --until')
         if args.verb == 'factory-metrics':
-            output = args.output or args.state.with_name('factory-metrics.json')
-            publish(output, factory_metrics(args.state, roots, args.host, since, until))
-            print(output)
+            print(publish(args.state, factory_metrics(args.state, roots, args.host, since, until)))
         else:
             print(json.dumps(report(args.state, roots, args.host, since, until), indent=2))
     except (OSError, ValueError, sqlite3.Error) as error:

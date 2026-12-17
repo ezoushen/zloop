@@ -47,12 +47,12 @@ Every figure counts `responses`, fresh `input`, `cache_write`, `cache_read` and
 
 ## Factory quality metrics
 
-`factory-metrics` writes a schema-valid file ([schema](../../schemas/factory-metrics.schema.json)), by default
-`factory-metrics.json` beside the state, replacing it whole or not at all. It never touches the run card.
+`factory-metrics` writes `factory-metrics.json` beside the state, and nowhere else, valid against its
+[schema](../../schemas/factory-metrics.schema.json), replacing any earlier one whole or not at all. It never touches the run card.
 
 ```sh
 python3 /path/to/zloop/scripts/workstream_spend.py factory-metrics --state <workers.sqlite> \
-  [--host <transcript>...] --since <iso> --until <iso> [--output <file>]
+  [--host <transcript>...] --since <iso> --until <iso>
 ```
 
 - `findings`: recorded `review-defect` attributions by severity. Record one with
@@ -60,7 +60,8 @@ python3 /path/to/zloop/scripts/workstream_spend.py factory-metrics --state <work
   a severity counts as `unrated`.
 - `repairs`: recorded `repair-round` attributions per ticket assignment.
 - `first_pass_verification`: per ticket, the first check summary named in its first collected result's evidence,
-  a test-first phase receipt (red, green) excluded. `rate` is passed over passed plus failed. A ticket with no
+  a test-first phase receipt (red, green) excluded, searched across the ticket's collected results in order. A log
+  with no summary beside it is no verification. `rate` is passed over passed plus failed. A ticket with no
   such verification, or whose summary cannot be read, is listed apart and leaves the denominator; with no
   denominator `rate` is `null`.
 - `horizon`: with `--since` and `--until`, spend in two equal-elapsed-time halves, `[since, midpoint)` and

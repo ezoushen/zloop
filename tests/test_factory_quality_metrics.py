@@ -35,7 +35,7 @@ class FactoryQualityMetrics(unittest.TestCase):
         process = subprocess.run([sys.executable, '-B', str(spend.SCRIPT), 'factory-metrics', '--state',
                                   str(self.fixture.state), '--claude-root', str(self.fixture.claude),
                                   '--codex-root', str(self.fixture.codex), '--pi-root', str(self.fixture.pi),
-                                  '--output', str(self.output), *args], capture_output=True, text=True)
+                                  *args], capture_output=True, text=True)
         self.assertEqual(process.returncode, code, process.stdout + process.stderr)
         if code:
             return process.stderr
@@ -98,6 +98,29 @@ class FactoryQualityMetrics(unittest.TestCase):
         first = self.metrics()['first_pass_verification']
         self.assertEqual((first['denominator'], first['failed'], first['unreadable_evidence']),
                          (0, [], ['t1']))
+
+    def test_a_plain_log_is_skipped_and_the_earliest_verification_across_attempts_counts(self):
+        plain = self.root / 'wait.log'
+        plain.write_text('waiting\n')
+        self.fixture.attempt('t1/1', 't1', 'a', evidence=[str(plain), self.check('t1-real', 1)])
+        self.fixture.attempt('t2/1', 't2', 'b')  # Its first result ran no verification.
+        self.fixture.attempt('t2/2', 't2', 'c', evidence=[self.check('t2-real', 0)])
+        first = self.metrics()['first_pass_verification']
+        self.assertEqual((first['failed'], first['passed'], first['without_verification'], first['unreadable_evidence']),
+                         (['t1'], ['t2'], [], []))
+
+    def test_the_metrics_go_only_beside_the_state_and_never_over_it(self):
+        self.fixture.attempt('t1/1', 't1', 'a')
+        self.metrics()
+        self.assertEqual(self.output, self.fixture.state.with_name('factory-metrics.json'))
+        self.assertEqual(self.metrics('--output', str(self.root / 'autopilot.md'), code=2).count('--output'), 1)
+        self.assertFalse((self.root / 'autopilot.md').exists())
+        named = self.root / 'factory-metrics.json'
+        named.write_bytes(self.fixture.state.read_bytes())
+        process = subprocess.run([sys.executable, '-B', str(spend.SCRIPT), 'factory-metrics', '--state', str(named)],
+                                 capture_output=True, text=True)
+        self.assertEqual(process.returncode, 2, process.stdout)
+        self.assertEqual(named.read_bytes(), self.fixture.state.read_bytes())
 
     def test_the_default_report_is_unchanged_by_the_new_verb(self):
         self.fixture.attempt('t1/1', 't1', 'a')
