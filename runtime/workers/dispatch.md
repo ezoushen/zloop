@@ -41,14 +41,17 @@ python3 <plugin_root>/scripts/dispatch_state.py plan --card <card> \
 record: the digest of its acceptance section, every code criterion's `Verify` line, test claim and named test
 paths, the assigned base, and the mode and blob each named path holds there. Backticked Verify commands use POSIX
 shell quoting for literal paths. A `#` inside a word remains part of the filename. A pytest selector such as
-`tests/test_value.py::TestValue::test_old` freezes the file before `::`. When the command names tests through
+`tests/test_value.py::TestValue::test_old` freezes the file before `::`. A dotted unittest selector resolves to
+its tracked or declared module file under the command's working directory. When the command names tests through
 `..` or a literal `cd <dir> &&`, declare the claimed file on one `Test file:` line using its normalized path
 from the worktree root. Other resolved test paths in the same command are frozen automatically. For example,
 `cd tests && pytest ../tests/test_value.py test_support.py` can claim `Test file: tests/test_value.py` and
-freezes both files. A directory-local check that names no test file needs no declaration. If a named test's
-working directory cannot be resolved, run the check from the worktree root or use a literal directory in
-the command. Use `Test file:` to name the claimed file when it is selected dynamically. Planning refuses a
-blank code Verify line and identifies its criterion.
+freezes both files. Every inferred file must exist at the assigned base. Use the single `Test file:` declaration
+for a new file or to identify the claimed file when the command selects it dynamically. A directory-local check
+that names no test file needs no declaration. Write the Verify steps directly so planning can inspect them.
+Inline shell payloads such as `sh -c` and `eval` are refused. If a named test's working directory cannot be
+resolved, run the check from the worktree root or use a literal directory. Planning identifies the criterion
+when it refuses a blank code Verify line.
 Registration refuses a managed local ticket with no freeze or one sealed at another base.
 Acceptance verifies it at the returned head: a changed
 criterion, command or expected evidence, a commit not based on the frozen base, or any byte, mode, removal or

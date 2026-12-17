@@ -125,7 +125,8 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
 
     VERIFY = ('      Expected evidence: one passing test per file.\n'
               '      Verify (code): `python -m unittest tests/test_value.py tests/test_new.py` expects passing tests.\n'
-              '      Test claim: test_new.NewTest.test_new\n')
+              '      Test claim: test_new.NewTest.test_new\n'
+              '      Test file: tests/test_new.py\n')
 
     def frozen_ticket(self, verify=VERIFY, *, existing_test='tests/test_value.py', planned=True):
         """A local ticket naming `tests/test_value.py` and a new `tests/test_new.py`, committed at the base of worker
@@ -217,7 +218,8 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
 
     def test_pytest_selectors_protect_existing_files_but_allow_new_files(self):
         _, worktree, _ = self.frozen_ticket(
-            '''      Verify (code): `pytest "tests/test_value.py::ValueTest::test_old" tests/test_new.py::test_new`\n''')
+            '      Verify (code): `pytest "tests/test_value.py::ValueTest::test_old" tests/test_new.py::test_new`\n'
+            '      Test file: tests/test_new.py\n')
         added = self.commit_in(worktree, 'new test', {'tests/test_new.py': 'def test_new(): assert True\n'})
         self.assertEqual(self.freeze_verdict(added), (0, []))
         changed = self.commit_in(worktree, 'weaken old test', {'tests/test_value.py': 'def test_old(): pass\n'})
@@ -226,7 +228,8 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
     def test_literal_hash_in_a_pytest_selector_seals_the_tracked_file(self):
         path = 'tests/test_value#1.py'
         _, worktree, _ = self.frozen_ticket(
-            f'      Verify (code): `pytest {path}::ValueTest::test_old tests/test_new.py::test_new # tests/test_comment.py`\n',
+            f'      Verify (code): `pytest {path}::ValueTest::test_old tests/test_new.py::test_new # tests/test_comment.py`\n'
+            '      Test file: tests/test_new.py\n',
             existing_test=path)
         saved = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks'][0]['tests']
         self.assertEqual([(entry['path'], entry['blob'] is not None) for entry in saved],
@@ -292,7 +295,8 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
 
     def test_freeze_detects_cd_after_redirections_and_command_options(self):
         verify = '      Verify (code): `{} cd tests && pytest test_value.py::ValueTest::test_old`\n'
-        prefixes = ('2>/dev/null', '>/dev/null', 'command -p', '2>/dev/null command -p --')
+        prefixes = ('2>/dev/null', '>/dev/null', 'command -p', '2>/dev/null command -p --',
+                    'command builtin', 'builtin command -p')
         ticket, worktree, _ = self.frozen_ticket(verify.format(prefixes[0]), planned=False)
         original = ticket.read_text().split('      Verify (code):', 1)[0]
         for prefix in prefixes:
@@ -307,6 +311,44 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         checks = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks']
         self.assertEqual([[(test['path'], bool(test['blob'])) for test in check['tests']] for check in checks],
                          [[('tests/test_value.py', True)]] * len(prefixes))
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
+    def test_dispatch_refuses_unresolved_shell_checks(self):
+        pytest = 'pytest test_value.py::ValueTest::test_old'
+        verify = '      Verify (code): `{}`\n'
+        ticket, worktree, _ = self.frozen_ticket(verify.format(f'pushd tests && {pytest}'), planned=False)
+        original = ticket.read_text().split('      Verify (code):', 1)[0]
+        for command, reason in (
+            (f'pushd tests && {pytest}', 'cannot resolve the working directory'),
+            (f'. ./setup.sh && {pytest}', 'cannot resolve the working directory'),
+            (f'eval "cd tests" && {pytest}', 'inline shell'),
+            (f'sh -c "cd tests && {pytest}"', 'inline shell'),
+            (f'/bin/bash -lc "cd tests && {pytest}"', 'inline shell'),
+            (f'time cd tests && {pytest}', 'declare Test file: tests/test_value.py'),
+        ):
+            with self.subTest(command=command):
+                ticket.write_text(original + verify.format(command))
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.plan()
+        ticket.write_text(original + verify.format(f'pushd tests && {pytest}') + '      Test file: test_value.py\n')
+        with self.assertRaisesRegex(ValueError, 'cannot resolve the working directory'):
+            self.plan()
+        ticket.write_text(original + verify.format(f'time cd tests && {pytest}') + '      Test file: tests/test_value.py\n')
+        self.plan()
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
+    def test_test_paths_must_exist_at_the_base_or_be_declared(self):
+        ticket, worktree, _ = self.frozen_ticket(
+            '      Verify (code): `pytest test_value.py::ValueTest::test_old`\n', planned=False)
+        with self.assertRaisesRegex(ValueError, r'test path test_value.py is absent at the assigned base'):
+            self.plan()
+        ticket.write_text(ticket.read_text().replace('pytest test_value.py', 'pytest tests/test_value.py')
+                          + '      Test file: tests/test_new.py\n')
+        self.plan()
+        added = self.commit_in(worktree, 'add declared test', {'tests/test_new.py': 'def test_new(): assert True\n'})
+        self.assertEqual(self.freeze_verdict(added), (0, []))
         changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
         self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
 
@@ -334,6 +376,38 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
     def test_inline_code_is_not_a_test_path(self):
         _, _, base = self.frozen_ticket('      Verify (code): `cd tests && python3 -c "print(1.0)"`\n')
         check = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks'][0]
+        self.assertEqual(check['tests'], [])
+        self.assertEqual(self.freeze_verdict(base), (0, []))
+
+    def test_unittest_selector_freezes_the_actual_base_module(self):
+        ticket, worktree, _ = self.frozen_ticket(
+            '      Verify (code): `cd tests && python3 -m unittest test_value.ValueTest.test_old && '
+            'python3 -m unittest -- test_value.ValueTest.test_old`\n', planned=False)
+        original = ticket.read_text()
+        ticket.write_text(original + '      Test file: tests/test_value.ValueTest.test_old\n')
+        with self.assertRaisesRegex(ValueError, r'declare Test file: tests/test_value\.py'):
+            self.plan()
+        ticket.write_text(original + '      Test file: tests/test_value.py\n')
+        self.plan()
+        check = self.dispatch.frozen(self.card, 'a/1')['checks'][0]
+        self.assertEqual([(item['path'], bool(item['blob'])) for item in check['tests']], [('tests/test_value.py', True)])
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
+    def test_unittest_can_freeze_a_declared_new_module(self):
+        _, worktree, _ = self.frozen_ticket(
+            '      Verify (code): `cd tests && python3 -m unittest test_new.NewTest.test_new`\n'
+            '      Test file: tests/test_new.py\n')
+        check = self.dispatch.frozen(self.card, 'a/1')['checks'][0]
+        self.assertEqual(check['tests'], [{'path': 'tests/test_new.py', 'mode': None, 'blob': None}])
+        added = self.commit_in(worktree, 'add test module', {'tests/test_new.py': 'def test_new(): assert True\n'})
+        self.assertEqual(self.freeze_verdict(added), (0, []))
+
+    def test_unittest_filters_and_combined_python_flags_name_no_file(self):
+        _, _, base = self.frozen_ticket(
+            '      Verify (code): `cd tests && python3 -m unittest -k ValueTest.test_old && '
+            'python3 -Bm unittest -vk X.Y && python3 -Bc "print(1.0)"`\n')
+        check = self.dispatch.frozen(self.card, 'a/1')['checks'][0]
         self.assertEqual(check['tests'], [])
         self.assertEqual(self.freeze_verdict(base), (0, []))
 
