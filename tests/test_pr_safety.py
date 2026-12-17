@@ -475,6 +475,22 @@ print(json.dumps(reply))
         self.assertEqual((card.read_bytes(), record.read_bytes()), before)
         self.assertFalse(self.calls.exists())
 
+    def test_local_delivery_cannot_request_a_github_merge_grant(self):
+        card = support.run_card(self.root / '.scratch/local/autopilot.md', phase='pr', delivery='local',
+                                **{'confirmed-by': 'human', 'intent-thread': 'host-1'})
+        adopted = self.run_cli('run_control.py', 'adopt', str(card), '--source', 'confirmed')
+        self.assertEqual(adopted.returncode, 0, adopted.stderr)
+        before = card.read_bytes()
+        subprocess.run(['git', 'symbolic-ref', 'HEAD', 'refs/heads/feat/local'], cwd=self.root, check=True)
+        for target in (('--merge-pr', '12'), ('--merge-base', BASE)):
+            with self.subTest(target=target):
+                self.calls.unlink(missing_ok=True)
+                result = self.approve_resume(card, target=target)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
+                self.assertIn('delivery: local cannot authorize auto-merge', result.stderr)
+                self.assertEqual(card.read_bytes(), before)
+
     def test_managed_takeover_does_not_change_delivery_or_grant_without_required_checks(self):
         card = support.run_card(self.root / 'autopilot.md', phase='pr', **{'intent-thread': 'host-1'})
         self.assertEqual(self.run_cli('run_control.py', 'adopt', str(card), '--source', 'confirmed').returncode, 0)

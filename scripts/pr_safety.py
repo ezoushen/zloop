@@ -111,7 +111,9 @@ def required_checks(repo, base):
 
 
 def require_merge_authority(values):
-    """Keep relayed and attested confirmations and assume runs PR-only."""
+    """Refuse GitHub auto-merge when the delivery mode or confirmation forbids it."""
+    if values.get('delivery') == 'local':
+        raise WaitingOnUser('delivery: local cannot authorize auto-merge')
     confirmed_by = values.get('confirmed-by')
     if confirmed_by is not None:
         state_files.validate_confirmation_source(confirmed_by)

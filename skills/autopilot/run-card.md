@@ -83,7 +83,7 @@ resume: `autopilot --take-over` after <what the user must do>
 `confirmed-by:` and `delivery:` are optional State fields. Write each at most once.
 `delivery:` is `pr-only` or `local`. A run chooses `delivery: local` in the draft, before confirmation, to deliver
 locally in a repository that has remotes; without the field, only a repository with no remotes takes the local route.
-A failed GitHub probe never selects it.
+A failed GitHub probe never selects it. An explicit local card must pass a local probe and cannot grant auto-merge.
 <!-- rule-ref: pr.publish-probe-before-dispatch -->
 `publish-probe:` is an optional State field that `publish_probe.py <card>` writes, as
 `<ok|failed> <UTC time> <local, GitHub owner/repo or reason>`; `autopilot_card.py phase` enforces the

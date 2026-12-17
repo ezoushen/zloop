@@ -400,6 +400,21 @@ class LocalDelivery(GateRepo):
             dict(receipt, binding=dict(receipt['binding'], card=str(linked.resolve())))))
         self.assertFalse(state_files.local_eligible(linked, state_files.state_fields(live)))
 
+    def test_explicit_local_delivery_rejects_a_previous_github_probe(self):
+        self.explicit_local_card()
+        with self.card.open('a') as card:
+            card.write('publish-probe: ok 2026-12-17T00:00:00Z acme/widgets\n')
+        self.confirm()
+
+        for phase in ('dispatch', 'pr'):
+            with self.subTest(phase=phase):
+                reason = self.cli('autopilot_card', 'phase', self.card, phase, code=1)
+                self.assertIn('local publish probe has not passed', reason)
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+        self.cli('autopilot_card', 'phase', self.card, 'pr')
+        self.assertFalse(self.calls.exists())
+
     def test_unconfirmed_explicit_local_card_fails_the_probe_offline(self):
         # Rule: `delivery: local` without a valid human confirmation fails the probe, never downgrades and stays offline.
         for mode in ('full', 'assume'):

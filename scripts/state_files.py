@@ -106,9 +106,9 @@ def local_eligible(card, fields):
 
 
 def local_probe(fields, card):
-    """The route survives a damaged result or failed reprobe until a successful GitHub probe."""
+    """An explicit local choice wins; an inferred route survives until a successful GitHub probe."""
     probe = fields.get('publish-probe', '')
-    if fields.get('publish-route') in ('pending-local', 'local'):
+    if fields.get('delivery') == 'local' or fields.get('publish-route') in ('pending-local', 'local'):
         return True
     if re.fullmatch(r'ok \S+ [\w.-]+/[\w.-]+', probe):
         return False
