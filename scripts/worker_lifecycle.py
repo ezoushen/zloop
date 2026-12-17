@@ -508,13 +508,18 @@ def annotate(saved, kind, **fields):
 ATTRIBUTIONS = outcomes.METRICS
 
 
-def attribute(db, attempt, kind, count, evidence, incident_id=None, feedback=None):
+SEVERITIES = ('critical', 'high', 'medium', 'low')
+
+
+def attribute(db, attempt, kind, count, evidence, incident_id=None, feedback=None, severity=None):
     """Attribute a later quality signal to the collected attempt whose work it concerns."""
     require(kind in ATTRIBUTIONS, 'Attribution kind must be ' + ', '.join(ATTRIBUTIONS))
     require(type(count) is int and count > 0, 'Attribution count must be a positive integer')
     require(isinstance(evidence, list) and evidence and all(text(x) for x in evidence),
             'Attribution requires evidence references')
     feedback = feedback or {}
+    require(severity is None or kind == 'review-defect' and severity in SEVERITIES,
+            'Severity is one of ' + ', '.join(SEVERITIES) + ' and rates only a review-defect')
     require(not feedback or text(incident_id), 'Feedback links require a stable incident ID')
     require(not set(feedback) - {'failure_class', 'owner', 'check', 'negative_control'}
             and all(text(value) for value in feedback.values()), 'Invalid feedback links')
@@ -536,7 +541,8 @@ def attribute(db, attempt, kind, count, evidence, incident_id=None, feedback=Non
             db.execute('UPDATE events SET payload = ? WHERE id = ?', (json.dumps(payload), event_id))
         else:
             event_id = event(db, attempt, 'attribution', dict(kind=kind, count=count, evidence=evidence,
-                            **({'incident_id': incident_id} if incident_id else {}), **feedback))
+                            **({'incident_id': incident_id} if incident_id else {}),
+                            **({'severity': severity} if severity else {}), **feedback))
         signals = [json.loads(row[0]) for row in db.execute(
             "SELECT payload FROM events WHERE attempt = ? AND kind = 'attribution' ORDER BY id", (attempt,))]
     counts = {}
@@ -2581,6 +2587,7 @@ def main():
     parser.add_argument('--evidence', action='append', default=[])
     parser.add_argument('--kind', choices=tuple(ATTRIBUTIONS), help='attribute: the quality signal')
     parser.add_argument('--count', type=int, default=1, help='attribute: how many of that signal')
+    parser.add_argument('--severity', choices=SEVERITIES, help='attribute: how serious a review-defect is')
     parser.add_argument('--incident-id', help='attribute: stable ID for retries and later feedback links')
     parser.add_argument('--failure-class')
     parser.add_argument('--owner', help='owning contract reference')
@@ -2643,7 +2650,7 @@ def main():
                 require(text(args.attempt) and args.kind, 'Attribution requires --attempt and --kind')
                 result = attribute(db, args.attempt, args.kind, args.count, args.evidence, args.incident_id,
                                    {key: getattr(args, key) for key in ('failure_class', 'owner', 'check', 'negative_control')
-                                    if getattr(args, key)})
+                                    if getattr(args, key)}, args.severity)
             elif args.action == 'ack':
                 require(args.event_id is not None, 'Ack requires --event-id')
                 db.execute('BEGIN IMMEDIATE')

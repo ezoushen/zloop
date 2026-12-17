@@ -4,6 +4,7 @@
 import argparse
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -399,7 +400,9 @@ def grouped(responses, key):
     return {name: total(rows) for name, rows in sorted(groups.items(), key=lambda item: -total(item[1])['output'])}
 
 
-def report(state, roots, hosts=(), since=None, until=None):
+def gather(state, roots, hosts=(), since=None, until=None):
+    """What the report and the metrics both read: the state's attempts, each worker's responses by assignment and job,
+    the host's responses inside the window, and what could not be read."""
     db = sqlite3.connect(f'file:{state}?mode=ro', uri=True)
     attempts = [json.loads(row[0]) for row in db.execute('SELECT data FROM attempts ORDER BY id')]
     seen, workers, missing, unreadable = set(), {}, [], []
@@ -422,12 +425,17 @@ def report(state, roots, hosts=(), since=None, until=None):
             missing.append(dict(gap, reason='no transcript found'))
         responses = read(paths, unreadable)
         workers.setdefault((saved['assignment'], saved.get('job') or 'unknown'), []).extend(responses)
+    host = [response for path in hosts for response in host_reader(path)([path], unreadable)
+            if response['time'] and since <= timestamp(response['time']) < until]
+    return db, attempts, workers, host, missing, unreadable
+
+
+def report(state, roots, hosts=(), since=None, until=None):
+    db, attempts, workers, host, missing, unreadable = gather(state, roots, hosts, since, until)
     by_assignment, by_job = {}, {}
     for (assignment, job), responses in workers.items():
         by_assignment.setdefault(assignment, []).extend(responses)
         by_job.setdefault(job, []).extend(responses)
-    host = [response for path in hosts for response in host_reader(path)([path], unreadable)
-            if response['time'] and since <= timestamp(response['time']) < until]
     reverted = {row[0] for row in db.execute("SELECT attempt FROM events WHERE kind = 'attribution' "
                                              "AND json_extract(payload, '$.kind') = 'revert'")}
     accepted = sorted({saved['assignment'] for saved in attempts if saved.get('accepted')
@@ -446,8 +454,105 @@ def report(state, roots, hosts=(), since=None, until=None):
             'coverage': {'missing': missing, 'unreadable_lines': unreadable}}
 
 
+SEVERITIES = ('critical', 'high', 'medium', 'low')
+
+
+def first_verification(evidence):
+    """The first verification a result's evidence names: a check summary, or the log beside one, that is not a
+    test-first phase receipt (the red and green runs a worker keeps are exploratory). Returns (passed, path) with
+    passed None when that summary cannot be read, and None when the evidence names no verification."""
+    for value in evidence:
+        path = Path(value)
+        if not path.is_absolute():
+            continue
+        path = path.with_name(path.name + '.summary.json') if path.suffix == '.log' else path
+        if not path.name.endswith('.summary.json'):
+            continue
+        try:
+            summary = json.loads(path.read_text())
+            if 'tdd' in summary:
+                continue
+            return summary['exit_code'] == 0, path
+        except (OSError, ValueError, KeyError, TypeError):
+            return None, path
+    return None
+
+
+def half_of(response, since, midpoint, until):
+    """0 or 1 for the half of the horizon a response falls in, 'untimed' or 'outside' otherwise."""
+    if not response['time']:
+        return 'untimed'
+    moment = timestamp(response['time'])
+    return 'outside' if not since <= moment < until else int(moment >= midpoint)
+
+
+def factory_metrics(state, roots, hosts=(), since=None, until=None):
+    """Quality counts from recorded review defects, repair rounds and first verifications, and the same spend sources as
+    the report split into two equal-elapsed-time halves [since, midpoint) and [midpoint, until)."""
+    db, attempts, workers, host, missing, unreadable = gather(state, roots, hosts, since, until)
+    findings, gaps = dict.fromkeys((*SEVERITIES, 'unrated'), 0), []
+    by_attempt = {saved['attempt']: saved for saved in attempts}
+    tickets = sorted({saved['assignment'] for saved in attempts if outcomes.needs_acceptance(saved.get('job'))})
+    repairs = dict.fromkeys(tickets, 0)
+    first, results = {}, {}
+    for attempt, kind, payload in db.execute('SELECT attempt, kind, payload FROM events ORDER BY id'):
+        saved, payload = by_attempt.get(attempt), json.loads(payload)
+        if not saved:
+            continue
+        if kind == 'attribution' and payload['kind'] == 'review-defect':
+            findings[payload.get('severity', 'unrated')] += payload['count']
+        elif kind == 'attribution' and payload['kind'] == 'repair-round':
+            repairs[saved['assignment']] = repairs.get(saved['assignment'], 0) + payload['count']
+        elif kind == 'result' and outcomes.needs_acceptance(saved.get('job')):
+            results.setdefault(saved['assignment'], payload.get('evidence', []))
+    verdicts = {'passed': [], 'failed': [], 'without_verification': [], 'unreadable_evidence': []}
+    for ticket in tickets:
+        found = first_verification(results.get(ticket, []))
+        bucket = ('without_verification' if found is None else 'unreadable_evidence' if found[0] is None
+                  else 'passed' if found[0] else 'failed')
+        verdicts[bucket].append(ticket)
+    denominator = len(verdicts['passed']) + len(verdicts['failed'])
+    for bucket, text in (('without_verification', 'tickets have no first verification recorded'),
+                         ('unreadable_evidence', 'tickets name first verification evidence that cannot be read')):
+        if verdicts[bucket]:
+            gaps.append(f'{len(verdicts[bucket])} {text}: {", ".join(verdicts[bucket])}')
+    if not denominator:
+        gaps.append('first-pass rate has no denominator: no ticket has a readable first verification')
+    horizon = None
+    if since and until:
+        midpoint = since + (until - since) / 2
+        halves, counts = ([], []), {'untimed': 0, 'outside': 0}
+        for response in [response for responses in workers.values() for response in responses] + host:
+            where = half_of(response, since, midpoint, until)
+            (halves[where].append(response) if isinstance(where, int) else counts.__setitem__(where, counts[where] + 1))
+        bounds = ((since, midpoint), (midpoint, until))
+        horizon = {'since': since.isoformat(), 'midpoint': midpoint.isoformat(), 'until_exclusive': until.isoformat(),
+                   'halves': [{'from': a.isoformat(), 'until_exclusive': b.isoformat(), 'spend': total(rows)}
+                              for (a, b), rows in zip(bounds, halves)],
+                   'untimed_responses': counts['untimed'], 'outside_window_responses': counts['outside']}
+    else:
+        gaps.append('horizon missing: pass --since and --until to split spend into two halves')
+    return {'state': str(state), 'findings': {'by_severity': findings, 'total': sum(findings.values())},
+            'repairs': {'per_ticket': repairs, 'total': sum(repairs.values())},
+            'first_pass_verification': {'numerator': len(verdicts['passed']), 'denominator': denominator,
+                                        'rate': len(verdicts['passed']) / denominator if denominator else None,
+                                        **verdicts},
+            'horizon': horizon, 'coverage': {'gaps': gaps, 'missing': missing, 'unreadable_lines': unreadable}}
+
+
+def publish(path, document):
+    """Write the metrics file whole or not at all."""
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(json.dumps(document, indent=2) + '\n')
+    os.replace(temporary, path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('verb', nargs='?', choices=('report', 'factory-metrics'), default='report',
+                        help='report (default) prints spend; factory-metrics writes the quality metrics file')
+    parser.add_argument('--output', type=Path,
+                        help='factory-metrics: the file to write, default factory-metrics.json beside the state')
     parser.add_argument('--state', type=Path, required=True, help="the workstream's workers.sqlite")
     parser.add_argument('--host', type=Path, action='append', default=[],
                         help='an orchestrator transcript (Claude, Codex or Pi); repeatable, needs --since/--until')
@@ -460,11 +565,20 @@ def main():
     roots = {'claude': args.claude_root, 'codex': args.codex_root, 'pi': args.pi_root}
     try:
         since = until = None
-        if args.host:
+        if args.host and not (args.since and args.until):
+            raise ValueError('--host requires --since and --until')
+        if args.since or args.until:
             if not (args.since and args.until):
-                raise ValueError('--host requires --since and --until')
+                raise ValueError('--since and --until go together')
             since, until = timestamp(args.since), timestamp(args.until)
-        print(json.dumps(report(args.state, roots, args.host, since, until), indent=2))
+            if since >= until:
+                raise ValueError('--since must be before --until')
+        if args.verb == 'factory-metrics':
+            output = args.output or args.state.with_name('factory-metrics.json')
+            publish(output, factory_metrics(args.state, roots, args.host, since, until))
+            print(output)
+        else:
+            print(json.dumps(report(args.state, roots, args.host, since, until), indent=2))
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(2, f'{error}\n')
 
