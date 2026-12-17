@@ -165,3 +165,17 @@ def read_binding(path):
     except ValueError:
         pass
     return None, raw
+
+
+def binding_owner(binding):
+    """Who holds the workstream: the lease's owner, else (a binding from before leases) its first host session, else
+    its Herdr pane."""
+    return binding.get('owner') or (binding['sessions'][0] if binding['sessions'] else f"pane:{binding.get('pane')}")
+
+
+def held_by(binding, sessions, pane):
+    """Whether the session (its host session IDs and Herdr pane) is the binding's holder: a shared host session
+    decides, else the pane when either side records no session."""
+    if binding['sessions'] and sessions:
+        return bool(set(binding['sessions']) & set(sessions))
+    return bool(pane) and binding.get('pane') == pane

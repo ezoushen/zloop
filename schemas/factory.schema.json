@@ -14,8 +14,9 @@
           "terminal": {"type": ["string", "null"]},
           "owner": {
             "type": ["object", "null"], "additionalProperties": false,
-            "required": ["sessions", "pane"],
+            "required": ["name", "sessions", "pane"],
             "properties": {
+              "name": {"type": "string", "pattern": "\\S"},
               "sessions": {"type": "array", "items": {"type": "string"}},
               "pane": {"type": ["string", "null"]}
             }

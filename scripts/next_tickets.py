@@ -19,10 +19,11 @@ missing or worse value.
 --blockers prints a workstream's failing-gate evidence (reports/blockers.json, written by run_check.py --blockers).
 --factory prints every workstream's phase, owner, blockers and live workers as JSON (schemas/factory.schema.json), whatever
 session asks, and writes nothing; it takes no slug.
---delivery names each failing field. --orchestrate [--autofix] records the calling session (its Herdr pane and host
-session IDs) and the repair authorization in .scratch/<slug>/reports/orchestrator.json for the stop hooks; with no slug
-only workstreams with active work (a live workstream branch, or a ticket not done), and it refuses a session it cannot
-identify.
+--delivery names each failing field. --orchestrate [--autofix] [--take-over] publishes the calling session (its Herdr
+pane and host session IDs) and the repair authorization as the lease in .scratch/<slug>/reports/orchestrator.json for the
+stop hooks (schemas/orchestrator.schema.json): the holder's bind renews it, another owner's is refused unless --take-over
+transfers it; with no slug only workstreams with active work (a live workstream branch, or a ticket not done), and it
+refuses a session it cannot identify.
 
 Tickets: .scratch/<slug>/issues/NN-title.md, with restricted YAML front matter
 (key: scalar and key: [a, b]). Only the orchestrator changes machine state.
@@ -1324,18 +1325,40 @@ def write_fields(fm, fields, text):
     state_files.write_atomic(path, head + rest)
 
 
-def orchestrate(slug, autofix):
-    """Record the session running this command as the workstream's orchestrator, which the stop hooks hold: its Herdr
-    pane, the session IDs its hosts export (a host started inside another's shell inherits the outer one's), and
-    whether repairs are authorized until the review report records its own `autofix`. A later bind takes the workstream
-    over."""
-    binding = {"pane": os.environ.get("HERDR_PANE_ID"),
-               "sessions": worker_lifecycle.host_sessions(), "autofix": autofix}
+def orchestrate(slug, autofix, take_over):
+    """Publish the session running this command as the workstream's orchestrator, which the stop hooks hold, as a
+    lease (schemas/orchestrator.schema.json): its owner, its Herdr pane, the session IDs its hosts export (a host
+    started inside another's shell inherits the outer one's), whether repairs are authorized until the review report
+    records its own `autofix`, the heartbeat and a revision. The holder's bind renews it; another owner's is refused,
+    leaving the file as it was, unless `take_over` transfers it and records both owners. The read, the refusal and
+    the publication happen under one lock; nothing expires on its own. Returns the refusal, if any."""
+    pane, sessions = os.environ.get("HERDR_PANE_ID"), worker_lifecycle.host_sessions()
     path = ISSUES / slug / "reports" / "orchestrator.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    state_files.write_atomic(path, json.dumps(binding) + "\n")
-    print(f"{slug}: orchestrated by Herdr pane {binding['pane']}, host sessions {binding['sessions']}, "
-          f"autofix {str(autofix).lower()}")
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    with state_files.locked(path):
+        held, raw = state_files.read_binding(path)
+        if held is None and raw:
+            if not take_over:
+                return f"{slug}: {path} is not a whole binding; bind again with --take-over to replace it"
+        owner = sessions[0] if sessions else f"pane:{pane}"
+        lease = {"owner": owner, "sessions": sessions, "pane": pane, "autofix": autofix, "heartbeat": now,
+                 "revision": 1}
+        if held is not None:
+            lease["revision"] = (held["revision"] if isinstance(held.get("revision"), int) else 0) + 1
+            if state_files.held_by(held, sessions, pane):
+                lease["owner"] = state_files.binding_owner(held)
+                if "transfer" in held:
+                    lease["transfer"] = held["transfer"]
+            elif take_over:
+                lease["transfer"] = {"from": state_files.binding_owner(held), "to": owner,
+                                     "revision": lease["revision"], "at": now}
+            else:
+                return (f"{slug}: held by {state_files.binding_owner(held)} (revision {lease['revision'] - 1}); "
+                        "bind again with --take-over to transfer it")
+        state_files.write_atomic(path, json.dumps(lease) + "\n")
+    print(f"{slug}: orchestrated by {lease['owner']} (revision {lease['revision']}), Herdr pane {pane}, "
+          f"host sessions {sessions}, autofix {str(autofix).lower()}")
 
 
 def counts(tickets):
@@ -1370,6 +1393,7 @@ def main(argv):
     parser.add_argument("--touches", action="append", default=[], metavar="AREA", help="with --new")
     parser.add_argument("--counts", action="store_true")
     parser.add_argument("--autofix", action="store_true", help="with --orchestrate: repairs are authorized")
+    parser.add_argument("--take-over", action="store_true", help="with --orchestrate: transfer a workstream another owner holds")
     args = parser.parse_args(argv)
     if args.local_evidence is not None and not (args.delivery and args.slug):
         parser.error("--local-evidence requires --delivery and a workstream")
@@ -1463,8 +1487,9 @@ def main(argv):
                      or any(fm['status'] != 'done' for t, fm in selected.items() if spec_of(t) == slug)]
             if not slugs:
                 sys.exit('no selected workstream has work left to orchestrate')
-        for slug in slugs:
-            orchestrate(slug, args.autofix)
+        refused = [message for slug in slugs if (message := orchestrate(slug, args.autofix, args.take_over))]
+        if refused:
+            sys.exit("\n".join(refused))
         return
     if args.set:
         if len(args.set) < 2:

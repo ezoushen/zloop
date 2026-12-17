@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop orchestrator lease: .scratch/<slug>/reports/orchestrator.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["owner", "sessions", "pane", "autofix", "heartbeat", "revision"],
+  "properties": {
+    "owner": {"type": "string", "pattern": "\\S", "description": "who holds the workstream: its first host session, else pane:<id>"},
+    "sessions": {"type": "array", "items": {"type": "string"}},
+    "pane": {"type": ["string", "null"]},
+    "autofix": {"type": "boolean"},
+    "heartbeat": {"type": "string", "description": "UTC time of the last bind or renewal, ISO 8601"},
+    "revision": {"type": "integer", "minimum": 1, "description": "counts every publication of this file"},
+    "transfer": {
+      "type": "object", "additionalProperties": false, "required": ["from", "to", "revision", "at"],
+      "description": "the latest takeover; from is the owner it replaced",
+      "properties": {
+        "from": {"type": "string", "pattern": "\\S"}, "to": {"type": "string", "pattern": "\\S"},
+        "revision": {"type": "integer", "minimum": 1}, "at": {"type": "string"}
+      }
+    }
+  }
+}

@@ -180,12 +180,12 @@ class BoardCLI(unittest.TestCase):
         assert result.returncode == code, result.stdout + result.stderr
         return result
 
-    def orchestrate(self, **env):
+    def orchestrate(self, *flags, **env):
         """Bind a session through the board in this process, as `--orchestrate` does from the host's shell."""
         hosts = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID")
         with patch.dict(os.environ, {**dict.fromkeys(hosts, ""), **env}):
             support.load_script("next_tickets.py", "next_tickets_bind").main(
-                ["--repo", str(self.root), "fx", "--orchestrate"])
+                ["--repo", str(self.root), "fx", "--orchestrate", *flags])
 
     def test_new_writes_the_next_numbered_ticket_from_the_template(self):
         # A ticket file is one command, with the template's front matter and body (skills/refine/ticket-template.md)
@@ -505,7 +505,7 @@ class BoardCLI(unittest.TestCase):
         self.orchestrate(CLAUDE_CODE_SESSION_ID="host-1")
         before = path.read_bytes()
         with patch("os.replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
-            self.orchestrate(CLAUDE_CODE_SESSION_ID="host-2")
+            self.orchestrate("--take-over", CLAUDE_CODE_SESSION_ID="host-2")
         assert path.read_bytes() == before
         assert [p.name for p in path.parent.iterdir() if p.name != path.name and not p.name.endswith(".lock")] == []
 
@@ -516,13 +516,72 @@ class BoardCLI(unittest.TestCase):
         binding = json.loads((self.root / ".scratch/fx/reports/orchestrator.json").read_text())
         assert binding["sessions"] == ["opencode-1"], binding
 
-    def test_a_later_bind_takes_the_workstream_over_from_the_earlier_session(self):
-        # One orchestrator runs a workstream; the session that bound it before is no longer held at its stop.
+    def bind(self, slug, session, *flags, pane=None, code=0):
+        """`--orchestrate` through the normal command line, as one host session's shell runs it."""
+        hosts = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID", "HERDR_PANE_ID")
+        env = {key: value for key, value in os.environ.items() if key not in hosts}
+        env.update({"CLAUDE_CODE_SESSION_ID": session, **({"HERDR_PANE_ID": pane} if pane else {})})
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--repo", str(self.root), slug, "--orchestrate", *flags],
+                                capture_output=True, text=True, env=env)
+        assert result.returncode == code, result.stdout + result.stderr
+        return result
+
+    def test_orchestrator_lease_requires_explicit_transfer(self):
+        # Rule: a bind by another owner fails and leaves the lease's bytes alone; the same owner's bind renews it and
+        # --take-over transfers it, recording both owners and the new revision, which every reader then sees.
+        from jsonschema import Draft202012Validator
+        from datetime import datetime
+        schema = Draft202012Validator(json.loads((support.ROOT / "schemas/orchestrator.schema.json").read_text()))
         self.write_ticket("fx/01")
-        self.orchestrate(CLAUDE_CODE_SESSION_ID="host-1")
-        self.orchestrate(CODEX_SESSION_ID="host-2")
-        binding = json.loads((self.root / ".scratch/fx/reports/orchestrator.json").read_text())
-        assert binding["sessions"] == ["host-2"], binding
+        path = self.root / ".scratch/fx/reports/orchestrator.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"pane": "p1", "sessions": ["host-1"], "autofix": False}))  # A binding before leases.
+        self.bind("fx", "host-2", code=1)  # Not the legacy binding's session.
+        self.assertEqual(json.loads(path.read_text()), {"pane": "p1", "sessions": ["host-1"], "autofix": False})
+
+        self.bind("fx", "host-1", "--autofix", pane="p1")
+        first = json.loads(path.read_text())
+        schema.validate(first)
+        self.assertEqual({key: first[key] for key in ("owner", "sessions", "pane", "autofix", "revision")},
+                         {"owner": "host-1", "sessions": ["host-1"], "pane": "p1", "autofix": True, "revision": 1})
+        self.bind("fx", "host-1", pane="p1")
+        renewed = json.loads(path.read_text())
+        schema.validate(renewed)
+        self.assertEqual((renewed["owner"], renewed["revision"], renewed["autofix"]), ("host-1", 2, False))
+        self.assertLessEqual(datetime.fromisoformat(first["heartbeat"]), datetime.fromisoformat(renewed["heartbeat"]))
+
+        before = path.read_bytes()
+        refused = self.bind("fx", "host-2", code=1)
+        self.assertIn("fx: held by host-1 (revision 2); bind again with --take-over to transfer it", refused.stderr)
+        self.assertEqual(path.read_bytes(), before)
+
+        self.bind("fx", "host-2", "--take-over")
+        taken = json.loads(path.read_text())
+        schema.validate(taken)
+        self.assertEqual((taken["owner"], taken["sessions"], taken["revision"]), ("host-2", ["host-2"], 3))
+        self.assertIn("transfer", taken)
+        self.assertEqual({key: taken["transfer"][key] for key in ("from", "to", "revision")},
+                         {"from": "host-1", "to": "host-2", "revision": 3})
+        self.assertEqual(self.bind("fx", "host-2").stdout.count("host-2"), 2)  # Its renewal keeps the transfer record.
+        self.assertEqual(json.loads(path.read_text())["transfer"]["from"], "host-1")
+        factory = json.loads(self.cli("--factory").stdout)
+        self.assertEqual([row["owner"] for row in factory["workstreams"]],
+                         [{"name": "host-2", "sessions": ["host-2"], "pane": None}])
+        panel = support.load_script("panel_state.py", "panel_state_lease")
+        self.assertEqual([workstream.name for workstream in panel.tied(self.root, "host-2")], ["fx"])
+        self.assertEqual(list(panel.tied(self.root, "host-1")), [])
+
+        # Competing processes started together: the lock lets exactly one create the lease, the rest see it held.
+        self.write_ticket("fy/01")
+        procs = [subprocess.Popen([sys.executable, "-B", str(SCRIPT), "--repo", str(self.root), "fy", "--orchestrate"],
+                                  env={**os.environ, "CLAUDE_CODE_SESSION_ID": f"racer-{n}"},
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for n in range(8)]
+        outcomes = [(proc.communicate(), proc.returncode) for proc in procs]
+        winners = [n for n, (_, code) in enumerate(outcomes) if code == 0]
+        self.assertEqual(len(winners), 1, outcomes)
+        held = json.loads((self.root / ".scratch/fy/reports/orchestrator.json").read_text())
+        self.assertEqual((held["owner"], held["revision"]), (f"racer-{winners[0]}", 1))
+        self.assertTrue(all("held by" in streams[1] for streams, code in outcomes if code))
 
     def test_a_board_with_refused_files_exits_naming_the_first_of_them_alone(self):
         self.write_ticket('aa/01')
@@ -1391,10 +1450,10 @@ if {first!r} in sys.argv:
         Draft202012Validator(json.loads((support.ROOT / 'schemas/factory.schema.json').read_text())).validate(found)
         self.assertEqual(found, {'workstreams': [
             {'workstream': 'alpha', 'phase': 'dispatch', 'terminal': None,
-             'owner': {'sessions': ['S1'], 'pane': 'p1'}, 'blockers': [blocker], 'blockers_error': None,
+             'owner': {'name': 'S1', 'sessions': ['S1'], 'pane': 'p1'}, 'blockers': [blocker], 'blockers_error': None,
              'workers': [{'assignment': 'alpha/01', 'agent': 'builder', 'waiting': None}]},
             {'workstream': 'beta', 'phase': 'review', 'terminal': None,
-             'owner': {'sessions': ['S2'], 'pane': 'p2'}, 'blockers': [], 'blockers_error': None, 'workers': []},
+             'owner': {'name': 'S2', 'sessions': ['S2'], 'pane': 'p2'}, 'blockers': [], 'blockers_error': None, 'workers': []},
             {'workstream': 'gamma', 'phase': None, 'terminal': None, 'owner': None, 'blockers': [],
              'blockers_error': None, 'workers': []}]})
         panel = support.load_script('panel_state.py', 'panel_state_factory')

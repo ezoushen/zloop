@@ -105,13 +105,13 @@ def blocker_evidence(workstream):
 
 
 def owner_of(workstream):
-    """The sessions and Herdr pane running the workstream: its orchestrator binding, else the sessions its card names
-    (no pane), else None."""
+    """The owner, sessions and Herdr pane running the workstream: its orchestrator binding, else the sessions its card
+    names (first of them the owner, no pane), else None."""
     saved, _ = state_files.read_binding(workstream / 'reports' / state_files.BINDING)
     if saved is not None:
-        return {'sessions': saved['sessions'], 'pane': saved.get('pane')}
+        return {'name': state_files.binding_owner(saved), 'sessions': saved['sessions'], 'pane': saved.get('pane')}
     sessions = card_sessions(card_state(workstream / CARD))
-    return {'sessions': sessions, 'pane': None} if sessions else None
+    return {'name': sessions[0], 'sessions': sessions, 'pane': None} if sessions else None
 
 
 def factory(repo, now):
