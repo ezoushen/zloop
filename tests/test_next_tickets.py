@@ -1352,6 +1352,20 @@ if {first!r} in sys.argv:
         fields = front_matter.parse(path.read_text())
         self.assertEqual((fields['status'], fields['delivered_by']), ('done', [second]))
 
+    def test_a_failing_measurement_command_surfaces_through_the_board_blockers(self):
+        self.measured_ticket('echo recall 100; exit 3', extra='worker: thread:builder-9\n')
+        self.cli('inline', '--accept', 'inline/01', code=1)
+        blockers = json.loads(self.cli('inline', '--blockers').stdout)['blockers']
+        self.assertEqual(len(blockers), 1)
+        self.assertEqual({key: blockers[0][key] for key in ('kind', 'command', 'exit', 'thread')},
+                         {'kind': 'measurement', 'command': ['sh', '-c', 'echo recall 100; exit 3'], 'exit': 3,
+                          'thread': 'thread:builder-9'})
+        self.assertTrue(Path(blockers[0]['log']).read_text().startswith('recall 100'))
+        # The passing control adds no failure.
+        self.record_measurement('echo recall 100')
+        self.cli('inline', '--accept', 'inline/01')
+        self.assertEqual(len(json.loads(self.cli('inline', '--blockers').stdout)['blockers']), 1)
+
     def test_a_metric_worse_than_its_baseline_refuses_acceptance_and_names_it(self):
         # A measured regression is a refusal even when the report and branch are structurally fine.
         self.measured_ticket('echo recall 83')

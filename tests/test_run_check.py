@@ -511,12 +511,57 @@ class RunCheckTests(unittest.TestCase):
         gate('fail-again.log', sys.executable, '-c', 'import sys; sys.exit(4)')
         self.assertEqual([entry['exit'] for entry in json.loads(record.read_text())['blockers']], [3, 4])
 
-    def test_blocker_options_come_together_with_an_absolute_record(self):
-        for options in (['--blockers', '/x/blockers.json'], ['--kind', 'gate', '--thread', 't'],
-                        ['--blockers', 'rel.json', '--kind', 'gate', '--thread', 't']):
-            result = subprocess.run([sys.executable, str(RUNNER), '--timeout', '5', '--log', '/nonexistent/x.log',
-                                     *options, '--', 'true'], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 2, result.stderr)
+    def test_blocker_options_come_together_nonblank_with_an_absolute_record(self):
+        marker = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, marker)
+        ran = marker / 'ran'
+        command = ['sh', '-c', f'touch {ran}; exit 3']
+        groups = (['--blockers', '/x/blockers.json'], ['--kind', 'gate'], ['--thread', 't'],
+                  ['--kind', 'gate', '--thread', 't'], ['--blockers', '/x/b.json', '--kind', 'gate'],
+                  ['--blockers', '/x/b.json', '--thread', 't'], ['--blockers', 'rel.json', '--kind', 'gate', '--thread', 't'],
+                  ['--blockers', '/x/b.json', '--kind', ' ', '--thread', 't'],
+                  ['--blockers', '/x/b.json', '--kind', 'gate', '--thread', '\t'],
+                  ['--blockers', '/x/b.json', '--kind', '', '--thread', 't'])
+        for options in groups:
+            result = subprocess.run([sys.executable, str(RUNNER), '--timeout', '5', '--log', str(marker / 'x.log'),
+                                     *options, '--', *command], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, (options, result.stderr))
+            self.assertFalse(ran.exists() or (marker / 'x.log').exists(), options)
+
+    def test_unusable_blocker_evidence_keeps_the_gate_exit_and_summary(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        record = tmp / 'blockers.json'
+
+        def gate(name, code):
+            return subprocess.run(
+                [sys.executable, str(RUNNER), '--timeout', '5', '--log', str(tmp / name), '--blockers', str(record),
+                 '--kind', 'gate', '--thread', 't', '--', sys.executable, '-c', f'import sys; sys.exit({code})'],
+                capture_output=True, text=True, timeout=10)
+
+        for corrupt in ('{not json', '[]', '{"blockers": 1}'):
+            record.write_text(corrupt)
+            result = gate('a.log', 3)
+            self.assertEqual(result.returncode, 3, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary['exit_code'], 3)
+            self.assertIn(str(record), summary['blocker_error'])
+            self.assertIn('repair or remove', summary['blocker_error'])
+            self.assertEqual(json.loads((tmp / 'a.log.summary.json').read_text()), summary)
+            self.assertEqual(record.read_text(), corrupt)
+            (tmp / 'a.log').unlink()
+            (tmp / 'a.log.summary.json').unlink()
+        record.write_text('{"blockers": []}')
+        recovered = gate('b.log', 4)
+        self.assertEqual(recovered.returncode, 4)
+        self.assertNotIn('blocker_error', json.loads(recovered.stdout))
+        self.assertEqual([entry['exit'] for entry in json.loads(record.read_text())['blockers']], [4])
+        # A record that cannot be read is reported the same way.
+        record.unlink()
+        record.mkdir()
+        unreadable = gate('c.log', 5)
+        self.assertEqual(unreadable.returncode, 5)
+        self.assertIn('blocker_error', json.loads(unreadable.stdout))
 
     def test_failed_check_retains_both_streams_and_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -60,9 +60,10 @@ def main():
     if bool(args.classify_failure) != bool(args.assignment_id and args.repo) or (
             args.classify_failure and not os.path.isabs(args.classify_failure)):
         parser.error('--classify-failure takes an absolute journal, with --assignment-id and --repo')
-    if bool(args.blockers) != bool(args.kind and args.thread) or (
-            args.blockers and not os.path.isabs(args.blockers)):
-        parser.error('--blockers takes an absolute file, with --kind and --thread')
+    blocker_options = [args.blockers, args.kind, args.thread]
+    if any(value is not None for value in blocker_options) and (
+            not all(value and value.strip() for value in blocker_options) or not os.path.isabs(args.blockers)):
+        parser.error('--blockers takes an absolute file, with a nonblank --kind and --thread')
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('--timeout must be finite and greater than zero')
     if any(not value.strip() or '\n' in value or '\r' in value for value in args.require_output):
@@ -180,7 +181,13 @@ def main():
         summary['failure_cause'] = classify(summary, args)
         keep(summary)
     if code and args.blockers:
-        record_blocker(args.blockers, args.kind, command, code, summary['log'], args.thread)
+        try:
+            record_blocker(args.blockers, args.kind, command, code, summary['log'], args.thread)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            # The gate's own exit stands; the unusable evidence file is left as it is for the operator.
+            summary['blocker_error'] = (f'could not record the failure in {args.blockers} ({error!r}); '
+                                        'repair or remove that file, then rerun the gate')
+            keep(summary)
     print(json.dumps(summary))
     return code
 
@@ -191,6 +198,8 @@ def record_blocker(path, kind, command, code, log, thread):
         try:
             with open(path) as stored:
                 record = json.load(stored)
+            if not isinstance(record, dict) or not isinstance(record.get('blockers'), list):
+                raise ValueError('not a blockers record')
         except FileNotFoundError:
             record = {'blockers': []}
         record['blockers'].append({'kind': kind, 'command': command, 'exit': code, 'log': log, 'thread': thread})

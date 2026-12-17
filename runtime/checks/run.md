@@ -54,6 +54,8 @@ A workstream gate adds `--blockers <absolute .scratch/slug/reports/blockers.json
 before `--`: a failing check appends `kind`, `command`, `exit` and `log` to that file
 ([schema](../../schemas/blockers.schema.json)), a passing one writes nothing, and
 `next_tickets.py --repo <checkout> <slug> --blockers` prints the stored JSON.
+Acceptance's standing measurements pass these options themselves (`kind` measurement, the ticket's `worker` as
+`thread`). An unusable blockers file keeps the gate's exit; the summary names it in `blocker_error`.
 Use a new attempt path on retry; inspect the saved log
 instead of rerunning a build merely to expose output hidden by a filter.
 Keep commands and their completion waits owned through the actual result; a

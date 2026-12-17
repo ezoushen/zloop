@@ -819,7 +819,8 @@ def measurement_results(fm, ref, report):
     except OSError as error:
         return [f"cannot keep the measurement evidence: {error}"], []
     for number, entry in enumerate(entries, 1):
-        value, text = measure(entry, checkout, evidence / f"{number}.log")
+        blockers = (ISSUES / slug / "reports" / "blockers.json", str(fm.get("worker") or fm["ticket"]))
+        value, text = measure(entry, checkout, evidence / f"{number}.log", blockers)
         problem = not_the_head(branch, checkout, after=True)
         if problem:
             problems.append(problem)
@@ -926,8 +927,10 @@ def evidence_dir(slug, ticket_number, head):
     return path
 
 
-def measure(entry, checkout, log):
-    """Run one measurement command in checkout through the bounded runner, which keeps both streams in log.
+def measure(entry, checkout, log, blockers=None):
+    """Run one measurement command in checkout through the bounded runner, which keeps both streams in log and,
+    when the command fails, records it in the workstream's blockers file (blockers: its path and the worker thread;
+    a caller with no workstream passes none).
 
     (number, text as printed), or (None, why it has no value).
     """
@@ -935,6 +938,8 @@ def measure(entry, checkout, log):
     runner = Path(__file__).resolve().with_name("run_check.py")
     try:
         run = subprocess.run([sys.executable, "-B", str(runner), "--timeout", str(timeout), "--log", str(log),
+                              *(["--blockers", str(blockers[0]), "--kind", "measurement", "--thread", blockers[1]]
+                                if blockers else []),
                               "--", "sh", "-c", entry["command"]],
                              cwd=checkout, capture_output=True, text=True)
         summary = json.loads(run.stdout)
