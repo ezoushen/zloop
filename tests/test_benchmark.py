@@ -20,7 +20,9 @@ class PerformanceContract(unittest.TestCase):
                 'import subprocess, sys\nsubprocess.check_call([sys.executable, sys.argv[1]])\n')
             for name in ('status', 'rev-parse'):
                 (tests / f'test_{name}.py').write_text(
-                    f'import subprocess\nsubprocess.check_call(["git", "-C", ".", "{name}"])\n')
+                    'import subprocess\nfrom unittest.mock import patch\n'
+                    'with patch("builtins.print", side_effect=AssertionError):\n'
+                    f'    subprocess.check_call(["git", "-C", ".", "{name}"])\n')
             for args in (('init',), ('add', '.'), ('-c', 'user.name=t', '-c', 'user.email=t@example.org',
                                                     'commit', '-m', 'fixture')):
                 run('git', *args).check_returncode()

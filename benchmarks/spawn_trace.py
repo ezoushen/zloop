@@ -24,7 +24,7 @@ def record(event, args):
     else:
         return
     with open(os.environ['SPAWN_LOG'], 'a') as stream:
-        print(key, file=stream)
+        stream.write(key + '\n')
 
 
 sys.addaudithook(record)
