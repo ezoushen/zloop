@@ -65,13 +65,11 @@ only accepted ADRs bind, and a change that conflicts with one is raised, not wor
 
 ## Suite and hooks
 
-`python3 tests/run_all.py` runs every `tests/test_*.py` file as per-class units with the plugin environment's `.venv`
-and exits 1 on any failure; concurrent runs share one budget of CPU slots (`ZLOOP_TEST_SLOTS`,
-`ZLOOP_TEST_SLOT_DIR`), defaulting to the smaller of eight and the CPU count. A numeric cgroup v2
-quota in `/sys/fs/cgroup/cpu.max` further caps the default, rounded up. An explicit slot count wins. Named scripts
-(`python3 tests/run_all.py tests/test_a.py tests/test_b.py`) run alone the same way, for the tests a change touches;
-a path that is no `tests/test_*.py` script is refused. Tests are
-`unittest` cases, so one file, class or test runs on its own. The default suite needs
+`python3 tests/run_all.py` runs every `tests/test_*.py` as per-class units with the plugin
+`.venv` and exits 1 on failure. Runs share slots (`ZLOOP_TEST_SLOTS`, `ZLOOP_TEST_SLOT_DIR`).
+The default is the minimum of eight, CPU count and any numeric cgroup v2 quota
+(`/sys/fs/cgroup/cpu.max`, rounded up). Explicit slots win. Both runners accept named
+`tests/test_*.py` scripts and reject other paths. The default suite needs
 an installed `claude` for `test_claude_effort.py`, which runs it against a local fake
 API. Collection and test units each get a private temporary directory and fresh home,
 Codex and XDG directories. They start without host session IDs, Herdr and T3 variables.
@@ -79,7 +77,10 @@ Git discovery stops at the unit's private directory and finds fixture repositori
 created within it. The runner refuses a temporary path inside a Git worktree,
 including a symlink to one, and reports passed and failed script and unit counts.
 
-Run `.venv/bin/python tests/run_clean.py` for the full suite with a clean environment
+During repairs run only affected scripts, e.g. `.venv/bin/python tests/run_clean.py tests/test_pre_push.py`.
+Leave the full suite to pre-push. CI remains authoritative.
+
+`run_clean.py` uses a clean environment
 and a minimal PATH that keeps the caller's `git`, `claude` and `node` directories, in
 caller order, ahead of the system paths. When macOS selects `/usr/bin/git`, the runner puts the directory
 reported by `xcrun -f git` first for test processes. For individually executed tests,
@@ -109,10 +110,11 @@ Enable the Git hooks once per clone with `git config core.hooksPath .githooks`:
   and fails CI.
 - `commit-msg` holds each commit header to the [titles standard](../standards/titles.md); a refusal names the
   broken rule.
-- `pre-push` checks out each pushed commit into a temporary worktree and runs the
+- `pre-push` checks out each distinct pushed ref tip into a temporary worktree and runs the
   whole-repo doc check and the suite there, so the result is the pushed code's. Once 25 files changed since the
   last `audit/docs-*` tag it also prints that a [doc re-audit](doc-audit.md) is due; that notice never stops a push.
-  Commits the remote already has are not rerun; an older commit without the checker
+  It skips intermediate commits, unchanged refs and deletions. A new ref in a later push
+  rechecks the tip without a reuse marker. An older commit without the checker
   or suite is pushed with a warning. The checks run in a session of their own, without
   a terminal: Ctrl-C or any signal to the hook reaches them once, as the same signal,
   followed by TERM after 2 s and KILL after 5 s, and the temporary worktree is

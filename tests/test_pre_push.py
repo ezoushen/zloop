@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pre-push: the full checks on each pushed commit, in a temporary worktree."""
+"""pre-push: the full checks on each distinct pushed tip, in a temporary worktree."""
 from pathlib import Path
 import subprocess
 import unittest
@@ -44,6 +44,17 @@ class PrePush(HookRepo):
         self.assertIn('shared/guide.md:7: error link', blocked.stdout + blocked.stderr)
         self.assertIsNone(self.remote_head())
         self.assertEqual(len(git(self.root, 'worktree', 'list').splitlines()), 1)
+
+    def test_a_multicommit_push_checks_only_the_tip_and_a_later_push_checks_it_again(self):
+        self.assertEqual(self.commit().returncode, 0)
+        (self.root / 'shared/guide.md').write_text(GUIDE + '\nMore text.\n')
+        self.assertEqual(self.commit().returncode, 0)
+        tip = git(self.root, 'rev-parse', 'HEAD').strip()
+        git(self.root, 'branch', 'same')
+        for refs, count in ((('main', 'same'), 1), (('main:later',), 2)):
+            result = self.push(*refs)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual([run.split()[0] for run in self.suite_runs()], [tip] * count)
 
     def test_every_pushed_commit_is_tested_once_and_a_deletion_runs_nothing(self):
         self.assertEqual(self.commit().returncode, 0)
