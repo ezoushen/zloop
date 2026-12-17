@@ -32,7 +32,7 @@ known account users; `--max-live` sees this board's workers, not every service c
 | `--accept <ticket>` | structural evidence checks and standing measurements |
 | `--accept <ticket> --delivered-by <url>` (repeatable) | `gh` must report each PR merged with a merge commit and each CI run completed and successful; `status=done` asks again |
 | `--delivery` | the structural delivery gate, which names each failing field |
-| `--orchestrate` | bind the calling session as the workstream's orchestrator |
+| `--orchestrate` | bind the calling session as the workstream's orchestrator, a lease that another owner's bind leaves intact; `--take-over` transfers it |
 
 Read and judge the evidence after those checks.
 Ordinary issue history without machine ticket metadata is not enrolled in this

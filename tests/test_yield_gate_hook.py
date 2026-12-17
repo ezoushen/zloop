@@ -1733,7 +1733,7 @@ class DeliveryHold(GateRepo):
         # it, and the stop check holds the session the host then reports, and no other.
         for variable, host in (('CLAUDE_CODE_SESSION_ID', 'claude'), ('CODEX_SESSION_ID', 'codex'),
                                ('PI_SESSION_ID', None)):
-            self.bind(pane=None, **{variable: f'{variable}-1'})
+            self.bind(pane=None, take_over=True, **{variable: f'{variable}-1'})  # Each host takes the workstream over.
             self.assertEqual(self.check(pane=None, session=f'{variable}-1'), [self.gap()], variable)
             self.assertEqual(self.check(pane=None, session='other-1'), [], variable)
             if host:
@@ -2262,7 +2262,7 @@ class StaleTabs(HerdrWorkers):
         self.register()
         self.collect()
         binding = self.state.with_name('orchestrator.json')
-        rebind = f'python3 {ROOT}/scripts/next_tickets.py --repo {self.repo} workstream --orchestrate'
+        rebind = f'python3 {ROOT}/scripts/next_tickets.py --repo {self.repo} workstream --orchestrate --take-over'
         gap = f'{binding}: the orchestrator binding cannot be read; rebind with `{rebind}`'
         binding.write_text('{"pane": "w1:p1", "sessions": ["host-1"')
         self.assertEqual(self.check(pane='w1:p1'), [self.gap(), gap])
