@@ -266,6 +266,47 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
         self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
 
+    def test_freeze_detects_cd_after_assignments_and_adjacent_operators(self):
+        command = 'cd tests && pytest test_value.py::ValueTest::test_old test_new.py::test_new'
+        verify = '      Verify (code): `{}`\n'
+        ticket, worktree, _ = self.frozen_ticket(verify.format('CDPATH= ' + command), planned=False)
+        first = ticket.read_text()
+        second = first.replace('CDPATH= ' + command, f'true &&({command})')
+        for text in (first, second):
+            with self.subTest(command=text.split('Verify (code): ')[1].strip()):
+                ticket.write_text(text)
+                with self.assertRaisesRegex(ValueError, 'criterion 1:.*declare Test file:'):
+                    self.plan()
+        declared = '      Test file: tests/test_value.py\n      Test file: tests/test_new.py\n'
+        ticket.write_text(first + declared + '- [ ] Same checks in a subshell.\n'
+                          + verify.format(f'true &&({command})') + declared)
+        self.plan()
+        added = self.commit_in(worktree, 'add named test', {'tests/test_new.py': 'def test_new(): assert True\n'})
+        self.assertEqual(self.freeze_verdict(added), (0, []))
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
+    def test_cd_requires_the_exact_normalized_test_path(self):
+        ticket, worktree, _ = self.frozen_ticket(
+            '      Verify (code): `cd tests && pytest test_value.py::ValueTest::test_old`\n', planned=False)
+        original = ticket.read_text()
+        for wrong in ('test_value.py', 'pkg/tests/test_value.py'):
+            with self.subTest(wrong=wrong):
+                ticket.write_text(original + f'      Test file: {wrong}\n')
+                with self.assertRaisesRegex(ValueError, 'criterion 1:.*declare Test file: tests/test_value.py'):
+                    self.plan()
+        ticket.write_text(original.replace('pytest test_value.py', 'pytest ../tests/test_value.py')
+                          + '      Test file: tests/test_value.py\n')
+        self.plan()
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
+    def test_directory_local_check_without_a_named_test_can_be_planned(self):
+        _, _, base = self.frozen_ticket('      Verify (code): `cd tests && python -m compileall -q .`\n')
+        check = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks'][0]
+        self.assertEqual(check['tests'], [])
+        self.assertEqual(self.freeze_verdict(base), (0, []))
+
     def test_plan_refuses_blank_code_verification_without_writing_a_freeze(self):
         self.frozen_ticket('      Verify (agent): Observe the first result.\n'
                            '- [ ] The second result is verified.\n'

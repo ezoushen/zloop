@@ -5,6 +5,7 @@ paths, the assigned base, and the Git mode and blob each named path holds there.
 contract, a commit not based on that base, and any byte, mode, removal or rename of a named path; it lets other
 tests, new named paths and implementation changes pass."""
 import hashlib
+from itertools import chain
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
@@ -46,7 +47,11 @@ def acceptance_items(section):
 
 # Match raw words before unquoting. A hash inside a word is not a comment.
 SHELL_TOKEN = re.compile(
-    r"""(?P<comment>#[^\n]*)|(?P<operator>[();<>|&]+)|(?:[^\s();<>|&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
+    r"""(?P<comment>#[^\n]*)|(?P<operator>&&|\|\||;;|<<-?|<>|<&|>&|>>|>\||[();<>|&])"""
+    r"""|(?:[^\s();<>|&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
+SHELL_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z_0-9]*=')
+COMMAND_PREFIX = {'command', 'builtin', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '{', '!'}
+SHELL_LIST = {'&&', '||', ';', ';;', '|', '&', '(', ')'}
 
 
 def shell_tokens(command):
@@ -64,17 +69,44 @@ def shell_tokens(command):
         raise ValueError('incomplete shell word')
 
 
-def changes_directory(tokens):
-    """Recognize a shell list that invokes cd. The directory to resolve its later paths in can depend on the shell."""
-    at_command = True
-    for word, operator in tokens:
-        if operator:
-            at_command = word in ('&&', '||', ';', '|', '&', '(')
-        elif at_command:
-            if word == 'cd':
-                return True
-            at_command = word in ('command', 'builtin', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '{', '!')
-    return False
+def literal_directory(directory, operands):
+    """Resolve one literal POSIX cd operand within the worktree, if its starting directory is known."""
+    if operands[:1] in (['--'], ['-L']):
+        operands = operands[1:]
+    if (directory is None or len(operands) != 1 or operands[0].startswith(('/', '-', '~'))
+            or re.search(r'[$*?\[]', operands[0]) or not operands[0]):
+        return None
+    destination = posixpath.normpath(posixpath.join(directory, operands[0]))
+    return None if PurePosixPath(destination).parts[:1] == ('..',) else destination
+
+
+def commands_with_directory(command):
+    """Yield simple steps and their directory. A literal cd followed by && fixes the directory on that success path.
+    Parentheses isolate the working directory. Other joins after a change can leave the directory unknown."""
+    directory, scopes, words = '', [], []
+    for word, operator in chain(shell_tokens(command), [(';', True)]):
+        if not operator:
+            words.append(word)
+            continue
+        if word not in SHELL_LIST:
+            continue
+        if words:
+            first = next((i for i, token in enumerate(words)
+                          if token not in COMMAND_PREFIX and not SHELL_ASSIGNMENT.match(token)), len(words))
+            prefix, step = words[:first], words[first:]
+            words = []
+            if step[:1] == ['cd']:
+                direct = '!' not in prefix and not any(token.startswith('CDPATH=') and token != 'CDPATH='
+                                                        for token in prefix)
+                directory = literal_directory(directory, step[1:]) if word == '&&' and direct else None
+            elif step:
+                yield step, directory
+        if word == '(':
+            scopes.append(directory)
+        elif word == ')' and scopes:
+            directory = scopes.pop()
+        elif word not in ('&&', ')') and directory != '':
+            directory = None
 
 
 def contract(document):
@@ -95,25 +127,24 @@ def contract(document):
                     if valid_test_file(line.strip())}
         named = declared.copy()
         for command in re.findall(r'`([^`\n]+)`', verification):
-            tokens = list(shell_tokens(command))
-            moved = changes_directory(tokens)
-            if moved and not declared:
-                raise ValueError(f'criterion {number}: cd makes test paths ambiguous; declare Test file: paths from the worktree root')
-            for word, operator in tokens:
-                if operator:
-                    continue
-                filename, selector, _ = word.partition('::')
-                path = PurePosixPath(filename)
-                normalized = posixpath.normpath(path.as_posix())
-                if not (valid_test_file(normalized) or (moved and selector and path.suffix and not path.is_absolute())):
-                    continue
-                if moved:
-                    if not any(candidate == normalized or candidate.endswith('/' + normalized) for candidate in declared):
-                        raise ValueError(f'criterion {number}: ambiguous test path {path} after cd; declare Test file: path from the worktree root')
-                    continue
-                if '..' in path.parts and normalized not in declared:
-                    raise ValueError(f'criterion {number}: ambiguous test path {path}; declare Test file: {normalized}')
-                named.add(normalized)
+            for step, directory in commands_with_directory(command):
+                for word in step:
+                    filename, selector, _ = word.partition('::')
+                    path = PurePosixPath(filename)
+                    direct = valid_test_file(posixpath.normpath(path.as_posix()))
+                    if path.is_absolute() or filename.startswith('-'):
+                        continue
+                    if directory is None:
+                        if direct or (selector and path.suffix):
+                            raise ValueError(f'criterion {number}: cannot resolve the working directory for {path}; '
+                                             'use a literal cd followed by && or run from the worktree root')
+                        continue
+                    normalized = posixpath.normpath(posixpath.join(directory, filename))
+                    if not (direct or (directory and path.suffix and valid_test_file(normalized))):
+                        continue
+                    if (directory or '..' in path.parts) and normalized not in declared:
+                        raise ValueError(f'criterion {number}: ambiguous test path {path}; declare Test file: {normalized}')
+                    named.add(normalized)
         checks.append(dict(criterion=number, verify=verification, claim=claim[0].strip() if len(claim) == 1 else '',
                            tests=sorted(named)))
     return {'criteria': hashlib.sha256((section or '').encode()).hexdigest(), 'checks': checks}
