@@ -38,7 +38,9 @@ atomic-write staging file. Durable files under a directory ending in `.lock` are
 ([schema](../../schemas/handoff.schema.json)). Pack while writers are idle. The receiver runs
 `run_control.py verify <card>`: it prints `ok`, `stale`, `changed`, `missing` and `extra` and exits 1
 unless the revision matches and no file differs. A symlink in scope or a manifest path outside that scope exits 2.
-This includes empty or dangling symlinks at either optional directory root.
+This includes empty or dangling symlinks at either optional directory root. Missing `issues/` or
+`reports/` directories are allowed. An error listing either directory or a nested reports directory
+exits 2 and leaves the previous manifest intact.
 
 For an actual user pause, use the bound host's native conversation record:
 

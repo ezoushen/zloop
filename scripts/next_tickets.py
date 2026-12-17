@@ -51,6 +51,7 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import acceptance_freeze  # noqa: E402
 import capability_probe  # noqa: E402
 import check_receipts  # noqa: E402
 import factory_state  # noqa: E402
@@ -651,7 +652,7 @@ EXACT_SUCCESS = (["true"], [":"], ["exit", "0"], ["return", "0"])  # The only st
 
 
 def always_succeeds(tokens, strict=False):
-    """Whether a command, split by shlex with punctuation, is one that cannot fail. `strict` recognizes only the exact
+    """Whether a command, split into words, is one that cannot fail. `strict` recognizes only the exact
     steps of EXACT_SUCCESS, for text that may be prose; otherwise also `echo ...` and a `printf` whose words hold no `%`
     conversion (`printf '%d' nope` fails)."""
     if strict:
@@ -665,22 +666,20 @@ def masked_failure(command, strict=False):
     Follow both success and failure through simple POSIX lists. Unknown commands can do either. `strict` is for
     unquoted text, which prose may be."""
     try:
-        tokens = shlex.shlex(command, posix=True, punctuation_chars=True)
-        tokens.whitespace_split = True
-        tokens = list(tokens)
+        tokens = list(acceptance_freeze.shell_tokens(command))
     except ValueError:
         return None
-    if tokens[-1:] == [";"]:
+    if tokens[-1:] == [(";", True)]:
         tokens.pop()
     steps, operators = [[]], []
-    for token in tokens:
-        if token in ("||", "&&", ";", "|"):
+    for token, operator in tokens:
+        if not operator:
+            steps[-1].append(token)
+        elif token in ("||", "&&", ";", "|"):
             operators.append(token)
             steps.append([])
-        elif re.fullmatch(r"[();<>|&]+", token):
-            return None
         else:
-            steps[-1].append(token)
+            return None
     if not all(steps):
         return None
     if any(step[0] in ("set", "trap", "eval", "exec") for step in steps):
@@ -715,7 +714,7 @@ def masked_failure(command, strict=False):
 
 
 def lint(tickets):
-    """One finding per acceptance criterion with no known observer or a code check that cannot fail, as
+    """One finding per criterion with no known observer or a blank or always-successful code check, as
     (ticket, text). Reads the tickets' text only; no ticket command runs."""
     found = []
     for name, fm in sorted(tickets.items()):
@@ -726,6 +725,8 @@ def lint(tickets):
                 found.append((name, f"criterion {number}: no `Verify (code|agent|user):` line"))
             elif verify[1] not in OBSERVERS:
                 found.append((name, f"criterion {number}: unknown observer {verify[1]!r}; use one of {', '.join(OBSERVERS)}"))
+            elif verify[1] == "code" and not verify[2].strip():
+                found.append((name, f"criterion {number}: blank Verify (code)"))
             elif verify[1] == "code":
                 command = re.search(r"`([^`\n]+)`", verify[2])
                 reason = masked_failure(command[1].strip()) if command else masked_failure(verify[2].strip(), strict=True)

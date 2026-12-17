@@ -345,6 +345,31 @@ class RunControl(unittest.TestCase):
                         path.unlink()
         self.assertEqual(self.handoff('verify').returncode, 0)
 
+    def test_handoff_refuses_unreadable_directories_and_preserves_the_manifest(self):
+        if os.geteuid() == 0:
+            self.skipTest('root can read directories regardless of their mode')
+        for name in ('issues/01.md', 'reports/root.json', 'reports/archive/state.json'):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('initial state')
+        self.assertEqual(self.handoff('pack').returncode, 0)
+        manifest = self.root / 'handoff.json'
+        before = manifest.read_bytes()
+        for name in ('reports/archive', 'reports', 'issues'):
+            for action in ('pack', 'verify'):
+                with self.subTest(directory=name, action=action):
+                    path = self.root / name
+                    path.chmod(0)
+                    try:
+                        result = self.handoff(action)
+                        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                        self.assertIn(str(path), result.stderr)
+                        self.assertEqual(manifest.read_bytes(), before)
+                    finally:
+                        path.chmod(0o755)
+                manifest.write_bytes(before)
+        self.assertEqual(self.handoff('verify').returncode, 0)
+
     def test_interrupted_reconciliation_archives_manual_edit_only_once(self):
         self.control.adopt(self.card, 'confirmed run')
         canonical = self.card.read_bytes()

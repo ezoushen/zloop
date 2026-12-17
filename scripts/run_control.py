@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -199,19 +200,38 @@ def handoff_inventory(card):
     root = Path(card).parent
     if Path(card).name != CARD_NAME:
         raise ValueError(f'Handoff needs the workstream card {CARD_NAME}')
+
+    def raise_listing_error(error):
+        raise error
+
+    paths = [CARD_NAME, 'ledger.md']
     for directory in ('issues', 'reports'):
-        if (root / directory).is_symlink():
+        directory_path = root / directory
+        try:
+            mode = directory_path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(mode):
             raise ValueError(f'Handoff refuses a symlink: {directory}')
-    paths = [CARD_NAME, 'ledger.md'] + [f'issues/{ticket.name}' for ticket in (root / 'issues').glob('*.md')]
-    for directory, names, files in os.walk(root / 'reports'):
-        relative = Path(directory).relative_to(root)
-        paths += [str(relative / name) for name in files if not HANDOFF_TRANSIENT.fullmatch(name)]
-        paths += [str(relative / name) for name in names if (Path(directory) / name).is_symlink()]
+        if directory == 'issues':
+            paths += [f'issues/{ticket.name}' for ticket in directory_path.iterdir()
+                      if ticket.name.endswith('.md')]
+            continue
+        for folder, names, files in os.walk(directory_path, onerror=raise_listing_error):
+            relative = Path(folder).relative_to(root)
+            paths += [str(relative / name) for name in files if not HANDOFF_TRANSIENT.fullmatch(name)]
+            paths += [str(relative / name) for name in names if (Path(folder) / name).is_symlink()]
     inventory = {}
     for path in sorted(paths):
         if (root / path).is_symlink() or any((root / parent).is_symlink() for parent in Path(path).parents):
             raise ValueError(f'Handoff refuses a symlink: {path}')
-        if (root / path).is_file():
+        try:
+            mode = (root / path).stat().st_mode
+        except FileNotFoundError:
+            if path in (CARD_NAME, 'ledger.md'):
+                continue
+            raise
+        if stat.S_ISREG(mode):
             inventory[path] = state_files.digest((root / path).read_bytes())
     return inventory
 

@@ -246,6 +246,47 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
         self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
 
+    def test_pytest_after_cd_needs_explicit_paths_from_the_worktree_root(self):
+        ticket, worktree, _ = self.frozen_ticket(
+            '      Verify (code): `cd tests && pytest test_value.py::ValueTest::test_old test_new.py::test_new`\n',
+            planned=False)
+        original = ticket.read_text()
+        for files in ('', '      Test file: tests/test_other.py\n', '      Test file: tests/../tests/test_value.py\n'):
+            with self.subTest(files=files):
+                ticket.write_text(original + files)
+                with self.assertRaisesRegex(ValueError, 'criterion 1:.*declare Test file:'):
+                    self.plan()
+        ticket.write_text(original + '      Test file: tests/test_value.py\n      Test file: tests/test_new.py\n')
+        self.plan()
+        saved = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks'][0]['tests']
+        self.assertEqual([(entry['path'], entry['blob'] is not None) for entry in saved],
+                         [('tests/test_new.py', False), ('tests/test_value.py', True)])
+        added = self.commit_in(worktree, 'add new test', {'tests/test_new.py': 'def test_new(): assert True\n'})
+        self.assertEqual(self.freeze_verdict(added), (0, []))
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
+    def test_plan_refuses_blank_code_verification_without_writing_a_freeze(self):
+        self.frozen_ticket('      Verify (agent): Observe the first result.\n'
+                           '- [ ] The second result is verified.\n'
+                           '      Verify (code):   \t\n', planned=False)
+        location = self.dispatch.location(self.card)
+        before = location.read_bytes() if location.exists() else None
+        with self.assertRaisesRegex(ValueError, r'criterion 2: blank Verify \(code\)'):
+            self.plan()
+        self.assertEqual(location.read_bytes() if location.exists() else None, before)
+
+    def test_freeze_reports_one_diagnostic_per_modified_test(self):
+        _, worktree, _ = self.frozen_ticket(
+            '      Verify (code): `pytest tests/test_value.py::ValueTest::test_old`\n'
+            '- [ ] The second check uses the same file.\n'
+            '      Verify (code): `pytest tests/test_value.py`\n')
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+        subprocess.run(['git', '-C', str(worktree), 'rm', '-q', 'tests/test_value.py'], check=True)
+        removed = self.commit_in(worktree, 'remove existing test')
+        self.assertEqual(self.freeze_verdict(removed), (1, ['tests/test_value.py was removed or renamed since dispatch']))
+
     def test_inspection_exposes_unplanned_board_work_without_creating_lifecycle_state(self):
         issues = self.card.parent / 'issues'
         issues.mkdir()

@@ -31,8 +31,9 @@ python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-n
 ```
 
 `--lint` reads each criterion's `Verify (code|agent|user):` line without running it. It prints a finding for a missing
-observer or a command that can only succeed. It follows success and failure through simple POSIX chains of
-`&&`, `||`, `;` and pipelines, including a single trailing semicolon. Both `false && true; exit 0;` and
+observer, a blank code verification or a command that can only succeed. It follows success and failure through
+simple POSIX chains of `&&`, `||`, `;` and pipelines, including a single trailing semicolon. Quoted punctuation
+and a literal `#` inside a word stay part of the argument. Both `false && true; exit 0;` and
 `false && true || true` hide the failure.
 Unquoted text recognizes only exact command steps such as `true`, `:` and `exit 0`. Shell options and complex
 syntax fall outside the check. Exit codes are 0 when clean, 1 with findings and 2 for invalid invocation.

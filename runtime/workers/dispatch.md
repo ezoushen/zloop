@@ -42,9 +42,11 @@ record: the digest of its acceptance section, every code criterion's `Verify` li
 paths, the assigned base, and the mode and blob each named path holds there. Backticked Verify commands use POSIX
 shell quoting for literal paths. A `#` inside a word remains part of the filename. A pytest selector such as
 `tests/test_value.py::TestValue::test_old` freezes the file before `::`. A test path containing `..` requires a
-`Test file:` line with the corresponding normalized path. Use the same field for dynamically selected tests.
-Registration refuses a managed local
-ticket with no freeze or one sealed at another base. Acceptance verifies it at the returned head: a changed
+`Test file:` line with the corresponding normalized path. When the command uses `cd`, list the files
+it targets in `Test file:` lines with paths relative to the worktree root. Use the same field for dynamically
+selected tests. Planning refuses a blank code Verify line and identifies its criterion.
+Registration refuses a managed local ticket with no freeze or one sealed at another base.
+Acceptance verifies it at the returned head: a changed
 criterion, command or expected evidence, a commit not based on the frozen base, or any byte, mode, removal or
 rename of a path the acceptance names is refused. Tests in other paths and new named files pass, so put the
 claimed test in a new file the criterion names. Check one yourself with

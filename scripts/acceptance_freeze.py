@@ -44,16 +44,38 @@ def acceptance_items(section):
     return re.split(r'^\s*[-*] \[[ xX]\][ \t]+', section, flags=re.M)[1:]
 
 
-# A hash begins a shell comment only at the start of an unquoted word.
-SHELL_WORD = re.compile(r"""#[^\n]*|(?:[^\s();<>|&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
+# Match raw words before unquoting. A hash inside a word is not a comment.
+SHELL_TOKEN = re.compile(
+    r"""(?P<comment>#[^\n]*)|(?P<operator>[();<>|&]+)|(?:[^\s();<>|&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
 
 
-def verify_words(command):
-    comment = next((word.start() for word in SHELL_WORD.finditer(command) if word[0].startswith('#')), len(command))
-    words = shlex.shlex(command[:comment], posix=True, punctuation_chars=True)
-    words.whitespace_split = True
-    words.commenters = ''
-    return words
+def shell_tokens(command):
+    """Yield each token's unquoted text and whether it is an actual shell operator."""
+    end = 0
+    for token in SHELL_TOKEN.finditer(command):
+        if command[end:token.start()].strip():
+            raise ValueError('incomplete shell word')
+        if token.lastgroup == 'comment':
+            return
+        operator = token.lastgroup == 'operator'
+        yield token[0] if operator else shlex.split(token[0])[0], operator
+        end = token.end()
+    if command[end:].strip():
+        raise ValueError('incomplete shell word')
+
+
+def changes_directory(tokens):
+    """Recognize a shell list that invokes cd. The directory to resolve its later paths in can depend on the shell."""
+    at_command = True
+    for word, operator in tokens:
+        if operator:
+            at_command = word in ('&&', '||', ';', '|', '&', '(')
+        elif at_command:
+            if word == 'cd':
+                return True
+            at_command = word in ('command', 'builtin', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '{', '!')
+    return False
+
 
 def contract(document):
     """Each code criterion's frozen contract, from a ticket's text: the exact Verify line (its command and expected
@@ -65,18 +87,34 @@ def contract(document):
         verify = re.search(r'^\s*Verify \(code\):[ \t]*(.*)$', item, re.M)
         if not verify:
             continue
+        verification = verify[1].strip()
+        if not verification:
+            raise ValueError(f'criterion {number}: blank Verify (code)')
         claim = re.findall(r'^\s*Test claim:[ \t]*(.*)$', item, re.M)
-        declared = {line.strip() for line in re.findall(r'^\s*Test file:[ \t]*(.*)$', item, re.M)}
-        named = {path for path in declared if valid_test_file(path)}
-        for command in re.findall(r'`([^`\n]+)`', verify[1]):
-            for word in verify_words(command):
-                path = PurePosixPath(word.partition('::')[0])
+        declared = {line.strip() for line in re.findall(r'^\s*Test file:[ \t]*(.*)$', item, re.M)
+                    if valid_test_file(line.strip())}
+        named = declared.copy()
+        for command in re.findall(r'`([^`\n]+)`', verification):
+            tokens = list(shell_tokens(command))
+            moved = changes_directory(tokens)
+            if moved and not declared:
+                raise ValueError(f'criterion {number}: cd makes test paths ambiguous; declare Test file: paths from the worktree root')
+            for word, operator in tokens:
+                if operator:
+                    continue
+                filename, selector, _ = word.partition('::')
+                path = PurePosixPath(filename)
                 normalized = posixpath.normpath(path.as_posix())
-                if valid_test_file(normalized):
-                    if '..' in path.parts and normalized not in declared:
-                        raise ValueError(f'criterion {number}: ambiguous test path {path}; declare Test file: {normalized}')
-                    named.add(normalized)
-        checks.append(dict(criterion=number, verify=verify[1].strip(), claim=claim[0].strip() if len(claim) == 1 else '',
+                if not (valid_test_file(normalized) or (moved and selector and path.suffix and not path.is_absolute())):
+                    continue
+                if moved:
+                    if not any(candidate == normalized or candidate.endswith('/' + normalized) for candidate in declared):
+                        raise ValueError(f'criterion {number}: ambiguous test path {path} after cd; declare Test file: path from the worktree root')
+                    continue
+                if '..' in path.parts and normalized not in declared:
+                    raise ValueError(f'criterion {number}: ambiguous test path {path}; declare Test file: {normalized}')
+                named.add(normalized)
+        checks.append(dict(criterion=number, verify=verification, claim=claim[0].strip() if len(claim) == 1 else '',
                            tests=sorted(named)))
     return {'criteria': hashlib.sha256((section or '').encode()).hexdigest(), 'checks': checks}
 
@@ -130,8 +168,8 @@ def freeze_problems(sealed, head, ticket=None):
                 current = entry_at(root, head, entry['path'])
                 if current == (None, None):
                     problems.append(f'{entry["path"]} was removed or renamed since dispatch')
-                elif current != (entry['mode'], entry['blob']) and f'{entry["path"]} changed' not in problems:
+                elif current != (entry['mode'], entry['blob']):
                     problems.append(f'{entry["path"]} changed since dispatch')
-        return problems
+        return list(dict.fromkeys(problems))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         return [f'cannot verify the acceptance freeze: {error}']
