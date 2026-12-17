@@ -53,7 +53,9 @@ summary gains `failure_cause` with its `status` and `decision_id`, never the lab
 A workstream gate adds `--blockers <absolute .scratch/slug/reports/blockers.json> --kind <gate> --thread <worker thread>`
 before `--`: a failing check appends `kind`, `command`, `exit` and `log` to that file
 ([schema](../../schemas/blockers.schema.json)), a passing one writes nothing, and
-`next_tickets.py --repo <checkout> <slug> --blockers` prints the stored JSON.
+`next_tickets.py --repo <checkout> <slug> --blockers` prints the stored JSON, and
+`next_tickets.py --repo <checkout> --factory` lists every workstream's phase, owner, those blockers and live workers
+([schema](../../schemas/factory.schema.json)) without writing state.
 Acceptance's standing measurements pass these options themselves (`kind` measurement, the ticket's `worker` as
 `thread`). An unusable blockers file keeps the gate's exit; the summary names it in `blocker_error`.
 Use a new attempt path on retry; inspect the saved log

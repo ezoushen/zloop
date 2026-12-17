@@ -4,7 +4,7 @@
   next_tickets.py --repo /path/to/repo [slug] [--max-live N] [action]
 
 No action: JSON candidates. No slug: all workstreams. Other workstreams still hold locks.
-Actions: --board, --blockers, --counts, --check, --accept TICKET,
+Actions: --board, --blockers, --factory, --counts, --check, --accept TICKET,
          --can-verify TICKET, --delivery, --set TICKET status=VALUE (or worker=ID, start=SHA), --orchestrate.
 --set TICKET status=blocked also needs blocker=REASON, which the ticket's front matter keeps. Entering implementing
 records start: (the workstream branch head) when the ticket has none; start never changes once recorded. A passing
@@ -17,6 +17,8 @@ needs the report a collected worker attempt of the workstream returned completed
 standing measurements (.scratch/<slug>/measurements.json) at the ticket head, in a clean checkout, and refuses a
 missing or worse value.
 --blockers prints a workstream's failing-gate evidence (reports/blockers.json, written by run_check.py --blockers).
+--factory prints every workstream's phase, owner, blockers and live workers as JSON (schemas/factory.schema.json), whatever
+session asks, and writes nothing; it takes no slug.
 --delivery names each failing field. --orchestrate [--autofix] records the calling session (its Herdr pane and host
 session IDs) and the repair authorization in .scratch/<slug>/reports/orchestrator.json for the stop hooks; with no slug
 only workstreams with active work (a live workstream branch, or a ticket not done), and it refuses a session it cannot
@@ -39,6 +41,7 @@ import shlex
 import sys
 import sqlite3
 import subprocess
+import time
 from collections import namedtuple
 from contextlib import closing, nullcontext
 from pathlib import Path
@@ -46,6 +49,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capability_probe  # noqa: E402
 import check_receipts  # noqa: E402
+import factory_state  # noqa: E402
 import front_matter  # noqa: E402
 import run_control  # noqa: E402
 import state_files  # noqa: E402
@@ -1356,6 +1360,7 @@ def main(argv):
     actions.add_argument("--delivery", action="store_true", help="require done tickets and current review/E2E evidence")
     actions.add_argument("--set", nargs="+", metavar=("TICKET", "ASSIGNMENT"))
     actions.add_argument("--blockers", action="store_true", help="print the workstream's failing-gate evidence")
+    actions.add_argument("--factory", action="store_true", help="print every workstream's phase, owner, blockers and live workers")
     actions.add_argument("--orchestrate", action="store_true", help="bind this session as the workstreams' orchestrator")
     actions.add_argument("--new", metavar="TITLE", help="write the workstream's next ticket from the template")
     parser.add_argument("--blocked-by", action="append", default=[], metavar="TICKET", help="with --new")
@@ -1368,7 +1373,7 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.local_evidence is not None and not (args.delivery and args.slug):
         parser.error("--local-evidence requires --delivery and a workstream")
-    if args.counts and any((args.check, args.board, args.accept, args.can_verify, args.delivery, args.blockers, args.orchestrate)):
+    if args.counts and any((args.check, args.board, args.accept, args.can_verify, args.delivery, args.blockers, args.factory, args.orchestrate)):
         parser.error("--counts may only be combined with --set")
     if args.delivered_by and not args.accept:
         parser.error("--delivered-by goes with --accept")
@@ -1400,6 +1405,11 @@ def main(argv):
             print((ISSUES / args.slug / "reports" / "blockers.json").read_text(), end="")
         except FileNotFoundError:
             print(json.dumps({"blockers": []}))
+        return
+    if args.factory:
+        if args.slug:
+            parser.error("--factory lists every workstream and takes no slug")
+        print(json.dumps(factory_state.factory(ROOT, time.time()), indent=2))
         return
     if args.delivery:  # The stop hold's reader, so another workstream's refused file or problem does not fail this one.
         board = judged()

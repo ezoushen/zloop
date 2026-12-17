@@ -109,6 +109,7 @@
     "runtime/board/**/*.md"
    ],
    "code": [
+    "scripts/factory_state.py",
     "scripts/next_tickets.py",
     "scripts/panel_state.py",
     "scripts/title_rules.py"

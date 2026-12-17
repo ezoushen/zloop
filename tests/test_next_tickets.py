@@ -1366,6 +1366,42 @@ if {first!r} in sys.argv:
         self.cli('inline', '--accept', 'inline/01')
         self.assertEqual(len(json.loads(self.cli('inline', '--blockers').stdout)['blockers']), 1)
 
+    def test_factory_reads_all_workstreams_without_writes(self):
+        # Rule: `--factory` lists every workstream's phase, owner, failing-gate blocker and live workers as
+        # schema-valid JSON and writes nothing; the session-scoped panel query still shows only its own session's.
+        scratch = self.root / '.scratch'
+        support.run_card(scratch / 'alpha' / 'autopilot.md', phase='dispatch', session='S1')
+        support.run_card(scratch / 'beta' / 'autopilot.md', phase='review', session='S2')
+        (scratch / 'gamma' / 'issues').mkdir(parents=True)  # No card, binding, workers or blocker evidence.
+        for name, pane, session in (('alpha', 'p1', 'S1'), ('beta', 'p2', 'S2')):
+            (scratch / name / 'reports').mkdir(parents=True, exist_ok=True)
+            (scratch / name / 'reports' / 'orchestrator.json').write_text(
+                json.dumps({'pane': pane, 'sessions': [session], 'autofix': False}))
+        row = support.attempt_row(self.root, attempt='alpha/01/1', assignment='alpha/01', agent='builder',
+                                  sessions=['S1'])
+        support.write_attempts(scratch / 'alpha' / 'reports' / 'workers.sqlite', [row])
+        blocker = {'kind': 'gate', 'command': ['make', 'test'], 'exit': 2, 'log': '/tmp/gate.log', 'thread': 'thread-1'}
+        (scratch / 'alpha' / 'reports' / 'blockers.json').write_text(json.dumps({'blockers': [blocker]}))
+        def files():
+            return {str(path): path.read_bytes() for path in sorted(scratch.rglob('*')) if path.is_file()}
+        before = files()
+        found = json.loads(self.cli('--factory').stdout)
+        self.assertEqual(files(), before)
+        from jsonschema import Draft202012Validator
+        Draft202012Validator(json.loads((support.ROOT / 'schemas/factory.schema.json').read_text())).validate(found)
+        self.assertEqual(found, {'workstreams': [
+            {'workstream': 'alpha', 'phase': 'dispatch', 'terminal': None,
+             'owner': {'sessions': ['S1'], 'pane': 'p1'}, 'blockers': [blocker], 'blockers_error': None,
+             'workers': [{'assignment': 'alpha/01', 'agent': 'builder', 'waiting': None}]},
+            {'workstream': 'beta', 'phase': 'review', 'terminal': None,
+             'owner': {'sessions': ['S2'], 'pane': 'p2'}, 'blockers': [], 'blockers_error': None, 'workers': []},
+            {'workstream': 'gamma', 'phase': None, 'terminal': None, 'owner': None, 'blockers': [],
+             'blockers_error': None, 'workers': []}]})
+        panel = support.load_script('panel_state.py', 'panel_state_factory')
+        self.assertEqual([path.name for path in panel.tied(self.root, 'S1')], ['alpha'])
+        self.assertEqual([path.name for path in panel.tied(self.root, 'S2')], ['beta'])
+        self.assertEqual(files(), before)
+
     def test_a_metric_worse_than_its_baseline_refuses_acceptance_and_names_it(self):
         # A measured regression is a refusal even when the report and branch are structurally fine.
         self.measured_ticket('echo recall 83')
