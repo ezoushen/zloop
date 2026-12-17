@@ -338,6 +338,33 @@ class ReviewTarget(unittest.TestCase):
         self.assertEqual(len(gaps), 1)
         self.assertIn(str(report), gaps[0])
 
+    def test_scoped_continuation_uses_the_review_route_when_opus_becomes_reachable(self):
+        config = self.repo / '.zloop/executors.json'
+        config.parent.mkdir()
+        config.write_text(json.dumps({
+            'models': {name: {'description': name, 'roles': ['reviewer'],
+                              'bindings': [{'runtime': runtime, 'id': name}]}
+                       for name, runtime in [('first', 'codex'), ('second', 'codex'), ('opus', 'claude')]},
+            'transports': {'codex': ['subagent'], 'claude': ['herdr']},
+            'profiles': {'balanced': {'reviewer': {'candidate': 'opus'}}},
+            'router': {'type': 'decision-model', 'consult': 'after-failure', 'fallback_profile': 'balanced'},
+            'decisions': {'enabled': ['worker-selection'],
+                          'backend': {'protocol': 'systemone', 'endpoint': 'http://127.0.0.1:1/v1/systemone',
+                                      'model': 'local/test', 'timeout_seconds': 1}}}))
+        review = self.launch('--workstream', 'fx')
+        self.assertEqual(review['route']['status'], 'selection_required')
+        self.assertEqual(review['route']['result']['selection_router']['type'], 'decision-model')
+        command = shlex.split(review['next_commands']['route'])
+        self.assertNotIn('--assignment', command)
+        assignment = self.repo / 'review scope.txt'
+        assignment.write_text(f"Review {review['diff_base']}..{review['head']} for regressions in {review['files']}.")
+        # Herdr is available at launch. Discovery with the same availability can also settle offline.
+        env = support.isolated_env(self.repo, HOME=self.directory, HERDR_ENV='1', ZLOOP_SESSION='', ZLOOP_PROFILE='')
+        result = json.loads(subprocess.check_output([*command, '--assignment', str(assignment)], env=env))
+        self.assertEqual((result['selection_source'], result['candidate']), ('rule-profile', 'opus'))
+        offline = self.launch('--workstream', 'fx', HERDR_ENV='1')['route']['result']
+        self.assertEqual((offline.get('selection_source'), offline.get('candidate')), ('rule-profile', 'opus'))
+
     def test_no_reviewer_route_records_its_reason_without_allowing_an_unselected_pool(self):
         config = self.repo / '.zloop/executors.json'
         config.parent.mkdir()
