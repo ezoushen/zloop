@@ -47,10 +47,10 @@ def acceptance_items(section):
 
 # Match raw words before unquoting. A hash inside a word is not a comment.
 SHELL_TOKEN = re.compile(
-    r"""(?P<comment>#[^\n]*)|(?P<operator>&&|\|\||;;|<<-?|<>|<&|>&|>>|>\||[();<>|&])"""
+    r"""(?P<comment>#[^\n]*)|(?P<operator>&&|\|\||;;|[();|&]|[0-9]*(?:<<-?|<>|<&|>&|>>|>\||[<>]))"""
     r"""|(?:[^\s();<>|&'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
 SHELL_ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z_0-9]*=')
-COMMAND_PREFIX = {'command', 'builtin', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '{', '!'}
+COMMAND_PREFIX = {'builtin', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '{', '!'}
 SHELL_LIST = {'&&', '||', ';', ';;', '|', '&', '(', ')'}
 
 
@@ -84,29 +84,60 @@ def commands_with_directory(command):
     """Yield simple steps and their directory. A literal cd followed by && fixes the directory on that success path.
     Parentheses isolate the working directory. Other joins after a change can leave the directory unknown."""
     directory, scopes, words = '', [], []
+    redirect, inputs = None, []
     for word, operator in chain(shell_tokens(command), [(';', True)]):
         if not operator:
-            words.append(word)
+            if redirect is None:
+                words.append(word)
+            elif redirect.lstrip('0123456789') in ('<', '<>'):
+                inputs.append(word)
+            redirect = None
             continue
         if word not in SHELL_LIST:
+            redirect = word
             continue
         if words:
             first = next((i for i, token in enumerate(words)
                           if token not in COMMAND_PREFIX and not SHELL_ASSIGNMENT.match(token)), len(words))
             prefix, step = words[:first], words[first:]
             words = []
+            while step[:1] == ['command']:
+                step = step[1:]
+                if step[:1] == ['-p']:
+                    step = step[1:]
+                if step[:1] == ['--']:
+                    step = step[1:]
             if step[:1] == ['cd']:
                 direct = '!' not in prefix and not any(token.startswith('CDPATH=') and token != 'CDPATH='
                                                         for token in prefix)
                 directory = literal_directory(directory, step[1:]) if word == '&&' and direct else None
             elif step:
-                yield step, directory
+                yield step + inputs, directory
+        redirect, inputs = None, []
         if word == '(':
             scopes.append(directory)
         elif word == ')' and scopes:
             directory = scopes.pop()
         elif word not in ('&&', ')') and directory != '':
             directory = None
+
+
+def test_operands(step):
+    """Yield command words that can name files. Inline Python and pytest selection expressions are data."""
+    executable = PurePosixPath(step[0]).name
+    python = bool(re.fullmatch(r'python(?:[0-9]+(?:\.[0-9]+)*)?', executable))
+    pytest = executable == 'pytest'
+    words = iter(step[1:])
+    yield step[0]
+    for word in words:
+        if python and word in ('-c', '-m'):
+            value = next(words, None)
+            pytest = word == '-m' and value == 'pytest'
+            python = False
+        elif pytest and word in ('-k', '-m'):
+            next(words, None)
+        else:
+            yield word
 
 
 def contract(document):
@@ -123,12 +154,15 @@ def contract(document):
         if not verification:
             raise ValueError(f'criterion {number}: blank Verify (code)')
         claim = re.findall(r'^\s*Test claim:[ \t]*(.*)$', item, re.M)
-        declared = {line.strip() for line in re.findall(r'^\s*Test file:[ \t]*(.*)$', item, re.M)
-                    if valid_test_file(line.strip())}
+        files = re.findall(r'^\s*Test file:[ \t]*(.*)$', item, re.M)
+        if len(files) > 1:
+            raise ValueError(f'criterion {number}: declare one repo-relative Test file in a test location')
+        declared = {line.strip() for line in files if valid_test_file(line.strip())}
+        adjusted = set()
         named = declared.copy()
         for command in re.findall(r'`([^`\n]+)`', verification):
             for step, directory in commands_with_directory(command):
-                for word in step:
+                for word in test_operands(step):
                     filename, selector, _ = word.partition('::')
                     path = PurePosixPath(filename)
                     direct = valid_test_file(posixpath.normpath(path.as_posix()))
@@ -142,9 +176,11 @@ def contract(document):
                     normalized = posixpath.normpath(posixpath.join(directory, filename))
                     if not (direct or (directory and path.suffix and valid_test_file(normalized))):
                         continue
-                    if (directory or '..' in path.parts) and normalized not in declared:
-                        raise ValueError(f'criterion {number}: ambiguous test path {path}; declare Test file: {normalized}')
+                    if directory or '..' in path.parts:
+                        adjusted.add(normalized)
                     named.add(normalized)
+        if adjusted and not adjusted & declared:
+            raise ValueError(f'criterion {number}: ambiguous test path; declare Test file: {", or ".join(sorted(adjusted))}')
         checks.append(dict(criterion=number, verify=verification, claim=claim[0].strip() if len(claim) == 1 else '',
                            tests=sorted(named)))
     return {'criteria': hashlib.sha256((section or '').encode()).hexdigest(), 'checks': checks}

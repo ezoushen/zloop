@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -257,6 +258,9 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'criterion 1:.*declare Test file:'):
                     self.plan()
         ticket.write_text(original + '      Test file: tests/test_value.py\n      Test file: tests/test_new.py\n')
+        with self.assertRaisesRegex(ValueError, 'criterion 1: declare one repo-relative Test file'):
+            self.plan()
+        ticket.write_text(original + '      Test file: tests/test_new.py\n')
         self.plan()
         saved = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks'][0]['tests']
         self.assertEqual([(entry['path'], entry['blob'] is not None) for entry in saved],
@@ -277,12 +281,32 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
                 ticket.write_text(text)
                 with self.assertRaisesRegex(ValueError, 'criterion 1:.*declare Test file:'):
                     self.plan()
-        declared = '      Test file: tests/test_value.py\n      Test file: tests/test_new.py\n'
+        declared = '      Test file: tests/test_new.py\n'
         ticket.write_text(first + declared + '- [ ] Same checks in a subshell.\n'
                           + verify.format(f'true &&({command})') + declared)
         self.plan()
         added = self.commit_in(worktree, 'add named test', {'tests/test_new.py': 'def test_new(): assert True\n'})
         self.assertEqual(self.freeze_verdict(added), (0, []))
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
+    def test_freeze_detects_cd_after_redirections_and_command_options(self):
+        verify = '      Verify (code): `{} cd tests && pytest test_value.py::ValueTest::test_old`\n'
+        prefixes = ('2>/dev/null', '>/dev/null', 'command -p', '2>/dev/null command -p --')
+        ticket, worktree, _ = self.frozen_ticket(verify.format(prefixes[0]), planned=False)
+        original = ticket.read_text().split('      Verify (code):', 1)[0]
+        for prefix in prefixes:
+            with self.subTest(prefix=prefix):
+                ticket.write_text(original + verify.format(prefix))
+                with self.assertRaisesRegex(ValueError, 'declare Test file: tests/test_value.py'):
+                    self.plan()
+        declared = '      Test file: tests/test_value.py\n'
+        criteria = ['- [ ] Verify the tracked test.\n' + verify.format(prefix) + declared for prefix in prefixes]
+        ticket.write_text(original.rsplit('- [ ]', 1)[0] + ''.join(criteria))
+        self.plan()
+        checks = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks']
+        self.assertEqual([[(test['path'], bool(test['blob'])) for test in check['tests']] for check in checks],
+                         [[('tests/test_value.py', True)]] * len(prefixes))
         changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
         self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
 
@@ -306,6 +330,22 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         check = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks'][0]
         self.assertEqual(check['tests'], [])
         self.assertEqual(self.freeze_verdict(base), (0, []))
+
+    def test_inline_code_is_not_a_test_path(self):
+        _, _, base = self.frozen_ticket('      Verify (code): `cd tests && python3 -c "print(1.0)"`\n')
+        check = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks'][0]
+        self.assertEqual(check['tests'], [])
+        self.assertEqual(self.freeze_verdict(base), (0, []))
+
+    def test_pytest_selection_expression_is_not_a_test_path(self):
+        _, worktree, _ = self.frozen_ticket(
+            '      Verify (code): `cd tests && pytest -k "foo.bar" test_value.py && '
+            'python3 -m pytest test_value.py -m "slow.group"`\n'
+            '      Test file: tests/test_value.py\n')
+        check = json.loads(self.dispatch.location(self.card).read_text())['freezes']['a/1']['checks'][0]
+        self.assertEqual([test['path'] for test in check['tests']], ['tests/test_value.py'])
+        changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
+        self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
 
     def test_plan_refuses_blank_code_verification_without_writing_a_freeze(self):
         self.frozen_ticket('      Verify (agent): Observe the first result.\n'
@@ -610,12 +650,14 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         self.assertEqual(replay.returncode, 0, replay.stderr)
         self.assertTrue(json.loads(replay.stdout)['result']['already_collected'])
 
-    def claimed_ticket(self, declare=True, claim='test_value.ValueTest.test_wanted', test_file=None, frozen_test=None):
+    def claimed_ticket(self, declare=True, claim='test_value.ValueTest.test_wanted', test_file=None, frozen_test=None,
+                       verify=None):
         ticket = support.ticket_file(self.repo, 'run/01')
+        verification = verify or f'Run the value test{frozen_test and f" in `{frozen_test}`"}.'
         with ticket.open('a') as output:
             output.write('## Acceptance criteria\n'
                          '- [ ] The product exposes its expected value.\n'
-                         f'      Verify (code): Run the value test{frozen_test and f" in `{frozen_test}`"}.\n')
+                         f'      Verify (code): {verification}\n')
             if declare:
                 output.write(f'      Test claim: {claim}\n')
             if test_file:
@@ -708,6 +750,28 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         ticket, item, claim, _ = self.claimed_ticket()
         request = self.completion(item)
         self.assert_claim_refused(item, ticket, request, f'{claim}: missing red receipt')
+
+    def test_managed_acceptance_freezes_additional_files_with_a_single_claim_subject(self):
+        old_test, new_test = 'tests/test_old.py', 'tests/test_new.py'
+        verify = f'cd tests && PYTHONPATH=.. {shlex.quote(sys.executable)} -B -m unittest -v test_old.py test_new.py'
+        ticket, item, claim, base = self.claimed_ticket(
+            claim='test_new.ValueTest.test_wanted', test_file=new_test, frozen_test=old_test, verify=f'`{verify}`')
+        check = self.dispatch.frozen(self.card, item['attempt'])['checks'][0]
+        self.assertEqual([(test['path'], bool(test['blob'])) for test in check['tests']],
+                         [(new_test, False), (old_test, True)])
+        (Path(item['worktree']) / new_test).write_text(
+            'import unittest\nfrom product import value\n'
+            'class ValueTest(unittest.TestCase):\n'
+            '    def test_wanted(self): self.assertEqual(value, 2)\n')
+        command = ['sh', '-c', verify]
+        red = self.phase_check(item, claim, 'red', command=command)
+        request = self.fixed_result(item, test_file=new_test)
+        green = self.phase_check(item, claim, 'green', command=command)
+        revert = self.revert_check(item, claim, base, command=command)
+        request['evidence'] += [red, green, revert]
+        accepted = self.collected_board(item, request)
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        self.assertIn(f"accepted: {request['head']}", ticket.read_text())
 
     def test_managed_acceptance_refuses_an_edited_frozen_test(self):
         ticket, item, claim, _ = self.claimed_ticket(frozen_test='tests/test_old.py')
