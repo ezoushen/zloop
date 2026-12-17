@@ -106,8 +106,8 @@ Record exactly one terminal state, with its evidence, in the card's State:
 
 - `delivered`: PR open, required checks pass, review and E2E evidence current for its head.
   Never record `delivered` while any acceptance criterion lacks passing evidence.
-- `delivered-local`: delivery evidence and report ready when the repository has no PR host, the card chose
-  `delivery: local` or the user ran directly on `main`, and the card permits it.
+- `delivered-local`: evidence and report ready when the repository has no PR host, the card chose
+  `delivery: local` or the user ran directly on `main`, and the card permits local delivery.
 - `merged`: GitHub shows the exact PR merged through the [approval path](../../runtime/board/approval-path.md).
 - `waiting-on-user`: a pause-list action is needed or a PR-only card has no authorized publication path.
 - `paused-allowance`: a needed job has no eligible candidate because its providers' allowance is `critical`.
