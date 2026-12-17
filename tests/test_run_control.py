@@ -280,6 +280,46 @@ class RunControl(unittest.TestCase):
                 manifest.write_text(json.dumps(recorded))
                 self.assertEqual(self.handoff('verify').returncode, 2)
 
+    def test_handoff_covers_durable_report_state_of_any_extension(self):
+        # Rule: every durable file under reports/ is handed off whatever its extension (machine state, nested receipts,
+        # worker database and its WAL); only lock, shared-memory and atomic-write staging files are left out.
+        from jsonschema import Draft202012Validator
+        schema = Draft202012Validator(json.loads((support.ROOT / 'schemas/handoff.schema.json').read_text()))
+        durable = {'reports/orchestrator.json': json.dumps({'pane': 'p1', 'sessions': ['host-1']}).encode(),
+                   'reports/blockers.json': json.dumps({'blockers': []}).encode(),
+                   'reports/evidence/04/1/abc/receipt.json': b'{"exit": 0}\n',
+                   'reports/workers.sqlite': b'SQLite format 3\x00 rows', 'reports/workers.sqlite-wal': b'\x37\x7f wal'}
+        transient = {'reports/orchestrator.json.lock': b'', 'reports/workers.sqlite-shm': b'shm',
+                     'reports/.orchestrator.json.k3j.tmp': b'half'}
+        for name, data in (durable | transient).items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(data)
+        self.assertEqual(self.handoff('pack').returncode, 0)
+        recorded = json.loads((self.root / 'handoff.json').read_bytes())
+        schema.validate(recorded)
+        self.assertEqual({entry['path']: entry['sha256'] for entry in recorded['files']},
+                         {name: hashlib.sha256(data).hexdigest() for name, data in durable.items()}
+                         | {'autopilot.md': hashlib.sha256(self.card.read_bytes()).hexdigest()})
+        for name in transient:
+            (self.root / name).write_bytes(b'changed while idle')
+        self.assertEqual(self.handoff('verify').returncode, 0)
+
+        def verdict(**expected):
+            result = self.handoff('verify')
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout),
+                             dict(ok=False, stale=False, changed=[], missing=[], extra=[]) | expected)
+
+        for name in ('reports/orchestrator.json', 'reports/evidence/04/1/abc/receipt.json', 'reports/workers.sqlite-wal'):
+            (self.root / name).write_bytes(durable[name] + b' ')
+            verdict(changed=[name])
+            (self.root / name).write_bytes(durable[name])
+        (self.root / 'reports/blockers.json').unlink()
+        verdict(missing=['reports/blockers.json'])
+        (self.root / 'reports/blockers.json').write_bytes(durable['reports/blockers.json'])
+        (self.root / 'reports/factory.json').write_bytes(b'{}')
+        verdict(extra=['reports/factory.json'])
+
     def test_interrupted_reconciliation_archives_manual_edit_only_once(self):
         self.control.adopt(self.card, 'confirmed run')
         canonical = self.card.read_bytes()

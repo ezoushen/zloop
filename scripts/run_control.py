@@ -26,7 +26,8 @@ DISPATCH_POLICY = dict(version=1, routing='configured', scheduling='independent-
                        isolation='worktree-per-writer', integration='single-owner', max_live=8)
 CARD_NAME = 'autopilot.md'
 HANDOFF_NAME = 'handoff.json'
-HANDOFF_PATH = re.compile(r'autopilot\.md|ledger\.md|issues/[^/]+\.md|reports/(?:[^/]+/)*[^/]+\.md')
+HANDOFF_PATH = re.compile(r'autopilot\.md|ledger\.md|issues/[^/]+\.md|reports/(?:[^/]+/)*[^/]+')
+HANDOFF_TRANSIENT = re.compile(r'[^/]*\.lock|[^/]*-shm|\.[^/]*\.tmp')  # Lock, SQLite shared-memory, write_atomic staging.
 CONTROL_NAME = state_files.CONTROL_NAME
 SESSION_VARIABLES = ('CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'PI_SESSION_ID', 'OPENCODE_SESSION_ID')
 
@@ -192,14 +193,16 @@ def handoff_revision(card):
 
 def handoff_inventory(card):
     """Digest of each handoff file's exact bytes by workstream-relative path: the card, `ledger.md`, `issues/*.md`
-    and every `reports/**/*.md`. The manifest is never listed. A symlink anywhere in that scope is refused."""
+    and every file under `reports/` of any extension (machine state, receipts, the worker database and its WAL), but
+    not lock, SQLite shared-memory or atomic-write staging files. The manifest is never listed. A symlink anywhere in
+    that scope is refused. Pack while writers are idle."""
     root = Path(card).parent
     if Path(card).name != CARD_NAME:
         raise ValueError(f'Handoff needs the workstream card {CARD_NAME}')
     paths = [CARD_NAME, 'ledger.md'] + [f'issues/{ticket.name}' for ticket in (root / 'issues').glob('*.md')]
     for directory, names, files in os.walk(root / 'reports'):
         relative = Path(directory).relative_to(root)
-        paths += [str(relative / name) for name in files if name.endswith('.md')]
+        paths += [str(relative / name) for name in files if not HANDOFF_TRANSIENT.fullmatch(name)]
         paths += [str(relative / name) for name in names if (Path(directory) / name).is_symlink()]
     inventory = {}
     for path in sorted(paths):
@@ -227,6 +230,7 @@ def verify_handoff(card):
         valid = (manifest['schema'] == 1 and isinstance(manifest['revision'], str)
                  and len(recorded) == len(manifest['files'])
                  and all(HANDOFF_PATH.fullmatch(path) and not {'.', '..'} & set(path.split('/'))
+                         and not HANDOFF_TRANSIENT.fullmatch(path.rpartition('/')[2])
                          and re.fullmatch('[0-9a-f]{64}', sha) for path, sha in recorded.items()))
     except (TypeError, KeyError):
         valid = False

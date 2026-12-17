@@ -11,7 +11,7 @@
         "type": "object", "additionalProperties": false,
         "required": ["path", "sha256"],
         "properties": {
-          "path": {"type": "string", "pattern": "^(autopilot\\.md|ledger\\.md|issues/[^/]+\\.md|reports/([^/]+/)*[^/]+\\.md)$", "not": {"pattern": "(^|/)\\.\\.?(/|$)"}},
+          "path": {"type": "string", "pattern": "^(autopilot\\.md|ledger\\.md|issues/[^/]+\\.md|reports/([^/]+/)*[^/]+)$", "not": {"pattern": "(^|/)(\\.\\.?|[^/]*\\.lock|[^/]*-shm|\\.[^/]*\\.tmp)(/|$)"}},
           "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
         }
       }
