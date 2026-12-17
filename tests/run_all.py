@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every tests/test_*.py regression script in parallel, split into units, at most one unit per CPU at a time across all runs.
+"""Run every tests/test_*.py regression script in parallel, split into units, sharing a slot budget across runs.
 
 usage: tests/run_all.py [--shard K/N] [tests/test_<name>.py ...]
 
@@ -9,7 +9,7 @@ machines cover them exactly once; the parts balance by test count and are the sa
 
 Uses the plugin environment's .venv (the main checkout's, from a worktree) unless
 PYTHON names another interpreter, and first compiles the checkout's Python with it. Concurrent runs on the machine share one budget of
-ZLOOP_TEST_SLOTS units (default: the CPU count), held as file locks in ZLOOP_TEST_SLOT_DIR
+ZLOOP_TEST_SLOTS units (default: up to eight CPUs, respecting cpu.max), held as file locks in ZLOOP_TEST_SLOT_DIR
 (default: zloop-test-slots-<uid> under the temporary directory, $TMPDIR); a lock vanishes with its run, so a killed run frees its slots.
 A run started by one of those scripts (ZLOOP_TEST_SLOT_HELD is set) counts its own units against a private
 budget, so it never waits on the slot its parent script already holds. A unittest script is split into one unit per
@@ -91,6 +91,16 @@ def interpreter(env):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     return shutil.which('python3') or sys.executable
+
+
+def default_slots(quota=Path('/sys/fs/cgroup/cpu.max')):
+    """Cap parallelism at eight and round fractional cgroup v2 quotas up to a whole slot."""
+    slots = min(8, os.cpu_count() or 1)
+    try:
+        limit, period = map(int, quota.read_text().split())
+    except (OSError, ValueError):  # Includes the unlimited "max" value.
+        return slots
+    return min(slots, -(-limit // period)) if limit > 0 and period > 0 else slots
 
 
 def try_slot(directory, count):
@@ -192,7 +202,8 @@ def main(argv=()):
         subprocess.run([python, '-m', 'compileall', '-q', '-i', '-'], cwd=ROOT, env=env, input='\n'.join(sources),
                        text=True, errors='surrogateescape', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory(dir=temp) as logs:
-        slots = int(os.environ.get('ZLOOP_TEST_SLOTS') or os.cpu_count() or 1)
+        slots = int(os.environ.get('ZLOOP_TEST_SLOTS') or default_slots())
+        env['ZLOOP_TEST_SLOTS'] = str(slots)
         if os.environ.get('ZLOOP_TEST_SLOT_HELD'):
             directory = Path(logs) / 'slots'
         else:

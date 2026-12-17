@@ -67,7 +67,8 @@ only accepted ADRs bind, and a change that conflicts with one is raised, not wor
 
 `python3 tests/run_all.py` runs every `tests/test_*.py` file as per-class units with the plugin environment's `.venv`
 and exits 1 on any failure; concurrent runs share one budget of CPU slots (`ZLOOP_TEST_SLOTS`,
-`ZLOOP_TEST_SLOT_DIR`), so a run takes the cores it is given. Named scripts
+`ZLOOP_TEST_SLOT_DIR`), defaulting to the smaller of eight and the CPU count. A numeric cgroup v2
+quota in `/sys/fs/cgroup/cpu.max` further caps the default, rounded up. An explicit slot count wins. Named scripts
 (`python3 tests/run_all.py tests/test_a.py tests/test_b.py`) run alone the same way, for the tests a change touches;
 a path that is no `tests/test_*.py` script is refused. Tests are
 `unittest` cases, so one file, class or test runs on its own. The default suite needs
@@ -86,8 +87,7 @@ provides fixtures with their own host IDs where needed.
 
 `--shard K/N` (in `run_all.py` and `run_clean.py`) runs the K-th of N disjoint parts of the scheduled units, balanced by
 test count, so N machines cover the suite once. A run ends with its ten slowest units and their wall seconds.
-`run_clean.py --parity` mimics a busy hosted runner: Python resolves only loopback hosts, `ZLOOP_TEST_SLOTS`
-defaults to twice the CPUs, and the run prints tool versions and refuses git older than 2.40.
+`run_clean.py --parity` uses the same slot budget. Python resolves only loopback hosts, and the run prints tool versions and refuses git older than 2.40.
 
 Hosted CI (`.github/workflows/ci.yml`) runs once per change: `pull_request`, and `push` only for `main`; a newer push
 cancels the older run. `fast` runs the whole-repository doc check and the workflow contract test. `suite` runs the

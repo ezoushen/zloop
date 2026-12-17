@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import support
 import run_all
@@ -19,6 +20,20 @@ import run_all
 RUNNER = support.ROOT / 'tests/run_all.py'
 CLEAN = support.ROOT / 'tests/run_clean.py'
 PARITY_SITE = support.ROOT / 'tests/parity_site'
+
+
+class PerformanceContract(unittest.TestCase):
+    def test_bounded_slots(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(os, 'cpu_count', return_value=24):
+            quota = Path(root, 'cpu.max')
+            self.assertEqual(run_all.default_slots(quota), 8)
+            for raw, expected in [('max 100000', 8), ('200000 100000', 2), ('50000 100000', 1),
+                                  ('invalid', 8), ('300000 0', 8)]:
+                with self.subTest(raw=raw):
+                    quota.write_text(raw)
+                    self.assertEqual(run_all.default_slots(quota), expected)
+            with patch.object(os, 'cpu_count', return_value=3):
+                self.assertEqual(run_all.default_slots(quota), 3)
 
 
 class RunAll(unittest.TestCase):
@@ -91,7 +106,7 @@ class RunAll(unittest.TestCase):
         self.assertIn('1 scripts passed, 0 failed; 1 scheduled units passed, 0 failed', result.stdout)
         self.assertIn('shard 2/2: 1 units', result.stdout)
 
-    def test_the_parity_lane_refuses_network_lookups_and_oversubscribes_the_slots(self):
+    def test_the_parity_lane_refuses_network_lookups_and_bounds_the_slots(self):
         script = ('import os, socket\n'
                   'try:\n'
                   '    socket.getaddrinfo("zloop-parity.invalid", 443)\n'
@@ -106,7 +121,7 @@ class RunAll(unittest.TestCase):
                   'else:\n'
                   '    raise AssertionError("a gethostbyname lookup was not refused")\n'
                   'assert socket.getaddrinfo("localhost", 80) and socket.getaddrinfo("LocalHost", 80)\n'
-                  'assert os.environ["ZLOOP_TEST_SLOTS"] == str(2 * os.cpu_count()), os.environ["ZLOOP_TEST_SLOTS"]\n')
+                  'assert 1 <= int(os.environ["ZLOOP_TEST_SLOTS"]) <= min(8, os.cpu_count() or 1)\n')
         result = self.suite({'test_network.py': script}, args=['--parity'], clean=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertRegex(result.stdout.splitlines()[0], r'^parity lane: git version \d+\.\d+.*, Python 3\.\d+.*, Node ')
@@ -376,7 +391,7 @@ class RunAll(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         seen = [int(path.read_text()) for path in running.glob('seen-*')]
         self.assertEqual(len(seen), cpus + 4)
-        self.assertLessEqual(max(seen), cpus)
+        self.assertLessEqual(max(seen), min(8, cpus))
 
     def start(self, scripts, env):
         """Start a runner over `scripts` in its own copy of the tests directory, without waiting for it."""
