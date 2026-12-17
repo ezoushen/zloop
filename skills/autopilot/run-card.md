@@ -1,7 +1,9 @@
 # Run card
 
 Before writing any card with a named reviewer, run
-`python3 "<plugin_root>/scripts/reviewer_intake.py" --repo "<repo>" --host <host> "<name>"`.
+`"<plugin_root>/.venv/bin/python" "<plugin_root>/scripts/reviewer_intake.py" --repo "<repo>" --host <host> "<name>"`.
+If the plugin environment is absent, replace the interpreter with a Python that
+has the dependencies in `<plugin_root>/requirements.txt` installed.
 For an [external reviewer](../../runtime/board/project-loop.md#external-reviewer), supply
 `--evidence "<required verdict form>"`. Refuse the card on failure. Record the result
 in the existing mandate and preserve each required exact-head verdict as a separate gate.
