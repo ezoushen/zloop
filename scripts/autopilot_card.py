@@ -384,6 +384,8 @@ def main(argv=None):
     if args.confirmed_by is not None and args.command != 'confirm':
         parser.error('--confirmed-by is only supported by confirm')
     if args.command == 'intent-probe':
+        if args.card is not None:
+            parser.error('intent-probe takes no run card')
         intent_probe(args)
         return
     if args.card is None:

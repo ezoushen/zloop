@@ -92,9 +92,12 @@ A failed GitHub probe never selects it. An explicit local card must pass a local
 
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
 a local board and no PR-only restriction. `confirm` refuses a relayed, by-rule, assume, attested or externally
-authorized (`--authorize`) confirmation of a `delivery: local` card. For direct mode use `confirm --confirmed-by human`
-with the user's words. For these cards, native confirmation saves
-`local-confirmation.json` beside the card. Check for it before adoption. An active card may be adopted before probing, but delivery requires a passing probe.
+authorized (`--authorize`) confirmation of a `delivery: local` card, and one read from the session's own record
+(`--native`) unless the T3 conversation the card names hosts that session; an unconfirmed card that names none
+takes the one hosting the session. For direct mode use `confirm --confirmed-by human`
+with the user's words. For these cards, a human confirmation saves
+`local-confirmation.json` beside the card; one read from the session's own record saves it only under that same
+condition. Check for it before adoption. An active card may be adopted before probing, but delivery requires a passing probe.
 If the receipt is missing, confirm again only on an unmanaged human or by-rule card
 in its original bound T3 thread. With no current binding or an adopted card, record
 the blocker and confirm a fresh card in T3. Preserve any PR-only restriction.

@@ -775,6 +775,14 @@ class IntentProbe(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn(f'{command} takes the run card', result.stderr)
 
+    def test_the_probe_refuses_a_card_it_would_not_read(self):
+        # Rule: the probe reads no card, so one passed to it is refused by name, never dropped unseen.
+        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'intent-probe', 'autopilot.md'],
+                                capture_output=True, text=True, timeout=20, env=support.without_host_sessions())
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('intent-probe takes no run card', result.stderr)
+        self.assertEqual(result.stdout, '')
+
 
 class PublishProbe(unittest.TestCase):
     """`publish_probe.py` records on the run card whether the run can push its branch and open a pull request."""
