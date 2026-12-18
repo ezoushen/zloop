@@ -30,6 +30,13 @@ NO_CODEX_REVIEWER = {'models': {'local': {'description': 'Local reviewer',
                      'agents': {'reviewer': {'model': 'local'}}}
 
 
+def bounded_card(path, session):
+    """An owned card whose run ended with evidence but whose `confirmed:` was not written by `confirm`: its only gap is
+    one the hold count bounds, unlike an unended run's."""
+    return support.run_card(path, 'run', phase='refine', session=session, confirmed='yes', terminal='blocked',
+                            evidence='the probe ended')
+
+
 class ReviewHold(GateRepo):
     def setUp(self):
         super().setUp()
@@ -603,7 +610,7 @@ class StopHolds(GateRepo):
         saved = directory.with_name('saved')
         for kind in ('link', 'file'):
             with self.subTest(kind=kind):
-                card = support.run_card(self.repo / '.scratch/run/autopilot.md', 'run', phase='refine', session=kind)
+                card = bounded_card(self.repo / '.scratch/run/autopilot.md', kind)
                 saved_card = card.read_text()
                 self.assertEqual([self.held(kind) for _ in range(5)], [True] * 3 + [False, False])
                 directory.rename(saved)
@@ -2590,6 +2597,35 @@ class AutopilotCardHold(GateRepo):
         support.run_card(stray, 'other', phase='refine', session='01a27e39')
         self.assertEqual(self.check(cwd=scratch, session='01a27e39'), [self.gap(path)])
 
+    def test_an_owned_legacy_run_holds_every_stop_until_it_records_an_end(self):
+        # Rule: an owned run with no recorded end holds every stop, past the bound on other gaps, on every host that
+        # speaks the Stop protocol; recording an end with evidence releases it.
+        gate = support.load_script(HOOK)
+        path = self.card(session='host-1')
+        stops = [self.stop(session='host-1', host=host, active=True)
+                 for host in ('claude', 'codex') * (gate.MAX_HOLDS + 1)]
+        self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 2 * (gate.MAX_HOLDS + 1))
+        self.assertEqual([self.gap(path) in stop['reason'] for stop in stops], [True] * 2 * (gate.MAX_HOLDS + 1))
+        self.assertEqual([stop.get('systemMessage') for stop in stops], [None] * 2 * (gate.MAX_HOLDS + 1))
+        self.card(session='host-1', terminal='blocked', evidence='the simulator build fails')
+        self.assertIsNone(self.stop(session='host-1', active=True))
+
+    def test_pi_continues_an_owned_legacy_run_at_every_completed_settle(self):
+        # Rule: on Pi the same run keeps the agent working after each completed turn, however many came before.
+        gate = support.load_script(HOOK)
+        path = self.card(session='pi-1')
+        results = self.pi(f"""
+const settles = [];
+for (let n = 0; n < {gate.MAX_HOLDS + 3}; n++) {{
+  settles.push(await handlers.agent_before_settle(
+    {{ type: 'agent_before_settle', outcome: 'completed', entries: [], continue: false }}, ctx) ?? null);
+}}
+console.log(JSON.stringify(settles));
+""")
+        self.assertEqual([(result or {}).get('continue') for result in results], [True] * (gate.MAX_HOLDS + 3))
+        self.assertEqual([self.gap(path) in result['entries'][0]['content'] for result in results],
+                         [True] * (gate.MAX_HOLDS + 3))
+
     def test_a_scratch_cwd_checks_the_worktree_with_a_separate_git_dir(self):
         scratch = (Path(self.tmp.name) / 'scratch').resolve()
         repo = scratch / '.scratch/project'
@@ -2660,7 +2696,7 @@ class AutopilotCardHold(GateRepo):
         other.mkdir()
         support.git(other, 'init', '-q')
         for checkout in (repo, other):
-            support.run_card(checkout / '.scratch/run/autopilot.md', 'run', phase='refine', session=checkout.name)
+            bounded_card(checkout / '.scratch/run/autopilot.md', checkout.name)
             stops = [self.stop(cwd=cwd, session=checkout.name) for _ in range(5)]
             self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 3 + [None, None])
         meta.rename(cwd / 'previous')
@@ -2677,7 +2713,7 @@ class AutopilotCardHold(GateRepo):
                 for generation in range(2):
                     repo.mkdir(parents=True)
                     support.git(repo, 'init', '-q')
-                    support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+                    bounded_card(repo / '.scratch/run/autopilot.md', 'host-1')
                     stops = [self.stop(cwd=cwd, session='host-1') for _ in range(5)]
                     self.assertEqual([(stop or {}).get('decision') for stop in stops],
                                      ['block'] * 3 + [None, None], generation)
@@ -2690,7 +2726,7 @@ class AutopilotCardHold(GateRepo):
         repo = scratch / '.scratch/project'
         repo.mkdir(parents=True)
         support.git(repo, 'init', '-q')
-        card = support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+        card = bounded_card(repo / '.scratch/run/autopilot.md', 'host-1')
         target = scratch / 'external'
         target.mkdir()
         link = scratch / '.scratch/holds'
@@ -2774,7 +2810,7 @@ class AutopilotCardHold(GateRepo):
                 repo = scratch / '.scratch/project'
                 repo.mkdir(parents=True)
                 support.git(repo, 'init', '-q')
-                support.run_card(repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+                bounded_card(repo / '.scratch/run/autopilot.md', 'host-1')
                 holds = scratch / '.scratch/holds'
                 target = scratch / 'external'
                 if name == 'holds':
