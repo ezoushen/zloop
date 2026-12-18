@@ -30,6 +30,7 @@ The binding decisions of this repository, newest last. Format, statuses and supe
 - [0024](0024-the-control-record-owns-the-managed-run-card.md) The control record owns the managed run card: readers use its projection across interrupted publication, and unrelated view edits require reconciliation against a reviewed hash.
 - [0025](0025-the-user-is-reached-for-context-or-authority.md) The user is reached for context or authority, and assume replaces authority tiers: a reserved decision is assumable or grant-only; `autopilot --assume` records assumptions instead of asking and delivers only a PR, with no merge grant.
 - [0026](0026-the-typed-auto-merge-flag-is-the-merge-grant.md) The typed `--auto-merge` flag is the merge grant: read from the bound host's conversation record, checked against T3's origin where T3 can say, merged through GitHub with the reviewed head pinned once GitHub reports `clean`.
+- [0027](0027-a-session-record-proves-human-intent.md) A session's own record proves human intent where T3 cannot say: a session holding T3's credential keeps the read-back from T3; any other proves a full-card confirmation or a legacy take-over by the user's own message in its conversation record, newer than the card's last change.
 
 ## Superseded
 
