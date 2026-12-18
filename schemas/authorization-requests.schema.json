@@ -18,8 +18,8 @@
     "request": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["fields", "issued_at", "expires_at", "status", "statement", "origin", "human_presence_proved",
-                   "consumed_at"],
+      "required": ["fields", "issued_at", "expires_at", "status", "notified", "statement", "origin",
+                   "human_presence_proved", "consumed_at"],
       "properties": {
         "fields": {
           "type": "object",
@@ -35,7 +35,9 @@
         },
         "issued_at": {"$ref": "#/$defs/time"},
         "expires_at": {"$ref": "#/$defs/time"},
-        "status": {"enum": ["pending", "consumed", "rejected", "expired"]},
+        "status": {"enum": ["pending", "consumed", "rejected", "expired", "revoked", "invalidated", "replayed",
+                            "mismatch"]},
+        "notified": {"type": "boolean"},
         "statement": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/identifier"}]},
         "origin": {"enum": [null, "account-only"]},
         "human_presence_proved": {"enum": [null, false]},

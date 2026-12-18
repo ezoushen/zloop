@@ -229,6 +229,7 @@
     "scripts/run_control.py",
     "scripts/human_intent.py",
     "scripts/external_authorization.py",
+    "scripts/authorizer_transport.py",
     "scripts/t3_mcp.py",
     "scripts/pr_safety.py",
     "scripts/publish_probe.py",

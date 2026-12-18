@@ -21,10 +21,10 @@ import state_files
 
 
 WORDS = 'Approve this card'
-APPROVED = {'decision': 'approved', 'statement': 'stmt-1', 'origin': 'account-only', 'human_presence_proved': False}
+APPROVED = {'decision': 'approved', 'statement': '0000000000000000000000000000000000000000000000000000000000000001', 'origin': 'account-only', 'human_presence_proved': False}
 
 
-class FakeService(external_authorization.Client):
+class FakeService:
     """An authorization service that binds each request to the fields it was opened with."""
 
     def __init__(self):
@@ -43,10 +43,10 @@ class FakeService(external_authorization.Client):
         self.opened.append((dict(fields), ttl))
         if self.open_answer is not None:
             return self.open_answer
-        request = self.ids.pop(0) if self.ids else f'req-{len(self.opened)}'
+        request = self.ids.pop(0) if self.ids else f'{len(self.opened):032x}'
         now = int(time.time())
         self.records[request] = dict(fields)
-        return {'id': request, 'issued_at': now, 'expires_at': now + ttl}
+        return {'id': request, 'issued_at': now, 'expires_at': now + ttl, 'reused': False, 'notified': True}
 
     def decision(self, request, fields):
         if self.failure:
@@ -55,8 +55,8 @@ class FakeService(external_authorization.Client):
         if self.on_decision:
             self.on_decision()
         if self.records.get(request) != fields:
-            return dict(decision='rejected', statement=None, origin=None, human_presence_proved=None)
-        return dict(self.answer)
+            return dict(request=request, decision='mismatch')
+        return dict(self.answer, request=request) if isinstance(self.answer, dict) else self.answer
 
 
 class ExternalAuthorization(unittest.TestCase):
@@ -112,14 +112,14 @@ class ExternalAuthorization(unittest.TestCase):
     def test_gate_opens_one_request_and_waits_with_its_id(self):
         before = self.card.read_bytes()
         expected = self.fields()
-        self.assert_blocked(self.confirm(), before, 'authorization request req-1')
+        self.assert_blocked(self.confirm(), before, 'authorization request 00000000000000000000000000000001')
         self.assertEqual(self.service.opened, [(expected, external_authorization.MAX_TTL)])
-        stored = self.requests()['req-1']
+        stored = self.requests()['00000000000000000000000000000001']
         self.assertEqual((stored['fields'], stored['status']), (expected, 'pending'))
         self.assertLessEqual(stored['expires_at'] - stored['issued_at'], 3600)
-        self.assert_blocked(self.confirm(), before, 'req-1')
+        self.assert_blocked(self.confirm(), before, '00000000000000000000000000000001')
         self.assertEqual(len(self.service.opened), 1)
-        self.assertEqual(self.service.asked, [('req-1', expected)])
+        self.assertEqual(self.service.asked, [('00000000000000000000000000000001', expected)])
 
     def test_approved_decision_confirms_the_card_once(self):
         self.confirm()
@@ -127,13 +127,13 @@ class ExternalAuthorization(unittest.TestCase):
         self.service.answer = dict(APPROVED)
         code, _, err = self.confirm()
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.service.asked[-1], ('req-1', expected))
+        self.assertEqual(self.service.asked[-1], ('00000000000000000000000000000001', expected))
         values = state_files.state_fields(self.card.read_text())
-        self.assertEqual(values['confirmed-by'], 'authorized(req-1:stmt-1:account-only:human-presence-unproved)')
+        self.assertEqual(values['confirmed-by'], 'authorized(00000000000000000000000000000001:0000000000000000000000000000000000000000000000000000000000000001:account-only:human-presence-unproved)')
         self.assertTrue(values['confirmed'].endswith(f' "{WORDS}"'))
         self.assertEqual(values['delivery'], 'pr-only')
-        stored = self.requests()['req-1']
-        self.assertEqual((stored['status'], stored['statement']), ('consumed', 'stmt-1'))
+        stored = self.requests()['00000000000000000000000000000001']
+        self.assertEqual((stored['status'], stored['statement']), ('consumed', '0000000000000000000000000000000000000000000000000000000000000001'))
         self.assertEqual(stored['origin'], 'account-only')
         self.assertIs(stored['human_presence_proved'], False)
 
@@ -142,22 +142,22 @@ class ExternalAuthorization(unittest.TestCase):
         self.service.answer = dict(APPROVED)
         before = self.card.read_bytes()
         self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize'), before,
-                            'authorization request req-2')
+                            'authorization request 00000000000000000000000000000002')
         self.assertEqual(self.service.opened[-1][0], self.fields('phase-advance', target='refine'))
-        self.assertEqual(self.requests()['req-1']['status'], 'pending')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
         self.assertEqual(self.service.asked, [])
 
     def test_wrong_run_is_refused(self):
         self.confirm()
         self.service.answer = dict(APPROVED)
-        self.service.records['req-1']['zloop_run'] = 'another-run'
+        self.service.records['00000000000000000000000000000001']['zloop_run'] = 'another-run'
         before = self.card.read_bytes()
-        self.assert_blocked(self.confirm(), before, 'req-1 was rejected')
-        self.assertEqual(self.requests()['req-1']['status'], 'rejected')
+        self.assert_blocked(self.confirm(), before, '00000000000000000000000000000001 does not match this scope')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'mismatch')
         with self.assertRaises(external_authorization.human_intent.WaitingOnUser) as waiting:
             external_authorization.authorized(self.card, 'confirm', self.revision(), run='another-run',
                                               service=self.service)
-        self.assertIn('authorization request req-2', str(waiting.exception))
+        self.assertIn('authorization request 00000000000000000000000000000002', str(waiting.exception))
         self.assertEqual(self.card.read_bytes(), before)
 
     def test_changed_card_revision_is_refused(self):
@@ -165,26 +165,26 @@ class ExternalAuthorization(unittest.TestCase):
         self.service.answer = dict(APPROVED)
         self.card.write_text(self.card.read_text().replace('## Goal\nx', '## Goal\nchanged'))
         before = self.card.read_bytes()
-        self.assert_blocked(self.confirm(), before, 'authorization request req-2')
+        self.assert_blocked(self.confirm(), before, 'authorization request 00000000000000000000000000000002')
         self.assertEqual([request for request, _ in self.service.asked], [])
-        self.assertEqual(self.requests()['req-1']['status'], 'pending')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
 
     def test_expired_request_is_refused(self):
         self.confirm()
         record = json.loads(self.record.read_text())
-        record['requests']['req-1']['expires_at'] = int(time.time()) - 1
+        record['requests']['00000000000000000000000000000001']['expires_at'] = int(time.time()) - 1
         self.record.write_text(json.dumps(record))
         self.service.answer = dict(APPROVED)
         before = self.card.read_bytes()
-        self.assert_blocked(self.confirm(), before, 'req-1 expired')
-        self.assertEqual(self.requests()['req-1']['status'], 'expired')
+        self.assert_blocked(self.confirm(), before, '00000000000000000000000000000001 expired')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'expired')
         self.assertEqual(self.service.asked, [])
         clock = [time.time()]
         self.service.on_decision = lambda: clock.__setitem__(0, clock[0] + 7200)
         with patch.object(external_authorization.time, 'time', side_effect=lambda: clock[0]):
-            self.assert_blocked(self.confirm(), before, 'req-2 expired')
-        self.assertEqual(self.service.asked[-1][0], 'req-2')
-        self.assertEqual(self.requests()['req-2']['status'], 'expired')
+            self.assert_blocked(self.confirm(), before, '00000000000000000000000000000002 expired')
+        self.assertEqual(self.service.asked[-1][0], '00000000000000000000000000000002')
+        self.assertEqual(self.requests()['00000000000000000000000000000002']['status'], 'expired')
 
     def test_replayed_request_or_statement_is_refused(self):
         self.confirm()
@@ -192,24 +192,24 @@ class ExternalAuthorization(unittest.TestCase):
         original = self.card.read_bytes()
         self.assertEqual(self.confirm()[0], 0)
         self.card.write_bytes(original)
-        self.service.ids = ['req-1']
-        self.assert_blocked(self.confirm(), original, 'req-1 was already used')
-        self.service.ids = ['req-3']
-        self.assert_blocked(self.confirm(), original, 'authorization request req-3')
-        self.assert_blocked(self.confirm(), original, 'statement stmt-1 already authorized')
-        self.assertEqual(self.requests()['req-3']['status'], 'pending')
+        self.service.ids = ['00000000000000000000000000000001']
+        self.assert_blocked(self.confirm(), original, '00000000000000000000000000000001 was already used')
+        self.service.ids = ['00000000000000000000000000000003']
+        self.assert_blocked(self.confirm(), original, 'authorization request 00000000000000000000000000000003')
+        self.assert_blocked(self.confirm(), original, 'statement 0000000000000000000000000000000000000000000000000000000000000001 already authorized')
+        self.assertEqual(self.requests()['00000000000000000000000000000003']['status'], 'pending')
 
     def test_unapproved_decision_is_refused(self):
         self.confirm()
         before = self.card.read_bytes()
-        self.assert_blocked(self.confirm(), before, 'req-1 is still pending')
+        self.assert_blocked(self.confirm(), before, '00000000000000000000000000000001 is still pending')
         self.service.answer = dict(APPROVED, origin='api-authorized')
         self.assert_blocked(self.confirm(), before, 'not account-only')
         self.service.answer = dict(APPROVED, human_presence_proved=True)
         self.assert_blocked(self.confirm(), before, 'not account-only')
         self.service.answer = dict(decision='rejected', statement=None, origin=None, human_presence_proved=None)
-        self.assert_blocked(self.confirm(), before, 'req-1 was rejected')
-        self.assertEqual(self.requests()['req-1']['status'], 'rejected')
+        self.assert_blocked(self.confirm(), before, '00000000000000000000000000000001 was rejected')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'rejected')
 
     def test_unavailable_service_is_refused(self):
         before = self.card.read_bytes()
@@ -220,27 +220,28 @@ class ExternalAuthorization(unittest.TestCase):
                 self.assert_blocked(self.confirm(), before, 'authorization service unavailable')
         self.service.failure = None
         now = int(time.time())
-        for answer in ({'id': 'req-x', 'issued_at': now, 'expires_at': now + 3601},
+        for answer in ({'id': 'ffffffffffffffffffffffffffffffff', 'issued_at': now, 'expires_at': now + 3601},
                        {'id': 'bad id', 'issued_at': now, 'expires_at': now + 60},
-                       {'id': 'req-x', 'issued_at': now - 120, 'expires_at': now - 60}):
+                       {'id': 'ffffffffffffffffffffffffffffffff', 'issued_at': now - 120, 'expires_at': now - 60}):
             with self.subTest(answer=answer):
                 self.service.open_answer = answer
                 self.assert_blocked(self.confirm(), before, 'malformed open answer')
         self.assertFalse(self.record.exists())
         self.service.open_answer = None
-        self.service.ids = ['req-1']
+        self.service.ids = ['00000000000000000000000000000001']
         self.confirm()
         for answer in ({'decision': 'maybe'}, ['approved'], dict(APPROVED, statement='bad:id')):
             with self.subTest(answer=answer):
                 self.service.answer = answer
                 self.assert_blocked(self.confirm(), before, 'authorization service unavailable')
-        self.assertEqual(self.requests()['req-1']['status'], 'pending')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
         plugin = self.root / 'plugin'
         shutil.copytree(support.SCRIPTS, plugin / 'scripts', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(support.ROOT / 'schemas', plugin / 'schemas')
         unconfigured = subprocess.run([sys.executable, str(plugin / 'scripts' / 'autopilot_card.py'), 'confirm',
                                        str(self.card), '--words', WORDS, '--authorize'],
-                                      env={}, capture_output=True, text=True, timeout=10)
+                                      env={'XDG_CONFIG_HOME': str(self.root / 'unconfigured')}, capture_output=True,
+                                      text=True, timeout=10)
         self.assert_blocked((unconfigured.returncode, unconfigured.stdout, unconfigured.stderr), before,
                             'authorization service unavailable')
 
@@ -250,8 +251,8 @@ class ExternalAuthorization(unittest.TestCase):
         checked = subprocess.run([sys.executable, str(script), 'requests', str(self.card), '--check'],
                                  env={}, capture_output=True, text=True, timeout=10)
         self.assertEqual(checked.returncode, 0, checked.stderr)
-        self.assertEqual(json.loads(checked.stdout)['requests']['req-1']['status'], 'pending')
-        self.record.write_text(json.dumps({'schema': 1, 'requests': {'req-1': {'status': 'approved'}}}))
+        self.assertEqual(json.loads(checked.stdout)['requests']['00000000000000000000000000000001']['status'], 'pending')
+        self.record.write_text(json.dumps({'schema': 1, 'requests': {'00000000000000000000000000000001': {'status': 'approved'}}}))
         broken = subprocess.run([sys.executable, str(script), 'requests', str(self.card), '--check'],
                                 env={}, capture_output=True, text=True, timeout=10)
         self.assertEqual(broken.returncode, 1, broken.stdout)
@@ -263,18 +264,18 @@ class ExternalAuthorization(unittest.TestCase):
         code, _, err = self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize')
         self.assertEqual(code, 0, err)
         self.assertEqual(state_files.state_fields(self.card.read_text())['phase'], 'refine')
-        self.service.answer = dict(APPROVED, statement='stmt-2')
+        self.service.answer = dict(APPROVED, statement='0000000000000000000000000000000000000000000000000000000000000002')
         args = ('take-over', self.card, '--authorize', '--dispatch-effort', 'high')
         self.run_cli(autopilot_card, *args)
-        self.assertEqual(self.service.opened[-1][0]['target'], {'dispatch_effort': 'high', 'review_effort': None})
+        self.assertEqual(self.service.opened[-1][0]['target'], {'dispatch_effort': 'high'})
         code, _, err = self.run_cli(autopilot_card, *args)
         self.assertEqual(code, 0, err)
         values = state_files.state_fields(self.card.read_text())
         self.assertEqual(values['dispatch-effort'], 'high')
-        self.assertEqual(values['take-over-item'], 'authorized(req-2:stmt-2:account-only:human-presence-unproved)')
+        self.assertEqual(values['take-over-item'], 'authorized(00000000000000000000000000000002:0000000000000000000000000000000000000000000000000000000000000002:account-only:human-presence-unproved)')
 
     def adopt(self):
-        self.service.answer = dict(APPROVED, statement='stmt-confirm')
+        self.service.answer = dict(APPROVED, statement='0000000000000000000000000000000000000000000000000000000000000003')
         self.confirm()
         self.assertEqual(self.confirm()[0], 0)
         code, out, err = self.run_cli(run_control, 'adopt', self.card, '--source', 'fixture confirmation')
@@ -290,11 +291,11 @@ class ExternalAuthorization(unittest.TestCase):
     def test_managed_take_over_records_authorized_source(self):
         revision = self.end(self.adopt())
         run_id = run_control.read(self.card)['run_id']
-        self.service.answer = dict(APPROVED, statement='stmt-take-over')
+        self.service.answer = dict(APPROVED, statement='0000000000000000000000000000000000000000000000000000000000000004')
         args = ('resume', self.card, '--expect', revision, '--request-id', 'resume', '--reason', 'continue',
                 '--authorize')
         before = self.card.read_bytes()
-        self.assert_blocked(self.run_cli(run_control, *args), before, 'authorization request req-2')
+        self.assert_blocked(self.run_cli(run_control, *args), before, 'authorization request 00000000000000000000000000000002')
         self.assertEqual(self.service.opened[-1][0],
                          self.fields('take-over', revision=f'rev-{revision:04d}', run=run_id))
         code, out, err = self.run_cli(run_control, *args)
@@ -302,22 +303,22 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertEqual(json.loads(out)['last_event']['actor'], 'authorized')
         source = run_control.read(self.card)['events'][-1]['source']
         self.assertEqual(source, {'kind': 'authorized',
-                                  'reference': 'authorized(req-2:stmt-take-over:account-only:human-presence-unproved)'})
+                                  'reference': 'authorized(00000000000000000000000000000002:0000000000000000000000000000000000000000000000000000000000000004:account-only:human-presence-unproved)'})
         self.assertNotIn('origin', source)
         self.assertEqual(state_files.state_fields(self.card.read_text())['terminal'], '')
 
     def test_managed_phase_through_authorization(self):
         revision = self.adopt()
-        self.service.answer = dict(APPROVED, statement='stmt-phase')
+        self.service.answer = dict(APPROVED, statement='0000000000000000000000000000000000000000000000000000000000000005')
         before = self.card.read_bytes()
         self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize'), before,
-                            'authorization request req-2')
+                            'authorization request 00000000000000000000000000000002')
         self.assertEqual(self.service.opened[-1][0]['revision'], f'rev-{revision:04d}')
         code, _, err = self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize')
         self.assertEqual(code, 0, err)
         self.assertEqual(state_files.state_fields(self.card.read_text())['phase'], 'refine')
         self.assertEqual(run_control.read(self.card)['events'][-1]['source']['reference'],
-                         'authorized(req-2:stmt-phase:account-only:human-presence-unproved)')
+                         'authorized(00000000000000000000000000000002:0000000000000000000000000000000000000000000000000000000000000005:account-only:human-presence-unproved)')
 
     def test_authorization_cannot_merge(self):
         revision = self.end(self.adopt())
