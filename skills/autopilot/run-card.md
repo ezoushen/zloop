@@ -15,7 +15,8 @@ compaction. Use `autopilot_card.py confirm <card> --words "<user words>"` from t
 active session and `autopilot_card.py phase <card> <phase>` for transitions.
 Record the original words and their source in the ledger. For full cards the
 [human intent gate](../../runtime/workers/control.md#verify-human-intent) verifies
-and records direct human confirmation. A named relay uses
+and records direct human confirmation. Run its intent probe before the full path's interview: with no
+proof, tell the user before asking anything, and ask for the confirmation only in the form it prints. A named relay uses
 `--confirmed-by 'relayed(Agent Name)'` and records [PR-only delivery](../../runtime/board/approval-path.md#automated-merge).
 
 Size the work under [autopilot](SKILL.md). A direct run still writes `alignment.md`

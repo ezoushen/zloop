@@ -85,6 +85,8 @@ class T3Read:
         self.runtime.chmod(0o600)
         env.update(HOME=str(root), T3CODE_THREAD_ID=thread, T3_MCP_URL=origin + '/mcp',
                    T3_MCP_BEARER_TOKEN='fixture-token')
+        # A turn begins with the message that started it, which is never the text the gate asks for.
+        self.readback(self.item('autopilot', item='fixture-turn-start'))
 
     def trust(self):
         return fixture_trust(str(self.home), self.pid, self.port)

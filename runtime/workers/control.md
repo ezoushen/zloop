@@ -56,12 +56,17 @@ filesystem access still prevents that record being a cryptographic authority.
 
 ## Verify human intent
 
-For full-card confirmation or a legacy take-over, run the gate with the intended card
+A full-card confirmation or a legacy take-over is proven one of two ways.
+`autopilot_card.py intent-probe [--native <record> --runtime <host>]` prints which this session has and
+the form of the ask, or why it has none (exit 1). Ask once, in that form: a question tool's answer passes neither.
+
+**Where the session holds T3's credential,** run the gate with the intended card
 and action. When it returns a scoped request, show the card, action
 and any proposed provider sessions to the user. Ask them to
 send the exact text from the gate, including the `zloop-intent:` line, in the
 bound T3 conversation. Retry the same gate in the turn that handles their reply
-and continue after the retry succeeds.
+and continue after the retry succeeds. A refusal that prints no text to send names why the session
+cannot read its conversation; no message passes until that is fixed.
 
 The gate verifies the loopback listener against the runtime record in the OS
 account's protected T3 directory and reads with the inherited MCP credential.
@@ -71,6 +76,15 @@ thread, action, revision and target. Copied transcripts and CLI projections
 lack this authority. An unavailable binding, transport or complete read reports
 `waiting-on-user`. The PR-only relay and confirmation by rule remain available
 where the run card permits them.
+
+**Elsewhere** the session's own conversation record is the proof. Add
+`--native <absolute-native-record> --runtime <host>` to `confirm` or `take-over`: the host's file
+for a session this shell exports. A confirmation is the user's own message there, equal to `--words` and
+typed after the card last changed. Run `confirm` before asking, so a card it refuses as written is fixed
+first; then show the card, ask and confirm with the reply.
+A legacy take-over is their latest typed autopilot command there, `autopilot --take-over`, after the card
+last changed. A card that names sessions or a T3 conversation is decided only from one of them; from
+any other, confirm a fresh run card.
 
 A [verified attestation](../resources/attestation-providers.md) can authorize
 confirmation, phase changes or take-over. The confirmation records PR-only delivery.
@@ -95,7 +109,7 @@ Full confirmation records the verified conversation in `intent-thread:` and
 adoption preserves it. Relay and by-rule setup can record the current T3
 conversation for future verification. The `session:` list routes execution.
 For an older card without a conversation binding, continue ordinary PR-only work.
-Confirm a fresh run card in T3 before a legacy take-over, or a managed one from a session that holds T3's credential.
+Confirm a fresh run card in T3 before a legacy or managed take-over from a session that holds T3's credential.
 
 For legacy take-over, run `python3 "<plugin_root>/scripts/autopilot_card.py"
 take-over <card> [--effort <level>] [--dispatch-effort <level>]

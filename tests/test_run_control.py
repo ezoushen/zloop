@@ -724,6 +724,51 @@ class RunControl(unittest.TestCase):
                                 ''.join(json.dumps(row) + '\n' for row in content))
                 self.assertEqual(self.control.user_source(path, runtime, ['host-1'], 'pause', 0)['kind'], 'user')
 
+    def test_the_users_exact_words_are_found_in_each_hosts_record_and_nothing_else_is(self):
+        # Rule: in every host's record the proof of free words is a user message that is exactly those words, typed
+        # after the given time; the newest one counts, and no other role's row or other words do.
+        now = time.time()
+
+        def stamp(offset):
+            return datetime.datetime.fromtimestamp(now + offset, datetime.timezone.utc).isoformat()
+
+        def rows(runtime):
+            said = [('assistant', 'Confirm the card', 5), ('user', 'Confirm  the\ncard', -5), ('user', 'thanks', 3),
+                    ('user', 'Confirm the card', -50)]
+            if runtime == 'claude':
+                return [{'type': role, 'sessionId': 'host-1', 'timestamp': stamp(at), 'uuid': f'r{at}',
+                         'message': {'role': role, 'content': text}} for role, text, at in said]
+            if runtime == 'codex':
+                return [{'type': 'session_meta', 'payload': {'id': 'host-1'}}] + [
+                    {'type': 'response_item', 'timestamp': stamp(at),
+                     'payload': {'role': role, 'content': [{'type': 'input_text', 'text': text}]}}
+                    for role, text, at in said]
+            if runtime == 'pi':
+                chain, parent = [{'type': 'session', 'id': 'host-1'}], None
+                for role, text, at in reversed(said):
+                    chain.append({'type': 'message', 'id': f'r{at}', 'parentId': parent, 'timestamp': stamp(at),
+                                  'message': {'role': role, 'content': [{'type': 'text', 'text': text}]}})
+                    parent = f'r{at}'
+                return chain
+            return {'info': {'id': 'host-1'}, 'messages': [
+                {'info': {'role': role}, 'timestamp': stamp(at), 'parts': [{'type': 'text', 'text': text}]}
+                for role, text, at in reversed(said)]}
+
+        for runtime in ('claude', 'codex', 'pi', 'opencode'):
+            with self.subTest(runtime=runtime):
+                content = rows(runtime)
+                path = self.root / f'words-{runtime}'
+                path.write_text(json.dumps(content) if isinstance(content, dict) else
+                                ''.join(json.dumps(row) + '\n' for row in content))
+                found = self.control.typed_words(path, runtime, ['host-1'], 'Confirm the card', now - 20)
+                self.assertEqual((found['session'], round(found['at'] - now)), ('host-1', -5))
+                with self.assertRaisesRegex(ValueError, 'before the card last changed'):
+                    self.control.typed_words(path, runtime, ['host-1'], 'Confirm the card', now)
+                with self.assertRaisesRegex(ValueError, 'no message the user typed in this session is exactly'):
+                    self.control.typed_words(path, runtime, ['host-1'], 'Confirm', 0)
+                with self.assertRaisesRegex(ValueError, 'not bound to this run'):
+                    self.control.typed_words(path, runtime, ['host-2'], 'Confirm the card', 0)
+
     def test_native_claude_slash_command_rows_are_exact_user_commands(self):
         stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
         tags = ('<command-message>zloop:autopilot</command-message>\n<command-name>/zloop:autopilot</command-name>\n'

@@ -175,6 +175,53 @@ class HumanIntent(unittest.TestCase):
         self.assert_waiting(self.merge(card, 3), 'consumed')
         self.assertEqual(self.merge_calls(), [SUBMIT.split()])
 
+    def test_the_gate_prints_the_text_to_send_only_when_a_message_could_pass(self):
+        # Rule: the gate asks the user to send its text only after reading T3 and finding no fresh matching message.
+        # When this session cannot read its conversation, nothing the user sends can pass, so the refusal names the
+        # cause and prints no code.
+        host = self.host()
+        card = self.card(confirmed='no')
+
+        def confirm():
+            return self.confirm(card, '--confirmed-by', 'human')
+
+        for name, items in (('the command that started the turn', [host.item('autopilot fix the typo')]),
+                            ('a question answered in the same turn',
+                             [host.item('autopilot fix the typo'), host.item('Confirm this card', item='answer')]),
+                            ('no message in the turn', [])):
+            with self.subTest(name):
+                host.readback(*items)
+                self.request_text(confirm(), 'Confirm this card')
+        host.readback(host.item('autopilot fix the typo'))
+        runtime, token = host.runtime.read_text(), self.env['T3_MCP_BEARER_TOKEN']
+
+        def elsewhere():
+            host.runtime.write_text(json.dumps({'origin': 'http://127.0.0.1:1', 'pid': os.getpid(), 'port': 1}))
+
+        def malformed():
+            host.answer = {}
+
+        for name, arrange, cause in (
+                ('the runtime is another endpoint', elsewhere, 'the local T3 listener does not belong to the T3 runtime'),
+                ('the credential is refused', lambda: self.env.update(T3_MCP_BEARER_TOKEN='revoked'),
+                 'the T3 MCP credential was refused'),
+                ('the answer is incomplete', malformed, 'the T3 provenance read is unavailable or incomplete')):
+            with self.subTest(name):
+                arrange()
+                refused = confirm()
+                host.runtime.write_text(runtime)
+                self.env['T3_MCP_BEARER_TOKEN'] = token
+                host.readback(host.item('autopilot fix the typo'))
+                self.assert_waiting(refused, f'cannot be verified from this session ({cause}')
+                self.assertIn('No message the user sends can pass until that is fixed', refused.stderr)
+                self.assertNotIn('zloop-intent', refused.stderr)
+                self.assertIn('confirmed: no\n', card.read_text())
+        # A card bound to another conversation cannot be decided from this one, whatever is sent here.
+        bound = self.card(confirmed='2026-10-27 by rule "go"', **{'intent-thread': 'another-thread'})
+        refused = self.confirm(bound, '--confirmed-by', 'human')
+        self.assert_waiting(refused, 'cannot be verified from this session (no current T3 thread is bound to this card)')
+        self.assertNotIn('zloop-intent', refused.stderr)
+
     def test_relay_and_unattested_grants_cannot_merge(self):
         card = self.card(confirmed='no')
         confirmed = self.confirm(card, '--confirmed-by', 'relayed(Grok Bot)')

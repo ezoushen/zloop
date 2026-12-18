@@ -34,6 +34,16 @@ class WaitingOnUser(ValueError):
     """The pending action lacks verified user authority."""
 
 
+class NoMatchingItem(ValueError):
+    """T3 was read and the active turn holds no fresh matching human response: the user can still send one."""
+
+
+def refusal(error):
+    """The reason a T3 read refused, when it gave one; any other failure is an unreadable or incomplete answer."""
+    return (str(error) if type(error) in (ValueError, NoMatchingItem)
+            else 'the T3 provenance read is unavailable or incomplete')
+
+
 def canonical_hash(value):
     """Hash the exact action scope with canonical JSON encoding."""
     return hashlib.sha256(canonical_bytes(value)).hexdigest()
@@ -220,6 +230,11 @@ def local_runtime():
     return origin.rstrip('/')
 
 
+def t3_credential():
+    """Whether this session holds T3's credential, which lets it read who sent a message in its T3 conversation."""
+    return bool(os.environ.get('T3_MCP_BEARER_TOKEN'))
+
+
 def local_mcp():
     """Give the host's local MCP endpoint and inherited credential, or refuse the transport."""
     token = os.environ.get('T3_MCP_BEARER_TOKEN')
@@ -276,11 +291,11 @@ def current_item(thread):
             seen.add(item_id)
             if item['runId'] == run and item['type'] == 'user_message':
                 if candidate is not None or item.get('sourceThreadId') != thread:
-                    raise ValueError('the current T3 user item is absent or ambiguous')
+                    raise NoMatchingItem('the current T3 user item is absent or ambiguous')
                 candidate = item
         if not more:
             if candidate is None:
-                raise ValueError('the current T3 user item is absent or ambiguous')
+                raise NoMatchingItem('the current T3 user item is absent or ambiguous')
             return runs[0], candidate
         if type(cursor) is not int or cursor != min(positions):
             raise ValueError('the T3 pagination cursor did not match the oldest item')
@@ -292,7 +307,7 @@ def human_turn(bound_thread, is_command):
     """Where this session holds T3's credential, attest that a person started the bound thread's active turn from the
     T3 app with the command `is_command` recognises, so a relayed or agent-sent one changes nothing there; None where
     the session holds none."""
-    if not os.environ.get('T3_MCP_BEARER_TOKEN'):
+    if not t3_credential():
         return None
     if not bound_thread:
         raise WaitingOnUser('the typed command could not be traced to a person in T3: no current T3 thread is bound '
@@ -308,9 +323,8 @@ def human_turn(bound_thread, is_command):
                 or not is_command(item['text'])):
             raise ValueError('a person did not start the current T3 turn from the T3 app with that command')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
-        detail = str(error) if type(error) is ValueError else 'the T3 provenance read is unavailable or incomplete'
-        raise WaitingOnUser(f'the typed command could not be traced to a person in T3 ({detail}). The user types it '
-                            'in the bound T3 conversation') from None
+        raise WaitingOnUser(f'the typed command could not be traced to a person in T3 ({refusal(error)}). The user '
+                            'types it in the bound T3 conversation') from None
     return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource']}
 
 
@@ -343,14 +357,17 @@ def verify(card, text, action, words, bound_thread, *, target=None, provider_ses
                 or item['createdBy'] != 'user' or item['creationSource'] not in ORIGINS
                 or item['visibility'] != 'local' or item['text'] not in accepted
                 or not now - FRESH_SECONDS < at <= now):
-            raise ValueError('the current T3 item is not a fresh matching human response')
+            raise NoMatchingItem('the current T3 item is not a fresh matching human response')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
-        detail = str(error) if type(error) is ValueError else 'the T3 provenance read is unavailable or incomplete'
         destination = f' for {json.dumps(target, sort_keys=True)}' if target else ''
         if provider_sessions:
             destination += f' with provider sessions {json.dumps(provider_sessions)}'
-        raise WaitingOnUser(f'human intent for {action} on {card.resolve()}{destination} '
-                            f'could not be verified ({detail}). Ask the bound T3 user to send exactly:\n{expected}') from None
+        request = f'human intent for {action} on {card.resolve()}{destination}'
+        if isinstance(error, NoMatchingItem):
+            raise WaitingOnUser(f'{request} could not be verified ({error}). Ask the bound T3 user to send '
+                                f'exactly:\n{expected}') from None
+        raise WaitingOnUser(f'{request} cannot be verified from this session ({refusal(error)}). No message the user '
+                            'sends can pass until that is fixed') from None
     return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource'], 'at': at,
             'scope': scope, 'challenge': challenge}
 
