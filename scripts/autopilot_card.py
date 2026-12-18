@@ -276,7 +276,7 @@ def advance(card, value, attestation, authorize=False):
     run_control.phase(card, proposed, managed['revision'], attestation=attestation, authorize=authorize)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=['confirm', 'phase', 'take-over'])
     parser.add_argument('card', type=Path)
@@ -294,7 +294,7 @@ def main():
     parser.add_argument('--effort', choices=LEVELS, help='set both steps to this level')
     parser.add_argument('--dispatch-effort', choices=LEVELS, help="set the dispatch's verification level")
     parser.add_argument('--review-effort', choices=LEVELS, help="set the review's level")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.confirmed_by is not None and args.command != 'confirm':
         parser.error('--confirmed-by is only supported by confirm')
     external = args.attestation is not None or args.authorize

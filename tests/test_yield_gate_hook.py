@@ -736,6 +736,19 @@ class StopHolds(GateRepo):
         occupied.unlink()
         self.assertEqual([gate.count_hold(self.repo, 'host-1', ['gap'])[0] for _ in range(4)], [True] * 3 + [False])
 
+    def test_pi_honors_a_hold_with_a_counter_storage_diagnostic(self):
+        self.launch_gap(session='pi-1')
+        home = Path(os.environ['XDG_STATE_HOME'])
+        home.mkdir(exist_ok=True)
+        (home / 'zloop').write_text('occupied')
+        decision = self.pi("""
+console.log(JSON.stringify(await handlers.agent_before_settle({ outcome: 'completed' }, ctx)));
+""")
+        self.assertTrue(decision['continue'])
+        message = decision['entries'][0]['content']
+        self.assertIn(self.gap('builder-1', 'w1:p5'), message)
+        self.assertIn('XDG_STATE_HOME', message)
+
     def test_config_edits_without_birthtime_do_not_restart_the_count(self):
         gate = support.load_script(HOOK)
         original = Path.stat

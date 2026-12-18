@@ -107,6 +107,15 @@ authorization (`--authorize`) authorizes it;
 run it even when the card is
 active and its goal is unchanged, so the card names the host session that runs it.
 
+### Pi take-over
+
+Pi runs the legacy card gate before responding to a two-line T3 take-over with `zloop-intent:`.
+The first line accepts `autopilot --take-over`, `/zloop:autopilot --take-over`, or `$autopilot --take-over`.
+Ask for that challenge without level flags: the extension applies none, so the card keeps its levels.
+Continue when the extension reports that it transferred the card to the current Pi session. If it
+reports a refusal, show its message and wait. If no receipt appears, reload the extension or
+run the legacy gate directly and check the card's `session:` before continuing.
+
 ## Take over a managed run
 
 The command the user typed is the authority: `autopilot --take-over`, with

@@ -95,7 +95,8 @@
   },
   "hooks": {
    "code": [
-    "hooks/*.py"
+    "hooks/*.py",
+    "scripts/pi_take_over.py"
    ]
   },
   "bootstrap": {

@@ -326,6 +326,10 @@ def verify(card, text, action, words, bound_thread, *, target=None, provider_ses
         scope['provider_sessions'] = provider_sessions
     challenge = canonical_hash(scope)
     expected = f'{words}\nzloop-intent: {challenge}'
+    accepted = [expected]
+    if (action == 'take-over' and words == 'autopilot --take-over'
+            and os.environ.get('PI_SESSION_ID') in provider_sessions):
+        accepted.extend(['/zloop:' + expected, '$' + expected])
     try:
         if not thread or thread != bound_thread:
             raise ValueError('no current T3 thread is bound to this card')
@@ -337,7 +341,7 @@ def verify(card, text, action, words, bound_thread, *, target=None, provider_ses
         if (requested.tzinfo is None or not isinstance(item.get('messageId'), str) or not item['messageId']
                 or item.get('textTruncated') is not False or not isinstance(item_id, str) or not item_id or item_id in consumed
                 or item['createdBy'] != 'user' or item['creationSource'] not in ORIGINS
-                or item['visibility'] != 'local' or item['text'] != expected
+                or item['visibility'] != 'local' or item['text'] not in accepted
                 or not now - FRESH_SECONDS < at <= now):
             raise ValueError('the current T3 item is not a fresh matching human response')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
