@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "External authorization requests for a run card",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "requests"],
+  "properties": {
+    "schema": {"const": 1},
+    "requests": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/identifier"},
+      "additionalProperties": {"$ref": "#/$defs/request"}
+    }
+  },
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])"},
+    "time": {"type": "integer", "minimum": 0},
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fields", "issued_at", "expires_at", "status", "statement", "origin", "human_presence_proved",
+                   "consumed_at"],
+      "properties": {
+        "fields": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "zloop_run", "card", "revision", "target"],
+          "properties": {
+            "action": {"enum": ["confirm", "phase-advance", "take-over"]},
+            "zloop_run": {"type": "string", "minLength": 1},
+            "card": {"type": "string", "minLength": 1},
+            "revision": {"type": "string", "minLength": 1},
+            "target": {}
+          }
+        },
+        "issued_at": {"$ref": "#/$defs/time"},
+        "expires_at": {"$ref": "#/$defs/time"},
+        "status": {"enum": ["pending", "consumed", "rejected", "expired"]},
+        "statement": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/identifier"}]},
+        "origin": {"enum": [null, "account-only"]},
+        "human_presence_proved": {"enum": [null, false]},
+        "consumed_at": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/time"}]}
+      },
+      "if": {"properties": {"status": {"const": "consumed"}}},
+      "then": {
+        "properties": {
+          "statement": {"$ref": "#/$defs/identifier"},
+          "origin": {"const": "account-only"},
+          "human_presence_proved": {"const": false},
+          "consumed_at": {"$ref": "#/$defs/time"}
+        }
+      }
+    }
+  }
+}
