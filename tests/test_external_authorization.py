@@ -147,6 +147,34 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
         self.assertEqual(self.service.asked, [])
 
+    def test_open_answer_times_are_bounded(self):
+        before = self.card.read_bytes()
+        now, ttl = int(time.time()), external_authorization.MAX_TTL
+        for name, issued, expires in (('issued in the future', now + 120, now + 180),
+                                      ('expires past the ceiling', now + 60, now + 60 + ttl)):
+            with self.subTest(answer=name):
+                self.service.open_answer = {'id': 'f' * 32, 'issued_at': issued, 'expires_at': expires,
+                                            'reused': False, 'notified': True}
+                self.assert_blocked(self.confirm(), before, 'malformed open answer')
+                self.assertFalse(self.record.exists())
+        huge = 10 ** 12  # Past datetime's year 9999: it would fail when the gate formats the expiry.
+        with self.assertRaises(external_authorization.Unavailable):
+            external_authorization.opened({'id': 'f' * 32, 'issued_at': huge, 'expires_at': huge + 60,
+                                           'reused': False, 'notified': True}, huge)
+
+    def test_approval_before_issued_at_does_not_advance(self):
+        self.confirm()
+        record = json.loads(self.record.read_text())
+        entry = record['requests']['00000000000000000000000000000001']
+        now = int(time.time())
+        entry.update(issued_at=now + 600, expires_at=now + 1200)
+        self.record.write_text(json.dumps(record))
+        self.service.answer = dict(APPROVED)
+        before = self.card.read_bytes()
+        self.assert_blocked(self.confirm(), before, 'authorization request 00000000000000000000000000000001 was '
+                                                    'issued after now')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
+
     def test_wrong_run_is_refused(self):
         self.confirm()
         self.service.answer = dict(APPROVED)

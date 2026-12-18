@@ -72,7 +72,10 @@ def private_file(path, label):
 
 def trusted_ca(path):
     """Return a CA file path that is a safe trust anchor: a regular file, not a symbolic link, owned by the user or
-    root, and writable by neither group nor others. Only the named file is checked, not its directories."""
+    root, writable by neither group nor others, and loadable as PEM certificates. Only the named file is checked, not
+    its directories."""
+    import ssl  # Loaded on a check only, as in post().
+
     try:
         info = os.lstat(path)
     except OSError:
@@ -81,6 +84,10 @@ def trusted_ca(path):
             or stat.S_IMODE(info.st_mode) & 0o022):
         raise Unavailable(f'CA file {path} must be a regular file, not a link, owned by the user or root and '
                           'writable by neither group nor others')
+    try:
+        ssl.create_default_context(cafile=path)
+    except (OSError, ssl.SSLError, ValueError):
+        raise Unavailable(f'CA file {path} does not load as PEM certificates') from None
     return path
 
 
@@ -117,23 +124,25 @@ def post(config, payload, session, deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise Unavailable('the authorization service timed out')
-    context = ssl.create_default_context(cafile=config.get('ca'))
-    connection = http.client.HTTPSConnection(parts.hostname, parts.port or 443, timeout=remaining, context=context)
     headers = {'Host': parts.netloc, 'Content-Type': 'application/json',
                'Accept': 'application/json, text/event-stream', 'Authorization': f'Bearer {config["token"]}',
                'MCP-Protocol-Version': PROTOCOL_VERSION}
     if session:
         headers['Mcp-Session-Id'] = session
+    connection = None
     try:
+        context = ssl.create_default_context(cafile=config.get('ca'))
+        connection = http.client.HTTPSConnection(parts.hostname, parts.port or 443, timeout=remaining, context=context)
         connection.request('POST', parts.path or '/', json.dumps(payload).encode(), headers)
         response = connection.getresponse()
         raw = response.read(RESPONSE_LIMIT + 1)
         kind = (response.getheader('Content-Type') or '').split(';')[0].strip().lower()
         session = response.getheader('Mcp-Session-Id') or session
-    except (OSError, http.client.HTTPException):
+    except (OSError, ssl.SSLError, http.client.HTTPException):
         raise Unavailable('the authorization service could not be reached') from None
     finally:
-        connection.close()
+        if connection:
+            connection.close()
     if time.monotonic() > deadline:
         raise Unavailable('the authorization service timed out')
     if response.status == 401:
@@ -171,10 +180,9 @@ def call(tool, arguments, timeout):
         raise Unavailable('the authorization service answered a malformed tool result')
     text = content[0]['text']
     if result.get('isError') is True:
-        code = text.split(maxsplit=1)[0] if text.strip() else ''  # Code alone or first (interface gap G5).
-        if code in REFUSE:
-            raise Refused(code)
-        raise Unavailable(f'the authorization service answered {code if code in RETRY else "an unknown error"}')
+        if text in REFUSE:  # The text is the code alone; anything else is a server fault.
+            raise Refused(text)
+        raise Unavailable(f'the authorization service answered {text if text in RETRY else "an unknown error"}')
     try:
         answer = json.loads(text)
     except ValueError:
