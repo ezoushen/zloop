@@ -34,8 +34,8 @@ wait that will wake the host (the lifecycle's `wake_gap`). A local run still req
 probe in dispatch and pr. A worker wake never excuses missing evidence for an ended local run. Clearing confirmation
 does not remove an owned run with a local probe or receipt from these checks. An active managed PR card's own hold also
 clears for a verified pending external wait on its current local feature head. A stop
-is held while its gaps stand. Managed admission gaps and owned active managed runs without a terminal or wake do
-not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
+is held while its gaps stand. Managed admission gaps and owned active runs, managed or legacy, without a terminal
+state recorded with evidence or a wake do not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
 including when Git cannot identify the checkout but the session owns a local run there. Other legacy gaps hold up to three times in a row
 for an identical set (a count per checkout and session in the zloop state directory); then the gate says it gave up.
 An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands.
@@ -80,7 +80,7 @@ class Unchecked(Reminder):
 
 
 class Required(str):
-    """A non-expiring hold for managed admission or local delivery."""
+    """A non-expiring hold: managed admission, local delivery, or an owned run with no recorded end."""
 
 
 def lifecycle():
@@ -504,7 +504,7 @@ def unfinished_runs(root, session, named, *, nested=False):
         missing += board_gaps(root, path, state)
         if not (awaited(path.with_name('reports') / 'workers.sqlite')
                 or control and control.get('external_wait') and script('pr_watch').awaiting(path, control)):
-            missing.append((Required if control or local else str)(f"{path}: this session's autopilot run has no terminal state or no evidence; record "
+            missing.append(Required(f"{path}: this session's autopilot run has no terminal state or no evidence; record "
                            "a terminal state only when the run has actually ended. Otherwise continue its phase "
                            "or arm a wake and keep `terminal:` empty. An actual end records exactly one of "
                            f"{', '.join(f'`{name}`' for name in life.TERMINAL_STATES)} and `evidence:` in the card's "
