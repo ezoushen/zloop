@@ -5,11 +5,13 @@
 `ca`, never the token; it exits 0 for a valid configuration and 1 otherwise.
 
 The configuration is `$XDG_CONFIG_HOME/zloop/authorizer.json` (`~/.config/zloop/authorizer.json` when that is unset or
-relative), mode 0600: `url` starts with `https://`, `token_file` is an absolute path to a 0600 file holding 64
-lowercase hex characters and an optional trailing newline, and the optional `ca` is an absolute path to a PEM CA file;
+empty or relative), mode 0600: `url` starts with `https://`, `token_file` is an absolute path to a 0600 file holding 64
+lowercase hex characters and an optional trailing newline, and the optional `ca` is an absolute path to a PEM CA file
+that is a regular file, not a symbolic link, owned by the user or root and writable by neither group nor others;
 without it the system trust store checks the certificate. Each call is one stateless MCP session: `initialize`,
 `notifications/initialized`, then `tools/call`, each a JSON `POST` with the bearer token, a `Host` equal to the URL's
-authority and no `Origin`, with no proxy and no redirect. `open` gets 15 s and `decision` 20 s in all.
+authority, the `MCP-Protocol-Version` header of `PROTOCOL_VERSION` and no `Origin`, with no proxy and no redirect; an
+`initialize` result naming another protocol version is unavailable. `open` gets 15 s and `decision` 20 s in all.
 
 A timeout, connection or TLS failure, a 5xx or other unexpected status, a JSON-RPC error, a malformed result and the
 tool errors `unavailable` and `denied` raise Unavailable: retry the same call. HTTP 401 and the tool errors
@@ -30,7 +32,7 @@ import human_intent  # noqa: E402
 
 OPEN_TIMEOUT = 15
 DECISION_TIMEOUT = 20
-PROTOCOL_VERSION = '2025-06-18'  # The document pins no MCP version (interface gap G4).
+PROTOCOL_VERSION = '2025-06-18'
 TOKEN = re.compile(r'[0-9a-f]{64}\n?')
 RESPONSE_LIMIT = 1024 * 1024
 RETRY = ('unavailable', 'denied')
@@ -68,6 +70,20 @@ def private_file(path, label):
         raise Unavailable(f'{label} {path} cannot be read') from None
 
 
+def trusted_ca(path):
+    """Return a CA file path that is a safe trust anchor: a regular file, not a symbolic link, owned by the user or
+    root, and writable by neither group nor others. Only the named file is checked, not its directories."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise Unavailable(f'CA file {path} cannot be read') from None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (os.getuid(), 0)
+            or stat.S_IMODE(info.st_mode) & 0o022):
+        raise Unavailable(f'CA file {path} must be a regular file, not a link, owned by the user or root and '
+                          'writable by neither group nor others')
+    return path
+
+
 def load_config():
     """The validated configuration with its token; raises Unavailable naming the broken rule, never the token."""
     path = config_path()
@@ -77,6 +93,8 @@ def load_config():
         human_intent.validate_schema(config, 'authorizer-config')
     except (ValueError, ImportError, RecursionError):
         raise Unavailable(f'authorization service configuration {path} is invalid') from None
+    if 'ca' in config:
+        trusted_ca(config['ca'])
     token = private_file(config['token_file'], 'authorization token file')
     if not TOKEN.fullmatch(token):
         raise Unavailable(f'authorization token file {config["token_file"]} must hold 64 lowercase hex characters')
@@ -139,9 +157,11 @@ def call(tool, arguments, timeout):
     """One stateless MCP session calling `tool`; returns the JSON object its one text content holds."""
     config = load_config()
     deadline = time.monotonic() + timeout
-    _, session = post(config, {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {
+    initialized, session = post(config, {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {
         'protocolVersion': PROTOCOL_VERSION, 'capabilities': {}, 'clientInfo': {'name': 'zloop', 'version': '1'}}},
         None, deadline)
+    if initialized.get('protocolVersion') != PROTOCOL_VERSION:
+        raise Unavailable('the authorization service negotiated another MCP protocol version')
     post(config, {'jsonrpc': '2.0', 'method': 'notifications/initialized'}, session, deadline)
     result, _ = post(config, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
                               'params': {'name': tool, 'arguments': arguments}}, session, deadline)

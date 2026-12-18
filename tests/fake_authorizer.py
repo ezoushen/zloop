@@ -50,7 +50,8 @@ def authority(directory, name):
 
 class FakeAuthorizer:
     """Answers `open` and `decision` as the interface document defines them. Tests set `state[request]` to a decision,
-    `failure` to a signal ('stall', an HTTP status, or ('tool', text)), and read `calls` and `headers`."""
+    `failure` to a signal ('stall', an HTTP status, or ('tool', text)), `protocol` to the version `initialize` answers,
+    and read `calls` and `headers`. A request answered `approved` is `consumed` afterwards and names its statement."""
 
     def __init__(self, directory):
         directory = Path(directory)
@@ -67,6 +68,7 @@ class FakeAuthorizer:
         self.failure = None
         self.stall = 2.0
         self.notified = True
+        self.protocol = None
         self.lock = threading.Lock()
         fake = self
 
@@ -129,7 +131,7 @@ class FakeAuthorizer:
             return self.send(handler, 202)
         if method == 'initialize':
             return self.send(handler, 200, {'jsonrpc': '2.0', 'id': ident, 'result': {
-                'protocolVersion': message['params']['protocolVersion'], 'capabilities': {'tools': {}},
+                'protocolVersion': message['params']['protocolVersion'] if self.protocol is None else self.protocol, 'capabilities': {'tools': {}},
                 'serverInfo': {'name': 'fake-authorizer', 'version': '1'}}})
         if method != 'tools/call':
             return self.send(handler, 200, {'jsonrpc': '2.0', 'id': ident,
@@ -186,8 +188,9 @@ class FakeAuthorizer:
             if entry['fields'] != {key: arguments[key] for key in FIELDS}:
                 return {'request': request, 'decision': 'mismatch'}
             state = self.state[request]
-            if state == 'approved':
+            if state in ('approved', 'consumed'):
                 self.state[request] = 'consumed'
-                return {'request': request, 'decision': 'approved', 'statement': entry['statement'],
+                entry.setdefault('statement', secrets.token_hex(32))
+                return {'request': request, 'decision': state, 'statement': entry['statement'],
                         'origin': 'account-only', 'human_presence_proved': False}
             return {'request': request, 'decision': state}

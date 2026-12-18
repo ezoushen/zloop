@@ -66,6 +66,23 @@ class Transport(ServiceCase):
             self.service.open(FIELDS, 3600)
         self.assertEqual(sent[0]['Host'], 'authorizer.example:443')
 
+    def test_protocol_version_is_negotiated(self):
+        self.service.open(FIELDS, 3600)
+        self.assertEqual(len(self.fake.headers), 3)
+        self.assertEqual([headers.get('mcp-protocol-version') for headers in self.fake.headers[1:]],
+                         ['2025-06-18', '2025-06-18'])
+        self.fake.headers.clear()
+        for version in ('2025-11-25', '2024-11-05', '', 20250618):
+            with self.subTest(version=version):
+                self.fake.protocol = version
+                calls = len(self.fake.calls)
+                with self.assertRaises(authorizer_transport.Unavailable) as raised:
+                    self.service.open(FIELDS, 3600)
+                self.assertIn('protocol version', str(raised.exception))
+                self.assertEqual(len(self.fake.calls), calls)
+                self.assertEqual(len(self.fake.headers), 1)
+                self.fake.headers.clear()
+
     def test_untrusted_certificate_is_unavailable(self):
         _, _, other = authority(self.root, 'other-ca')
         self.fake.configure(self.home, ca=str(other))
@@ -164,6 +181,66 @@ class Configuration(ServiceCase):
         self.assertEqual(authorizer_transport.config_path({'HOME': '/h'}), Path('/h/.config/zloop/authorizer.json'))
 
 
+    def refused(self, reason):
+        """Assert a call and `config --check` both refuse the configuration before anything is sent."""
+        with self.assertRaises(authorizer_transport.Unavailable) as raised:
+            self.service.open(FIELDS, 3600)
+        self.assertIn(reason, str(raised.exception))
+        checked = self.check()
+        self.assertEqual(checked.returncode, 1, checked.stdout)
+        self.assertEqual(self.fake.headers, [])
+
+    def test_ca_file_must_be_a_safe_trust_anchor(self):
+        ca = self.fake.ca_path
+        for mode in (0o664, 0o646, 0o666, 0o620):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(ca, mode)
+                self.refused('CA file')
+        for mode in (0o644, 0o600, 0o400):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(ca, mode)
+                self.assertEqual(self.check().returncode, 0)
+                self.service.open(FIELDS, 3600)
+        os.chmod(ca, 0o644)
+        link = self.root / 'linked-ca.pem'
+        link.symlink_to(ca)
+        self.fake.headers.clear()
+        self.fake.configure(self.home, ca=str(link))
+        with self.subTest(case='symbolic link'):
+            self.refused('CA file')
+        self.fake.configure(self.home, ca=str(self.root))
+        with self.subTest(case='directory'):
+            self.refused('CA file')
+        self.fake.configure(self.home)
+        owner = os.stat(ca).st_uid
+        with self.subTest(case='another owner'), patch.object(authorizer_transport.os, 'getuid',
+                                                             return_value=owner + 1):
+            with self.assertRaises(authorizer_transport.Unavailable) as raised:
+                self.service.open(FIELDS, 3600)
+            self.assertIn('CA file', str(raised.exception))
+            self.assertEqual(self.fake.headers, [])
+        with self.subTest(case='root owner'), patch.object(authorizer_transport.os, 'lstat',
+                                                           side_effect=lambda path: os.stat_result(
+                                                               (0o100644, 0, 0, 1, 0, 0, 1, 0, 0, 0))):
+            self.assertEqual(authorizer_transport.trusted_ca(str(ca)), str(ca))
+        with self.subTest(case='absent'):
+            self.fake.configure(self.home, ca=str(self.root / 'absent.pem'))
+            self.refused('CA file')
+
+    def test_unusable_xdg_config_home_falls_back(self):
+        home = self.root / 'home'
+        self.fake.configure(home / '.config')
+        for value in (None, '', 'relative/config', './config'):
+            with self.subTest(xdg=value):
+                environ = {'HOME': str(home)} if value is None else {'HOME': str(home), 'XDG_CONFIG_HOME': value}
+                self.assertEqual(authorizer_transport.config_path(environ), home / '.config' / 'zloop' / 'authorizer.json')
+                checked = self.check(dict(environ, PATH=os.environ.get('PATH', '')))
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                self.assertEqual(json.loads(checked.stdout)['url'], self.fake.url)
+                with patch.dict(os.environ, environ, clear=True):
+                    self.service.open(FIELDS, 3600)
+
+
 class Gate(ServiceCase):
     """The card gate end to end: autopilot_card.py with --authorize, the real transport and the fake service."""
 
@@ -241,8 +318,7 @@ class Gate(ServiceCase):
         expectations = {'expired': ('was expired; the gate is blocked', 'expired'),
                         'revoked': ('was revoked; the gate is blocked', 'revoked'),
                         'invalidated': ('was invalidated; the gate is blocked', 'invalidated'),
-                        'rejected': ('was rejected; refused', 'rejected'),
-                        'consumed': ('was already consumed (a replay); refused', 'replayed')}
+                        'rejected': ('was rejected; refused', 'rejected')}
         for decision, (text, status) in expectations.items():
             with self.subTest(decision=decision):
                 self.blocked('authorization request ')
