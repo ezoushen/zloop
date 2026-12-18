@@ -493,7 +493,7 @@ def typed_take_over(card, state, source, ended, grant_merge):
     asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
     try:
         proof = user_source(source['native'], source['runtime'], sessions(state['card_text']), 'resume', after)
-    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as error:
         detail = str(error) if type(error) is ValueError else 'the native record is unreadable'
         raise human_intent.WaitingOnUser(f'{detail}. The user types `{asks}` in a session this run binds; pass that '
                                          "session's record as --native with its --runtime") from None
@@ -874,9 +874,12 @@ def main():
             elif args.command == 'pause':
                 if not args.native or not args.runtime:
                     raise ValueError('User transition needs --native and --runtime')
-                source = user_source(args.native, args.runtime,
-                                     sessions(state['card_text']),
-                                     args.command, state['created_at'])
+                try:
+                    source = user_source(args.native, args.runtime,
+                                         sessions(state['card_text']),
+                                         args.command, state['created_at'])
+                except (IndexError, TypeError, AttributeError, OverflowError):
+                    raise ValueError('the native record is unreadable') from None
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
             state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
                                merge_base=args.merge_base, merge_pr=args.merge_pr, attestation=args.attestation,
