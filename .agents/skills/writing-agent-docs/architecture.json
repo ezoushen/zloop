@@ -228,6 +228,7 @@
     "scripts/native_settings.py",
     "scripts/run_control.py",
     "scripts/human_intent.py",
+    "scripts/external_authorization.py",
     "scripts/t3_mcp.py",
     "scripts/pr_safety.py",
     "scripts/publish_probe.py",

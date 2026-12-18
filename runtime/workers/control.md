@@ -75,6 +75,17 @@ where the run card permits them.
 A [verified attestation](../resources/attestation-providers.md) can authorize
 confirmation, phase changes or take-over. The confirmation records PR-only delivery.
 
+An independent authorization service can authorize the same three actions, never a merge:
+pass `--authorize` to `autopilot_card.py confirm|phase|take-over` or `run_control.py resume`.
+The first run opens one request for the exact action, run, card, revision and target, valid for at
+most an hour, and ends `waiting-on-user` naming the request id; the owner decides it outside
+zloop. Run the same command again: only an `approved` decision from an account-only origin, for that
+unchanged scope and not yet used, advances, once. The card records
+`authorized(<request>:<statement>:account-only:human-presence-unproved)`, delivery stays PR-only, and
+`external_authorization.py requests <card> --check` prints the request record (exit 1 when invalid).
+A pending, rejected, expired or replayed answer, or an unreachable service, keeps the gate waiting.
+No transport to the service ships yet: until one does, `--authorize` reports the service unavailable.
+
 Full confirmation records the verified conversation in `intent-thread:` and
 adoption preserves it. Relay and by-rule setup can record the current T3
 conversation for future verification. The `session:` list routes execution.

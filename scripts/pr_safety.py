@@ -119,6 +119,8 @@ def require_merge_authority(values):
         state_files.validate_confirmation_source(confirmed_by)
         if confirmed_by.startswith('attested('):
             raise WaitingOnUser('attested confirmation cannot authorize auto-merge')
+        if confirmed_by.startswith('authorized('):
+            raise WaitingOnUser('externally authorized confirmation cannot authorize auto-merge')
         if confirmed_by != 'human':
             raise WaitingOnUser('relayed confirmation cannot authorize auto-merge')
     if values.get('mode') == 'assume':
