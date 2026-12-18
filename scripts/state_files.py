@@ -188,17 +188,16 @@ def read_binding(path):
     return None, raw
 
 
-def binding_owner(binding):
-    """Who holds the workstream: the lease's owner, else (a binding from before leases) its first host session, else
-    its Herdr pane."""
-    return binding.get('owner') or (binding['sessions'][0] if binding['sessions'] else f"pane:{binding.get('pane')}")
+def is_lease(binding):
+    """Whether an orchestrator binding is a lease (schemas/orchestrator.schema.json): it names its owner and an integer
+    revision. A binding without them is not whole, and nothing reads an owner or a revision from it."""
+    owner, revision = binding.get('owner'), binding.get('revision')
+    return isinstance(owner, str) and bool(owner.strip()) and type(revision) is int and revision >= 1
 
 
-def held_by(binding, sessions, pane):
-    """Match the primary owner. Inherited sessions only associate readers with the lease."""
-    if not binding.get('owner') and not binding['sessions']:
-        return bool(pane) and binding.get('pane') == pane
-    return binding_owner(binding) == (sessions[0] if sessions else f'pane:{pane}')
+def held_by(lease, sessions, pane):
+    """Match the lease's owner. Inherited sessions only associate readers with the lease."""
+    return lease['owner'] == (sessions[0] if sessions else f'pane:{pane}')
 
 
 def validate_blockers(document):

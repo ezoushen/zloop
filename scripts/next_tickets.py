@@ -1442,6 +1442,8 @@ def orchestrate(slug, autofix, take_over):
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with state_files.locked(path):
         held, raw = state_files.read_binding(path)
+        if held is not None and not state_files.is_lease(held):
+            held = None
         if held is None and raw:
             if not take_over:
                 return f"{slug}: {path} is not a whole binding; bind again with --take-over to replace it"
@@ -1449,17 +1451,16 @@ def orchestrate(slug, autofix, take_over):
         lease = {"owner": owner, "sessions": sessions, "pane": pane, "autofix": autofix, "heartbeat": now,
                  "revision": 1}
         if held is not None:
-            lease["revision"] = (held["revision"] if isinstance(held.get("revision"), int) else 0) + 1
+            lease["revision"] = held["revision"] + 1
             if state_files.held_by(held, sessions, pane):
-                if held.get("owner") or held["sessions"]:
-                    lease["owner"] = state_files.binding_owner(held)
+                lease["owner"] = held["owner"]
                 if "transfer" in held:
                     lease["transfer"] = held["transfer"]
             elif take_over:
-                lease["transfer"] = {"from": state_files.binding_owner(held), "to": owner,
+                lease["transfer"] = {"from": held["owner"], "to": owner,
                                      "revision": lease["revision"], "at": now}
             else:
-                return (f"{slug}: held by {state_files.binding_owner(held)} (revision {lease['revision'] - 1}); "
+                return (f"{slug}: held by {held['owner']} (revision {lease['revision'] - 1}); "
                         "bind again with --take-over to transfer it")
         state_files.write_atomic(path, json.dumps(lease) + "\n")
     print(f"{slug}: orchestrated by {lease['owner']} (revision {lease['revision']}), Herdr pane {pane}, "
