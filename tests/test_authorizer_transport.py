@@ -66,6 +66,23 @@ class Transport(ServiceCase):
             self.service.open(FIELDS, 3600)
         self.assertEqual(sent[0]['Host'], 'authorizer.example:443')
 
+    def test_protocol_version_is_negotiated(self):
+        self.service.open(FIELDS, 3600)
+        self.assertEqual(len(self.fake.headers), 3)
+        self.assertEqual([headers.get('mcp-protocol-version') for headers in self.fake.headers[1:]],
+                         ['2025-06-18', '2025-06-18'])
+        self.fake.headers.clear()
+        for version in ('2025-11-25', '2024-11-05', '', 20250618):
+            with self.subTest(version=version):
+                self.fake.protocol = version
+                calls = len(self.fake.calls)
+                with self.assertRaises(authorizer_transport.Unavailable) as raised:
+                    self.service.open(FIELDS, 3600)
+                self.assertIn('protocol version', str(raised.exception))
+                self.assertEqual(len(self.fake.calls), calls)
+                self.assertEqual(len(self.fake.headers), 1)
+                self.fake.headers.clear()
+
     def test_untrusted_certificate_is_unavailable(self):
         _, _, other = authority(self.root, 'other-ca')
         self.fake.configure(self.home, ca=str(other))
@@ -164,6 +181,66 @@ class Configuration(ServiceCase):
         self.assertEqual(authorizer_transport.config_path({'HOME': '/h'}), Path('/h/.config/zloop/authorizer.json'))
 
 
+    def refused(self, reason):
+        """Assert a call and `config --check` both refuse the configuration before anything is sent."""
+        with self.assertRaises(authorizer_transport.Unavailable) as raised:
+            self.service.open(FIELDS, 3600)
+        self.assertIn(reason, str(raised.exception))
+        checked = self.check()
+        self.assertEqual(checked.returncode, 1, checked.stdout)
+        self.assertEqual(self.fake.headers, [])
+
+    def test_ca_file_must_be_a_safe_trust_anchor(self):
+        ca = self.fake.ca_path
+        for mode in (0o664, 0o646, 0o666, 0o620):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(ca, mode)
+                self.refused('CA file')
+        for mode in (0o644, 0o600, 0o400):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(ca, mode)
+                self.assertEqual(self.check().returncode, 0)
+                self.service.open(FIELDS, 3600)
+        os.chmod(ca, 0o644)
+        link = self.root / 'linked-ca.pem'
+        link.symlink_to(ca)
+        self.fake.headers.clear()
+        self.fake.configure(self.home, ca=str(link))
+        with self.subTest(case='symbolic link'):
+            self.refused('CA file')
+        self.fake.configure(self.home, ca=str(self.root))
+        with self.subTest(case='directory'):
+            self.refused('CA file')
+        self.fake.configure(self.home)
+        owner = os.stat(ca).st_uid
+        with self.subTest(case='another owner'), patch.object(authorizer_transport.os, 'getuid',
+                                                             return_value=owner + 1):
+            with self.assertRaises(authorizer_transport.Unavailable) as raised:
+                self.service.open(FIELDS, 3600)
+            self.assertIn('CA file', str(raised.exception))
+            self.assertEqual(self.fake.headers, [])
+        with self.subTest(case='root owner'), patch.object(authorizer_transport.os, 'lstat',
+                                                           side_effect=lambda path: os.stat_result(
+                                                               (0o100644, 0, 0, 1, 0, 0, 1, 0, 0, 0))):
+            self.assertEqual(authorizer_transport.trusted_ca(str(ca)), str(ca))
+        with self.subTest(case='absent'):
+            self.fake.configure(self.home, ca=str(self.root / 'absent.pem'))
+            self.refused('CA file')
+
+    def test_unusable_xdg_config_home_falls_back(self):
+        home = self.root / 'home'
+        self.fake.configure(home / '.config')
+        for value in (None, '', 'relative/config', './config'):
+            with self.subTest(xdg=value):
+                environ = {'HOME': str(home)} if value is None else {'HOME': str(home), 'XDG_CONFIG_HOME': value}
+                self.assertEqual(authorizer_transport.config_path(environ), home / '.config' / 'zloop' / 'authorizer.json')
+                checked = self.check(dict(environ, PATH=os.environ.get('PATH', '')))
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                self.assertEqual(json.loads(checked.stdout)['url'], self.fake.url)
+                with patch.dict(os.environ, environ, clear=True):
+                    self.service.open(FIELDS, 3600)
+
+
 class Gate(ServiceCase):
     """The card gate end to end: autopilot_card.py with --authorize, the real transport and the fake service."""
 
@@ -173,6 +250,7 @@ class Gate(ServiceCase):
         support.run_card(self.card, mode='full', phase='align', confirmed='no',
                          **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
         self.record = self.card.with_name('authorizations.json')
+        self.post = authorizer_transport.post
 
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -241,8 +319,7 @@ class Gate(ServiceCase):
         expectations = {'expired': ('was expired; the gate is blocked', 'expired'),
                         'revoked': ('was revoked; the gate is blocked', 'revoked'),
                         'invalidated': ('was invalidated; the gate is blocked', 'invalidated'),
-                        'rejected': ('was rejected; refused', 'rejected'),
-                        'consumed': ('was already consumed (a replay); refused', 'replayed')}
+                        'rejected': ('was rejected; refused', 'rejected')}
         for decision, (text, status) in expectations.items():
             with self.subTest(decision=decision):
                 self.blocked('authorization request ')
@@ -331,7 +408,7 @@ class Gate(ServiceCase):
         self.fake.failure = None
         self.blocked('authorization request ')
         record = self.record.read_bytes()
-        for code in ('invalid_arguments', 'unknown_request'):
+        for code in ('invalid_arguments',):
             with self.subTest(code=code, call='decision'):
                 self.fake.failure = ('tool', code)
                 self.blocked(f'the authorization service refused the call ({code})')
@@ -355,6 +432,81 @@ class Gate(ServiceCase):
             self.assertIn("breaks the service's field rules; nothing was sent", str(raised.exception))
         self.assertEqual(len(self.fake.calls), calls)
         self.assertEqual(self.record.read_bytes(), record)
+
+    def test_unknown_request_voids_and_reopens(self):
+        fields = self.fields()
+        self.blocked('authorization request ')
+        request = self.latest()
+        self.fake.requests.clear()  # The service lost its state: it no longer knows the request.
+        self.fake.state.clear()
+        err = self.blocked(f'authorization request {request} is void')
+        self.assertNotIn('refused', err)
+        self.assertNotIn('rejected', err)
+        self.assertEqual(self.requests()[request]['status'], 'void')
+        self.assertEqual(self.fake.calls[-1], ('decision', dict(fields, request=request)))
+        self.blocked('authorization request ')
+        reopened = self.latest()
+        self.assertNotEqual(reopened, request)
+        self.assertEqual(self.fake.calls[-1], ('open', dict(fields, ttl=3600)))
+        self.blocked(f'{reopened} is still pending')
+        self.fake.approve(reopened)
+        self.assertEqual(self.confirm()[0], 0)
+        sent = [arguments.get('request') for name, arguments in self.fake.calls if name == 'decision']
+        self.assertEqual(sent.count(request), 1)
+        self.assertEqual(self.requests()[request]['status'], 'void')
+
+    def test_lost_approval_is_recovered_once(self):
+        fields = self.fields()
+        self.blocked('authorization request ')
+        request = self.latest()
+        statement = 'cd' * 32
+        self.fake.approve(request, statement)
+        with patch.object(authorizer_transport, 'post', side_effect=lambda *args: self.lose(*args)):
+            self.blocked('authorization service unavailable')  # The service consumed it; the answer was lost.
+        self.assertEqual(self.fake.state[request], 'consumed')
+        self.assertEqual(self.requests()[request]['status'], 'pending')
+        original = self.card.read_bytes()
+        code, _, err = self.confirm()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.fake.calls[-1], ('decision', dict(fields, request=request)))
+        self.assertEqual(state_files.state_fields(self.card.read_text())['confirmed-by'],
+                         f'authorized({request}:{statement}:account-only:human-presence-unproved)')
+        stored = self.requests()[request]
+        self.assertEqual((stored['status'], stored['statement']), ('consumed', statement))
+        self.card.write_bytes(original)
+        self.blocked('authorization request ')
+        self.assertNotEqual(self.latest(), request)
+        self.assertEqual(self.card.read_bytes(), original)
+
+    def lose(self, config, payload, session, deadline):
+        """Deliver the call but drop the tool result, as a client timeout after the service answered would."""
+        answer = self.post(config, payload, session, deadline)
+        if payload.get('method') == 'tools/call':
+            raise authorizer_transport.Unavailable('the authorization service timed out')
+        return answer
+
+    def test_recheck_results_at_decision(self):
+        for decision in ('invalidated', 'revoked'):
+            with self.subTest(decision=decision):
+                self.blocked('authorization request ')
+                request = self.latest()
+                self.fake.approve(request)
+                with patch.object(authorizer_transport, 'post', side_effect=lambda *args: self.lose(*args)):
+                    self.blocked('authorization service unavailable')
+                self.fake.state[request] = decision  # The re-check of the consumed statement failed.
+                self.blocked(f'{request} was {decision}; the gate is blocked')
+                self.assertEqual(self.requests()[request]['status'], decision)
+        with self.subTest(decision='unavailable'):
+            self.blocked('authorization request ')
+            request = self.latest()
+            self.fake.approve(request)
+            record = self.record.read_bytes()
+            self.fake.failure = ('tool', 'unavailable')
+            self.blocked('authorization service unavailable')
+            self.assertEqual(self.record.read_bytes(), record)
+            self.fake.failure = None
+            self.assertEqual(self.confirm()[0], 0)
+            self.assertEqual([arguments['request'] for name, arguments in self.fake.calls[-2:]], [request, request])
 
     def test_unnotified_request_is_reopened(self):
         self.fake.notified = False

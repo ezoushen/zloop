@@ -199,6 +199,98 @@ class ExternalAuthorization(unittest.TestCase):
         self.assert_blocked(self.confirm(), original, 'statement 0000000000000000000000000000000000000000000000000000000000000001 already authorized')
         self.assertEqual(self.requests()['00000000000000000000000000000003']['status'], 'pending')
 
+    def test_consumed_needs_all_four_conditions(self):
+        """A `consumed` answer is this client's own lost approval only when all four conditions hold; breaking any one
+        alone makes it a replay that is refused without advancing."""
+        request = '00000000000000000000000000000001'
+        consumed = dict(APPROVED, decision='consumed')
+        other = '00000000000000000000000000000009'
+
+        def record(change):
+            stored = json.loads(self.record.read_text())
+            change(stored['requests'])
+            self.record.write_text(json.dumps(stored))
+
+        def not_pending(requests):  # (1) the local record already advanced the gate on this id
+            requests[request]['consumed_at'] = int(time.time())
+
+        def statement_used(requests):  # (2) the statement is recorded for another request
+            requests[other] = dict(requests[request], status='consumed', statement=APPROVED['statement'],
+                                   origin='account-only', human_presence_proved=False, consumed_at=int(time.time()))
+
+        clock = [time.time()]
+        cases = {
+            '1 local record no longer pending': (not_pending, consumed, None),
+            '2 statement already recorded': (statement_used, consumed, None),
+            '3 local clock past expires_at': (None, consumed, lambda: clock.__setitem__(0, clock[0] + 7200)),
+            '4 origin not account-only': (None, dict(consumed, origin='api-authorized'), None),
+            '4 human presence proved': (None, dict(consumed, human_presence_proved=True), None),
+        }
+        for name, (change, answer, on_decision) in cases.items():
+            with self.subTest(condition=name):
+                if self.record.exists():
+                    self.record.unlink()
+                self.service = FakeService()
+                self.confirm()
+                if change:
+                    record(change)
+                self.service.answer = answer
+                self.service.on_decision = on_decision
+                clock[0] = time.time()
+                before = self.card.read_bytes()
+                with patch.object(external_authorization.time, 'time', side_effect=lambda: clock[0]):
+                    self.assert_blocked(self.confirm(), before, f'{request} was already consumed (a replay); refused')
+                self.assertEqual(self.service.asked[-1][0], request)
+                self.assertEqual(self.requests()[request]['status'], 'replayed')
+                self.assertEqual(state_files.state_fields(self.card.read_text())['confirmed'], 'no')
+        with self.subTest(condition='all four hold'):
+            self.record.unlink()
+            self.service = FakeService()
+            self.confirm()
+            self.service.answer = consumed
+            code, _, err = self.confirm()
+            self.assertEqual(code, 0, err)
+            self.assertEqual(state_files.state_fields(self.card.read_text())['confirmed-by'],
+                             f'authorized({request}:{APPROVED["statement"]}:account-only:human-presence-unproved)')
+            stored = self.requests()[request]
+            self.assertEqual((stored['status'], stored['statement'], stored['origin'], stored['human_presence_proved']),
+                             ('consumed', APPROVED['statement'], 'account-only', False))
+        for name, answer in (('no statement', {key: value for key, value in consumed.items() if key != 'statement'}),
+                             ('bad statement', dict(consumed, statement='bad:id')),
+                             ('no origin', {key: value for key, value in consumed.items() if key != 'origin'})):
+            with self.subTest(malformed=name):
+                self.record.unlink()
+                self.service = FakeService()
+                self.confirm()
+                self.service.answer = answer
+                before = self.card.read_bytes()
+                self.assert_blocked(self.confirm(), before, 'authorization service unavailable')
+                self.assertEqual(self.requests()[request]['status'], 'pending')
+
+    def test_unknown_request_voids_the_record(self):
+        self.confirm()
+        request = '00000000000000000000000000000001'
+        self.service.answer = external_authorization.authorizer_transport.Refused('unknown_request')
+
+        def unknown():
+            raise self.service.answer
+
+        self.service.decision = lambda *_: unknown()
+        before = self.card.read_bytes()
+        code, _, err = self.confirm()
+        self.assert_blocked((code, '', err), before, f'authorization request {request} is void')
+        self.assertNotIn('refused', err)
+        self.assertNotIn('rejected', err)
+        self.assertEqual(self.requests()[request]['status'], 'void')
+        del self.service.decision
+        self.assert_blocked(self.confirm(), before, 'authorization request 00000000000000000000000000000002')
+        self.assertEqual(self.service.opened[-1][0], self.service.opened[0][0])
+        self.assertEqual([asked for asked, _ in self.service.asked], [])
+        checked = subprocess.run([sys.executable, str(support.SCRIPTS / 'external_authorization.py'), 'requests',
+                                  str(self.card), '--check'], env={}, capture_output=True, text=True, timeout=10)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertEqual(json.loads(checked.stdout)['requests'][request]['status'], 'void')
+
     def test_unapproved_decision_is_refused(self):
         self.confirm()
         before = self.card.read_bytes()
