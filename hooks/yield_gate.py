@@ -596,7 +596,7 @@ def undelivered(root, pane, session, named):
             continue
         if binding is None:
             missing.append(f'{path}: the orchestrator binding cannot be read; rebind with '
-                           f'`python3 {ROOT}/scripts/next_tickets.py --repo {root} {slug} --orchestrate`')
+                           f'`python3 {ROOT}/scripts/next_tickets.py --repo {root} {slug} --orchestrate --take-over`')
             continue
         if slug in named:
             continue

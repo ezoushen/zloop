@@ -109,6 +109,7 @@
     "runtime/board/**/*.md"
    ],
    "code": [
+    "scripts/factory_state.py",
     "scripts/next_tickets.py",
     "scripts/panel_state.py",
     "scripts/title_rules.py"
@@ -233,6 +234,7 @@
     "scripts/plugin_lag.py",
     "scripts/pr_watch.py",
     "scripts/dispatch_state.py",
+    "scripts/acceptance_freeze.py",
     "scripts/source_identity.py",
     "scripts/state_files.py"
    ]

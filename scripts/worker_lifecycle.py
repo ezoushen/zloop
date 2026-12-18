@@ -2,7 +2,7 @@
 """Retain worker attempts, wait receipts and design holds until the host collects them."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import errno
 import fcntl
 import hashlib
@@ -508,13 +508,18 @@ def annotate(saved, kind, **fields):
 ATTRIBUTIONS = outcomes.METRICS
 
 
-def attribute(db, attempt, kind, count, evidence, incident_id=None, feedback=None):
+SEVERITIES = ('critical', 'high', 'medium', 'low')
+
+
+def attribute(db, attempt, kind, count, evidence, incident_id=None, feedback=None, severity=None):
     """Attribute a later quality signal to the collected attempt whose work it concerns."""
     require(kind in ATTRIBUTIONS, 'Attribution kind must be ' + ', '.join(ATTRIBUTIONS))
     require(type(count) is int and count > 0, 'Attribution count must be a positive integer')
     require(isinstance(evidence, list) and evidence and all(text(x) for x in evidence),
             'Attribution requires evidence references')
     feedback = feedback or {}
+    require(severity is None or kind == 'review-defect' and severity in SEVERITIES,
+            'Severity is one of ' + ', '.join(SEVERITIES) + ' and rates only a review-defect')
     require(not feedback or text(incident_id), 'Feedback links require a stable incident ID')
     require(not set(feedback) - {'failure_class', 'owner', 'check', 'negative_control'}
             and all(text(value) for value in feedback.values()), 'Invalid feedback links')
@@ -529,14 +534,19 @@ def attribute(db, attempt, kind, count, evidence, incident_id=None, feedback=Non
         if found:
             event_id, payload = found
             require(payload['count'] == count, 'Incident count changed; reconcile the attribution')
+            require(severity is None or payload.get('severity', severity) == severity,
+                    'Incident severity changed; reconcile the attribution')
             require(all(key not in payload or payload[key] == value for key, value in feedback.items()),
                     'Incident feedback changed; reconcile its existing links')
             payload.update(feedback)
+            if severity is not None:
+                payload['severity'] = severity
             payload['evidence'] = list(dict.fromkeys([*payload['evidence'], *evidence]))
             db.execute('UPDATE events SET payload = ? WHERE id = ?', (json.dumps(payload), event_id))
         else:
             event_id = event(db, attempt, 'attribution', dict(kind=kind, count=count, evidence=evidence,
-                            **({'incident_id': incident_id} if incident_id else {}), **feedback))
+                            **({'incident_id': incident_id} if incident_id else {}),
+                            **({'severity': severity} if severity is not None else {}), **feedback))
         signals = [json.loads(row[0]) for row in db.execute(
             "SELECT payload FROM events WHERE attempt = ? AND kind = 'attribution' ORDER BY id", (attempt,))]
     counts = {}
@@ -963,16 +973,15 @@ def assign_test_claims(saved, card):
     """Pin a managed local ticket's canonical criteria to this attempt."""
     if not saved.get('dispatch_assignment') or saved['job'] != 'ticket':
         return
-    ticket = saved['ticket']
-    issues = card.parent / 'issues'
-    if Path(ticket).is_absolute():
-        canonical = Path(ticket) if Path(ticket).is_file() else None
-    else:
-        canonical = next((path for path in sorted(issues.glob('*.md'))
-                          if (front_matter.parse(path.read_text()) or {}).get('ticket') == ticket), None)
+    canonical = dispatch_state.canonical_ticket(card, saved['ticket'])
     if canonical is not None:
+        sealed = dispatch_state.frozen(card, saved['attempt'])
+        require(sealed, f"{saved['attempt']}: no acceptance freeze was sealed at dispatch; plan the dispatch again")
+        require(sealed['base'] == saved['head'],
+                f"{saved['attempt']}: the acceptance freeze was sealed at {sealed['base']}, not the assigned base {saved['head']}")
         assigned = check_receipts.criteria(canonical)
-        saved['check_receipts'] = dict(assigned, ticket=str(canonical.resolve()), identity=uuid.uuid4().hex)
+        saved['check_receipts'] = dict(assigned, ticket=str(canonical.resolve()), identity=uuid.uuid4().hex,
+                                       freeze=sealed)
 
 
 def unmet_needs(saved, evidence):
@@ -2564,7 +2573,7 @@ def status(db, attempt=None):
             'yield': {'complete': not missing, 'missing': missing}}
 
 
-def main():
+def main(*, reap_budget=REAP_SECONDS):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('record', 'watch', 'submit', 'collect', 'retire', 'deliver', 'escalate',
                                            'status', 'ack', 'gate', 'attribute', 'plan', 'reap', 'findings'))
@@ -2582,6 +2591,7 @@ def main():
     parser.add_argument('--evidence', action='append', default=[])
     parser.add_argument('--kind', choices=tuple(ATTRIBUTIONS), help='attribute: the quality signal')
     parser.add_argument('--count', type=int, default=1, help='attribute: how many of that signal')
+    parser.add_argument('--severity', choices=SEVERITIES, help='attribute: how serious a review-defect is')
     parser.add_argument('--incident-id', help='attribute: stable ID for retries and later feedback links')
     parser.add_argument('--failure-class')
     parser.add_argument('--owner', help='owning contract reference')
@@ -2597,7 +2607,7 @@ def main():
     if args.accept_unclaimed is not None and (args.action != 'record' or not text(args.accept_unclaimed)):
         parser.error('--accept-unclaimed requires record accepted and a nonblank reason')
     try:
-        with connect(args.state) as db:
+        with closing(connect(args.state)) as db, db:
             code = 0
             if args.action in ('record', 'watch', 'submit', 'collect', 'retire', 'deliver', 'escalate'):
                 if args.action == 'escalate' and not args.input:
@@ -2633,7 +2643,7 @@ def main():
                 result = finding_totals(db)
             elif args.action == 'reap':
                 result = reap(db, args.state, lambda saved: not args.session
-                              or args.session in recorded_sessions(saved))
+                              or args.session in recorded_sessions(saved), budget=reap_budget)
             elif args.action == 'plan':
                 require(not (args.assignment and args.finding), 'Plan takes --assignment or --finding, not both')
                 # A repair plan replaced with nothing is emptied: repairs the user called off.
@@ -2644,7 +2654,7 @@ def main():
                 require(text(args.attempt) and args.kind, 'Attribution requires --attempt and --kind')
                 result = attribute(db, args.attempt, args.kind, args.count, args.evidence, args.incident_id,
                                    {key: getattr(args, key) for key in ('failure_class', 'owner', 'check', 'negative_control')
-                                    if getattr(args, key)})
+                                    if getattr(args, key)}, args.severity)
             elif args.action == 'ack':
                 require(args.event_id is not None, 'Ack requires --event-id')
                 db.execute('BEGIN IMMEDIATE')

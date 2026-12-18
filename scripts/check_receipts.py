@@ -3,29 +3,19 @@ from contextlib import closing
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import sqlite3
 import stat
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from acceptance_freeze import (  # noqa: E402
+    acceptance_items, acceptance_section, freeze_problems, git, valid_claim, valid_test_file)
 
 
 UNITTEST_CLAIM = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){2,}')
-
-
-def valid_claim(value):
-    """A test ID fits on one result line and has no ambiguous outer whitespace."""
-    return bool(value and value.isprintable() and value == value.strip())
-
-
-def valid_test_file(value):
-    """A declared exception is one normalized, repo-relative conventional test file."""
-    path = PurePosixPath(value)
-    if (not valid_claim(value) or path.is_absolute() or path.as_posix() != value
-            or '..' in path.parts or '\\' in value):
-        return False
-    return (any(part in ('test', 'tests', '__tests__', 'spec', 'specs') for part in path.parts[:-1])
-            or path.name.startswith('test_') or path.stem.endswith(('_test', '.test', '.spec')))
 
 
 def assigned_attempt(state, attempt, claim):
@@ -40,12 +30,6 @@ def assigned_attempt(state, attempt, claim):
     if Path.cwd().resolve() != Path(saved['worktree']).resolve():
         raise ValueError(f'{attempt}: run the claim from its assigned worktree root')
     return saved
-
-
-def git(root, *args):
-    """Read Git state without external diffs or text conversion."""
-    return subprocess.run(['git', '-C', str(root), *args], check=True,
-                          capture_output=True, stdin=subprocess.DEVNULL).stdout
 
 
 def entries(raw):
@@ -181,13 +165,11 @@ def receipt(saved, phase, claim, snapshot, started_ns, finished_ns, log, output_
 
 def criteria(path):
     """Read declared test claims and identify the canonical acceptance criteria."""
-    document = path.read_text()
-    section = re.search(r'^## Acceptance criteria[ \t]*\n(.*?)(?=^## |\Z)', document, re.M | re.S)
-    if not section:
+    section = acceptance_section(path.read_text())
+    if section is None:
         return {'criteria': None, 'claims': [], 'test_files': {}, 'problems': []}
     claims, test_files, problems = [], {}, []
-    items = re.split(r'^\s*[-*] \[[ xX]\][ \t]+', section[1], flags=re.M)
-    for number, item in enumerate(items[1:], 1):
+    for number, item in enumerate(acceptance_items(section), 1):
         if not re.search(r'^\s*Verify \(code\):', item, re.M):
             continue
         values = re.findall(r'^\s*Test claim:[ \t]*(.*)$', item, re.M)
@@ -203,7 +185,7 @@ def criteria(path):
             claims.append(claim)
             if files:
                 test_files[claim] = files[0].strip()
-    return {'criteria': hashlib.sha256(section[1].encode()).hexdigest(), 'claims': claims,
+    return {'criteria': hashlib.sha256(section.encode()).hexdigest(), 'claims': claims,
             'test_files': test_files, 'problems': problems}
 
 
@@ -283,6 +265,10 @@ def problems(saved, head, *, ticket=None, base=None):
         return ['test receipts belong to a different ticket']
     if assigned['claims'] and base is not None and base != saved['head']:
         return ['report base differs from the assigned test receipt base']
+    if 'freeze' in assigned:  # A legacy attempt, registered before dispatch sealed one, has none.
+        drift = freeze_problems(assigned['freeze'], head, ticket=canonical)
+        if drift:
+            return drift
     try:
         current = criteria(canonical)
     except (OSError, ValueError):

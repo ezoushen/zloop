@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Before a push: the whole-repo doc check and the full test suite, run on each pushed
-# commit in a temporary worktree, so uncommitted edits cannot change the result.
+# Before a push: the whole-repo doc check and the full test suite, run on each distinct
+# pushed tip in a temporary worktree, so uncommitted edits cannot change the result.
 # Enable once per clone: git config core.hooksPath .githooks
 # Limits: a check that starts its own session (setsid) is not stopped by a signal, and
 # kill -9 of the hook leaves the checks running; the next push reclaims their worktree
@@ -132,7 +132,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 # Comments and docs were last read whole at the last audit/docs-* tag; past 25 changed files a re-audit is due. A move
 # counts as its old and its new path, as .agents/skills/writing-agent-docs/audit_scope.py counts it.
-for commit in $tested; do  # every pushed commit, whatever order git listed its ref in
+for commit in $tested; do  # every distinct tip, whatever order git listed its ref in
   audit=$(git describe --tags --abbrev=0 --match 'audit/docs-*' "$commit" 2>/dev/null </dev/null) || continue
   changed=$(git diff --no-renames --name-only -z "$audit" "$commit" </dev/null | tr -cd '\0' | wc -c | tr -d ' ')
   if [ "$changed" -ge 25 ]; then

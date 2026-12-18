@@ -170,6 +170,36 @@ class BoardProblems(unittest.TestCase):
         self.assertEqual(nt.bearing(found, 'a'), ['x', 'y'])
 
 
+class PerformanceContract(unittest.TestCase):
+    def test_fresh_branch_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                subprocess.run(['git', '-C', tmp, '-c', 'user.name=t', '-c', 'user.email=t@t', *args], check=True)
+
+            git('init', '-q', '-b', 'main')
+            git('commit', '-q', '--allow-empty', '-m', 'start')
+            git('branch', 'feat/name')
+            git('pack-refs', '--all')
+            support.ticket_file(root, 'demo/01')
+            board = support.load_script('next_tickets.py')
+            def read(*args):
+                return [board.branch_ref(name) for name in ('main', 'feat/name', 'HEAD', '-x', 'main~1', None)]
+
+            for expected in ('refs/heads/feat/name', None):
+                observed = []
+                with patch.object(board, 'ready', side_effect=read), patch('builtins.print', side_effect=observed.append), \
+                        patch.object(subprocess, 'run', wraps=subprocess.run) as calls:
+                    board.main(['--repo', str(root)])
+                self.assertEqual(json.loads(observed[-1]), ['refs/heads/main', expected, None, None, None, None])
+                commands = [call.args[0] for call in calls.call_args_list]
+                self.assertEqual(sum('for-each-ref' in cmd for cmd in commands), 1)
+                self.assertEqual(sum('rev-parse' in cmd for cmd in commands), 1)
+                self.assertFalse(any('show-ref' in cmd or 'check-ref-format' in cmd for cmd in commands))
+                if expected:
+                    git('branch', '-D', 'feat/name')
+
+
 class BoardCLI(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='zloop-board-')
@@ -191,12 +221,12 @@ class BoardCLI(unittest.TestCase):
         assert result.returncode == code, result.stdout + result.stderr
         return result
 
-    def orchestrate(self, **env):
+    def orchestrate(self, *flags, **env):
         """Bind a session through the board in this process, as `--orchestrate` does from the host's shell."""
         hosts = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID")
         with patch.dict(os.environ, {**dict.fromkeys(hosts, ""), **env}):
             support.load_script("next_tickets.py", "next_tickets_bind").main(
-                ["--repo", str(self.root), "fx", "--orchestrate"])
+                ["--repo", str(self.root), "fx", "--orchestrate", *flags])
 
     def test_new_writes_the_next_numbered_ticket_from_the_template(self):
         # A ticket file is one command, with the template's front matter and body (skills/refine/ticket-template.md)
@@ -260,6 +290,80 @@ class BoardCLI(unittest.TestCase):
                       'fx/fix-the-typo; reword the title', refused.stderr)
         self.assertEqual(sorted(self.root.glob('.scratch/*/issues/*.md')), before)
         self.assertTrue(Path(self.cli('other', '--new', 'Fix the typo').stdout.strip()).is_file())
+
+    def test_lint_reports_unobservable_or_always_passing_verify(self):
+        # Rule: a criterion needs a known observer (code, agent, user), and a code Verify command must be able to
+        # signal failure. Valid tickets exit 0, findings exit 1, invalid invocation exit 2; --check keeps its contract.
+        def criterion(*lines):
+            return '- [ ] Given a, when b, then c.\n' + ''.join(f'      {line}\n' for line in lines)
+
+        def ticket(slug, *items):
+            path = self.write_ticket(f'{slug}/01')
+            path.write_text(path.read_text() + '## Acceptance criteria\n\n' + '\n'.join(items))
+
+        ran = self.root / 'ran'
+        ticket('good', criterion('Verify (code): `.venv/bin/python tests/run_clean.py tests/test_x.py` covers it.'),
+               criterion('Verify (code): `test -f a && grep -q b a` finds it.'),
+               criterion('Verify (code): `make check || exit 1` runs it.'),
+               criterion('Verify (code): covers it in prose, with no command to read.'),
+               criterion('Verify (code): `false || true && false` ends on a required command.'),
+               criterion('Verify (code): `false || true && false;` remains fallible.'),
+               criterion('Verify (code): `false || true;;` is outside the supported syntax.'),
+               criterion("Verify (code): `grep -q ';' true` may find no match."),
+               criterion('Verify (code): `false # || true;` can fail before the comment.'),
+               criterion('Verify (code): `false || exit 1; true` exits before the final success.'),
+               criterion('Verify (code): `set -e; false; echo ok` stops at the first failure.'),
+               criterion("Verify (code): `printf '%d' nope` fails on its bad number."),
+               criterion('Verify (code): true to the spec; the report shows it | the panel reads it.'),
+               criterion('Verify (agent): a reviewer reads the report.'),
+               criterion('Verify (user): the operator sees the panel.'))
+        bad = {
+            'no-observer': ([criterion('The panel shows it.')],
+                            'criterion 1: no `Verify (code|agent|user):` line'),
+            'unknown-observer': ([criterion('Verify (robot): checks it.')],
+                                 "criterion 1: unknown observer 'robot'; use one of code, agent, user"),
+            'always-true': ([criterion('Verify (code): `true` passes.')], 'criterion 1: `true` cannot signal failure'),
+            'echo-only': ([criterion('Verify (code): `echo ok` passes.')], 'criterion 1: `echo ok` cannot signal failure'),
+            'or-true': ([criterion(f'Verify (code): `touch {ran}; make check || true` runs it.')],
+                        f'criterion 1: `touch {ran}; make check || true` masks failure with `|| true`'),
+            'or-colon': ([criterion('Verify (code): `make check || :` runs it.')],
+                         'criterion 1: `make check || :` masks failure with `|| :`'),
+            'or-exit-zero': ([criterion('Verify (code): `make check || exit 0` runs it.')],
+                             'criterion 1: `make check || exit 0` masks failure with `|| exit 0`'),
+            'semicolon-exit': ([criterion('Verify (code): `make check; exit 0` runs it.')],
+                               'criterion 1: `make check; exit 0` masks failure with `; exit 0`'),
+            'conditional-then-exit': ([criterion('Verify (code): `false && true; exit 0` runs it.')],
+                                      'criterion 1: `false && true; exit 0` masks failure with `; exit 0`'),
+            'conditional-then-fallback': ([criterion('Verify (code): `false && true || true` runs it.')],
+                                          'criterion 1: `false && true || true` masks failure with `|| true`'),
+            'terminated-exit': ([criterion('Verify (code): `false && true; exit 0;` runs it.')],
+                                'criterion 1: `false && true; exit 0;` masks failure with `; exit 0`'),
+            'terminated-fallback': ([criterion('Verify (code): `false || true;` runs it.')],
+                                    'criterion 1: `false || true;` masks failure with `|| true`'),
+            'literal-hash': ([criterion('Verify (code): `test -f tests/test_a#1.py || true;` runs it.')],
+                             'criterion 1: `test -f tests/test_a#1.py || true;` masks failure with `|| true`'),
+            'blank-code': ([criterion('Verify (agent): Observe the result.'), criterion('Verify (code):   \t')],
+                           'criterion 2: blank Verify (code)'),
+            'bare-true': ([criterion('Verify (code): true')], 'criterion 1: `true` cannot signal failure'),
+            'bare-fallback': ([criterion('Verify (code): false || true')],
+                              'criterion 1: `false || true` masks failure with `|| true`'),
+            'second-bad': ([criterion('Verify (code): `make check` runs it.'), criterion('Verify (agent): reads it.'),
+                            criterion('Verify (code): `pytest | true` runs it.')],
+                           'criterion 3: `pytest | true` masks failure with `| true`'),
+        }
+        for slug, (items, _) in bad.items():
+            ticket(slug, *items)
+        self.assertEqual(self.cli('good', '--lint').stdout, '')
+        for slug, (_, finding) in bad.items():
+            with self.subTest(slug=slug):
+                self.assertEqual(self.cli(slug, '--lint', code=1).stdout, f'{slug}/01: {finding}\n')
+        self.assertFalse(ran.exists(), 'lint ran a ticket command')
+        self.assertEqual(self.cli('--lint', code=1).stdout.count('\n'), len(bad))
+        for args in (('good', '--lint', '--check'), ('good', '--lint', '--counts'), ('nope', '--lint')):
+            with self.subTest(args=args):
+                self.cli(*args, code=2)
+        for slug in ('good', *bad):
+            self.cli(slug, '--check')
 
     def test_a_ready_ticket_names_its_branch_and_worktree(self):
         # The names come from the ticket's file name, not its heading, so the host takes them from the board.
@@ -516,7 +620,7 @@ class BoardCLI(unittest.TestCase):
         self.orchestrate(CLAUDE_CODE_SESSION_ID="host-1")
         before = path.read_bytes()
         with patch("os.replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
-            self.orchestrate(CLAUDE_CODE_SESSION_ID="host-2")
+            self.orchestrate("--take-over", CLAUDE_CODE_SESSION_ID="host-2")
         assert path.read_bytes() == before
         assert [p.name for p in path.parent.iterdir() if p.name != path.name and not p.name.endswith(".lock")] == []
 
@@ -527,13 +631,89 @@ class BoardCLI(unittest.TestCase):
         binding = json.loads((self.root / ".scratch/fx/reports/orchestrator.json").read_text())
         assert binding["sessions"] == ["opencode-1"], binding
 
-    def test_a_later_bind_takes_the_workstream_over_from_the_earlier_session(self):
-        # One orchestrator runs a workstream; the session that bound it before is no longer held at its stop.
+    def bind(self, slug, session, *flags, pane=None, secondary=None, code=0):
+        """`--orchestrate` through the normal command line, as one host session's shell runs it."""
+        hosts = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID", "HERDR_PANE_ID")
+        env = {key: value for key, value in os.environ.items() if key not in hosts}
+        env.update({"CLAUDE_CODE_SESSION_ID": session, **({"HERDR_PANE_ID": pane} if pane else {})})
+        if secondary:
+            env["CODEX_SESSION_ID"] = secondary
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--repo", str(self.root), slug, "--orchestrate", *flags],
+                                capture_output=True, text=True, env=env)
+        assert result.returncode == code, result.stdout + result.stderr
+        return result
+
+    def test_orchestrator_lease_requires_explicit_transfer(self):
+        # Rule: a bind by another owner fails and leaves the lease's bytes alone; the same owner's bind renews it and
+        # --take-over transfers it, recording both owners and the new revision, which every reader then sees.
+        from jsonschema import Draft202012Validator
+        from datetime import datetime
+        schema = Draft202012Validator(json.loads((support.ROOT / "schemas/orchestrator.schema.json").read_text()))
         self.write_ticket("fx/01")
-        self.orchestrate(CLAUDE_CODE_SESSION_ID="host-1")
-        self.orchestrate(CODEX_SESSION_ID="host-2")
-        binding = json.loads((self.root / ".scratch/fx/reports/orchestrator.json").read_text())
-        assert binding["sessions"] == ["host-2"], binding
+        path = self.root / ".scratch/fx/reports/orchestrator.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"pane": "p1", "sessions": ["host-1"], "autofix": False}))  # A binding before leases.
+        self.bind("fx", "host-2", code=1)  # Not the legacy binding's session.
+        self.assertEqual(json.loads(path.read_text()), {"pane": "p1", "sessions": ["host-1"], "autofix": False})
+
+        self.bind("fx", "host-1", "--autofix", pane="p1")
+        first = json.loads(path.read_text())
+        schema.validate(first)
+        self.assertEqual({key: first[key] for key in ("owner", "sessions", "pane", "autofix", "revision")},
+                         {"owner": "host-1", "sessions": ["host-1"], "pane": "p1", "autofix": True, "revision": 1})
+        self.bind("fx", "host-1", pane="p1")
+        renewed = json.loads(path.read_text())
+        schema.validate(renewed)
+        self.assertEqual((renewed["owner"], renewed["revision"], renewed["autofix"]), ("host-1", 2, False))
+        self.assertLessEqual(datetime.fromisoformat(first["heartbeat"]), datetime.fromisoformat(renewed["heartbeat"]))
+
+        before = path.read_bytes()
+        refused = self.bind("fx", "host-2", code=1)
+        self.assertIn("fx: held by host-1 (revision 2); bind again with --take-over to transfer it", refused.stderr)
+        self.assertEqual(path.read_bytes(), before)
+
+        self.bind("fx", "host-2", "--take-over")
+        taken = json.loads(path.read_text())
+        schema.validate(taken)
+        self.assertEqual((taken["owner"], taken["sessions"], taken["revision"]), ("host-2", ["host-2"], 3))
+        self.assertIn("transfer", taken)
+        self.assertEqual({key: taken["transfer"][key] for key in ("from", "to", "revision")},
+                         {"from": "host-1", "to": "host-2", "revision": 3})
+        self.assertEqual(self.bind("fx", "host-2").stdout.count("host-2"), 2)  # Its renewal keeps the transfer record.
+        self.assertEqual(json.loads(path.read_text())["transfer"]["from"], "host-1")
+        factory = json.loads(self.cli("--factory").stdout)
+        self.assertEqual([row["owner"] for row in factory["workstreams"]],
+                         [{"name": "host-2", "sessions": ["host-2"], "pane": None}])
+        panel = support.load_script("panel_state.py", "panel_state_lease")
+        self.assertEqual([workstream.name for workstream in panel.tied(self.root, "host-2")], ["fx"])
+        self.assertEqual(list(panel.tied(self.root, "host-1")), [])
+
+        # Competing processes started together: the lock lets exactly one create the lease, the rest see it held.
+        self.write_ticket("fy/01")
+        procs = [subprocess.Popen([sys.executable, "-B", str(SCRIPT), "--repo", str(self.root), "fy", "--orchestrate"],
+                                  env={**os.environ, "CLAUDE_CODE_SESSION_ID": f"racer-{n}"},
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for n in range(8)]
+        outcomes = [(proc.communicate(), proc.returncode) for proc in procs]
+        winners = [n for n, (_, code) in enumerate(outcomes) if code == 0]
+        self.assertEqual(len(winners), 1, outcomes)
+        held = json.loads((self.root / ".scratch/fy/reports/orchestrator.json").read_text())
+        self.assertEqual((held["owner"], held["revision"]), (f"racer-{winners[0]}", 1))
+        self.assertTrue(all("held by" in streams[1] for streams, code in outcomes if code))
+
+    def test_an_inherited_secondary_session_cannot_renew_someone_elses_lease(self):
+        self.write_ticket('fx/01')
+        path = self.root / '.scratch/fx/reports/orchestrator.json'
+        self.bind('fx', 'owner-A', secondary='shared')
+        before = path.read_bytes()
+        refused = self.bind('fx', 'owner-B', '--autofix', secondary='shared', code=1)
+        self.assertIn('held by owner-A', refused.stderr)
+        self.assertEqual(path.read_bytes(), before)
+        self.bind('fx', 'owner-A', secondary='new')
+        self.bind('fx', 'owner-B', '--take-over', secondary='new')
+        lease = json.loads(path.read_bytes())
+        self.assertEqual((lease['owner'], lease['sessions'], lease['revision']), ('owner-B', ['owner-B', 'new'], 3))
+        self.assertEqual({k: lease['transfer'][k] for k in ('from', 'to', 'revision')},
+                         {'from': 'owner-A', 'to': 'owner-B', 'revision': 3})
 
     def test_a_board_with_refused_files_exits_naming_the_first_of_them_alone(self):
         self.write_ticket('aa/01')
@@ -1362,6 +1542,87 @@ if {first!r} in sys.argv:
             self.cli('fx', '--set', 'fx/01', 'status=done')
         fields = front_matter.parse(path.read_text())
         self.assertEqual((fields['status'], fields['delivered_by']), ('done', [second]))
+
+    def test_a_failing_measurement_command_surfaces_through_the_board_blockers(self):
+        self.measured_ticket('echo recall 100; exit 3', extra='worker: thread:builder-9\n')
+        self.cli('inline', '--accept', 'inline/01', code=1)
+        blockers = json.loads(self.cli('inline', '--blockers').stdout)['blockers']
+        self.assertEqual(len(blockers), 1)
+        self.assertEqual({key: blockers[0][key] for key in ('kind', 'command', 'exit', 'thread')},
+                         {'kind': 'measurement', 'command': ['sh', '-c', 'echo recall 100; exit 3'], 'exit': 3,
+                          'thread': 'thread:builder-9'})
+        self.assertTrue(Path(blockers[0]['log']).read_text().startswith('recall 100'))
+        # The passing control adds no failure.
+        self.record_measurement('echo recall 100')
+        self.cli('inline', '--accept', 'inline/01')
+        self.assertEqual(len(json.loads(self.cli('inline', '--blockers').stdout)['blockers']), 1)
+
+    def test_factory_reads_all_workstreams_without_writes(self):
+        # Rule: `--factory` lists every workstream's phase, owner, failing-gate blocker and live workers as
+        # schema-valid JSON and writes nothing; the session-scoped panel query still shows only its own session's.
+        scratch = self.root / '.scratch'
+        support.run_card(scratch / 'alpha' / 'autopilot.md', phase='dispatch', session='S1')
+        support.run_card(scratch / 'beta' / 'autopilot.md', phase='review', session='S2')
+        (scratch / 'gamma' / 'issues').mkdir(parents=True)  # No card, binding, workers or blocker evidence.
+        for name, pane, session in (('alpha', 'p1', 'S1'), ('beta', 'p2', 'S2')):
+            (scratch / name / 'reports').mkdir(parents=True, exist_ok=True)
+            (scratch / name / 'reports' / 'orchestrator.json').write_text(
+                json.dumps({'pane': pane, 'sessions': [session], 'autofix': False}))
+        row = support.attempt_row(self.root, attempt='alpha/01/1', assignment='alpha/01', agent='builder',
+                                  sessions=['S1'])
+        support.write_attempts(scratch / 'alpha' / 'reports' / 'workers.sqlite', [row])
+        blocker = {'kind': 'gate', 'command': ['make', 'test'], 'exit': 2, 'log': '/tmp/gate.log', 'thread': 'thread-1'}
+        (scratch / 'alpha' / 'reports' / 'blockers.json').write_text(json.dumps({'blockers': [blocker]}))
+        def files():
+            return {str(path): path.read_bytes() for path in sorted(scratch.rglob('*')) if path.is_file()}
+        before = files()
+        found = json.loads(self.cli('--factory').stdout)
+        self.assertEqual(files(), before)
+        from jsonschema import Draft202012Validator
+        Draft202012Validator(json.loads((support.ROOT / 'schemas/factory.schema.json').read_text())).validate(found)
+        self.assertEqual(found, {'workstreams': [
+            {'workstream': 'alpha', 'phase': 'dispatch', 'terminal': None,
+             'owner': {'name': 'S1', 'sessions': ['S1'], 'pane': 'p1'}, 'blockers': [blocker], 'blockers_error': None,
+             'workers': [{'assignment': 'alpha/01', 'agent': 'builder', 'waiting': None}]},
+            {'workstream': 'beta', 'phase': 'review', 'terminal': None,
+             'owner': {'name': 'S2', 'sessions': ['S2'], 'pane': 'p2'}, 'blockers': [], 'blockers_error': None, 'workers': []},
+            {'workstream': 'gamma', 'phase': None, 'terminal': None, 'owner': None, 'blockers': [],
+             'blockers_error': None, 'workers': []}]})
+        panel = support.load_script('panel_state.py', 'panel_state_factory')
+        self.assertEqual([path.name for path in panel.tied(self.root, 'S1')], ['alpha'])
+        self.assertEqual([path.name for path in panel.tied(self.root, 'S2')], ['beta'])
+        self.assertEqual(files(), before)
+
+    def test_factory_preserves_a_wal_handoff_and_includes_committed_wal_rows(self):
+        import sqlite3
+        card = self.root / '.scratch/fx/autopilot.md'
+        support.run_card(card, phase='dispatch', session='S1')
+        state = card.parent / 'reports/workers.sqlite'
+        row = support.attempt_row(self.root, attempt='fx/01/1', assignment='fx/01', agent='builder', sessions=['S1'])
+        support.write_attempts(state, [row])
+        control = support.script('run_control.py')
+
+        def snapshot(action):
+            run = subprocess.run([sys.executable, str(control), action, str(card)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            return json.loads(run.stdout)
+
+        writer = sqlite3.connect(state)
+        try:
+            writer.execute('PRAGMA journal_mode=wal')
+            writer.execute('PRAGMA wal_autocheckpoint=0')
+            writer.execute('UPDATE attempts SET data = json_set(data, "$.assignment", "fx/wal")')
+            writer.commit()
+            snapshot('pack')
+            workers = json.loads(self.cli('--factory').stdout)['workstreams'][0]['workers']
+            self.assertEqual([worker['assignment'] for worker in workers], ['fx/wal'])
+            self.assertTrue(snapshot('verify')['ok'])
+        finally:
+            writer.close()
+        snapshot('pack')
+        workers = json.loads(self.cli('--factory').stdout)['workstreams'][0]['workers']
+        self.assertEqual([worker['assignment'] for worker in workers], ['fx/wal'])
+        self.assertTrue(snapshot('verify')['ok'])
 
     def test_a_metric_worse_than_its_baseline_refuses_acceptance_and_names_it(self):
         # A measured regression is a refusal even when the report and branch are structurally fine.

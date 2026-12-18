@@ -65,10 +65,14 @@ def card_git(card, *args):
 def local_checkout(card):
     """Match the local board’s main checkout requirement, then require a commit."""
     repo = Path(card).resolve().parents[2]
+
+    def git(*args):
+        return subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True, text=True, timeout=5).stdout
+
     try:
-        return (card_git(card, 'rev-parse', '--show-toplevel') == f'{repo}\n'
-                and card_git(card, 'rev-parse', '--path-format=absolute', '--git-common-dir') == f'{repo}/.git\n'
-                and bool(card_git(card, 'rev-parse', '--verify', 'HEAD^{commit}').strip()))
+        return (git('rev-parse', '--show-toplevel', '--path-format=absolute', '--git-common-dir')
+                == f'{repo}\n{repo}/.git\n'
+                and bool(git('rev-parse', '--verify', 'HEAD^{commit}').strip()))
     except (OSError, subprocess.SubprocessError, ValueError):
         return False
 
@@ -176,3 +180,47 @@ def read_binding(path):
     except ValueError:
         pass
     return None, raw
+
+
+def binding_owner(binding):
+    """Who holds the workstream: the lease's owner, else (a binding from before leases) its first host session, else
+    its Herdr pane."""
+    return binding.get('owner') or (binding['sessions'][0] if binding['sessions'] else f"pane:{binding.get('pane')}")
+
+
+def held_by(binding, sessions, pane):
+    """Match the primary owner. Inherited sessions only associate readers with the lease."""
+    if not binding.get('owner') and not binding['sessions']:
+        return bool(pane) and binding.get('pane') == pane
+    return binding_owner(binding) == (sessions[0] if sessions else f'pane:{pane}')
+
+
+def validate_blockers(document):
+    """Refuse a blocker record that cannot be consumed under the board schema."""
+    from jsonschema import Draft202012Validator
+
+    schema = Path(__file__).resolve().parents[1] / 'schemas/blockers.schema.json'
+    problem = next(Draft202012Validator(json.loads(schema.read_text())).iter_errors(document), None)
+    if problem:
+        raise ValueError(problem.message)
+
+
+def full_gate_command(repo):
+    """Return the operator's full-gate argv from repository-local Git configuration."""
+    setting = subprocess.run(['git', '-C', str(repo), 'config', '--local', '--get', 'zloop.fullGate'],
+                             capture_output=True, text=True)
+    if setting.returncode == 1:
+        return None
+    setting.check_returncode()
+    command = json.loads(setting.stdout)
+    if (not isinstance(command, list) or not command or not all(isinstance(arg, str) and '\0' not in arg
+                                                                for arg in command) or not command[0]):
+        raise ValueError('zloop.fullGate must be a JSON argv array with a nonempty executable')
+    return command
+
+
+def full_gate_records(repo):
+    """Keep the runner's records in Git's common directory, outside the checkout and its reports."""
+    common = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--path-format=absolute',
+                                      '--git-common-dir'], text=True).rstrip('\n')
+    return Path(common) / 'zloop-gate-receipts'

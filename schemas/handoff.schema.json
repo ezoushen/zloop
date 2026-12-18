@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop workstream handoff manifest",
+  "type": "object",
+  "properties": {
+    "schema": {"const": 1},
+    "revision": {"type": "string", "pattern": "^(control:[1-9][0-9]*|card:[0-9a-f]{64})$"},
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(autopilot\\.md|ledger\\.md|issues/[^/]+\\.md|reports/([^/]+/)*[^/]+)$",
+            "not": {"pattern": "(^|/)\\.\\.?(/|$)|(^|/)([^/]*\\.lock|[^/]*-shm|\\.[^/]*\\.tmp)$"}
+          },
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    }
+  },
+  "required": ["schema", "revision", "files"],
+  "additionalProperties": false
+}
