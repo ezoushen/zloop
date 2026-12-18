@@ -6,9 +6,12 @@
 
 A gate opens one request for its exact scope (action, run, card, revision, target) and waits, naming the request id.
 On a later run it asks for that request's decision with the scope it is about to change: only an `approved` decision
-from an account-only origin advances, once per request and once per statement. A pending, rejected, expired, replayed
-or unreadable answer leaves the gate waiting. The service's wire interface is not pinned yet, so no transport ships and
-the default client reports the service unavailable.
+from an account-only origin advances, once per request and once per statement. `pending` keeps waiting. The final
+decisions `expired`, `revoked` and `invalidated` stop the gate, and `consumed` (a replay), `mismatch` and `rejected`
+refuse it; each is recorded as the request's status, and the next run opens a new request. An unavailable service, a
+timeout or an unreadable answer changes nothing, so the next run retries the same request. A refused call (HTTP 401,
+`invalid_arguments`, `unknown_request`, `card_too_long`) and a scope outside the service's field rules also change
+nothing; the latter sends nothing. `authorizer_transport.py` carries the calls.
 """
 import argparse
 from datetime import datetime, timezone
@@ -17,37 +20,27 @@ from pathlib import Path
 import re
 import sys
 import time
+import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import authorizer_transport  # noqa: E402
 import human_intent  # noqa: E402
 import state_files  # noqa: E402
 
 
 MAX_TTL = 3600
 ORIGIN = 'account-only'
-IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-
-
-class Unavailable(Exception):
-    """The authorization service gave no usable answer."""
-
-
-class Client:
-    """The two operations of the authorization contract. A transport implements both; until the service's wire
-    interface is confirmed none ships, so this client answers neither."""
-
-    def open(self, fields, ttl):
-        """Register a request for `fields`, valid for at most `ttl` seconds: {'id', 'issued_at', 'expires_at'}."""
-        raise Unavailable('no authorization service transport is configured')
-
-    def decision(self, request, fields):
-        """The decision on `request` for the current `fields`:
-        {'decision': approved|pending|rejected, 'statement', 'origin', 'human_presence_proved'}."""
-        raise Unavailable('no authorization service transport is configured')
+REQUEST = re.compile(r'[0-9a-f]{32}')
+STATEMENT = re.compile(r'[0-9a-f]{64}')
+TARGET_KEY = re.compile(r'[A-Za-z0-9_-]{1,64}')
+STOP = ('expired', 'revoked', 'invalidated')
+REFUSE = {'consumed': 'replayed', 'mismatch': 'mismatch', 'rejected': 'rejected'}  # Decision: recorded status.
+Unavailable = authorizer_transport.Unavailable
 
 
 def client():
-    return Client()
+    """The service's `open(fields, ttl)` and `decision(request, fields)`."""
+    return authorizer_transport.Service()
 
 
 def record_path(card):
@@ -73,7 +66,7 @@ def source(proof):
 
 
 def ask(operation, *args):
-    """Call the service, turning a transport failure into Unavailable."""
+    """Call the service, turning a transport failure into Unavailable; a Refused call passes through."""
     try:
         answer = operation(*args)
     except (Unavailable, OSError, ValueError, TypeError, KeyError) as error:
@@ -85,20 +78,40 @@ def ask(operation, *args):
 
 def opened(answer, now):
     request, issued, expires = answer.get('id'), answer.get('issued_at'), answer.get('expires_at')
-    if (not isinstance(request, str) or not IDENTIFIER.fullmatch(request) or type(issued) is not int
-            or type(expires) is not int or not issued < expires <= issued + MAX_TTL or expires <= now):
+    if (not isinstance(request, str) or not REQUEST.fullmatch(request) or type(issued) is not int
+            or type(expires) is not int or not issued < expires <= issued + MAX_TTL or expires <= now
+            or type(answer.get('reused')) is not bool or type(answer.get('notified')) is not bool):
         raise Unavailable('malformed open answer')
-    return request, issued, expires
+    return request, issued, expires, answer['notified']
 
 
-def decided(answer):
+def decided(answer, request):
     kind = answer.get('decision')
-    if kind not in ('approved', 'pending', 'rejected'):
+    if answer.get('request') != request or kind not in ('approved', 'pending', *STOP, *REFUSE):
         raise Unavailable('malformed decision answer')
     statement = answer.get('statement')
-    if kind == 'approved' and (not isinstance(statement, str) or not IDENTIFIER.fullmatch(statement)):
+    if kind == 'approved' and (not isinstance(statement, str) or not STATEMENT.fullmatch(statement)):
         raise Unavailable('malformed decision answer')
     return kind, statement
+
+
+def text(value):
+    return (isinstance(value, str) and 1 <= len(value) <= 256
+            and not any(unicodedata.category(character) == 'Cc' for character in value))
+
+
+def scope(fields):
+    """Refuse fields outside the service's rules: strings of 1-256 characters without control characters, and a
+    target that is null, such a string, or a flat object of 1-8 keys with string, integer or boolean values."""
+    target = fields['target']
+    valid = (all(text(fields[key]) for key in ('zloop_run', 'action', 'card', 'revision'))
+             and (target is None or text(target)
+                  or (isinstance(target, dict) and 1 <= len(target) <= 8
+                      and all(TARGET_KEY.fullmatch(key) for key in target)
+                      and all(text(value) or type(value) in (int, bool) for value in target.values()))))
+    if not valid:
+        raise human_intent.WaitingOnUser('the authorization scope breaks the service\'s field rules; nothing was sent '
+                                         'and the gate stays blocked')
 
 
 def authorized(card, action, revision, *, run, target=None, service=None):
@@ -106,7 +119,10 @@ def authorized(card, action, revision, *, run, target=None, service=None):
     if action not in human_intent.ATTESTED_ACTIONS:
         raise human_intent.WaitingOnUser('external authorization is disabled for this action')
     card = Path(card).resolve()
-    fields = {'action': action, 'zloop_run': run, 'card': str(card), 'revision': revision, 'target': target}
+    if isinstance(target, dict):
+        target = {key: value for key, value in target.items() if value is not None} or None
+    fields = {'zloop_run': run, 'action': action, 'card': str(card), 'revision': revision, 'target': target}
+    scope(fields)
     service = service or client()
     path = record_path(card)
     note = ''
@@ -118,20 +134,47 @@ def authorized(card, action, revision, *, run, target=None, service=None):
             def save():
                 state_files.write_atomic(path, json.dumps(record, indent=2) + '\n', mode=0o600)
 
+            def record_open(answer=None):
+                answer = answer or opened(ask(service.open, fields, MAX_TTL), time.time())
+                request, issued, expires, notified = answer
+                if request in requests:
+                    raise human_intent.WaitingOnUser(f'authorization request {request} was already used')
+                requests[request] = {'fields': fields, 'issued_at': issued, 'expires_at': expires,
+                                     'status': 'pending', 'notified': notified, 'statement': None, 'origin': None,
+                                     'human_presence_proved': None, 'consumed_at': None}
+                save()
+                return request, expires
+
             pending = next(((request, entry) for request, entry in requests.items()
                             if entry['status'] == 'pending' and entry['fields'] == fields), None)
+            replacement = None
             if pending:
                 request, entry = pending
-                if time.time() < entry['expires_at']:
+                if time.time() < entry['expires_at'] and not entry['notified']:
+                    # Opening the same fields again retries the owner's notification (interface gap G7).
+                    answer = opened(ask(service.open, fields, MAX_TTL), time.time())
+                    if answer[0] != request:
+                        replacement = answer  # The service makes a new request only once the old one expired.
+                    else:
+                        entry.update(issued_at=answer[1], expires_at=answer[2], notified=answer[3])
+                        save()
+                if replacement is None and time.time() < entry['expires_at']:
                     answer = ask(service.decision, request, fields)
-                    kind, statement = decided(answer)
+                    kind, statement = decided(answer, request)
                     if kind == 'pending':
                         raise human_intent.WaitingOnUser(f'authorization request {request} is still pending')
-                    if kind == 'rejected':
-                        entry['status'] = 'rejected'
+                    if kind in STOP:
+                        entry['status'] = kind
                         save()
-                        raise human_intent.WaitingOnUser(f'authorization request {request} was rejected; run the '
-                                                         'same command to open a new request')
+                        raise human_intent.WaitingOnUser(f'authorization request {request} was {kind}; the gate is '
+                                                         'blocked; run the same command to open a new request')
+                    if kind in REFUSE:
+                        entry['status'] = REFUSE[kind]
+                        save()
+                        reason = {'consumed': 'was already consumed (a replay)', 'mismatch': 'does not match this '
+                                  'scope (mismatch)', 'rejected': 'was rejected'}[kind]
+                        raise human_intent.WaitingOnUser(f'authorization request {request} {reason}; refused; run '
+                                                         'the same command to open a new request')
                     if answer.get('origin') != ORIGIN or answer.get('human_presence_proved') is not False:
                         raise human_intent.WaitingOnUser(f'the approval of authorization request {request} is not '
                                                          'account-only')
@@ -147,15 +190,11 @@ def authorized(card, action, revision, *, run, target=None, service=None):
                 entry['status'] = 'expired'
                 save()
                 note = f'authorization request {request} expired. '
-            request, issued, expires = opened(ask(service.open, fields, MAX_TTL), time.time())
-            if request in requests:
-                raise human_intent.WaitingOnUser(f'authorization request {request} was already used')
-            requests[request] = {'fields': fields, 'issued_at': issued, 'expires_at': expires, 'status': 'pending',
-                                 'statement': None, 'origin': None, 'human_presence_proved': None,
-                                 'consumed_at': None}
-            save()
+            request, expires = record_open(replacement)
     except Unavailable as error:
         raise human_intent.WaitingOnUser(f'authorization service unavailable ({error}); the gate stays blocked') from None
+    except authorizer_transport.Refused as error:
+        raise human_intent.WaitingOnUser(f'{error}; the gate stays blocked') from None
     except (OSError, ValueError) as error:
         raise human_intent.WaitingOnUser(str(error)) from None
     until = datetime.fromtimestamp(expires, timezone.utc).isoformat(timespec='seconds')

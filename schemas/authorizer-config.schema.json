@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Authorization service client configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["url", "token_file"],
+  "properties": {
+    "url": {"type": "string", "pattern": "^https://[^\\s]+(?![\\s\\S])"},
+    "token_file": {"type": "string", "pattern": "^/[^\\x00-\\x1f]*(?![\\s\\S])"},
+    "ca": {"type": "string", "pattern": "^/[^\\x00-\\x1f]*(?![\\s\\S])"}
+  }
+}

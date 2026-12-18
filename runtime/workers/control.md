@@ -83,8 +83,11 @@ zloop. Run the same command again: only an `approved` decision from an account-o
 unchanged scope and not yet used, advances, once. The card records
 `authorized(<request>:<statement>:account-only:human-presence-unproved)`, delivery stays PR-only, and
 `external_authorization.py requests <card> --check` prints the request record (exit 1 when invalid).
-A pending, rejected, expired or replayed answer, or an unreachable service, keeps the gate waiting.
-No transport to the service ships yet: until one does, `--authorize` reports the service unavailable.
+A pending answer keeps waiting. `expired`, `revoked` and `invalidated` stop the gate, and a replay (`consumed`),
+`mismatch` or `rejected` refuses it: the record keeps the decision and the next run opens a new request.
+An unreachable service, a timeout or a refused call (HTTP 401, a bad argument, an unknown request or an overlong card)
+changes nothing. The service is reached by MCP over HTTPS as `authorizer_transport.py` describes; its configuration
+lives outside the repository, and `authorizer_transport.py config --check` validates it (exit 1 when invalid).
 
 Full confirmation records the verified conversation in `intent-thread:` and
 adoption preserves it. Relay and by-rule setup can record the current T3
