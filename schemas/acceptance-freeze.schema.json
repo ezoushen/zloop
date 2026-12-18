@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop acceptance freeze captured at dispatch",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema", "ticket", "base", "worktree", "criteria", "checks"],
+  "properties": {
+    "schema": {"const": 1},
+    "ticket": {"type": "string", "pattern": "^/[^\\u0000]*$"},
+    "base": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+    "worktree": {"type": "string", "pattern": "^/[^\\u0000]*$"},
+    "criteria": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["criterion", "verify", "claim", "tests"],
+        "properties": {
+          "criterion": {"type": "integer", "minimum": 1},
+          "verify": {"type": "string", "pattern": "\\S"},
+          "claim": {"type": "string"},
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["path", "mode", "blob"],
+              "properties": {
+                "path": {"type": "string", "pattern": "^[^/\\u0000][^\\u0000]*$"},
+                "mode": {"type": ["string", "null"], "pattern": "^[0-7]{6}$"},
+                "blob": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40,64}$"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

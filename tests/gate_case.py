@@ -197,12 +197,13 @@ const ctx = {{ cwd: {json.dumps(str(self.repo))}, sessionManager: {{ getSessionI
         self.watcher.communicate(timeout=5)
         os.killpg(int(pidfile.read_text()), 9)
 
-    def bind(self, pane='w1:p1', slug='fix', autofix=False, code=0, **sessions):
-        """Run dispatch's binding for workstream `slug` (None: every workstream), with `--autofix` when `autofix`, as an
+    def bind(self, pane='w1:p1', slug='fix', autofix=False, take_over=False, code=0, **sessions):
+        """Run dispatch's binding for workstream `slug` (None: every workstream), with `--autofix` when `autofix` and `--take-over` when `take_over`, as an
         orchestrator in Herdr pane `pane` (None: outside Herdr) whose host exports `sessions` (a `worker_lifecycle.SESSION_VARIABLES` name
         to its value); the finished process, which must exit `code`."""
         result = subprocess.run([sys.executable, '-B', str(TICKETS), '--repo', str(self.repo), *filter(None, [slug]),
-                                 '--orchestrate', *(['--autofix'] if autofix else [])],
+                                 '--orchestrate', *(['--autofix'] if autofix else []),
+                                 *(['--take-over'] if take_over else [])],
                                 capture_output=True, text=True, env=self.env(pane, **sessions), timeout=20)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop factory view of every workstream",
+  "type": "object",
+  "properties": {
+    "workstreams": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["workstream", "phase", "terminal", "owner", "blockers", "blockers_error", "workers"],
+        "properties": {
+          "workstream": {"type": "string", "pattern": "\\S"},
+          "phase": {"type": ["string", "null"]},
+          "terminal": {"type": ["string", "null"]},
+          "owner": {
+            "type": ["object", "null"], "additionalProperties": false,
+            "required": ["name", "sessions", "pane"],
+            "properties": {
+              "name": {"type": "string", "pattern": "\\S"},
+              "sessions": {"type": "array", "items": {"type": "string"}},
+              "pane": {"type": ["string", "null"]}
+            }
+          },
+          "blockers": {"type": "array", "items": {"type": "object"}, "description": "entries as stored under blockers.schema.json"},
+          "blockers_error": {"type": ["string", "null"]},
+          "workers": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["assignment", "agent", "waiting"],
+              "properties": {
+                "assignment": {"type": "string"},
+                "agent": {"type": "string"},
+                "waiting": {"type": ["string", "null"]}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": ["workstreams"],
+  "additionalProperties": false
+}

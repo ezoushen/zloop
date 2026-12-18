@@ -45,6 +45,31 @@ directories.
 Every figure counts `responses`, fresh `input`, `cache_write`, `cache_read` and
 `output` separately; thinking is part of output.
 
+## Factory quality metrics
+
+`factory-metrics` writes `factory-metrics.json` beside the state, and nowhere else, valid against its
+[schema](../../schemas/factory-metrics.schema.json), replacing any earlier one whole or not at all. It never touches the run card.
+
+```sh
+python3 /path/to/zloop/scripts/workstream_spend.py factory-metrics --state <workers.sqlite> \
+  [--host <transcript>...] --since <iso> --until <iso>
+```
+
+- `findings`: recorded `review-defect` attributions by severity. Record one with
+  `worker_lifecycle.py attribute --kind review-defect --severity critical|high|medium|low`; one without
+  a severity counts as `unrated`. Reuse an incident ID to add a missing severity without incrementing the count.
+  A conflicting severity for the same incident is refused.
+- `repairs`: recorded `repair-round` attributions per ticket assignment.
+- `first_pass_verification`: per ticket, the first check summary named across collected results in order, excluding
+  test-first phase receipts. A lone log is skipped. Invalid exit statuses, passes with an interruption or other
+  failure evidence, and summaries without a matching log leave evidence gaps. `rate` is passed over passed plus
+  failed, or `null` without a denominator.
+- `horizon`: with `--since` and `--until`, spend in two equal-elapsed-time halves, `[since, midpoint)` and
+  `[midpoint, until)`, from the same worker and host transcripts as the report. Both sources count responses without
+  a time and responses outside the window before those rows are excluded from the halves. Without both bounds
+  `horizon` is `null`.
+- `coverage.gaps`: each missing denominator, verification or horizon in words.
+
 ## Interpretation
 
 - Tokens are not a bill or a subscription allowance; the token kinds are priced

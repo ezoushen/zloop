@@ -4,7 +4,7 @@
   next_tickets.py --repo /path/to/repo [slug] [--max-live N] [action]
 
 No action: JSON candidates. No slug: all workstreams. Other workstreams still hold locks.
-Actions: --board, --counts, --check, --accept TICKET,
+Actions: --board, --blockers, --factory, --counts, --check, --lint, --accept TICKET,
          --can-verify TICKET, --delivery, --set TICKET status=VALUE (or worker=ID, start=SHA), --orchestrate.
 --set TICKET status=blocked also needs blocker=REASON, which the ticket's front matter keeps. Entering implementing
 records start: (the workstream branch head) when the ticket has none; start never changes once recorded. A passing
@@ -16,10 +16,17 @@ Only --set may be combined with --counts. --accept of a delegated ticket (its br
 needs the report a collected worker attempt of the workstream returned completed, unchanged since. It also runs the
 standing measurements (.scratch/<slug>/measurements.json) at the ticket head, in a clean checkout, and refuses a
 missing or worse value.
---delivery names each failing field. --orchestrate [--autofix] records the calling session (its Herdr pane and host
-session IDs) and the repair authorization in .scratch/<slug>/reports/orchestrator.json for the stop hooks; with no slug
-only workstreams with active work (a live workstream branch, or a ticket not done), and it refuses a session it cannot
-identify.
+--lint prints one line per acceptance criterion whose Verify line names no known observer (code, agent or user) or whose
+code command cannot signal failure (it only succeeds, or masks failure with `|| true`, `; exit 0` and the like); it
+never runs a command. Exit 0 when clean, 1 with findings, 2 for an invalid invocation.
+--blockers prints a workstream's failing-gate evidence (reports/blockers.json, written by run_check.py --blockers).
+--factory prints every workstream's phase, owner, blockers and live workers as JSON (schemas/factory.schema.json), whatever
+session asks, and writes nothing; it takes no slug.
+--delivery names each failing field. --orchestrate [--autofix] [--take-over] publishes the calling session (its Herdr
+pane and host session IDs) and the repair authorization as the lease in .scratch/<slug>/reports/orchestrator.json for the
+stop hooks (schemas/orchestrator.schema.json): the holder's bind renews it, another owner's is refused unless --take-over
+transfers it; with no slug only workstreams with active work (a live workstream branch, or a ticket not done), and it
+refuses a session it cannot identify.
 
 Tickets: .scratch/<slug>/issues/NN-title.md, with restricted YAML front matter
 (key: scalar and key: [a, b]). Only the orchestrator changes machine state.
@@ -38,13 +45,16 @@ import shlex
 import sys
 import sqlite3
 import subprocess
+import time
 from collections import namedtuple
 from contextlib import closing, nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import acceptance_freeze  # noqa: E402
 import capability_probe  # noqa: E402
 import check_receipts  # noqa: E402
+import factory_state  # noqa: E402
 import front_matter  # noqa: E402
 import run_control  # noqa: E402
 import state_files  # noqa: E402
@@ -647,6 +657,95 @@ def ticket_branch(slug, path):
     return f"{slug}/{path.stem.partition('-')[2] or path.stem}"
 
 
+OBSERVERS = ("code", "agent", "user")
+CANNOT_FAIL = {"true", ":", "echo"}  # Commands that succeed whatever they are given.
+EXACT_SUCCESS = (["true"], [":"], ["exit", "0"], ["return", "0"])  # The only steps recognized in unquoted text.
+
+
+def always_succeeds(tokens, strict=False):
+    """Whether a command, split into words, is one that cannot fail. `strict` recognizes only the exact
+    steps of EXACT_SUCCESS, for text that may be prose; otherwise also `echo ...` and a `printf` whose words hold no `%`
+    conversion (`printf '%d' nope` fails)."""
+    if strict:
+        return tokens in EXACT_SUCCESS
+    return bool(tokens) and (tokens[0] in CANNOT_FAIL or tokens in EXACT_SUCCESS[2:]
+                             or (tokens[0] == "printf" and not any("%" in word for word in tokens[1:])))
+
+
+def masked_failure(command, strict=False):
+    """Why `command` cannot signal failure, or None when it can, or when its shell syntax is too involved to say.
+    Follow both success and failure through simple POSIX lists. Unknown commands can do either. `strict` is for
+    unquoted text, which prose may be."""
+    try:
+        tokens = list(acceptance_freeze.shell_tokens(command))
+    except ValueError:
+        return None
+    if tokens[-1:] == [(";", True)]:
+        tokens.pop()
+    steps, operators = [[]], []
+    for token, operator in tokens:
+        if not operator:
+            steps[-1].append(token)
+        elif token in ("||", "&&", ";", "|"):
+            operators.append(token)
+            steps.append([])
+        else:
+            return None
+    if not all(steps):
+        return None
+    if any(step[0] in ("set", "trap", "eval", "exec") for step in steps):
+        return None
+    statuses, exited, masked = {True}, set(), None
+    join = ";"
+    for i, step in enumerate(steps):
+        after = operators[i] if i < len(operators) else None
+        if after == "|":
+            continue  # In POSIX shell the last command supplies the pipeline's status.
+        in_pipeline = i > 0 and operators[i - 1] == "|"
+        eligible = statuses & ({"&&": {True}, "||": {False}}.get(join, {False, True}))
+        if eligible:
+            explicit_exit = step[0] == "exit" and len(step) == 2 and re.fullmatch(r"[0-9]{1,3}", step[1])
+            if explicit_exit:
+                possible = {int(step[1]) % 256 == 0}
+            else:
+                possible = ({True} if always_succeeds(step, strict) else {False} if step == ["false"] else {True, False})
+            if possible == {True} and (False in eligible or in_pipeline):
+                masked = ("|" if in_pipeline else join, ' '.join(step))
+            statuses -= eligible
+            if (explicit_exit or step == ["return", "0"]) and not in_pipeline:
+                exited |= possible
+            else:
+                statuses |= possible
+        join = after
+    if statuses | exited != {True}:
+        return None
+    if masked:
+        return f"`{command}` masks failure with `{masked[0]} {masked[1]}`"
+    return f"`{command}` cannot signal failure"
+
+
+def lint(tickets):
+    """One finding per criterion with no known observer or a blank or always-successful code check, as
+    (ticket, text). Reads the tickets' text only; no ticket command runs."""
+    found = []
+    for name, fm in sorted(tickets.items()):
+        section = check_receipts.acceptance_section((ROOT / fm["path"]).read_text())
+        for number, item in enumerate(check_receipts.acceptance_items(section or ""), 1):
+            verify = re.search(r"^\s*Verify \(([^)\n]*)\):[ \t]*(.*)$", item, re.M)
+            if not verify:
+                found.append((name, f"criterion {number}: no `Verify (code|agent|user):` line"))
+            elif verify[1] not in OBSERVERS:
+                found.append((name, f"criterion {number}: unknown observer {verify[1]!r}; use one of {', '.join(OBSERVERS)}"))
+            elif verify[1] == "code" and not verify[2].strip():
+                found.append((name, f"criterion {number}: blank Verify (code)"))
+            elif verify[1] == "code":
+                command = re.search(r"`([^`\n]+)`", verify[2])
+                reason = masked_failure(command[1].strip()) if command else masked_failure(verify[2].strip(), strict=True)
+                if reason:
+                    found.append((name, f"criterion {number}: {reason}"))
+    return found
+
+
 def accept(tickets, name, accept_unclaimed=None):
     """Accept local report and branch evidence, withdrawing earlier local acceptance on failure."""
     run_control.require_active(ISSUES / spec_of(name) / 'autopilot.md')
@@ -829,7 +928,8 @@ def measurement_results(fm, ref, report):
     except OSError as error:
         return [f"cannot keep the measurement evidence: {error}"], []
     for number, entry in enumerate(entries, 1):
-        value, text = measure(entry, checkout, evidence / f"{number}.log")
+        blockers = (ISSUES / slug / "reports" / "blockers.json", str(fm.get("worker") or fm["ticket"]))
+        value, text = measure(entry, checkout, evidence / f"{number}.log", blockers)
         problem = not_the_head(branch, checkout, after=True)
         if problem:
             problems.append(problem)
@@ -936,8 +1036,10 @@ def evidence_dir(slug, ticket_number, head):
     return path
 
 
-def measure(entry, checkout, log):
-    """Run one measurement command in checkout through the bounded runner, which keeps both streams in log.
+def measure(entry, checkout, log, blockers=None):
+    """Run one measurement command in checkout through the bounded runner, which keeps both streams in log and,
+    when the command fails, records it in the workstream's blockers file (blockers: its path and the worker thread;
+    a caller with no workstream passes none).
 
     (number, text as printed), or (None, why it has no value).
     """
@@ -945,6 +1047,8 @@ def measure(entry, checkout, log):
     runner = Path(__file__).resolve().with_name("run_check.py")
     try:
         run = subprocess.run([sys.executable, "-B", str(runner), "--timeout", str(timeout), "--log", str(log),
+                              *(["--blockers", str(blockers[0]), "--kind", "measurement", "--thread", blockers[1]]
+                                if blockers else []),
                               "--", "sh", "-c", entry["command"]],
                              cwd=checkout, capture_output=True, text=True)
         summary = json.loads(run.stdout)
@@ -1325,18 +1429,41 @@ def write_fields(fm, fields, text):
     state_files.write_atomic(path, head + rest)
 
 
-def orchestrate(slug, autofix):
-    """Record the session running this command as the workstream's orchestrator, which the stop hooks hold: its Herdr
-    pane, the session IDs its hosts export (a host started inside another's shell inherits the outer one's), and
-    whether repairs are authorized until the review report records its own `autofix`. A later bind takes the workstream
-    over."""
-    binding = {"pane": os.environ.get("HERDR_PANE_ID"),
-               "sessions": worker_lifecycle.host_sessions(), "autofix": autofix}
+def orchestrate(slug, autofix, take_over):
+    """Publish the session running this command as the workstream's orchestrator, which the stop hooks hold, as a
+    lease (schemas/orchestrator.schema.json): its owner, its Herdr pane, the session IDs its hosts export (a host
+    started inside another's shell inherits the outer one's), whether repairs are authorized until the review report
+    records its own `autofix`, the heartbeat and a revision. The holder's bind renews it; another owner's is refused,
+    leaving the file as it was, unless `take_over` transfers it and records both owners. The read, the refusal and
+    the publication happen under one lock; nothing expires on its own. Returns the refusal, if any."""
+    pane, sessions = os.environ.get("HERDR_PANE_ID"), worker_lifecycle.host_sessions()
     path = ISSUES / slug / "reports" / "orchestrator.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    state_files.write_atomic(path, json.dumps(binding) + "\n")
-    print(f"{slug}: orchestrated by Herdr pane {binding['pane']}, host sessions {binding['sessions']}, "
-          f"autofix {str(autofix).lower()}")
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    with state_files.locked(path):
+        held, raw = state_files.read_binding(path)
+        if held is None and raw:
+            if not take_over:
+                return f"{slug}: {path} is not a whole binding; bind again with --take-over to replace it"
+        owner = sessions[0] if sessions else f"pane:{pane}"
+        lease = {"owner": owner, "sessions": sessions, "pane": pane, "autofix": autofix, "heartbeat": now,
+                 "revision": 1}
+        if held is not None:
+            lease["revision"] = (held["revision"] if isinstance(held.get("revision"), int) else 0) + 1
+            if state_files.held_by(held, sessions, pane):
+                if held.get("owner") or held["sessions"]:
+                    lease["owner"] = state_files.binding_owner(held)
+                if "transfer" in held:
+                    lease["transfer"] = held["transfer"]
+            elif take_over:
+                lease["transfer"] = {"from": state_files.binding_owner(held), "to": owner,
+                                     "revision": lease["revision"], "at": now}
+            else:
+                return (f"{slug}: held by {state_files.binding_owner(held)} (revision {lease['revision'] - 1}); "
+                        "bind again with --take-over to transfer it")
+        state_files.write_atomic(path, json.dumps(lease) + "\n")
+    print(f"{slug}: orchestrated by {lease['owner']} (revision {lease['revision']}), Herdr pane {pane}, "
+          f"host sessions {sessions}, autofix {str(autofix).lower()}")
 
 
 def counts(tickets):
@@ -1364,12 +1491,15 @@ def run(argv):
     parser.add_argument("--max-live", type=int)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--check", action="store_true")
+    actions.add_argument("--lint", action="store_true", help="reject criteria with no known observer or a check that cannot fail")
     actions.add_argument("--board", action="store_true")
     actions.add_argument("--accept", metavar="TICKET")
     actions.add_argument("--can-verify", metavar="TICKET")
     parser.add_argument("--local-evidence", help="bind --delivery to this local terminal's branch, SHA and result")
     actions.add_argument("--delivery", action="store_true", help="require done tickets and current review/E2E evidence")
     actions.add_argument("--set", nargs="+", metavar=("TICKET", "ASSIGNMENT"))
+    actions.add_argument("--blockers", action="store_true", help="print the workstream's failing-gate evidence")
+    actions.add_argument("--factory", action="store_true", help="print every workstream's phase, owner, blockers and live workers")
     actions.add_argument("--orchestrate", action="store_true", help="bind this session as the workstreams' orchestrator")
     actions.add_argument("--new", metavar="TITLE", help="write the workstream's next ticket from the template")
     parser.add_argument("--blocked-by", action="append", default=[], metavar="TICKET", help="with --new")
@@ -1379,10 +1509,11 @@ def run(argv):
     parser.add_argument("--touches", action="append", default=[], metavar="AREA", help="with --new")
     parser.add_argument("--counts", action="store_true")
     parser.add_argument("--autofix", action="store_true", help="with --orchestrate: repairs are authorized")
+    parser.add_argument("--take-over", action="store_true", help="with --orchestrate: transfer a workstream another owner holds")
     args = parser.parse_args(argv)
     if args.local_evidence is not None and not (args.delivery and args.slug):
         parser.error("--local-evidence requires --delivery and a workstream")
-    if args.counts and any((args.check, args.board, args.accept, args.can_verify, args.delivery, args.orchestrate)):
+    if args.counts and any((args.check, args.lint, args.board, args.accept, args.can_verify, args.delivery, args.blockers, args.factory, args.orchestrate)):
         parser.error("--counts may only be combined with --set")
     if args.delivered_by and not args.accept:
         parser.error("--delivered-by goes with --accept")
@@ -1407,6 +1538,19 @@ def run(argv):
                              "--git-common-dir"], capture_output=True, text=True)
     if layout.returncode or layout.stdout != f"{ROOT}\n{ROOT}/.git\n":
         parser.error("--repo must name the main Git checkout, not a subdirectory or linked worktree")
+    if args.blockers:
+        if not args.slug:
+            parser.error("--blockers needs the workstream slug")
+        try:
+            print((ISSUES / args.slug / "reports" / "blockers.json").read_text(), end="")
+        except FileNotFoundError:
+            print(json.dumps({"blockers": []}))
+        return
+    if args.factory:
+        if args.slug:
+            parser.error("--factory lists every workstream and takes no slug")
+        print(json.dumps(factory_state.factory(ROOT, time.time()), indent=2))
+        return
     if args.delivery:  # The stop hold's reader, so another workstream's refused file or problem does not fail this one.
         board = judged()
         slugs = [args.slug] if args.slug else sorted({spec_of(t) for t in board[0]}.union(*(p.slugs for p in board[1])))
@@ -1459,8 +1603,9 @@ def run(argv):
                      or any(fm['status'] != 'done' for t, fm in selected.items() if spec_of(t) == slug)]
             if not slugs:
                 sys.exit('no selected workstream has work left to orchestrate')
-        for slug in slugs:
-            orchestrate(slug, args.autofix)
+        refused = [message for slug in slugs if (message := orchestrate(slug, args.autofix, args.take_over))]
+        if refused:
+            sys.exit("\n".join(refused))
         return
     if args.set:
         if len(args.set) < 2:
@@ -1472,6 +1617,11 @@ def run(argv):
                 sys.exit(f"{args.set[0]}: set as asked; no counts while the board fails its check")
             print(counts({t: fm for t, fm in board.items() if t in selected}))
         return
+    if args.lint:
+        found = lint(selected)
+        for name, text in found:
+            print(f"{name}: {text}")
+        sys.exit(1 if found else 0)
     if not check(tickets, bool(args.accept)):
         sys.exit(1)
     if args.check:

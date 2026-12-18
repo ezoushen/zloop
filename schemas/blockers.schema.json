@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop failing-gate blocker evidence",
+  "type": "object",
+  "properties": {
+    "blockers": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["kind", "command", "exit", "log", "thread"],
+        "properties": {
+          "kind": {"type": "string", "pattern": "\\S"},
+          "command": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "exit": {"type": "integer", "not": {"const": 0}},
+          "log": {"type": "string", "pattern": "^/[^\\u0000]*$"},
+          "thread": {"type": "string", "pattern": "\\S"}
+        }
+      }
+    }
+  },
+  "required": ["blockers"],
+  "additionalProperties": false
+}

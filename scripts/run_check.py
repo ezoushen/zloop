@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run a noninteractive POSIX check with a deadline and a private output log."""
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -10,8 +11,10 @@ import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 
 import check_receipts
+import state_files
 
 
 def stop_group(process):
@@ -41,6 +44,9 @@ def main():
                         help='absolute decisions journal: journal a hidden failure-cause label when the check fails')
     parser.add_argument('--assignment-id', help='with --classify-failure: stable assignment/check identity')
     parser.add_argument('--repo', help='with --classify-failure: canonical project checkout')
+    parser.add_argument('--gate', action='store_true',
+                        help='mark this run as the project\'s full gate: the summary then records its command and '
+                        'the log digest, the receipt a workstream review requires')
     parser.add_argument('--phase', choices=('red', 'green', 'revert'),
                         help='verify a claimed test for a managed ticket')
     parser.add_argument('--revert', nargs='+', metavar='PATH',
@@ -51,11 +57,18 @@ def main():
                         help='phase output format, default: exact FAIL/PASS marker')
     parser.add_argument('--state', type=Path, help='absolute worker lifecycle state for a phase check')
     parser.add_argument('--attempt', help='worker attempt for a phase check')
+    parser.add_argument('--blockers', help='absolute blockers.json: record a failing check there as blocker evidence')
+    parser.add_argument('--kind', help='with --blockers: what the check gates')
+    parser.add_argument('--thread', help='with --blockers: the worker thread running the check')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if bool(args.classify_failure) != bool(args.assignment_id and args.repo) or (
             args.classify_failure and not os.path.isabs(args.classify_failure)):
         parser.error('--classify-failure takes an absolute journal, with --assignment-id and --repo')
+    blocker_options = [args.blockers, args.kind, args.thread]
+    if any(value is not None for value in blocker_options) and (
+            not all(value and value.strip() for value in blocker_options) or not os.path.isabs(args.blockers)):
+        parser.error('--blockers takes an absolute file, with a nonblank --kind and --thread')
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('--timeout must be finite and greater than zero')
     if any(not value.strip() or '\n' in value or '\r' in value for value in args.require_output):
@@ -63,6 +76,8 @@ def main():
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command:
         parser.error('a command is required after --')
+    if args.gate and args.phase:
+        parser.error('--gate marks a full gate; a claimed test phase is a focused check')
     if (args.phase == 'revert') != bool(args.revert):
         parser.error('--phase revert requires --revert, which no other phase takes')
     if args.phase:
@@ -85,6 +100,18 @@ def main():
     interrupted = None
     cleanup_required = False
     started = current_head(clean=True)  # What the check tests is the commit only when nothing else is there.
+    worktree = Path.cwd()
+    if args.gate:
+        try:
+            root = subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).rstrip('\n')
+        except (OSError, subprocess.SubprocessError):
+            parser.error('--gate requires a Git worktree root')
+        if worktree != Path(root).resolve():
+            parser.error(f'--gate must run from the worktree root: {root}')
+    try:
+        gate_command = state_files.full_gate_command(worktree) if args.gate and started else None
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        parser.error(f'cannot read the configured full gate: {error}')
 
     def interrupt(signum, frame):
         nonlocal interrupted
@@ -148,9 +175,19 @@ def main():
                'log': os.path.abspath(args.log)}
     # The commit the check ran at, when it ran in a git checkout and nothing moved it meanwhile: a delivery gate
     # takes a run only at its head.
-    finished = current_head()
+    finished = current_head(clean=args.gate)
     if started and finished == started:
         summary['head'] = started
+    if args.gate:
+        with open(args.log, 'rb') as output:
+            summary['gate'] = {'command': command, 'cwd': str(worktree),
+                               'log_sha256': hashlib.sha256(output.read()).hexdigest()}
+        if started and finished == started and code == 0 and command == gate_command:
+            run_id = uuid.uuid4().hex
+            summary['gate']['run_id'] = run_id
+            records = state_files.full_gate_records(worktree)
+            records.mkdir(mode=0o700, exist_ok=True)
+            state_files.write_atomic(records / f'{run_id}.json', json.dumps(summary), mode=0o600)
     if args.phase:
         log_path = Path(summary['log'])
         try:
@@ -172,8 +209,29 @@ def main():
     if code and args.classify_failure:
         summary['failure_cause'] = classify(summary, args)
         keep(summary)
+    if code and args.blockers:
+        try:
+            record_blocker(args.blockers, args.kind, command, code, summary['log'], args.thread)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            # The gate's own exit stands; the unusable evidence file is left as it is for the operator.
+            summary['blocker_error'] = (f'could not record the failure in {args.blockers} ({error!r}); '
+                                        'repair or remove that file, then rerun the gate')
+            keep(summary)
     print(json.dumps(summary))
     return code
+
+
+def record_blocker(path, kind, command, code, log, thread):
+    """Append the failing check to the workstream's blocker evidence, schema: schemas/blockers.schema.json."""
+    with state_files.locked(path):
+        try:
+            with open(path) as stored:
+                record = json.load(stored)
+        except FileNotFoundError:
+            record = {'blockers': []}
+        state_files.validate_blockers(record)
+        record['blockers'].append({'kind': kind, 'command': command, 'exit': code, 'log': log, 'thread': thread})
+        state_files.write_atomic(path, json.dumps(record, indent=2) + '\n')
 
 
 def current_head(clean=False):

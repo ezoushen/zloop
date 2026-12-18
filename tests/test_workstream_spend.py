@@ -48,7 +48,7 @@ class WorkstreamSpend(unittest.TestCase):
         self.lifecycle('record', '--input', str(path))
 
     def attempt(self, attempt, assignment, session, runtime='claude', job='ticket',
-                status='completed', accepted=True):
+                status='completed', accepted=True, evidence=('checks',)):
         execution = self.root / f'{session}.execution.json'
         scope = {'sandbox': 'workspace-write', 'approval': 'never'} if runtime == 'codex' else {}
         execution.write_text(json.dumps({'host': runtime, 'native_dispatch': runtime != 'codex',
@@ -66,18 +66,18 @@ class WorkstreamSpend(unittest.TestCase):
         report.write_text('## Implemented\n\n## Fixed round 1\n\nreport\n')
         user_message(native, runtime, f'assignment: {assignment}  attempt: {attempt}')
         assistant_turn(native, runtime)
-        self.record('result', attempt, status=status, head='head-1', report=str(report), native=str(native), evidence=['checks'])
+        self.record('result', attempt, status=status, head='head-1', report=str(report), native=str(native), evidence=list(evidence))
         if accepted:
             self.record('accepted', attempt, commit='merge-1', evidence=['git log merge-1'])
 
-    def claude_transcript(self, session, responses, directory='-tmp-worktree'):
+    def claude_transcript(self, session, responses, directory='-tmp-worktree', stamp='2026-10-14T01:00:00Z'):
         """Write a Claude transcript; each response is (id, usage, [tool blocks]) and streams as two blocks."""
         path = self.claude / directory / f'{session}.jsonl'
         path.parent.mkdir(exist_ok=True)
         lines = []
         for identity, usage, tools in responses:
             for index, block in enumerate([{'type': 'text', 'text': 'x'}, *(tools or [{'type': 'text', 'text': 'y'}])]):
-                lines.append({'type': 'assistant', 'timestamp': '2026-10-14T01:00:00Z', 'sessionId': session,
+                lines.append({'type': 'assistant', 'timestamp': stamp, 'sessionId': session,
                               'message': {'id': identity, 'model': 'claude-sonnet-5-5', 'content': [block],
                                           'usage': dict(usage, output_tokens=usage['output_tokens'] - (index == 0))}})
         path.write_text(''.join(json.dumps(line) + '\n' for line in lines))

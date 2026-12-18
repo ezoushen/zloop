@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import acceptance_freeze  # noqa: E402
 import agent_defs  # noqa: E402
 import front_matter  # noqa: E402
 import native_settings  # noqa: E402
@@ -44,6 +45,20 @@ def evidence(paths):
 
 def location(card):
     return Path(card).with_name('dispatch-state.json')
+
+
+def canonical_ticket(card, ticket):
+    """The local ticket file a managed assignment names: its absolute path, or the workstream's `issues` file whose
+    front matter holds that ticket ID; None when there is none."""
+    if Path(ticket).is_absolute():
+        return Path(ticket) if Path(ticket).is_file() else None
+    return next((path for path in sorted((Path(card).parent / 'issues').glob('*.md'))
+                 if (front_matter.parse(path.read_text()) or {}).get('ticket') == ticket), None)
+
+
+def frozen(card, attempt):
+    """The acceptance freeze `plan` sealed for an attempt before it launched, or None."""
+    return read(card, managed(card, active=False)).get('freezes', {}).get(attempt)
 
 
 def managed(card, active=True):
@@ -304,6 +319,9 @@ def plan(card, request, *, expected_revision):
                 receipt = route(card, control, saved, name, execution, item['packet'], item['worktree'])
                 require(execution['job'] == item['job'], 'Batch job differs from resolved route')
                 item['repo'] = receipt['repo']
+                ticket = item['job'] == 'ticket' and item.get('ticket') and canonical_ticket(card, item['ticket'])
+                if ticket:
+                    saved.setdefault('freezes', {})[name] = acceptance_freeze.freeze(ticket, item['worktree'])
                 require(not any(conflicts(item, other) for other in occupied if other['attempt'] != name),
                         f'{name}: write conflict with selected or active work')
                 require(name not in {row['attempt'] for row in current['rows']}, 'Attempt already registered')
@@ -462,11 +480,12 @@ def inspect(card):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('plan', 'status', 'inspect', 'release', 'probe'))
+    parser.add_argument('action', choices=('plan', 'status', 'inspect', 'release', 'probe', 'verify-freeze'))
     parser.add_argument('--card', required=True, type=Path)
     parser.add_argument('--input', type=Path)
     parser.add_argument('--expected-revision', type=int)
     parser.add_argument('--attempt')
+    parser.add_argument('--head')
     parser.add_argument('--execution', type=Path)
     parser.add_argument('--evidence', action='append')
     args = parser.parse_args()
@@ -482,6 +501,14 @@ def main():
             receipt = execution.get('dispatch') or {}
             check(args.card, receipt['attempt'], execution, receipt['packet'], receipt['worktree'])
             result = {'task': startup_probe(args.card, args.execution, receipt)}
+        elif args.action == 'verify-freeze':
+            require(args.attempt and args.head, 'verify-freeze requires --attempt and --head')
+            sealed = frozen(args.card, args.attempt)
+            require(sealed, f'{args.attempt}: no acceptance freeze was sealed at dispatch')
+            result = dict(attempt=args.attempt, head=args.head, base=sealed['base'],
+                          problems=acceptance_freeze.freeze_problems(sealed, args.head))
+            print(json.dumps(result, indent=2))
+            sys.exit(1 if result['problems'] else 0)
         elif args.action == 'release':
             with state_files.locked(args.card):
                 control = managed(args.card)

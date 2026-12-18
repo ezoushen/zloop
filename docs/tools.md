@@ -25,9 +25,19 @@ The scheduler runs from any directory and is not used for remote trackers:
 
 ```sh
 python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --check
+python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --lint
 python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --max-live 3
 python3 /path/to/zloop/scripts/next_tickets.py --repo /path/to/project feature-name --set feature-name/01 status=implementing --counts
 ```
+
+`--lint` reads each criterion's `Verify (code|agent|user):` line without running it. It prints a finding for a missing
+observer, a blank code verification or a command that can only succeed. It follows success and failure through
+simple POSIX chains of `&&`, `||`, `;` and pipelines, including a single trailing semicolon. Quoted punctuation
+and a literal `#` inside a word stay part of the argument. Both `false && true; exit 0;` and
+`false && true || true` hide the failure.
+Unquoted text recognizes only exact command steps such as `true`, `:` and `exit 0`. Shell options and complex
+syntax fall outside the check. Exit codes are 0 when clean, 1 with findings and 2 for invalid invocation.
+`--check` keeps its own exit codes.
 
 Omit the slug for all workstreams. An unknown slug or argument fails. Scope controls
 selection, board, counts and mutation; locks and validation still see other workstreams.

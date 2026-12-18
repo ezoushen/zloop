@@ -12,11 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import front_matter  # noqa: E402
 import next_tickets  # noqa: E402
 import run_control  # noqa: E402
-import state_files  # noqa: E402
 from worker_lifecycle import ENDED, PAUSED, card_sessions, card_state, confirmed, herdr_get, recorded_sessions  # noqa: E402
+from factory_state import CARD, SCRATCH, bound_sessions, live_attempts, workstreams  # noqa: E402
 
-SCRATCH = '.scratch'
-CARD = run_control.CARD_NAME
 RUN_CAP = 3
 # The board's statuses of a ticket being worked on (next_tickets.py LIVE).
 LIVE_TICKET = ('implementing', 'reviewing', 'fixing', 'verifying')
@@ -26,18 +24,6 @@ BLOCKERS = {
     'waiting-on-user': 'waiting-on-user: one action on the pause list is needed',
     'blocked': 'blocked: no option fits the principles',
 }
-
-
-def workstreams(repo):
-    """Every workstream directory of the checkout: those with a run card, tickets, workers or a decision journal."""
-    found = []
-    for path in sorted((repo / SCRATCH).glob('*')):
-        if path.is_dir() and (run_control.present(path / CARD) or (path / 'issues').is_dir()
-                              or (path / 'reports' / 'workers.sqlite').is_file()
-                              or any(path.glob('decisions-*.jsonl'))
-                              or any((path / 'reports').glob('decisions-*.jsonl'))):
-            found.append(path)
-    return found
 
 
 def activity(workstream):
@@ -227,72 +213,11 @@ def fmt_age(seconds):
     return f'{seconds // 86400}d'
 
 
-def live_attempts(workstream, now, sessions):
-    """The workstream's attempts, registered by one of these host sessions, that have no closure, most recently active
-    first, each with what it waits on: `result ready` for an unacknowledged result, `wait ended` for an unconsumed
-    wait receipt when it has no result and no wait runs (nothing watches it), `retained` for a collected result kept
-    open for its next use (until a later attempt of its conversation is that use), None while it runs."""
-    state = workstream / 'reports' / 'workers.sqlite'
-    if not state.is_file():
-        return []
-    try:
-        db = sqlite3.connect(f'file:{state}?mode=ro', uri=True)
-        try:
-            rows = [json.loads(row[0]) for row in db.execute('SELECT data FROM attempts')]
-            seen, registered = {}, []
-            for attempt, kind, payload in db.execute('SELECT attempt, kind, payload FROM events ORDER BY id'):
-                seen[attempt] = json.loads(payload).get('recorded_at')
-                if kind == 'register':
-                    registered.append(attempt)
-            unconsumed = db.execute("SELECT attempt, kind FROM events WHERE acknowledged = 0 "
-                                    "AND kind IN ('result', 'wait-finished')").fetchall()
-        finally:
-            db.close()
-    except (sqlite3.DatabaseError, OSError, ValueError) as error:
-        print(f'panel_state: workers.sqlite unreadable ({error}): {state}', file=sys.stderr)
-        return []
-    pending = {(attempt, kind) for attempt, kind in unconsumed}
-    # A closure of the conversation, through whichever of its attempts recorded it, closes them all.
-    closed = {(data.get('runtime'), data.get('native_session')) for data in rows
-              if isinstance(data, dict) and data.get('closed')}
-    # Each conversation's latest registered attempt: a retention its earlier attempts kept was for it.
-    conversations = {data['attempt']: (data.get('runtime'), data.get('native_session'))
-                     for data in rows if isinstance(data, dict) and isinstance(data.get('attempt'), str)}
-    latest = {conversations[attempt]: attempt for attempt in registered if attempt in conversations}
-    shown = []
-    for data in rows:
-        if not isinstance(data, dict):
-            continue
-        conversation = (data.get('runtime'), data.get('native_session'))
-        if conversation in closed or not sessions.intersection(recorded_sessions(data)):
-            continue
-        if data.get('result'):
-            if (data['attempt'], 'result') in pending:
-                label = 'result ready'
-            elif data.get('retained') and latest.get(conversation) in (None, data['attempt']):
-                label = 'retained'
-            else:
-                continue
-        else:
-            ended = ((data['attempt'], 'wait-finished') in pending
-                     and (data.get('monitor') or {}).get('state') != 'running')
-            label = 'wait ended' if ended else None
-        shown.append((seen.get(data['attempt']) or now, data, label))
-    shown.sort(key=lambda row: row[0], reverse=True)
-    return [(now - when, data, label) for when, data, label in shown]
-
-
 def model_of(data):
     """The model the attempt was observed on, else the one requested, else the destination's own."""
     observed = data.get('observed') or {}
     requested = data.get('requested') or {}
     return observed.get('model') or requested.get('model') or 'native'
-
-
-def bound_sessions(workstream):
-    """The host sessions the workstream's orchestrator binding names, or None when it keeps no binding."""
-    saved, _ = state_files.read_binding(workstream / 'reports' / state_files.BINDING)
-    return saved['sessions'] if saved is not None else None
 
 
 def registered_by(workstream, session_id):

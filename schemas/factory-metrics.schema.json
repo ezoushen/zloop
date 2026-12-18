@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop factory quality metrics of one workstream",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "state",
+    "findings",
+    "repairs",
+    "first_pass_verification",
+    "horizon",
+    "coverage"
+  ],
+  "properties": {
+    "state": {
+      "type": "string"
+    },
+    "findings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by_severity",
+        "total"
+      ],
+      "properties": {
+        "by_severity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "unrated"
+          ],
+          "properties": {
+            "critical": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "high": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "medium": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "low": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unrated": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "repairs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "per_ticket",
+        "total"
+      ],
+      "properties": {
+        "per_ticket": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "first_pass_verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "numerator",
+        "denominator",
+        "rate",
+        "passed",
+        "failed",
+        "without_verification",
+        "unreadable_evidence"
+      ],
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rate": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "passed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "without_verification": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unreadable_evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "horizon": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "since",
+        "midpoint",
+        "until_exclusive",
+        "halves",
+        "untimed_responses",
+        "outside_window_responses"
+      ],
+      "properties": {
+        "since": {
+          "type": "string"
+        },
+        "midpoint": {
+          "type": "string"
+        },
+        "until_exclusive": {
+          "type": "string"
+        },
+        "halves": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "until_exclusive",
+              "spend"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "until_exclusive": {
+                "type": "string"
+              },
+              "spend": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "responses",
+                  "input",
+                  "cache_write",
+                  "cache_read",
+                  "output"
+                ],
+                "properties": {
+                  "responses": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "input": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cache_write": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cache_read": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "output": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "untimed_responses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outside_window_responses": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gaps",
+        "missing",
+        "unreadable_lines"
+      ],
+      "properties": {
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "unreadable_lines": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}
