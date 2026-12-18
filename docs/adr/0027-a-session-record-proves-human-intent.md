@@ -11,7 +11,7 @@ A session that holds T3's credential still proves a full-card confirmation or a 
 
 ## Consequences
 
-Where T3 cannot say who sent a message, one that reaches the session as the user's prompt and is exactly the words confirms the card, as ADR 0026 accepts for the merge grant. A confirmation never counts a row that Claude's record flags as written by its host, or a message T3 marks as delivered for an agent or a tool; Codex, Pi and OpenCode records carry no such flag, and an injected row quoted whole still counts there.
+Where T3 cannot say who sent a message, one that reaches the session as the user's prompt and is exactly the words confirms the card, as ADR 0026 accepts for the merge grant. A row that Claude's record flags as written by its host never counts, nor does a message T3 marks as delivered for an agent or a tool; Codex, Pi and OpenCode records carry no such flag, and an injected row quoted whole still counts there.
 
 The proof is ordered by the card file's last change, with no code for the user to carry: any later edit of the card needs a new message from them.
 

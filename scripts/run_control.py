@@ -358,12 +358,14 @@ def take_over_flags(text):
 def user_messages(path, runtime, sessions):
     """The rows a host's own conversation record files under the user, newest first: each with its session, row id,
     the reference that locates it, stripped text and time. The record is one of a session among `sessions`; a
-    sub-agent's rows and another session's are left out. `host` marks a row the host flags as not typed by the user,
-    such as a hook's feedback, a task notification or a compaction summary: only Claude's record flags them."""
+    sub-agent's rows and another session's are left out, and so is a row the host flags as not typed by the user,
+    such as a hook's feedback, a task notification or a compaction summary: only Claude's record flags them. A row
+    of another role is skipped unread."""
     path = Path(path).resolve()
     raw = path.read_text()
     document = json.loads(raw) if runtime in ('opencode', 't3') else None
-    rows = document.get('messages', []) if document else [json.loads(line) for line in raw.splitlines()]
+    # A record line ends at a newline only: a message may hold other characters that `splitlines` breaks at.
+    rows = document.get('messages', []) if document else [json.loads(line) for line in raw.split('\n') if line.strip()]
     if runtime == 'codex':
         meta = next((r.get('payload', {}) for r in rows if r.get('type') == 'session_meta'), {})
         if isinstance(meta.get('source'), dict):
@@ -398,6 +400,8 @@ def user_messages(path, runtime, sessions):
         else:
             message = row.get('info') or row
         role = row.get('type') if runtime == 'claude' else message.get('role', message.get('type'))
+        if role != 'user':
+            continue
         parts = message.get('content', row.get('parts', row.get('content', row.get('text', ''))))
         text = parts if isinstance(parts, str) else '\n'.join(p.get('text', '') for p in parts
                    if isinstance(p, dict) and p.get('type') in ('text', 'input_text') and not p.get('synthetic'))
@@ -407,17 +411,16 @@ def user_messages(path, runtime, sessions):
                   else stamp / 1000 if stamp and stamp > 1e11 else float(stamp or 0))
         except (ValueError, TypeError):
             continue
-        if role != 'user':
-            continue
         if runtime == 'claude' and (row.get('sessionId') != session or row.get('agentId') or row.get('isSidechain')):
             continue
         if runtime == 'opencode' and message.get('sessionID', session) != session:
             continue
         origin = row.get('origin')
         human = not origin or isinstance(origin, dict) and origin.get('kind') == 'human'
-        host = runtime == 'claude' and (any(row.get(flag) for flag in CLAUDE_HOST_ROWS) or not human)
+        if runtime == 'claude' and (any(row.get(flag) for flag in CLAUDE_HOST_ROWS) or not human):
+            continue
         yield dict(session=session, id=row.get('id'), reference=f'{path}#{row.get("id", index)}', text=text.strip(),
-                   at=at, host=host)
+                   at=at)
 
 
 def user_source(path, runtime, sessions, action, after):
@@ -447,11 +450,10 @@ def user_source(path, runtime, sessions, action, after):
 
 def typed_words(path, runtime, sessions, words, after):
     """The user's newest message that is exactly `words`, whitespace folded, typed after `after`, in the conversation
-    record of a session among `sessions`. A row the host flags as its own, or that T3 marks as delivered for an agent
-    or a tool, is not the user's."""
+    record of a session among `sessions`. A message T3 marks as delivered for an agent or a tool is not the user's."""
     stale = False
     for row in user_messages(path, runtime, sessions):
-        if row['host'] or row['text'].startswith(T3_DELIVERED) or ' '.join(row['text'].split()) != words:
+        if row['text'].startswith(T3_DELIVERED) or ' '.join(row['text'].split()) != words:
             continue
         if row['at'] > after:
             key = digest(json.dumps([row['session'], row['id'], words, row['at']]))

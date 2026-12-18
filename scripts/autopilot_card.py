@@ -14,14 +14,16 @@ A phase of dispatch or pr needs the tickets of the board the card names on `boar
 A confirmation records its human, relayed, attested, externally authorized or by-rule source and the words on `confirmed:`.
 Direct and assume cards default to `by rule`. Local delivery requires a verified human response, so direct
 runs use `--confirmed-by human` for that route; a card that chooses `delivery: local` refuses any other confirmation
-source and keeps its bytes. An assume card confirmed by rule is refused words without
+source, and a confirmation from the session's own record unless the T3 conversation the card names hosts that
+session, and keeps its bytes. An assume card confirmed by rule is refused words without
 `--assume`, and a direct card words with it; an assume card is written `delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
 `intent-thread:` records the T3 conversation for later human decisions. A direct card whose local board holds more
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
 refused dispatch and pr until `confirm --words` records the user's words.
 
 Only the card's `## State` section changes. Human confirmation for a full or direct local board without a PR-only
-restriction also saves `local-confirmation.json` beside the card. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
+restriction also saves `local-confirmation.json` beside the card; one read from the session's own record saves it
+only when the T3 conversation the card names hosts that session. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
 its `terminal:` state and date to `history:` and clears `terminal:`. A card that has not ended keeps its history. `phase:` is left as
 recorded: a run that ends keeps the phase it stopped in.
 
@@ -32,6 +34,7 @@ sets both, and a split flag overrides it for its own step. A card without either
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import shlex
@@ -314,6 +317,9 @@ def intent_probe(args):
     try:
         if human_intent.t3_credential():
             proof, ask = 't3', T3_ASK
+            if not thread:
+                raise ValueError("this session holds T3's credential, but no T3 conversation hosts it "
+                                 '(T3CODE_THREAD_ID is unset)')
             try:
                 human_intent.current_item(thread)
             except human_intent.NoMatchingItem:
@@ -329,8 +335,8 @@ def intent_probe(args):
 
 
 def take_over_command(native, runtime, sessions, changed):
-    """The take-over the user typed in this session since the card last changed: its latest autopilot command."""
-    proof = run_control.user_source(native, runtime, sessions, 'resume', changed)
+    """The take-over the user typed in this session after the card last changed: its latest autopilot command."""
+    proof = run_control.user_source(native, runtime, sessions, 'resume', math.nextafter(changed, math.inf))
     if '--take-over' not in proof['flags']:
         raise ValueError('the latest typed autopilot command does not take a run over')
     return proof

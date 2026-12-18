@@ -205,18 +205,22 @@ class TakeOver(unittest.TestCase):
         without = CARD.replace('session: host-1\n', '')
         self.assertEqual(self.take_over(card=without, code=1), without)
 
-    def native_take_over(self, *commands, card=CARD, session='claude-1', thread=None, age=60, code=0, flags=None):
+    def native_take_over(self, *commands, card=CARD, session='claude-1', thread=None, age=60, code=0, flags=None,
+                         moment=None):
         """Take over a copy of `card`, last changed `age` seconds ago, from Claude session `session` holding no T3
         credential, hosted by T3 conversation `thread` if given, passing its record in which the user typed each of
-        `commands` just now, in order. `flags` replaces the `--native <record> --runtime claude` arguments. Returns
-        the card's text after it and what it printed to stderr."""
+        `commands` just now, in order. `moment` is instead the one time, in whole seconds, of both the card's last
+        change and the typing. `flags` replaces the `--native <record> --runtime claude` arguments. Returns the
+        card's text after it and what it printed to stderr."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / 'autopilot.md'
         path.write_text(card)
-        changed = datetime.datetime.now().timestamp() - age
+        changed = moment or datetime.datetime.now().timestamp() - age
         os.utime(path, (changed, changed))
-        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        typed = datetime.datetime.fromtimestamp(moment, datetime.timezone.utc) if moment else \
+            datetime.datetime.now(datetime.timezone.utc)
+        stamp = typed.isoformat()
         record = Path(tmp.name) / 'claude.jsonl'
         record.write_text(''.join(json.dumps({'type': 'user', 'sessionId': session, 'timestamp': stamp,
                                               'message': {'role': 'user', 'content': command}}) + '\n'
@@ -259,6 +263,8 @@ class TakeOver(unittest.TestCase):
                 ('a later command starts another run', (take_over, '/zloop:autopilot fix the typo'), {'thread': 'host-1'},
                  'No recent explicit user command --take-over in the bound native record'),
                 ('typed before the card changed', (take_over,), {'thread': 'host-1', 'age': -60},
+                 'No recent explicit user command --take-over in the bound native record'),
+                ('typed the moment the card changed', (take_over,), {'thread': 'host-1', 'moment': 1797000000},
                  'No recent explicit user command --take-over in the bound native record'),
                 ('a later command grants a merge without taking over',
                  (take_over, '/zloop:autopilot fix the typo --auto-merge'), {'thread': 'host-1'},
@@ -742,6 +748,8 @@ class IntentProbe(unittest.TestCase):
                  'Control source is not bound to this run'),
                 ('no host session', ('--native', 'RECORD', '--runtime', 'claude'), {'sessions': {}},
                  f'no host session ID is exported here ({hosts})'),
+                ("T3's credential with no T3 conversation", (), {'t3': lambda host, env: env.pop('T3CODE_THREAD_ID')},
+                 "this session holds T3's credential, but no T3 conversation hosts it (T3CODE_THREAD_ID is unset)"),
                 ('a refused T3 credential', (), {'t3': lambda host, env: env.update(T3_MCP_BEARER_TOKEN='revoked')},
                  'the T3 MCP credential was refused (expired or revoked): re-run `t3 pair` on that environment and '
                  'approve the zloop client again')):
