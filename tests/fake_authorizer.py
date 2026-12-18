@@ -77,7 +77,10 @@ class FakeAuthorizer:
                 pass
 
             def do_POST(self):
-                fake.handle(self)
+                try:
+                    fake.handle(self)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # The client hung up first, as it does after a stall outlasts its deadline.
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.server.daemon_threads = True
@@ -141,8 +144,7 @@ class FakeAuthorizer:
             self.calls.append((name, arguments))
             failure = self.failure
         if failure == 'stall':
-            time.sleep(self.stall)
-            return self.send(handler, 503)
+            time.sleep(self.stall)  # Then answer as usual: only the client's deadline can make the call unavailable.
         if isinstance(failure, int):
             return self.send(handler, failure)
         if isinstance(failure, tuple) and failure[0] == 'tool':

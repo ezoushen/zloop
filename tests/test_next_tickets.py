@@ -652,10 +652,6 @@ class BoardCLI(unittest.TestCase):
         self.write_ticket("fx/01")
         path = self.root / ".scratch/fx/reports/orchestrator.json"
         path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({"pane": "p1", "sessions": ["host-1"], "autofix": False}))  # A binding before leases.
-        self.bind("fx", "host-2", code=1)  # Not the legacy binding's session.
-        self.assertEqual(json.loads(path.read_text()), {"pane": "p1", "sessions": ["host-1"], "autofix": False})
-
         self.bind("fx", "host-1", "--autofix", pane="p1")
         first = json.loads(path.read_text())
         schema.validate(first)
@@ -699,6 +695,32 @@ class BoardCLI(unittest.TestCase):
         held = json.loads((self.root / ".scratch/fy/reports/orchestrator.json").read_text())
         self.assertEqual((held["owner"], held["revision"]), (f"racer-{winners[0]}", 1))
         self.assertTrue(all("held by" in streams[1] for streams, code in outcomes if code))
+
+    def test_a_binding_without_a_lease_is_refused(self):
+        # Rule (ADR 0013): a binding without an owner or an integer revision is no lease: it is never read as held by
+        # its first session, its pane or revision 0. Every bind refuses it unchanged until --take-over replaces it.
+        self.write_ticket("fx/01")
+        path = self.root / ".scratch/fx/reports/orchestrator.json"
+        path.parent.mkdir(parents=True)
+        lease = {"owner": "host-1", "sessions": ["host-1"], "pane": "p1", "autofix": False,
+                 "heartbeat": "2026-12-18T00:00:00Z", "revision": 4}
+        for name, binding in (("before leases", {"pane": "p1", "sessions": ["host-1"], "autofix": False}),
+                              ("pane only", {"pane": "p1", "sessions": [], "autofix": False}),
+                              ("no owner", {key: value for key, value in lease.items() if key != "owner"}),
+                              ("no revision", {key: value for key, value in lease.items() if key != "revision"}),
+                              ("text revision", dict(lease, revision="4"))):
+            with self.subTest(binding=name):
+                path.write_text(json.dumps(binding))
+                before = path.read_bytes()
+                for session in ("host-1", "host-2"):
+                    refused = self.bind("fx", session, pane="p1", code=1)
+                    self.assertIn("is not a whole binding; bind again with --take-over", refused.stderr)
+                    self.assertEqual(path.read_bytes(), before)
+                self.bind("fx", "host-2", "--take-over", pane="p1")
+                replaced = json.loads(path.read_text())
+                self.assertEqual((replaced["owner"], replaced["revision"]), ("host-2", 1))
+        path.write_text(json.dumps({"pane": "p1", "sessions": ["host-1"], "autofix": False}))
+        self.assertIsNone(json.loads(self.cli("--factory").stdout)["workstreams"][0]["owner"])
 
     def test_an_inherited_secondary_session_cannot_renew_someone_elses_lease(self):
         self.write_ticket('fx/01')
@@ -1557,6 +1579,33 @@ if {first!r} in sys.argv:
         self.cli('inline', '--accept', 'inline/01')
         self.assertEqual(len(json.loads(self.cli('inline', '--blockers').stdout)['blockers']), 1)
 
+    def test_blockers_refuses_an_invalid_file(self):
+        # Rule: --blockers prints only evidence the board schema accepts; a corrupt or invalid file exits nonzero
+        # naming it, as --factory reports it, and an absent one is no blockers.
+        reports = self.root / '.scratch/ws/reports'
+        reports.mkdir(parents=True)
+        self.assertEqual(json.loads(self.cli('ws', '--blockers').stdout), {'blockers': []})
+        path = reports / 'blockers.json'
+        blocker = {'kind': 'gate', 'command': ['make', 'test'], 'exit': 2, 'log': '/tmp/gate.log', 'thread': 't'}
+        path.write_text(json.dumps({'blockers': [blocker]}))
+        self.assertEqual(json.loads(self.cli('ws', '--blockers').stdout), {'blockers': [blocker]})
+        no_thread = {key: value for key, value in blocker.items() if key != 'thread'}
+        for name, text in (('corrupt', '{"blockers": ['), ('no thread', json.dumps({'blockers': [no_thread]})),
+                           ('not an object', '[]')):
+            with self.subTest(file=name):
+                path.write_text(text)
+                refused = self.cli('ws', '--blockers', code=1)
+                self.assertEqual(refused.stdout, '')
+                self.assertIn(str(path), refused.stderr)
+
+    def test_factory_names_itself_when_a_worker_database_is_unreadable(self):
+        reports = self.root / '.scratch/ws/reports'
+        reports.mkdir(parents=True)
+        (reports / 'workers.sqlite').write_bytes(b'not a database')
+        result = self.cli('--factory')
+        self.assertEqual(json.loads(result.stdout)['workstreams'][0]['workers'], [])
+        self.assertTrue(result.stderr.startswith('next_tickets: workers.sqlite unreadable'), result.stderr)
+
     def test_factory_reads_all_workstreams_without_writes(self):
         # Rule: `--factory` lists every workstream's phase, owner, failing-gate blocker and live workers as
         # schema-valid JSON and writes nothing; the session-scoped panel query still shows only its own session's.
@@ -1567,7 +1616,8 @@ if {first!r} in sys.argv:
         for name, pane, session in (('alpha', 'p1', 'S1'), ('beta', 'p2', 'S2')):
             (scratch / name / 'reports').mkdir(parents=True, exist_ok=True)
             (scratch / name / 'reports' / 'orchestrator.json').write_text(
-                json.dumps({'pane': pane, 'sessions': [session], 'autofix': False}))
+                json.dumps({'owner': session, 'pane': pane, 'sessions': [session], 'autofix': False,
+                            'heartbeat': '2026-12-18T00:00:00Z', 'revision': 1}))
         row = support.attempt_row(self.root, attempt='alpha/01/1', assignment='alpha/01', agent='builder',
                                   sessions=['S1'])
         support.write_attempts(scratch / 'alpha' / 'reports' / 'workers.sqlite', [row])

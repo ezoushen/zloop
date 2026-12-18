@@ -82,11 +82,19 @@ def ask(operation, *args):
 
 
 def opened(answer, now):
+    """The open answer's (id, issued_at, expires_at, notified): issued by now, live, and lasting at most MAX_TTL from
+    issue, so it never outlasts now + MAX_TTL."""
     request, issued, expires = answer.get('id'), answer.get('issued_at'), answer.get('expires_at')
     if (not isinstance(request, str) or not REQUEST.fullmatch(request) or type(issued) is not int
             or type(expires) is not int or not issued < expires <= issued + MAX_TTL or expires <= now
+            or issued > now
             or type(answer.get('reused')) is not bool or type(answer.get('notified')) is not bool):
         raise Unavailable('malformed open answer')
+    try:
+        for value in (issued, expires):
+            datetime.fromtimestamp(value, timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        raise Unavailable('malformed open answer') from None
     return request, issued, expires, answer['notified']
 
 
@@ -165,7 +173,7 @@ def authorized(card, action, revision, *, run, target=None, service=None):
             if pending:
                 request, entry = pending
                 if time.time() < entry['expires_at'] and not entry['notified']:
-                    # Opening the same fields again retries the owner's notification (interface gap G7).
+                    # Opening the same fields again retries the owner's notification.
                     answer = opened(ask(service.open, fields, MAX_TTL), time.time())
                     if answer[0] != request:
                         replacement = answer  # The service makes a new request only once the old one expired.
@@ -203,6 +211,9 @@ def authorized(card, action, revision, *, run, target=None, service=None):
                     if answer.get('origin') != ORIGIN or answer.get('human_presence_proved') is not False:
                         raise human_intent.WaitingOnUser(f'the approval of authorization request {request} is not '
                                                          'account-only')
+                    if time.time() < entry['issued_at']:
+                        raise human_intent.WaitingOnUser(f'authorization request {request} was issued after now; '
+                                                         'the gate stays blocked')
                     if time.time() < entry['expires_at']:
                         if any(other['statement'] == statement for other in requests.values()):
                             raise human_intent.WaitingOnUser(f'statement {statement} already authorized another '

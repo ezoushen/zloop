@@ -280,6 +280,30 @@ class RunControl(unittest.TestCase):
                 manifest.write_text(json.dumps(recorded))
                 self.assertEqual(self.handoff('verify').returncode, 2)
 
+    def test_handoff_verdicts_a_deleted_card_and_refuses_invalid_manifests(self):
+        # Rule: a deleted legacy card is a verdict (missing, and the revision no longer matches), not a crash; a
+        # manifest the handoff schema refuses (schema true, an extra key) is invalid and exits 2.
+        manifest = self.root / 'handoff.json'
+        (self.root / 'ledger.md').write_text('# Ledger\n')
+        self.assertEqual(self.handoff('pack').returncode, 0)
+        recorded = json.loads(manifest.read_bytes())
+        card = self.card.read_bytes()
+        self.card.unlink()
+        result = self.handoff('verify')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout),
+                         dict(ok=False, stale=True, changed=[], missing=['autopilot.md'], extra=[]))
+        self.card.write_bytes(card)
+        self.assertEqual(self.handoff('verify').returncode, 0)
+        for name, broken in (('schema true', dict(recorded, schema=True)), ('schema 1.0', dict(recorded, schema=1.0)),
+                             ('extra key', dict(recorded, note='x')),
+                             ('extra file key', dict(recorded, files=[dict(recorded['files'][0], size=1)]))):
+            with self.subTest(manifest=name):
+                manifest.write_text(json.dumps(broken))
+                result = self.handoff('verify')
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('Invalid handoff manifest', result.stderr)
+
     def test_handoff_covers_durable_report_state_of_any_extension(self):
         # Rule: every durable file under reports/ is handed off whatever its extension (machine state, nested receipts,
         # worker database and its WAL); only lock, shared-memory and atomic-write staging files are left out.

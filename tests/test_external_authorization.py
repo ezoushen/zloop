@@ -147,18 +147,47 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
         self.assertEqual(self.service.asked, [])
 
+    def test_open_answer_times_are_bounded(self):
+        before = self.card.read_bytes()
+        now = int(time.time())
+        self.service.open_answer = {'id': 'f' * 32, 'issued_at': now + 120, 'expires_at': now + 180,
+                                    'reused': False, 'notified': True}
+        self.assert_blocked(self.confirm(), before, 'malformed open answer')
+        self.assertFalse(self.record.exists())
+        huge = 10 ** 12  # Past datetime's year 9999: it would fail when the gate formats the expiry.
+        with self.assertRaises(external_authorization.Unavailable):
+            external_authorization.opened({'id': 'f' * 32, 'issued_at': huge, 'expires_at': huge + 60,
+                                           'reused': False, 'notified': True}, huge)
+
+    def test_approval_before_issued_at_does_not_advance(self):
+        self.confirm()
+        record = json.loads(self.record.read_text())
+        entry = record['requests']['00000000000000000000000000000001']
+        now = int(time.time())
+        entry.update(issued_at=now + 600, expires_at=now + 1200)
+        self.record.write_text(json.dumps(record))
+        self.service.answer = dict(APPROVED)
+        before = self.card.read_bytes()
+        self.assert_blocked(self.confirm(), before, 'authorization request 00000000000000000000000000000001 was '
+                                                    'issued after now')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
+
     def test_wrong_run_is_refused(self):
         self.confirm()
         self.service.answer = dict(APPROVED)
-        self.service.records['00000000000000000000000000000001']['zloop_run'] = 'another-run'
         before = self.card.read_bytes()
-        self.assert_blocked(self.confirm(), before, '00000000000000000000000000000001 does not match this scope')
-        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'mismatch')
+        # Locally, another run never matches this run's pending request: it opens its own and asks nothing about 01.
         with self.assertRaises(external_authorization.human_intent.WaitingOnUser) as waiting:
             external_authorization.authorized(self.card, 'confirm', self.revision(), run='another-run',
                                               service=self.service)
         self.assertIn('authorization request 00000000000000000000000000000002', str(waiting.exception))
+        self.assertEqual(self.service.asked, [])
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
         self.assertEqual(self.card.read_bytes(), before)
+        # At decision, a service that bound the request to another run answers mismatch.
+        self.service.records['00000000000000000000000000000001']['zloop_run'] = 'another-run'
+        self.assert_blocked(self.confirm(), before, '00000000000000000000000000000001 does not match this scope')
+        self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'mismatch')
 
     def test_changed_card_revision_is_refused(self):
         self.confirm()
@@ -257,7 +286,9 @@ class ExternalAuthorization(unittest.TestCase):
                              ('consumed', APPROVED['statement'], 'account-only', False))
         for name, answer in (('no statement', {key: value for key, value in consumed.items() if key != 'statement'}),
                              ('bad statement', dict(consumed, statement='bad:id')),
-                             ('no origin', {key: value for key, value in consumed.items() if key != 'origin'})):
+                             ('no origin', {key: value for key, value in consumed.items() if key != 'origin'}),
+                             ('no human presence proved', {key: value for key, value in consumed.items()
+                                                           if key != 'human_presence_proved'})):
             with self.subTest(malformed=name):
                 self.record.unlink()
                 self.service = FakeService()
@@ -312,9 +343,15 @@ class ExternalAuthorization(unittest.TestCase):
                 self.assert_blocked(self.confirm(), before, 'authorization service unavailable')
         self.service.failure = None
         now = int(time.time())
-        for answer in ({'id': 'ffffffffffffffffffffffffffffffff', 'issued_at': now, 'expires_at': now + 3601},
-                       {'id': 'bad id', 'issued_at': now, 'expires_at': now + 60},
-                       {'id': 'ffffffffffffffffffffffffffffffff', 'issued_at': now - 120, 'expires_at': now - 60}):
+        valid = {'id': 'ffffffffffffffffffffffffffffffff', 'issued_at': now - 120, 'expires_at': now + 60,
+                 'reused': False, 'notified': True}
+        for answer in (dict(valid, expires_at=now - 120 + 3601),
+                       dict(valid, id='bad id'),
+                       dict(valid, expires_at=now - 60),
+                       {key: value for key, value in valid.items() if key != 'reused'},
+                       {key: value for key, value in valid.items() if key != 'notified'},
+                       dict(valid, reused='no'),
+                       dict(valid, notified=1)):
             with self.subTest(answer=answer):
                 self.service.open_answer = answer
                 self.assert_blocked(self.confirm(), before, 'malformed open answer')

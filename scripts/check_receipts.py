@@ -265,10 +265,11 @@ def problems(saved, head, *, ticket=None, base=None):
         return ['test receipts belong to a different ticket']
     if assigned['claims'] and base is not None and base != saved['head']:
         return ['report base differs from the assigned test receipt base']
-    if 'freeze' in assigned:  # A legacy attempt, registered before dispatch sealed one, has none.
-        drift = freeze_problems(assigned['freeze'], head, ticket=canonical)
-        if drift:
-            return drift
+    if 'freeze' not in assigned:
+        return ['test claims were assigned without an acceptance freeze']
+    drift = freeze_problems(assigned['freeze'], head, ticket=canonical)
+    if drift:
+        return drift
     try:
         current = criteria(canonical)
     except (OSError, ValueError):

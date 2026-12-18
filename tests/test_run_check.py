@@ -13,6 +13,7 @@ import time
 import unittest
 
 import support
+import acceptance_freeze
 import check_receipts
 
 
@@ -65,13 +66,20 @@ class RunCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         return log
 
-    def acceptance(self, repo, base, claim, head, *logs):
+    def acceptance(self, repo, base, claim, head, *logs, frozen=True):
         """What acceptance at head reports for the fixture attempt, whose ticket declares claim, given the summaries
-        of logs collected now."""
+        of logs collected now; `frozen` seals the ticket's acceptance freeze at base, as dispatch does."""
         ticket = repo.parent / 'ticket.md'
         ticket.write_text('## Acceptance criteria\n- [ ] The product holds the wanted value.\n'
                           f'      Verify (code): run the value test.\n      Test claim: {claim}\n')
         assigned = dict(check_receipts.criteria(ticket), ticket=str(ticket), identity='value-run')
+        if frozen:
+            sealed = acceptance_freeze.contract(ticket.read_text(), repo, base)
+            for check in sealed['checks']:
+                check['tests'] = [dict(path=path, **dict(zip(('mode', 'blob'), acceptance_freeze.entry_at(repo, base, path))))
+                                  for path in check['tests']]
+            assigned['freeze'] = dict(schema=1, ticket=str(ticket.resolve()), base=base, worktree=str(repo.resolve()),
+                                      **sealed)
         result = dict(check_receipts=check_receipts.sealed_receipts([str(log) for log in logs]),
                       checks_collected_ns=time.time_ns())
         return check_receipts.problems(dict(attempt='value-1', head=base, check_receipts=assigned, result=result), head)
@@ -225,6 +233,19 @@ class RunCheckTests(unittest.TestCase):
                          [f'{claim}: missing revert receipt after green at accepted head {moved}'],
                          'a revert at another head')
         self.assertEqual(self.acceptance(repo, base, claim, head, red, green, revert), [])
+
+    def test_assigned_claims_without_a_freeze_are_a_problem(self):
+        # Rule (ADR 0013): every assignment of test claims carries the acceptance freeze dispatch sealed; one without
+        # it is refused, never accepted as an attempt from before freezes.
+        repo, base, claim = self.claim_fixture()
+        (repo / 'test_value.py').write_text(CLAIMED_TEST)
+        red, _ = self.claim_check(repo, claim, 'red', '--phase', 'red')
+        head = self.committed_fix(repo)
+        green, _ = self.claim_check(repo, claim, 'green', '--phase', 'green')
+        revert = self.revert_check(repo, base, claim, 'revert')
+        self.assertEqual(self.acceptance(repo, base, claim, head, red, green, revert), [])
+        self.assertEqual(self.acceptance(repo, base, claim, head, red, green, revert, frozen=False),
+                         ['test claims were assigned without an acceptance freeze'])
 
     def test_check_cannot_wait_on_the_host_input_stream(self):
         with tempfile.TemporaryDirectory() as tmp:

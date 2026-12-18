@@ -85,7 +85,7 @@ def live_attempts(workstream, now, sessions):
             finally:
                 db.close()
     except (sqlite3.DatabaseError, OSError, ValueError) as error:
-        print(f'panel_state: workers.sqlite unreadable ({error}): {state}', file=sys.stderr)
+        print(f'{Path(sys.argv[0]).stem}: workers.sqlite unreadable ({error}): {state}', file=sys.stderr)
         return []
     pending = {(attempt, kind) for attempt, kind in unconsumed}
     # A closure of the conversation, through whichever of its attempts recorded it, closes them all.
@@ -139,11 +139,11 @@ def blocker_evidence(workstream):
 
 
 def owner_of(workstream):
-    """The owner, sessions and Herdr pane running the workstream: its orchestrator binding, else the sessions its card
+    """The owner, sessions and Herdr pane running the workstream: its orchestrator lease, else the sessions its card
     names (first of them the owner, no pane), else None."""
     saved, _ = state_files.read_binding(workstream / 'reports' / state_files.BINDING)
-    if saved is not None:
-        return {'name': state_files.binding_owner(saved), 'sessions': saved['sessions'], 'pane': saved.get('pane')}
+    if saved is not None and state_files.is_lease(saved):
+        return {'name': saved['owner'], 'sessions': saved['sessions'], 'pane': saved.get('pane')}
     sessions = card_sessions(card_state(workstream / CARD))
     return {'name': sessions[0], 'sessions': sessions, 'pane': None} if sessions else None
 

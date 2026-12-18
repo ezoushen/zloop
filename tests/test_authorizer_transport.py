@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -102,7 +103,7 @@ class Transport(ServiceCase):
         with self.assertRaises(authorizer_transport.Refused) as refused:
             self.service.open(FIELDS, 3600)
         self.assertEqual(refused.exception.code, 'unauthorized')
-        self.assertNotIn(self.fake.token, str(refused.exception))
+        self.assertNotIn('0' * 64, str(refused.exception))
         self.fake.configure(self.home)
         for failure in (500, 503, 404, ('raw', {'content': []}), ('raw', {'content': [{'type': 'text', 'text': '[]'}]}),
                         ('raw', {'content': [{'type': 'text', 'text': '{}'}, {'type': 'text', 'text': '{}'}]}),
@@ -123,6 +124,24 @@ class Transport(ServiceCase):
                 if code:
                     self.assertEqual(raised.exception.code, code)
 
+    def test_error_text_must_be_exactly_a_code(self):
+        for text in ('unknown_request extra server detail', 'unknown_request ', ' unknown_request', 'unknown_request\n',
+                     'card_too_long detail', 'unavailable later', ''):
+            with self.subTest(text=text):
+                self.fake.failure = ('tool', text)
+                with self.assertRaises(authorizer_transport.Unavailable) as raised:
+                    self.service.decision('0' * 32, FIELDS)
+                self.assertIn('answered an unknown error', str(raised.exception))
+
+    def test_unusable_ca_at_call_time_is_unavailable(self):
+        config = authorizer_transport.load_config()
+        for name, ca in (('absent', str(self.root / 'absent.pem')), ('not pem', str(self.config))):
+            with self.subTest(ca=name):
+                with self.assertRaises(authorizer_transport.Unavailable):
+                    authorizer_transport.post(dict(config, ca=ca), {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize'},
+                                              None, time.monotonic() + 5)
+        self.assertEqual(self.fake.headers, [])
+
     def test_timeout_is_unavailable(self):
         self.assertEqual((authorizer_transport.OPEN_TIMEOUT, authorizer_transport.DECISION_TIMEOUT), (15, 20))
         self.fake.failure = 'stall'
@@ -130,8 +149,10 @@ class Transport(ServiceCase):
         with patch.object(authorizer_transport, 'DECISION_TIMEOUT', 0.5), \
                 patch.object(authorizer_transport, 'OPEN_TIMEOUT', 0.5):
             for call in (lambda: self.service.open(FIELDS, 3600), lambda: self.service.decision('0' * 32, FIELDS)):
+                started = time.monotonic()
                 with self.assertRaises(authorizer_transport.Unavailable):
                     call()
+                self.assertLess(time.monotonic() - started, self.fake.stall)
 
 
 class Configuration(ServiceCase):
@@ -154,13 +175,13 @@ class Configuration(ServiceCase):
             'missing file': self.config.unlink,
             'config mode': lambda: os.chmod(self.config, 0o644),
             'http url': config(url=self.fake.url.replace('https://', 'http://')),
-            'relative token file': config(token_file='authorizer.token'),
+            'relative token file': config(token_file=os.path.relpath(token)),
             'missing token file': config(token_file=str(self.home / 'absent.token')),
             'token mode': lambda: os.chmod(token, 0o640),
             'uppercase token': lambda: token.write_text(self.fake.token.upper()),
             'short token': lambda: token.write_text(self.fake.token[:63]),
             'two newlines': lambda: token.write_text(self.fake.token + '\n\n'),
-            'relative ca': config(ca='authorizer-ca.pem'),
+            'relative ca': config(ca=os.path.relpath(self.fake.ca_path)),
             'extra key': config(proxy='https://elsewhere'),
             'not an object': lambda: self.config.write_text('[]'),
         }
@@ -226,6 +247,18 @@ class Configuration(ServiceCase):
         with self.subTest(case='absent'):
             self.fake.configure(self.home, ca=str(self.root / 'absent.pem'))
             self.refused('CA file')
+
+    def test_ca_file_must_load_as_pem(self):
+        ca = self.root / 'not-a-ca.pem'
+        for name, content in (('text', 'not a certificate\n'), ('empty', ''),
+                              ('truncated', '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n')):
+            with self.subTest(ca=name):
+                ca.write_text(content)
+                os.chmod(ca, 0o644)
+                self.fake.configure(self.home, ca=str(ca))
+                self.refused('CA file')
+        self.fake.configure(self.home)
+        self.assertEqual(self.check().returncode, 0)
 
     def test_unusable_xdg_config_home_falls_back(self):
         home = self.root / 'home'
@@ -454,6 +487,16 @@ class Gate(ServiceCase):
         sent = [arguments.get('request') for name, arguments in self.fake.calls if name == 'decision']
         self.assertEqual(sent.count(request), 1)
         self.assertEqual(self.requests()[request]['status'], 'void')
+
+    def test_malformed_unknown_request_text_leaves_the_request_pending(self):
+        self.blocked('authorization request ')
+        request = self.latest()
+        self.fake.failure = ('tool', 'unknown_request extra server detail')
+        self.blocked('authorization service unavailable')
+        self.assertEqual(self.requests()[request]['status'], 'pending')
+        self.fake.failure = None
+        self.blocked(request)
+        self.assertEqual(self.fake.calls[-1], ('decision', dict(self.fields(), request=request)))
 
     def test_lost_approval_is_recovered_once(self):
         fields = self.fields()
