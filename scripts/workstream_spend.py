@@ -511,7 +511,7 @@ def factory_metrics(state, roots, hosts=(), since=None, until=None):
     by_attempt = {saved['attempt']: saved for saved in attempts}
     tickets = sorted({saved['assignment'] for saved in attempts if outcomes.needs_acceptance(saved.get('job'))})
     repairs = dict.fromkeys(tickets, 0)
-    first, results = {}, {}
+    results = {}
     for attempt, kind, payload in db.execute('SELECT attempt, kind, payload FROM events ORDER BY id'):
         saved, payload = by_attempt.get(attempt), json.loads(payload)
         if not saved:

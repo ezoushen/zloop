@@ -82,9 +82,10 @@ def literal_directory(directory, operands):
 
 
 def commands_with_directory(command, criterion):
-    """Yield simple steps and their directory. A literal cd followed by && fixes the directory on that success path.
-    Parentheses isolate the working directory. Other joins after a change can leave the directory unknown."""
-    directory, scopes, words = '', [], []
+    """Yield simple steps and their directory. A literal cd followed by && fixes the directory on that success path,
+    unless it follows || (it may not have run) or | (a pipeline runs it in a subshell). Parentheses isolate the working
+    directory. Other joins after a change can leave the directory unknown."""
+    directory, scopes, words, joined = '', [], [], None
     redirect, inputs = None, []
     for word, operator in chain(shell_tokens(command), [(';', True)]):
         if not operator:
@@ -117,7 +118,8 @@ def commands_with_directory(command, criterion):
             if step[:1] == ['cd']:
                 direct = '!' not in prefix and not any(token.startswith('CDPATH=') and token != 'CDPATH='
                                                         for token in prefix)
-                directory = literal_directory(directory, step[1:]) if word == '&&' and direct else None
+                directory = (literal_directory(directory, step[1:])
+                             if word == '&&' and direct and joined not in ('||', '|') else None)
             elif executable in ('pushd', 'popd', 'source') or step[:1] == ['.']:
                 directory = None
             elif step:
@@ -129,6 +131,7 @@ def commands_with_directory(command, criterion):
             directory = scopes.pop()
         elif word not in ('&&', ')') and directory != '':
             directory = None
+        joined = word
 
 
 def test_operands(step):

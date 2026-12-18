@@ -51,7 +51,7 @@ enabled, run required gates with `--classify-failure <absolute-session-decisions
 with a new ID for each retry. A failed check then journals a hidden label; the
 summary gains `failure_cause` with its `status` and `decision_id`, never the label.
 A workstream gate adds `--blockers <absolute .scratch/slug/reports/blockers.json> --kind <gate> --thread <worker thread>`
-before `--`: a failing check appends `kind`, `command`, `exit` and `log` to that file
+before `--`: a failing check appends `kind`, `command`, `exit`, `log` and `thread` to that file
 ([schema](../../schemas/blockers.schema.json)), a passing one writes nothing, and
 `next_tickets.py --repo <checkout> <slug> --blockers` prints the stored JSON, and
 `next_tickets.py --repo <checkout> --factory` lists every workstream's phase, owner, those blockers and live workers

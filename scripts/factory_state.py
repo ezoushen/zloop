@@ -85,7 +85,7 @@ def live_attempts(workstream, now, sessions):
             finally:
                 db.close()
     except (sqlite3.DatabaseError, OSError, ValueError) as error:
-        print(f'panel_state: workers.sqlite unreadable ({error}): {state}', file=sys.stderr)
+        print(f'{Path(sys.argv[0]).stem}: workers.sqlite unreadable ({error}): {state}', file=sys.stderr)
         return []
     pending = {(attempt, kind) for attempt, kind in unconsumed}
     # A closure of the conversation, through whichever of its attempts recorded it, closes them all.

@@ -247,21 +247,27 @@ def pack_handoff(card):
 
 def verify_handoff(card):
     """Compare the workstream with its `handoff.json`: ok only when the revision matches and no file is changed,
-    missing or extra. A manifest path outside the handoff scope is an invalid manifest."""
+    missing or extra; a deleted card is missing and stale. A manifest the handoff schema refuses, or a path outside
+    the handoff scope, is an invalid manifest."""
     try:
         manifest = json.loads(Path(card).with_name(HANDOFF_NAME).read_bytes())
         recorded = {entry['path']: entry['sha256'] for entry in manifest['files']}
-        valid = (manifest['schema'] == 1 and isinstance(manifest['revision'], str)
+        valid = (type(manifest['schema']) is int and manifest['schema'] == 1 and isinstance(manifest['revision'], str)
                  and len(recorded) == len(manifest['files'])
                  and all(HANDOFF_PATH.fullmatch(path) and not {'.', '..'} & set(path.split('/'))
                          and not HANDOFF_TRANSIENT.fullmatch(path.rpartition('/')[2])
                          and re.fullmatch('[0-9a-f]{64}', sha) for path, sha in recorded.items()))
-    except (TypeError, KeyError):
+        human_intent.validate_schema(manifest, 'handoff')
+    except (TypeError, KeyError, ValueError):
         valid = False
     if not valid:
         raise ValueError('Invalid handoff manifest')
     actual = handoff_inventory(card)
-    result = dict(stale=manifest['revision'] != handoff_revision(card),
+    try:
+        revision = handoff_revision(card)
+    except FileNotFoundError:
+        revision = None  # A deleted legacy card has no revision; the inventory reports it missing.
+    result = dict(stale=manifest['revision'] != revision,
                   changed=sorted(path for path in actual if path in recorded and actual[path] != recorded[path]),
                   missing=sorted(set(recorded) - set(actual)), extra=sorted(set(actual) - set(recorded)))
     return dict(ok=not any(result.values()), **result)

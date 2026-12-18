@@ -1542,10 +1542,16 @@ def run(argv):
     if args.blockers:
         if not args.slug:
             parser.error("--blockers needs the workstream slug")
+        path = ISSUES / args.slug / "reports" / "blockers.json"
         try:
-            print((ISSUES / args.slug / "reports" / "blockers.json").read_text(), end="")
+            stored = path.read_text()
+            state_files.validate_blockers(json.loads(stored))
         except FileNotFoundError:
             print(json.dumps({"blockers": []}))
+            return
+        except (OSError, ValueError) as error:
+            sys.exit(f"{path}: {error}")
+        print(stored, end="")
         return
     if args.factory:
         if args.slug:

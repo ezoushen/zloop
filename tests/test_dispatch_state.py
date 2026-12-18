@@ -293,6 +293,23 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
         self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
 
+    def test_cd_after_or_or_pipe_leaves_the_directory_unknown(self):
+        # Rule: a cd joined by || may not run, and one in a pipeline runs in a subshell, so neither fixes the directory
+        # of the && step after it; the ticket must then declare its Test file and plan refuses it.
+        freeze = support.load_script('acceptance_freeze.py', 'acceptance_freeze_or')
+        for command in ('true || cd tests && pytest test_x.py', 'true | cd tests && pytest test_x.py'):
+            with self.subTest(command=command):
+                self.assertEqual(list(freeze.commands_with_directory(command, 1)),
+                                 [(['true'], ''), (['pytest', 'test_x.py'], None)])
+        self.assertEqual(list(freeze.commands_with_directory('true && cd tests && pytest test_x.py', 1)),
+                         [(['true'], ''), (['pytest', 'test_x.py'], 'tests')])
+        self.assertEqual(list(freeze.commands_with_directory('(true || cd a) && cd tests && pytest test_x.py', 1)),
+                         [(['true'], ''), (['pytest', 'test_x.py'], 'tests')])
+        ticket, _, _ = self.frozen_ticket('      Verify (code): `true || cd tests && pytest test_value.py`\n',
+                                          planned=False)
+        with self.assertRaisesRegex(ValueError, 'criterion 1: cannot resolve the working directory'):
+            self.plan()
+
     def test_freeze_detects_cd_after_redirections_and_command_options(self):
         verify = '      Verify (code): `{} cd tests && pytest test_value.py::ValueTest::test_old`\n'
         prefixes = ('2>/dev/null', '>/dev/null', 'command -p', '2>/dev/null command -p --',

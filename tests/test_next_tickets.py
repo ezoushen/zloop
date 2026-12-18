@@ -1579,6 +1579,33 @@ if {first!r} in sys.argv:
         self.cli('inline', '--accept', 'inline/01')
         self.assertEqual(len(json.loads(self.cli('inline', '--blockers').stdout)['blockers']), 1)
 
+    def test_blockers_refuses_an_invalid_file(self):
+        # Rule: --blockers prints only evidence the board schema accepts; a corrupt or invalid file exits nonzero
+        # naming it, as --factory reports it, and an absent one is no blockers.
+        reports = self.root / '.scratch/ws/reports'
+        reports.mkdir(parents=True)
+        self.assertEqual(json.loads(self.cli('ws', '--blockers').stdout), {'blockers': []})
+        path = reports / 'blockers.json'
+        blocker = {'kind': 'gate', 'command': ['make', 'test'], 'exit': 2, 'log': '/tmp/gate.log', 'thread': 't'}
+        path.write_text(json.dumps({'blockers': [blocker]}))
+        self.assertEqual(json.loads(self.cli('ws', '--blockers').stdout), {'blockers': [blocker]})
+        no_thread = {key: value for key, value in blocker.items() if key != 'thread'}
+        for name, text in (('corrupt', '{"blockers": ['), ('no thread', json.dumps({'blockers': [no_thread]})),
+                           ('not an object', '[]')):
+            with self.subTest(file=name):
+                path.write_text(text)
+                refused = self.cli('ws', '--blockers', code=1)
+                self.assertEqual(refused.stdout, '')
+                self.assertIn(str(path), refused.stderr)
+
+    def test_factory_names_itself_when_a_worker_database_is_unreadable(self):
+        reports = self.root / '.scratch/ws/reports'
+        reports.mkdir(parents=True)
+        (reports / 'workers.sqlite').write_bytes(b'not a database')
+        result = self.cli('--factory')
+        self.assertEqual(json.loads(result.stdout)['workstreams'][0]['workers'], [])
+        self.assertTrue(result.stderr.startswith('next_tickets: workers.sqlite unreadable'), result.stderr)
+
     def test_factory_reads_all_workstreams_without_writes(self):
         # Rule: `--factory` lists every workstream's phase, owner, failing-gate blocker and live workers as
         # schema-valid JSON and writes nothing; the session-scoped panel query still shows only its own session's.
