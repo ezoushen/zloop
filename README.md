@@ -99,7 +99,7 @@ You can invoke all 18 skills directly. For the last seven, from `diagnose` throu
 | `hosts/herdr.md`, `hosts/executors/` | Herdr guidance and native sub-agent executor |
 | `runtime/interview/`, `board/`, `workers/`, `checks/`, `routing/`, `resources/`, `decisions/`, `config/`, `ask/`, `domain/` | Shared docs commands and agents read, each small enough for one read: the interview (authority, question filter, ledger record) and board procedures no command owns, then worker, check, routing, resource and decision rules; `config/` holds the configuration format; `ask/` how to ask the user and re-pitch what lost them; `domain/` the glossary and ADR rules |
 | `scripts/`, `hooks/`, `schemas/` | Scheduler, resolution, checks and hooks; configuration and decision contracts |
-| `benchmarks/` | Synthetic decision calibration examples |
+| `benchmarks/` | Synthetic decision calibration examples and the [test cost benchmark](benchmarks/README.md) |
 
 ## Architecture
 

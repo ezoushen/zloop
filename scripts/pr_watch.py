@@ -59,9 +59,9 @@ def local_head(card, target):
     if not worktree.is_absolute():
         raise ValueError('Expected an absolute local feature worktree')
     if (pr_safety.repository(cwd=root, timeout=LOCAL_TIMEOUT).casefold() != target['repository'].casefold()
-            or git(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir') != str(root / '.git')
             or git(worktree, 'symbolic-ref', '--short', 'HEAD') != branch
-            or git(worktree, 'rev-parse', '--verify', 'HEAD') != target['head_sha']):
+            or git(worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--verify', 'HEAD')
+            != f"{root}/.git\n{target['head_sha']}"):
         raise ValueError('The local feature worktree, branch, or head changed')
 
 

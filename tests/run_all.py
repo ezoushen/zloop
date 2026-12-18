@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every tests/test_*.py regression script in parallel, split into units, at most one unit per CPU at a time across all runs.
+"""Run every tests/test_*.py regression script in parallel, split into units, sharing a slot budget across runs.
 
 usage: tests/run_all.py [--shard K/N] [tests/test_<name>.py ...]
 
@@ -9,7 +9,7 @@ machines cover them exactly once; the parts balance by test count and are the sa
 
 Uses the plugin environment's .venv (the main checkout's, from a worktree) unless
 PYTHON names another interpreter, and first compiles the checkout's Python with it. Concurrent runs on the machine share one budget of
-ZLOOP_TEST_SLOTS units (default: the CPU count), held as file locks in ZLOOP_TEST_SLOT_DIR
+ZLOOP_TEST_SLOTS units (default: up to eight CPUs, respecting cpu.max), held as file locks in ZLOOP_TEST_SLOT_DIR
 (default: zloop-test-slots-<uid> under the temporary directory, $TMPDIR); a lock vanishes with its run, so a killed run frees its slots.
 A run started by one of those scripts (ZLOOP_TEST_SLOT_HELD is set) counts its own units against a private
 budget, so it never waits on the slot its parent script already holds. A unittest script is split into one unit per
@@ -18,6 +18,7 @@ work spreads over the cores; any other script is one unit. Prints each failing u
 <script>.<class> for a split script, then the slowest units with their wall seconds, and exits 1 when any unit fails. Native checks (ZLOOP_NATIVE=1) stay opt-in; see docs/development.md.
 """
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -33,20 +34,26 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_UNIT_TESTS = 8
 # The summary at the end of a run lists this many of the slowest units.
 SLOWEST_UNITS = 10
-# Prints the `Class.method` id of each test the script's module defines, one per line, without running any.
+# Keep discovery output separate from anything a script prints during import.
 COLLECT = """
-import importlib.util, sys, unittest
+import importlib.util, json, sys, unittest
+output = sys.argv.pop()
 sys.path.insert(0, sys.argv[1].rpartition('/')[0])
-spec = importlib.util.spec_from_file_location('collected', sys.argv[1])
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
 def walk(suite):
     for test in suite:
         if isinstance(test, unittest.TestSuite):
             yield from walk(test)
         else:
             yield type(test).__qualname__ + '.' + test._testMethodName
-print(*walk(unittest.defaultTestLoader.loadTestsFromModule(module)), sep='\\n')
+try:
+    spec = importlib.util.spec_from_file_location('collected', sys.argv[1])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    ids = list(walk(unittest.defaultTestLoader.loadTestsFromModule(module)))
+except (Exception, SystemExit):
+    ids = []
+with open(output, 'w') as stream:
+    json.dump(ids, stream)
 """
 # A Git hook exports these; the tests' temporary repositories must not inherit them.
 GIT_VARIABLES = ('GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR',
@@ -91,6 +98,35 @@ def interpreter(env):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     return shutil.which('python3') or sys.executable
+
+
+def prefer_developer_git(env, logs):
+    """Resolve the macOS shim once, preserving Git installations selected by the caller."""
+    if sys.platform != 'darwin' or shutil.which('git', path=env.get('PATH')) != '/usr/bin/git':
+        return
+    try:
+        git = Path(subprocess.check_output(['/usr/bin/xcrun', '-f', 'git'], env=env, text=True,
+                                           stderr=subprocess.DEVNULL).strip())
+    except (OSError, subprocess.CalledProcessError):
+        return
+    if git.is_absolute() and git.name == 'git' and git.is_file() and os.access(git, os.X_OK):
+        tools = Path(logs, 'bin')
+        tools.mkdir()
+        (tools / 'git').symlink_to(git)
+        # Apple Git locates helpers and templates relative to the bin directory it was launched from.
+        for name in ('libexec', 'share'):
+            (tools.parent / name).symlink_to(git.parent.parent / name, target_is_directory=True)
+        env['PATH'] = str(tools) + os.pathsep + env.get('PATH', os.defpath)
+
+
+def default_slots(quota=Path('/sys/fs/cgroup/cpu.max')):
+    """Cap parallelism at eight and round fractional cgroup v2 quotas up to a whole slot."""
+    slots = min(8, os.cpu_count() or 1)
+    try:
+        limit, period = map(int, quota.read_text().split())
+    except (OSError, ValueError):  # Includes the unlimited "max" value.
+        return slots
+    return min(slots, -(-limit // period)) if limit > 0 and period > 0 else slots
 
 
 def try_slot(directory, count):
@@ -170,6 +206,13 @@ def main(argv=()):
     named = chosen(paths)
     if named is None:
         return 2
+    try:
+        slots = int(os.environ.get('ZLOOP_TEST_SLOTS') or default_slots())
+        if slots < 1:
+            raise ValueError
+    except ValueError:
+        print('run_all: ZLOOP_TEST_SLOTS must be a positive integer', file=sys.stderr)
+        return 2
     # Exit through the context manager on a hook's teardown, so the log directory is removed.
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda number, frame: sys.exit(128 + number))
@@ -192,7 +235,8 @@ def main(argv=()):
         subprocess.run([python, '-m', 'compileall', '-q', '-i', '-'], cwd=ROOT, env=env, input='\n'.join(sources),
                        text=True, errors='surrogateescape', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory(dir=temp) as logs:
-        slots = int(os.environ.get('ZLOOP_TEST_SLOTS') or os.cpu_count() or 1)
+        prefer_developer_git(env, logs)
+        env['ZLOOP_TEST_SLOTS'] = str(slots)
         if os.environ.get('ZLOOP_TEST_SLOT_HELD'):
             directory = Path(logs) / 'slots'
         else:
@@ -224,22 +268,28 @@ def main(argv=()):
             return process
 
         scripts = sorted(named or (ROOT / 'tests').glob('test_*.py'))
-        # One unit per slot: starting all of them at once starves those that assert a deadline.
-        collectors = []
+        # Imports can change process-wide state even when the module cache is restored.
+        collectors = {}
         for test in scripts:
             if 'unittest.main(' in test.read_text(errors='replace'):
-                out = open(Path(logs) / f'{test.stem}.collect', 'w+', errors='replace')
-                collectors.append((test, out, launch([python, '-B', '-c', COLLECT, str(test)], out)))
-        planned = {}
-        for test, out, process in collectors:
-            ok = process.wait() == 0
-            out.seek(0)
-            ids = out.read().split() if ok else []
-            out.close()
-            planned[test] = units(test.stem, ids)
+                output = Path(logs) / f'{test.stem}.json'
+                process = launch([python, '-B', '-c', COLLECT, str(test), str(output)], subprocess.DEVNULL)
+                collectors[test] = process, output
         pending = []
+        collection_failed = False
         for test in scripts:
-            pending += planned.get(test) or [(test.stem, [], 1)]
+            ids = []
+            if test in collectors:
+                process, output = collectors[test]
+                if process.wait() or not output.is_file():
+                    print(f'test collection failed: {test.name}', file=sys.stderr)
+                    collection_failed = True
+                    continue
+                ids = json.loads(output.read_text())
+            # An import failure or empty discovery runs the whole script.
+            pending += units(test.stem, ids) or [(test.stem, [], 1)]
+        if collection_failed:
+            return 1
         pending.sort(key=lambda unit: -unit[2])
         if shard:
             pending = partition(pending, shard[1])[shard[0] - 1]

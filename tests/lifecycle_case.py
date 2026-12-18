@@ -151,11 +151,16 @@ class WorkerLifecycleCase(unittest.TestCase):
 
     def settled(self, attempt='ticket-1/1', **registration):
         """A registered, prompted worker with its completed report collected and all receipts acknowledged."""
-        self.register(attempt, **registration)
-        self.ready(attempt)
-        report = self.collect(attempt)
-        self.acknowledge()
-        return report
+        def setup(action, *args, code=0):
+            self.assertEqual(code, 0)
+            return support.lifecycle_setup(self.state, getattr(self, 'native_env', os.environ.copy()), action, *args)
+
+        with patch.object(self, 'cli', setup):
+            self.register(attempt, **registration)
+            self.ready(attempt)
+            report = self.collect(attempt)
+            self.acknowledge()
+            return report
 
     def routed(self, assignment='ticket-1/route', runtime='claude'):
         """Journal a recommended worker-selection decision and register its resolved route."""

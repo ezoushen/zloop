@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import shlex
 import sqlite3
+import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 import support
 from lifecycle_case import SCRIPT, WorkerLifecycleCase
@@ -19,6 +21,17 @@ NOTHING = {'closed': [], 'open': [], 'refused': []}
 
 
 class Reap(WorkerLifecycleCase):
+    def test_setup_uses_no_lifecycle_process_and_restores_the_cli_environment(self):
+        before = sys.argv.copy(), dict(os.environ)
+        with patch('subprocess.run', wraps=subprocess.run) as calls:
+            self.settled()
+        self.assertFalse(any(str(SCRIPT) in call.args[0] for call in calls.call_args_list))
+        self.assertEqual((sys.argv, dict(os.environ)), before)
+        self.assertEqual(self.cli('status')['pending'], [])
+        with self.assertRaises(SystemExit):
+            support.lifecycle_setup(self.state, {'ONLY': 'fixture'}, 'invalid')
+        self.assertEqual((sys.argv, dict(os.environ)), before)
+
     def placed(self, attempt='ticket-1/1', **fixture):
         """A collected attempt of the fixture's Herdr worker (session fixture-session, tab tab-1), its tab still open."""
         self.herdr_fixture(**fixture)
@@ -392,11 +405,10 @@ class Reap(WorkerLifecycleCase):
         """A `herdr` that answers each target not found, `delay` seconds after it is asked."""
         directory = self.root / 'slow-bin'
         directory.mkdir()
-        (directory / 'herdr').write_text('#!' + sys.executable + f'''
-import json, sys, time
-time.sleep({delay!r})
-print(json.dumps({{'error': {{'code': sys.argv[-3] + '_not_found'}}}}), file=sys.stderr)
-sys.exit(1)
+        (directory / 'herdr').write_text(f'''#!/bin/sh
+sleep {delay}
+printf '{{"error": {{"code": "%s_not_found"}}}}\\n' "$3" >&2
+exit 1
 ''')
         (directory / 'herdr').chmod(0o700)
         self.native_env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'])
@@ -420,10 +432,7 @@ if 'tab' in sys.argv:
         db = sqlite3.connect(self.state)
         for number in range(1, count + 1):
             attempt = f'ticket-{number}/1'
-            self.register(attempt, f'ticket-{number}', f'native-{number}', f'pane-{number}')
-            self.ready(attempt)
-            self.collect(attempt)
-            self.acknowledge()
+            self.settled(attempt, assignment=f'ticket-{number}', session=f'native-{number}', worker=f'pane-{number}')
             data = json.loads(db.execute('SELECT data FROM attempts WHERE id = ?', (attempt,)).fetchone()[0])
             data['herdr'] = {'session': 'slow', 'workspace_id': 'w', 'tab_id': f'tab-{number}',
                              'pane_id': f'pane-{number}', 'name': f'builder-{number}'}
@@ -431,28 +440,36 @@ if 'tab' in sys.argv:
             db.commit()
         db.close()
 
+    def short_reap(self):
+        """Use the real CLI parser and action in a subprocess with a shorter deadline."""
+        command = ('import sys; sys.path.insert(0, sys.argv.pop(1)); '
+                   'import worker_lifecycle; sys.exit(worker_lifecycle.main(reap_budget=0.5))')
+        began = time.monotonic()
+        result = subprocess.run([sys.executable, '-B', '-c', command, str(SCRIPT.parent), 'reap',
+                                 '--state', str(self.state)], env=self.native_env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(time.monotonic() - began, 2)
+        return json.loads(result.stdout)
+
     def timed_reap(self, *args):
         began = time.monotonic()
         found = self.cli('reap', *args)
         return found, time.monotonic() - began
 
     def test_one_reap_stays_inside_a_total_budget_and_leaves_the_rest_for_the_next_stop(self):
-        self.slow_herdr(1.25)
+        self.slow_herdr(0.075)
         self.collected_on_slow_server(5)
-        found, seconds = self.timed_reap()
-        self.assertLess(seconds, 8)
-        self.assertEqual((5, True), (len(found['closed']) + len(found['open']), 0 < len(found['closed']) < 5))
-        again, seconds = self.timed_reap()
-        self.assertLess(seconds, 8)
+        found = self.short_reap()
+        self.assertEqual((5, True), (len(found['closed']) + len(found['open']), 0 < len(found['closed']) < 5), found)
+        again = self.short_reap()
         self.assertGreater(len(again['closed']), 0)
 
     def test_the_pane_lookups_of_listed_tabs_stay_inside_the_budget(self):
         # Each listed tab also costs a pane lookup; one started late gets only the time left, so a pane answering
-        # after 4.5 s cannot carry the reap far past its 5 s.
-        self.listed_tabs("time.sleep(4.5); print(json.dumps({'result': {'pane': {}}}))")
+        # after 3 s cannot carry the reap far past its 0.5 s.
+        self.listed_tabs("time.sleep(3); print(json.dumps({'result': {'pane': {}}}))")
         self.collected_on_slow_server(3)
-        found, seconds = self.timed_reap()
-        self.assertLess(seconds, 8)
+        found = self.short_reap()
         self.assertEqual(([], ['ticket-1/1', 'ticket-2/1', 'ticket-3/1']),
                          (found['closed'], [row['attempt'] for row in found['open']]))
 

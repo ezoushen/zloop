@@ -52,6 +52,7 @@ import title_rules  # noqa: E402
 import worker_lifecycle  # noqa: E402
 
 ROOT = Path.cwd()
+BRANCH_NAMES = None
 ISSUES = ROOT / ".scratch"
 LIVE = {"implementing", "reviewing", "fixing", "verifying"}
 TEMPLATE = Path(__file__).resolve().parents[1] / "skills" / "refine" / "ticket-template.md"
@@ -286,11 +287,20 @@ def valid_branch_name(name):
 
 def branch_ref(name):
     """refs/heads/<name> when name is an existing local branch, else None."""
-    if not valid_branch_name(name):
+    if not isinstance(name, str) or not name or name == "HEAD" or name.startswith("-") or "\0" in name:
         return None
+    # Only CLI invocations share a set of names. Long-lived panel readers need a fresh view.
+    names = BRANCH_NAMES if BRANCH_NAMES is not None else {}
+    if ROOT not in names:
+        listing = subprocess.run(["git", "-C", str(ROOT), "for-each-ref", "--format=%(refname)", "refs/heads/"],
+                                 capture_output=True)
+        if listing.returncode:
+            if BRANCH_NAMES is None:
+                return None
+            sys.exit("cannot list local branches: " + os.fsdecode(listing.stderr))
+        names[ROOT] = set(listing.stdout.split(b"\n"))
     ref = f"refs/heads/{name}"
-    exists = subprocess.run(["git", "-C", str(ROOT), "show-ref", "--verify", "--quiet", ref])
-    return ref if exists.returncode == 0 else None
+    return ref if os.fsencode(ref) in names[ROOT] else None
 
 
 def workstream_branch(slug):
@@ -1337,6 +1347,16 @@ def counts(tickets):
 
 
 def main(argv):
+    global ROOT, ISSUES, BRANCH_NAMES
+    previous = ROOT, ISSUES, BRANCH_NAMES
+    BRANCH_NAMES = {}
+    try:
+        return run(argv)
+    finally:
+        ROOT, ISSUES, BRANCH_NAMES = previous
+
+
+def run(argv):
     global ROOT, ISSUES
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", type=Path, required=True, help="absolute main checkout path")
@@ -1383,9 +1403,9 @@ def main(argv):
         parser.error("slug must be kebab-case")
     ROOT = args.repo.resolve()
     ISSUES = ROOT / ".scratch"
-    root = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    common = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
-    if root.returncode or Path(root.stdout.strip()).resolve() != ROOT or (ROOT / common.stdout.strip()).resolve() != ROOT / ".git":
+    layout = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--show-toplevel", "--path-format=absolute",
+                             "--git-common-dir"], capture_output=True, text=True)
+    if layout.returncode or layout.stdout != f"{ROOT}\n{ROOT}/.git\n":
         parser.error("--repo must name the main Git checkout, not a subdirectory or linked worktree")
     if args.delivery:  # The stop hold's reader, so another workstream's refused file or problem does not fail this one.
         board = judged()

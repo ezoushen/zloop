@@ -64,8 +64,8 @@ def local_checkout(card):
         return subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True, text=True, timeout=5).stdout
 
     try:
-        return (git('rev-parse', '--show-toplevel') == f'{repo}\n'
-                and git('rev-parse', '--path-format=absolute', '--git-common-dir') == f'{repo}/.git\n'
+        return (git('rev-parse', '--show-toplevel', '--path-format=absolute', '--git-common-dir')
+                == f'{repo}\n{repo}/.git\n'
                 and bool(git('rev-parse', '--verify', 'HEAD^{commit}').strip()) and not git('remote'))
     except (OSError, subprocess.SubprocessError, ValueError):
         return False

@@ -65,12 +65,12 @@ only accepted ADRs bind, and a change that conflicts with one is raised, not wor
 
 ## Suite and hooks
 
-`python3 tests/run_all.py` runs every `tests/test_*.py` file as per-class units with the plugin environment's `.venv`
-and exits 1 on any failure; concurrent runs share one budget of CPU slots (`ZLOOP_TEST_SLOTS`,
-`ZLOOP_TEST_SLOT_DIR`), so a run takes the cores it is given. Named scripts
-(`python3 tests/run_all.py tests/test_a.py tests/test_b.py`) run alone the same way, for the tests a change touches;
-a path that is no `tests/test_*.py` script is refused. Tests are
-`unittest` cases, so one file, class or test runs on its own. The default suite needs
+`python3 tests/run_all.py` runs every `tests/test_*.py` as per-class units with the plugin
+`.venv` and exits 1 on failure. Runs share slots (`ZLOOP_TEST_SLOTS`, `ZLOOP_TEST_SLOT_DIR`).
+The default is the minimum of eight, CPU count and any numeric cgroup v2 quota
+(`/sys/fs/cgroup/cpu.max`, rounded up). Explicit slots must be positive integers.
+Both runners accept named
+`tests/test_*.py` scripts and reject other paths. The default suite needs
 an installed `claude` for `test_claude_effort.py`, which runs it against a local fake
 API. Collection and test units each get a private temporary directory and fresh home,
 Codex and XDG directories. They start without host session IDs, Herdr and T3 variables.
@@ -78,16 +78,19 @@ Git discovery stops at the unit's private directory and finds fixture repositori
 created within it. The runner refuses a temporary path inside a Git worktree,
 including a symlink to one, and reports passed and failed script and unit counts.
 
-Run `.venv/bin/python tests/run_clean.py` for the full suite with a clean environment
+During repairs run only affected scripts, e.g. `.venv/bin/python tests/run_clean.py tests/test_pre_push.py`.
+Leave the full suite to pre-push. CI remains authoritative.
+
+`run_clean.py` uses a clean environment
 and a minimal PATH that keeps the caller's `git`, `claude` and `node` directories, in
-caller order, ahead of the system paths. For individually executed tests,
+caller order, ahead of the system paths. When macOS selects `/usr/bin/git`, the runner prepends a private directory
+containing only a `git` symlink to the binary from `xcrun -f git`. For individually executed tests,
 `tests/support.py` supplies temporary zloop state, configuration and Codex home and
 provides fixtures with their own host IDs where needed.
 
 `--shard K/N` (in `run_all.py` and `run_clean.py`) runs the K-th of N disjoint parts of the scheduled units, balanced by
 test count, so N machines cover the suite once. A run ends with its ten slowest units and their wall seconds.
-`run_clean.py --parity` mimics a busy hosted runner: Python resolves only loopback hosts, `ZLOOP_TEST_SLOTS`
-defaults to twice the CPUs, and the run prints tool versions and refuses git older than 2.40.
+`run_clean.py --parity` uses the same slot budget. Python resolves only loopback hosts, and the run prints tool versions and refuses git older than 2.40.
 
 Hosted CI (`.github/workflows/ci.yml`) runs once per change: `pull_request`, and `push` only for `main`; a newer push
 cancels the older run. `fast` runs the whole-repository doc check and the workflow contract test. `suite` runs the
@@ -108,10 +111,11 @@ Enable the Git hooks once per clone with `git config core.hooksPath .githooks`:
   and fails CI.
 - `commit-msg` holds each commit header to the [titles standard](../standards/titles.md); a refusal names the
   broken rule.
-- `pre-push` checks out each pushed commit into a temporary worktree and runs the
+- `pre-push` checks out each distinct pushed ref tip into a temporary worktree and runs the
   whole-repo doc check and the suite there, so the result is the pushed code's. Once 25 files changed since the
   last `audit/docs-*` tag it also prints that a [doc re-audit](doc-audit.md) is due; that notice never stops a push.
-  Commits the remote already has are not rerun; an older commit without the checker
+  It skips intermediate commits, unchanged refs and deletions. A new ref in a later push
+  rechecks the tip without a reuse marker. An older commit without the checker
   or suite is pushed with a warning. The checks run in a session of their own, without
   a terminal: Ctrl-C or any signal to the hook reaches them once, as the same signal,
   followed by TERM after 2 s and KILL after 5 s, and the temporary worktree is

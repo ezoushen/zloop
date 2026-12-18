@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import support
 import run_all
@@ -19,6 +20,27 @@ import run_all
 RUNNER = support.ROOT / 'tests/run_all.py'
 CLEAN = support.ROOT / 'tests/run_clean.py'
 PARITY_SITE = support.ROOT / 'tests/parity_site'
+
+
+class PerformanceContract(unittest.TestCase):
+    def test_lookup_failure_keeps_the_original_path(self):
+        env = {'PATH': '/usr/bin:/bin'}
+        with tempfile.TemporaryDirectory() as logs, patch.object(sys, 'platform', 'darwin'), \
+                patch.object(subprocess, 'check_output', side_effect=OSError):
+            run_all.prefer_developer_git(env, logs)
+        self.assertEqual(env['PATH'], '/usr/bin:/bin')
+
+    def test_bounded_slots(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(os, 'cpu_count', return_value=24):
+            quota = Path(root, 'cpu.max')
+            self.assertEqual(run_all.default_slots(quota), 8)
+            for raw, expected in [('max 100000', 8), ('200000 100000', 2), ('50000 100000', 1),
+                                  ('invalid', 8), ('300000 0', 8)]:
+                with self.subTest(raw=raw):
+                    quota.write_text(raw)
+                    self.assertEqual(run_all.default_slots(quota), expected)
+            with patch.object(os, 'cpu_count', return_value=3):
+                self.assertEqual(run_all.default_slots(quota), 3)
 
 
 class RunAll(unittest.TestCase):
@@ -38,7 +60,7 @@ class RunAll(unittest.TestCase):
             pass
         runner.wait()
 
-    def suite(self, scripts, env=None, args=(), *, clean=False):
+    def suite(self, scripts, env=None, args=(), *, clean=False, timeout=60):
         directory = tempfile.TemporaryDirectory(prefix='run all ')
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -59,7 +81,7 @@ class RunAll(unittest.TestCase):
             env['ZLOOP_TEST_SLOT_HELD'] = '1'
         self.root = root
         return subprocess.run([sys.executable, str(root / launcher), *args], env=env, cwd=root,
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=timeout)
 
     def test_every_script_passing_exits_zero_and_counts_them(self):
         result = self.suite({'test_one.py': 'pass\n', 'test_two.py': 'pass\n', 'helper.py': 'raise SystemExit(1)\n'})
@@ -91,7 +113,7 @@ class RunAll(unittest.TestCase):
         self.assertIn('1 scripts passed, 0 failed; 1 scheduled units passed, 0 failed', result.stdout)
         self.assertIn('shard 2/2: 1 units', result.stdout)
 
-    def test_the_parity_lane_refuses_network_lookups_and_oversubscribes_the_slots(self):
+    def test_the_parity_lane_refuses_network_lookups_and_bounds_the_slots(self):
         script = ('import os, socket\n'
                   'try:\n'
                   '    socket.getaddrinfo("zloop-parity.invalid", 443)\n'
@@ -106,7 +128,7 @@ class RunAll(unittest.TestCase):
                   'else:\n'
                   '    raise AssertionError("a gethostbyname lookup was not refused")\n'
                   'assert socket.getaddrinfo("localhost", 80) and socket.getaddrinfo("LocalHost", 80)\n'
-                  'assert os.environ["ZLOOP_TEST_SLOTS"] == str(2 * os.cpu_count()), os.environ["ZLOOP_TEST_SLOTS"]\n')
+                  'assert 1 <= int(os.environ["ZLOOP_TEST_SLOTS"]) <= min(8, os.cpu_count() or 1)\n')
         result = self.suite({'test_network.py': script}, args=['--parity'], clean=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertRegex(result.stdout.splitlines()[0], r'^parity lane: git version \d+\.\d+.*, Python 3\.\d+.*, Node ')
@@ -133,6 +155,22 @@ class RunAll(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('git version 2.39.5 (Apple Git-154) is older than git 2.40', result.stderr)
         self.assertNotIn('scripts passed', result.stdout)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS Git shim')
+    def test_resolved_git(self):
+        expected = subprocess.check_output(['/usr/bin/xcrun', '-f', 'git'], text=True).strip()
+        script = ('import shutil, subprocess\n'
+                  'import os\n'
+                  f'assert os.path.samefile(shutil.which("git"), {expected!r})\n'
+                  'assert shutil.which("python3") == "/usr/bin/python3", shutil.which("python3")\n'
+                  'assert shutil.which("make") == "/usr/bin/make", shutil.which("make")\n'
+                  'def helpers(git): return subprocess.check_output([git, "--exec-path"], text=True).strip()\n'
+                  f'assert os.path.samefile(helpers("git"), helpers({expected!r}))\n'
+                  'init = subprocess.run(["git", "init", "-q", "-b", "main", "fixture"], capture_output=True, check=True)\n'
+                  'assert b"templates not found" not in init.stderr, init.stderr\n'
+                  'assert subprocess.check_output(["git", "rev-parse", "--is-inside-work-tree"]).strip() == b"true"\n')
+        result = self.suite({'test_git.py': script}, {'PATH': '/usr/bin:/bin'}, clean=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_clean_shell_keeps_the_callers_git_and_node(self):
         git = shutil.which('git')
@@ -362,7 +400,14 @@ class RunAll(unittest.TestCase):
 
     def test_no_more_scripts_run_at_once_than_the_machine_has_cpus(self):
         # Rule: starting every script at once starves the timing-sensitive ones, so at most one per CPU runs.
-        cpus = os.cpu_count()
+        self.check_concurrency({}, min(8, os.cpu_count() or 1))
+
+    def test_large_host_with_one_slot(self):
+        with patch.object(os, 'cpu_count', return_value=128):
+            self.check_concurrency({'ZLOOP_TEST_SLOTS': '1'}, 1, delay=0.05)
+
+    def check_concurrency(self, env, limit, delay=0.5):
+        cpus = os.cpu_count() or 1
         running = Path(tempfile.mkdtemp(prefix='run all running '))
         self.addCleanup(shutil.rmtree, running)
         script = ('import os,time\nfrom pathlib import Path\n'
@@ -370,13 +415,13 @@ class RunAll(unittest.TestCase):
                   '(running / str(os.getpid())).touch()\n'
                   'seen = sum(1 for path in running.iterdir() if not path.name.startswith("seen-"))\n'
                   '(running / f"seen-{os.getpid()}").write_text(str(seen))\n'
-                  'time.sleep(0.5)\n'
+                  f'time.sleep({delay})\n'
                   '(running / str(os.getpid())).unlink()\n')
-        result = self.suite({f'test_{index:02}.py': script for index in range(cpus + 4)})
+        result = self.suite({f'test_{index:02}.py': script for index in range(min(12, cpus + 4))}, env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         seen = [int(path.read_text()) for path in running.glob('seen-*')]
-        self.assertEqual(len(seen), cpus + 4)
-        self.assertLessEqual(max(seen), cpus)
+        self.assertEqual(len(seen), min(12, cpus + 4))
+        self.assertLessEqual(max(seen), limit)
 
     def start(self, scripts, env):
         """Start a runner over `scripts` in its own copy of the tests directory, without waiting for it."""
@@ -466,6 +511,136 @@ class RunAll(unittest.TestCase):
     def test_scripts_do_not_inherit_the_git_hook_environment(self):
         result = self.suite({'test_env.py': 'import os\nraise SystemExit(1 if "GIT_DIR" in os.environ else 0)\n'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_collector_exit_without_results_fails_the_run(self):
+        body = """import os, unittest
+if __name__ != '__main__':
+    os._exit(0)
+class Passing(unittest.TestCase):
+    def test_ok(self):
+        pass
+if __name__ == '__main__':
+    unittest.main()
+"""
+        result = self.suite({'test_crash.py': body})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('test collection failed: test_crash.py', result.stderr)
+
+    def test_discovery_isolates_import_time_process_state(self):
+        for change, condition in [('socket.setdefaulttimeout(1)', 'socket.getdefaulttimeout() is None'),
+                                  ('logging.disable(logging.WARNING)', 'logging.getLogger().isEnabledFor(logging.WARNING)')]:
+            with self.subTest(change=change):
+                first = f"""import logging, socket, unittest
+{change}
+class First(unittest.TestCase):
+    def test_one(self):
+        pass
+if __name__ == '__main__':
+    unittest.main()
+"""
+                later = f"""import logging, socket, unittest
+class Passing(unittest.TestCase):
+    def test_ok(self):
+        pass
+if {condition}:
+    class Broken(unittest.TestCase):
+        def test_failure(self):
+            self.fail('import state isolated')
+if __name__ == '__main__':
+    unittest.main()
+"""
+                result = self.suite({'test_a.py': first, 'test_b.py': later})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('3 units,', result.stdout)
+                self.assertIn('FAIL test_b.Broken', result.stdout)
+                self.assertIn('import state isolated', result.stdout)
+
+    def test_discovery_isolates_unittest_loader_settings(self):
+        first = """import unittest
+unittest.TestLoader.testMethodPrefix = 'check_'
+class Custom(unittest.TestCase):
+    def check_ok(self):
+        pass
+if __name__ == '__main__':
+    unittest.main()
+"""
+        later = """import unittest
+class Passing(unittest.TestCase):
+    def check_ok(self):
+        pass
+    def test_ok(self):
+        pass
+class Failing(unittest.TestCase):
+    def test_failure(self):
+        self.fail('default prefix restored')
+if __name__ == '__main__':
+    unittest.main()
+"""
+        result = self.suite({'test_a.py': first, 'test_b.py': later})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('3 units,', result.stdout)
+        self.assertIn('test_a.Custom', result.stdout)
+        self.assertIn('FAIL test_b.Failing', result.stdout)
+        self.assertIn('default prefix restored', result.stdout)
+
+    def test_discovery_restores_cwd_even_after_import_failure(self):
+        later = """import unittest
+from pathlib import Path
+class Passing(unittest.TestCase):
+    def test_pass(self):
+        pass
+if Path('tests/test_b.py').is_file():
+    class Failing(unittest.TestCase):
+        def test_fail(self):
+            self.fail('discovered from the original directory')
+if __name__ == '__main__':
+    unittest.main()
+"""
+        for ending in ('', '    raise RuntimeError()'):
+            with self.subTest(ending=ending):
+                first = ("import os, unittest\nclass First(unittest.TestCase):\n    def test_ok(self): pass\n"
+                         "if __name__ == '__main__':\n    unittest.main()\n"
+                         "else:\n    os.chdir('tests')\n" + ending)
+                result = self.suite({'test_a.py': first, 'test_b.py': later})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('FAIL test_b.Failing', result.stdout)
+                self.assertIn('discovered from the original directory', result.stdout)
+
+    def test_clean_slot_override_must_be_positive(self):
+        for value in ('0', '-1', 'bad'):
+            with self.subTest(value=value):
+                result = self.suite({'test_one.py': 'pass'}, {'ZLOOP_TEST_SLOTS': value}, clean=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('ZLOOP_TEST_SLOTS must be a positive integer', result.stderr)
+        result = self.suite({'test_one.py': 'import os\nassert os.environ["ZLOOP_TEST_SLOTS"] == "2"'},
+                            {'ZLOOP_TEST_SLOTS': '2'}, clean=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_collection_uses_distinct_processes_and_homes(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            body = f"""import os, tempfile, unittest
+from pathlib import Path
+if __name__ != '__main__':
+    import fixture_helper
+    assert fixture_helper.home == os.environ['HOME']
+    assert 'LEAK' not in os.environ
+    os.environ['LEAK'] = '1'
+    Path({scratch!r}, Path(__file__).stem).write_text(str(os.getpid()) + ' ' + tempfile.gettempdir())
+class Check(unittest.TestCase):
+    def test_one(self):
+        self.assertNotIn('LEAK', os.environ)
+if __name__ == '__main__':
+    unittest.main()
+"""
+            result = self.suite({'fixture_helper.py': 'import os\nhome = os.environ["HOME"]\n',
+                                 'test_a.py': body, 'test_b.py': body,
+                                 'test_error.py': 'if __name__ != "__main__": raise SystemExit(2)\n' + body})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            rows = [path.read_text().split(' ', 1) for path in Path(scratch).iterdir()]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(len({pid for pid, tmp in rows}), 2)
+            self.assertEqual(len({tmp for pid, tmp in rows}), 2)
+            self.assertIn('3 scheduled units passed', result.stdout)
 
     def test_collection_and_each_test_unit_get_a_fresh_environment(self):
         with tempfile.TemporaryDirectory() as scratch:
