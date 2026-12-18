@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Confirm an autopilot run card, set its phase or take it over: `autopilot_card.py confirm <card> --words "<the user's
 words>"`, `autopilot_card.py phase <card> <align|refine|dispatch|pr>`, or `autopilot_card.py take-over <card>
-[--effort <level>] [--dispatch-effort <level>] [--review-effort <level>]`.
+[--effort <level>] [--dispatch-effort <level>] [--review-effort <level>]`. `autopilot_card.py intent-probe` takes no
+card: it prints how this session proves a human decision, or why it cannot, before anything is asked.
+
+A human confirmation and a legacy take-over are read back from T3 where the session holds T3's credential. Elsewhere
+the proof is the session's own conversation record, passed as `--native <record> --runtime <host>`: the user's message
+equal to the words, or their typed `autopilot --take-over`, newer than the card's last change.
 
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
@@ -9,14 +14,16 @@ A phase of dispatch or pr needs the tickets of the board the card names on `boar
 A confirmation records its human, relayed, attested, externally authorized or by-rule source and the words on `confirmed:`.
 Direct and assume cards default to `by rule`. Local delivery requires a verified human response, so direct
 runs use `--confirmed-by human` for that route; a card that chooses `delivery: local` refuses any other confirmation
-source and keeps its bytes. An assume card confirmed by rule is refused words without
+source, and a confirmation from the session's own record unless the T3 conversation the card names hosts that
+session, and keeps its bytes. An assume card confirmed by rule is refused words without
 `--assume`, and a direct card words with it; an assume card is written `delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
 `intent-thread:` records the T3 conversation for later human decisions. A direct card whose local board holds more
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
 refused dispatch and pr until `confirm --words` records the user's words.
 
 Only the card's `## State` section changes. Human confirmation for a full or direct local board without a PR-only
-restriction also saves `local-confirmation.json` beside the card. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
+restriction also saves `local-confirmation.json` beside the card; one read from the session's own record saves it
+only when the T3 conversation the card names hosts that session. Legacy control clears `auto-merge:`. Managed control records merge grants. An ended run moves
 its `terminal:` state and date to `history:` and clears `terminal:`. A card that has not ended keeps its history. `phase:` is left as
 recorded: a run that ends keeps the phase it stopped in.
 
@@ -27,6 +34,7 @@ sets both, and a split flag overrides it for its own step. A card without either
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import shlex
@@ -56,6 +64,22 @@ PUBLISH_PROBE = Path(__file__).resolve().parent / 'publish_probe.py'
 MODES = ('full', 'direct', 'assume')
 BY_RULE = ('direct', 'assume')  # Default when no explicit source is supplied.
 DIRECT_TICKETS = 2  # A direct run finishes at most this many tickets; more is the full path.
+RUNTIMES = ('claude', 'codex', 'pi', 'opencode')  # The hosts whose own conversation record `--native` reads.
+NO_HOST_SESSION = f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)})'
+NO_RECORD = ('this session holds no T3 credential, so its own conversation record is the proof: pass it as --native with '
+             'its --runtime')
+# What can go wrong reading a record or T3's answer that is not of the expected shape.
+UNREADABLE = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError)
+# What passes each action from the session's own record; `intent-probe` reports the confirmation's before anything is
+# asked, beside the form T3's read-back takes.
+NATIVE_ASKS = {
+    'confirmation': "the user types the confirmation as a message in this session after the card's last change (a "
+                    "question tool's answer is not one); pass that message as --words and this session's own "
+                    'conversation record as --native with its --runtime',
+    'take-over': "the user types `autopilot --take-over` in this session after the card's last change; pass this "
+                 "session's own conversation record as --native with its --runtime"}
+T3_ASK = ('the gate prints two lines; the user sends them as one new message in this T3 conversation, and a question '
+          "tool's answer cannot pass")
 
 
 def field(text, key):
@@ -259,6 +283,65 @@ def read_view(card, exact):
     return view.decode().replace('\r\n', '\n').replace('\r', '\n'), view
 
 
+def native_record(args, sessions):
+    """The conversation record passed as this session's own, with its host; refused where the shell exports no host
+    session to tie it to, or no record was passed."""
+    if not sessions:
+        raise ValueError(NO_HOST_SESSION)
+    if args.native is None or args.runtime is None:
+        raise ValueError(NO_RECORD)
+    return args.native, args.runtime
+
+
+def native_proof(args, action, values, thread, sessions, find):
+    """The user's own message for `action`, found by `find` in this session's own conversation record, where the
+    session holds no T3 credential: a message newer than the card's last change. A card that names sessions or a T3
+    conversation is decided only from one of them."""
+    held = {*card_sessions(values), values.get('intent-thread')} - {None, ''}
+    try:
+        native, runtime = native_record(args, sessions)
+        if held and not held & {*sessions, thread}:
+            raise ValueError('neither this session nor its T3 conversation is one the card binds; confirm a fresh '
+                             'run card here')
+        return find(native, runtime, sessions, args.card.stat().st_mtime)
+    except UNREADABLE as error:
+        detail = str(error) if type(error) is ValueError else "the session's record is unreadable"
+        raise human_intent.WaitingOnUser(f'human intent for {action}: {detail}. To pass, {NATIVE_ASKS[action]}') from None
+
+
+def intent_probe(args):
+    """How this session proves a human decision, printed as JSON before anything is asked: `t3` where it holds T3's
+    credential and can read its conversation now, `native` where its own conversation record is readable, with the
+    form the ask takes; otherwise no proof and the reason, exiting 1. Changes nothing."""
+    sessions, thread = host_sessions(), os.environ.get('T3CODE_THREAD_ID')
+    try:
+        if human_intent.t3_credential():
+            proof, ask = 't3', T3_ASK
+            if not thread:
+                raise ValueError("this session holds T3's credential, but no T3 conversation hosts it "
+                                 '(T3CODE_THREAD_ID is unset)')
+            try:
+                human_intent.current_item(thread)
+            except human_intent.NoMatchingItem:
+                pass  # T3 answered: the turn holds no confirmation yet, as at the start of a run.
+        else:
+            proof, ask = 'native', NATIVE_ASKS['confirmation']
+            next(run_control.user_messages(*native_record(args, sessions), sessions), None)
+    except UNREADABLE as error:
+        reason = str(error) if type(error) is ValueError else "this session's record or T3's answer is unreadable"
+        print(json.dumps({'proof': None, 'reason': reason}, indent=2))
+        sys.exit(1)
+    print(json.dumps({'proof': proof, 'ask': ask}, indent=2))
+
+
+def take_over_command(native, runtime, sessions, changed):
+    """The take-over the user typed in this session after the card last changed: its latest autopilot command."""
+    proof = run_control.user_source(native, runtime, sessions, 'resume', math.nextafter(changed, math.inf))
+    if '--take-over' not in proof['flags']:
+        raise ValueError('the latest typed autopilot command does not take a run over')
+    return proof
+
+
 def advance(card, value, attestation, authorize=False):
     with state_files.locked(card):
         managed = run_control.read(card)
@@ -278,8 +361,8 @@ def advance(card, value, attestation, authorize=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('command', choices=['confirm', 'phase', 'take-over'])
-    parser.add_argument('card', type=Path)
+    parser.add_argument('command', choices=['confirm', 'phase', 'take-over', 'intent-probe'])
+    parser.add_argument('card', type=Path, nargs='?', help='the run card; intent-probe takes none')
     parser.add_argument('phase', nargs='?', choices=PHASES, help='phase: the phase the run enters')
     parser.add_argument('--words', help="confirm: the user's words that confirmed the card")
     provenance = parser.add_mutually_exclusive_group()
@@ -287,6 +370,9 @@ def main(argv=None):
     provenance.add_argument('--attestation', type=Path, help='signed human intent for this action')
     provenance.add_argument('--authorize', action='store_true',
                             help="wait on the external authorization service's decision for this action")
+    parser.add_argument('--native', type=Path,
+                        help="this session's own conversation record, the proof where it holds no T3 credential")
+    parser.add_argument('--runtime', choices=RUNTIMES, help='the host that wrote --native')
     parser.add_argument('--auto-merge', action='store_true', help='merge authorization requires managed control')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')
@@ -297,6 +383,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.confirmed_by is not None and args.command != 'confirm':
         parser.error('--confirmed-by is only supported by confirm')
+    if args.command == 'intent-probe':
+        if args.card is not None:
+            parser.error('intent-probe takes no run card')
+        intent_probe(args)
+        return
+    if args.card is None:
+        parser.error(f'{args.command} takes the run card')
     external = args.attestation is not None or args.authorize
     if external:
         args.card = args.card.resolve()
@@ -369,15 +462,29 @@ def main(argv=None):
                     old_source = values.get('confirmed-by', '')
                     if old_source.startswith('relayed('):
                         raise human_intent.WaitingOnUser('the relayed mandate stays PR-only')
-                    proof = human_intent.verify(args.card, original, 'confirmation', ' '.join(args.words.split()),
-                                                candidate_thread, provider_sessions=provider_sessions, consumed=consumed)
-                    proposed = run_control.fields(proposed, {'confirmation-item': proof['item']})
-                    candidate_thread = proof['thread']
-                    if (values.get('board') == 'local' and values.get('delivery', '') in ('', 'local')
-                            and values.get('mode') in ('full', 'direct')):
+                    words = ' '.join(args.words.split())
+                    if human_intent.t3_credential():
+                        proof = human_intent.verify(args.card, original, 'confirmation', words, candidate_thread,
+                                                    provider_sessions=provider_sessions, consumed=consumed)
+                        item, challenge, candidate_thread = proof['item'], proof['challenge'], proof['thread']
+                        hosted = True
+                    else:
+                        hosted = candidate_thread is not None and candidate_thread == thread
+                        if values.get('delivery') == 'local' and not hosted:
+                            sys.exit('delivery: local binds its receipt to the T3 conversation hosting the session, and '
+                                     'the card names none that hosts this one: confirm from a session that '
+                                     'conversation hosts, or deliver by PR')
+                        proof = native_proof(
+                            args, 'confirmation', values, thread, provider_sessions,
+                            lambda native, runtime, sessions, changed:
+                            run_control.typed_words(native, runtime, sessions, words, changed))
+                        item, challenge = 'native:' + proof['key'], proof['key']
+                    proposed = run_control.fields(proposed, {'confirmation-item': item})
+                    if (hosted and candidate_thread and values.get('board') == 'local'
+                            and values.get('delivery', '') in ('', 'local') and values.get('mode') in ('full', 'direct')):
                         decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread})
                         receipt = {'binding': state_files.confirmation_binding(args.card, decision),
-                                   'challenge': proof['challenge']}
+                                   'challenge': challenge}
                         state_files.write_atomic(args.card.with_name('local-confirmation.json'),
                                                  json.dumps(receipt), mode=0o600)
                 if candidate_thread:
@@ -394,10 +501,13 @@ def main(argv=None):
                     proof = external_authorization.authorized(args.card, 'take-over', state_files.digest(view),
                                                               run=args.card.parent.name, target=target)
                     item = external_authorization.source(proof)
-                else:
+                elif human_intent.t3_credential():
                     proof = human_intent.verify(args.card, original, 'take-over', 'autopilot --take-over', bound_thread,
                                                 target=target, provider_sessions=provider_sessions, consumed=consumed)
                     item = proof['item']
+                else:
+                    proof = native_proof(args, 'take-over', values, thread, provider_sessions, take_over_command)
+                    item = 'native:' + proof['key']
                 proposed = run_control.fields(proposed, {'take-over-item': item})
             state_files.write_atomic(args.card, proposed)
     except human_intent.WaitingOnUser as error:

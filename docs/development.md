@@ -62,6 +62,8 @@ only accepted ADRs bind, and a change that conflicts with one is raised, not wor
 - The `--auto-merge` a user types with the autopilot command is the merge grant: zloop reads it from the bound host's
   conversation record, checks T3's origin where T3 can say, and merges through GitHub with the reviewed head pinned
   ([ADR 0026](adr/0026-the-typed-auto-merge-flag-is-the-merge-grant.md)).
+- Without T3's credential a session proves human intent from its own record
+  ([ADR 0027](adr/0027-a-session-record-proves-human-intent.md)).
 
 ## Suite and hooks
 
@@ -124,7 +126,7 @@ Enable the Git hooks once per clone with `git config core.hooksPath .githooks`:
   once they have finished.
 
 In Claude Code, `.claude/settings.json` also runs the architecture part of the doc
-checker after every Edit or Write. `--no-verify` skips either Git hook.
+checker after every Edit or Write.
 
 ## Native checks
 

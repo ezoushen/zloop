@@ -332,6 +332,10 @@ TAGGED_COMMAND = re.compile(r'<command-message>zloop:autopilot</command-message>
                             r'</command-name>\s*<command-args>(?P<args>[^<>]*)</command-args>')
 # Pi stores a typed skill command as the skill's own text in a block, then what the user typed after its name.
 EXPANDED_COMMAND = re.compile(r'<skill name="autopilot" location="[^"\n]*">\n.*?\n</skill>\n\n(?P<args>.*)', re.S)
+# What Claude's record sets on a user row the host wrote itself, beside an `origin` of any kind but a human's, and how
+# T3 opens a message it delivered for an agent or a tool: neither is the user typing.
+CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
+T3_DELIVERED = '[T3 Code: '
 AUTOPILOT = re.compile(PREFIX + r'?autopilot(?:\s.*)?', re.S)
 PAUSE = re.compile(PREFIX + r'?autopilot\s+--pause')
 OPTIONS = r'(?:\s+(?:--auto-merge|--(?:dispatch-|review-)?effort\s+\w+))*'
@@ -351,12 +355,17 @@ def take_over_flags(text):
     return ['--auto-merge'] if start and '--auto-merge' in (start['before'] + start['after']).split() else None
 
 
-def user_source(path, runtime, sessions, action, after):
-    """Find an explicit control command in a bound native user's active conversation."""
+def user_messages(path, runtime, sessions):
+    """The rows a host's own conversation record files under the user, newest first: each with its session, row id,
+    the reference that locates it, stripped text and time. The record is one of a session among `sessions`; a
+    sub-agent's rows and another session's are left out, and so is a row the host flags as not typed by the user,
+    such as a hook's feedback, a task notification or a compaction summary: only Claude's record flags them. A row
+    of another role is skipped unread."""
     path = Path(path).resolve()
     raw = path.read_text()
     document = json.loads(raw) if runtime in ('opencode', 't3') else None
-    rows = document.get('messages', []) if document else [json.loads(line) for line in raw.splitlines()]
+    # A record line ends at a newline only: a message may hold other characters that `splitlines` breaks at.
+    rows = document.get('messages', []) if document else [json.loads(line) for line in raw.split('\n') if line.strip()]
     if runtime == 'codex':
         meta = next((r.get('payload', {}) for r in rows if r.get('type') == 'session_meta'), {})
         if isinstance(meta.get('source'), dict):
@@ -383,7 +392,6 @@ def user_source(path, runtime, sessions, action, after):
         raise ValueError('Unsupported native control source')
     if session not in sessions:
         raise ValueError('Control source is not bound to this run')
-    flag = '--pause' if action == 'pause' else '--take-over'
     for index, row in reversed(list(enumerate(rows))):
         if runtime == 'codex':
             message = row.get('payload', {}) if row.get('type') == 'response_item' else {}
@@ -392,6 +400,8 @@ def user_source(path, runtime, sessions, action, after):
         else:
             message = row.get('info') or row
         role = row.get('type') if runtime == 'claude' else message.get('role', message.get('type'))
+        if role != 'user':
+            continue
         parts = message.get('content', row.get('parts', row.get('content', row.get('text', ''))))
         text = parts if isinstance(parts, str) else '\n'.join(p.get('text', '') for p in parts
                    if isinstance(p, dict) and p.get('type') in ('text', 'input_text') and not p.get('synthetic'))
@@ -401,13 +411,25 @@ def user_source(path, runtime, sessions, action, after):
                   else stamp / 1000 if stamp and stamp > 1e11 else float(stamp or 0))
         except (ValueError, TypeError):
             continue
-        if role != 'user' or at < after:
-            continue
         if runtime == 'claude' and (row.get('sessionId') != session or row.get('agentId') or row.get('isSidechain')):
             continue
         if runtime == 'opencode' and message.get('sessionID', session) != session:
             continue
-        text = text.strip()
+        origin = row.get('origin')
+        human = not origin or isinstance(origin, dict) and origin.get('kind') == 'human'
+        if runtime == 'claude' and (any(row.get(flag) for flag in CLAUDE_HOST_ROWS) or not human):
+            continue
+        yield dict(session=session, id=row.get('id'), reference=f'{path}#{row.get("id", index)}', text=text.strip(),
+                   at=at)
+
+
+def user_source(path, runtime, sessions, action, after):
+    """Find an explicit control command in a bound native user's active conversation."""
+    flag = '--pause' if action == 'pause' else '--take-over'
+    for row in user_messages(path, runtime, sessions):
+        text, at = row['text'], row['at']
+        if at < after:
+            continue
         typed = (TAGGED_COMMAND.fullmatch(text) if runtime == 'claude'
                  else EXPANDED_COMMAND.fullmatch(text) if runtime == 'pi' else None)
         if typed:
@@ -420,10 +442,26 @@ def user_source(path, runtime, sessions, action, after):
             continue
         elif (flags := take_over_flags(text)) is None:
             break  # The latest command decides: an earlier take-over does not outlive it.
-        key = digest(json.dumps([session, row.get('id'), text, at]))
-        return dict(kind='user', native=str(path), runtime=runtime, session=session, command=action,
-                    at=at, key=key, reference=f'{path}#{row.get("id", index)}', flags=flags)
+        key = digest(json.dumps([row['session'], row['id'], text, at]))
+        return dict(kind='user', native=str(Path(path).resolve()), runtime=runtime, session=row['session'],
+                    command=action, at=at, key=key, reference=row['reference'], flags=flags)
     raise ValueError(f'No recent explicit user command {flag} in the bound native record')
+
+
+def typed_words(path, runtime, sessions, words, after):
+    """The user's newest message that is exactly `words`, whitespace folded, typed after `after`, in the conversation
+    record of a session among `sessions`. A message T3 marks as delivered for an agent or a tool is not the user's."""
+    stale = False
+    for row in user_messages(path, runtime, sessions):
+        if row['text'].startswith(T3_DELIVERED) or ' '.join(row['text'].split()) != words:
+            continue
+        if row['at'] > after:
+            key = digest(json.dumps([row['session'], row['id'], words, row['at']]))
+            return dict(kind='user', native=str(Path(path).resolve()), runtime=runtime, session=row['session'],
+                        at=row['at'], key=key, reference=row['reference'])
+        stale = True
+    raise ValueError('the user typed those words before the card last changed' if stale
+                     else 'no message the user typed in this session is exactly those words')
 
 
 def user_boundary(state, action):

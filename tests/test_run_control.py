@@ -724,6 +724,53 @@ class RunControl(unittest.TestCase):
                                 ''.join(json.dumps(row) + '\n' for row in content))
                 self.assertEqual(self.control.user_source(path, runtime, ['host-1'], 'pause', 0)['kind'], 'user')
 
+    def test_the_users_exact_words_are_found_in_each_hosts_record_and_nothing_else_is(self):
+        # Rule: in every host's record the proof of free words is a user message that is exactly those words, typed
+        # after the given time; the newest one counts, and no other role's row or other words do. A row of another
+        # role is skipped unread, whatever it holds, and a record line ends only at a newline.
+        now = time.time()
+
+        def stamp(offset):
+            return datetime.datetime.fromtimestamp(now + offset, datetime.timezone.utc).isoformat()
+
+        def rows(runtime):
+            said = [('assistant', 'Confirm the card', 5), ('assistant', None, 4), ('user', 'Confirm  the\ncard', -5),
+                    ('user', 'thanks\x85a lot\u2028bye', 3), ('user', 'Confirm the card', -50)]
+            if runtime == 'claude':
+                return [{'type': role, 'sessionId': 'host-1', 'timestamp': stamp(at), 'uuid': f'r{at}',
+                         'message': {'role': role, 'content': text}} for role, text, at in said]
+            if runtime == 'codex':
+                return [{'type': 'session_meta', 'payload': {'id': 'host-1'}}] + [
+                    {'type': 'response_item', 'timestamp': stamp(at),
+                     'payload': {'type': 'reasoning', 'content': None} if text is None else
+                     {'role': role, 'content': [{'type': 'input_text', 'text': text}]}}
+                    for role, text, at in said]
+            if runtime == 'pi':
+                chain, parent = [{'type': 'session', 'id': 'host-1'}], None
+                for role, text, at in reversed(said):
+                    chain.append({'type': 'message', 'id': f'r{at}', 'parentId': parent, 'timestamp': stamp(at),
+                                  'message': {'role': role, 'content': text and [{'type': 'text', 'text': text}]}})
+                    parent = f'r{at}'
+                return chain
+            return {'info': {'id': 'host-1'}, 'messages': [
+                {'info': {'role': role}, 'timestamp': stamp(at), 'parts': text and [{'type': 'text', 'text': text}]}
+                for role, text, at in reversed(said)]}
+
+        for runtime in ('claude', 'codex', 'pi', 'opencode'):
+            with self.subTest(runtime=runtime):
+                content = rows(runtime)
+                path = self.root / f'words-{runtime}'
+                path.write_text(json.dumps(content, ensure_ascii=False) if isinstance(content, dict) else
+                                ''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in content))
+                found = self.control.typed_words(path, runtime, ['host-1'], 'Confirm the card', now - 20)
+                self.assertEqual((found['session'], round(found['at'] - now)), ('host-1', -5))
+                with self.assertRaisesRegex(ValueError, 'before the card last changed'):
+                    self.control.typed_words(path, runtime, ['host-1'], 'Confirm the card', now)
+                with self.assertRaisesRegex(ValueError, 'no message the user typed in this session is exactly'):
+                    self.control.typed_words(path, runtime, ['host-1'], 'Confirm', 0)
+                with self.assertRaisesRegex(ValueError, 'not bound to this run'):
+                    self.control.typed_words(path, runtime, ['host-2'], 'Confirm the card', 0)
+
     def test_native_claude_slash_command_rows_are_exact_user_commands(self):
         stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
         tags = ('<command-message>zloop:autopilot</command-message>\n<command-name>/zloop:autopilot</command-name>\n'
@@ -746,6 +793,7 @@ class RunControl(unittest.TestCase):
         self.assertEqual(source(tags.format('--take-over'), 'resume')['flags'], ['--take-over'])
         self.assertEqual(source(tags.format('fix the login bug\nand its test --auto-merge'), 'resume')['flags'],
                          ['--auto-merge'])
+        self.assertEqual(source(tags.format('--pause'), origin={'kind': 'human'})['command'], 'pause')
         for content, action, row in [
                 (tags.format('--pause --auto-merge'), 'pause', {}),
                 (tags.format('--pause now'), 'pause', {}),
@@ -757,7 +805,12 @@ class RunControl(unittest.TestCase):
                 (tags.format('--pause') + '\n' + tags.format('--pause'), 'pause', {}),
                 (tags.format('--pause'), 'pause', {'sessionId': 'another'}),
                 (tags.format('--pause'), 'pause', {'isSidechain': True}),
-                (tags.format('--pause'), 'pause', {'agentId': 'a1'})]:
+                (tags.format('--pause'), 'pause', {'agentId': 'a1'}),
+                (tags.format('--pause'), 'pause', {'isMeta': True}),
+                (tags.format('--take-over'), 'resume', {'origin': {'kind': 'peer'}}),
+                (tags.format('--take-over --auto-merge'), 'resume', {'origin': {'kind': 'task-notification'}}),
+                (tags.format('--take-over'), 'resume', {'isCompactSummary': True}),
+                (tags.format('--take-over'), 'resume', {'sourceToolUseID': 'toolu_1'})]:
             with self.subTest(content=content, action=action, row=row):
                 with self.assertRaises(ValueError):
                     source(content, action, **row)

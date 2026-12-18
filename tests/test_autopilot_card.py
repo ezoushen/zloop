@@ -162,7 +162,7 @@ class TakeOver(unittest.TestCase):
 
     def test_a_take_over_from_a_shell_with_no_host_session_is_refused(self):
         # Rule: a run nobody can tie to a session has no panel and no stop hold.
-        self.assertEqual(self.take_over(sessions={}, code=2, error='no current T3 thread is bound'), CARD)
+        self.assertEqual(self.take_over(sessions={}, code=2, error='no host session ID is exported here'), CARD)
 
     def assert_missing_host(self, **sessions):
         # Rule: a take-over names the current host session; a shell that exports only the T3 thread is refused
@@ -204,6 +204,82 @@ class TakeOver(unittest.TestCase):
         self.assertIn('\nsession: claude-1, codex-2, host-1\n', text)
         without = CARD.replace('session: host-1\n', '')
         self.assertEqual(self.take_over(card=without, code=1), without)
+
+    def native_take_over(self, *commands, card=CARD, session='claude-1', thread=None, age=60, code=0, flags=None,
+                         moment=None):
+        """Take over a copy of `card`, last changed `age` seconds ago, from Claude session `session` holding no T3
+        credential, hosted by T3 conversation `thread` if given, passing its record in which the user typed each of
+        `commands` just now, in order. `moment` is instead the one time, in whole seconds, of both the card's last
+        change and the typing. `flags` replaces the `--native <record> --runtime claude` arguments. Returns the
+        card's text after it and what it printed to stderr."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / 'autopilot.md'
+        path.write_text(card)
+        changed = moment or datetime.datetime.now().timestamp() - age
+        os.utime(path, (changed, changed))
+        typed = datetime.datetime.fromtimestamp(moment, datetime.timezone.utc) if moment else \
+            datetime.datetime.now(datetime.timezone.utc)
+        stamp = typed.isoformat()
+        record = Path(tmp.name) / 'claude.jsonl'
+        record.write_text(''.join(json.dumps({'type': 'user', 'sessionId': session, 'timestamp': stamp,
+                                              'message': {'role': 'user', 'content': command}}) + '\n'
+                                  for command in commands))
+        env = support.without_host_sessions()
+        env['CLAUDE_CODE_SESSION_ID'] = session
+        for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
+            env.pop(name, None)
+        if thread:
+            env['T3CODE_THREAD_ID'] = thread
+        flags = ('--native', str(record), '--runtime', 'claude') if flags is None else flags
+        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'take-over', str(path), *flags],
+                                capture_output=True, text=True, timeout=20, env=env)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return path.read_text(), result.stderr
+
+    def test_without_a_t3_credential_the_typed_take_over_in_the_sessions_record_takes_a_legacy_card_over(self):
+        # Rule: where T3 cannot say who sent a message, the take-over the user typed in a session the card binds,
+        # after the card last changed, is the proof; the card then names the host session that runs it.
+        today = datetime.date.today().isoformat()
+        typed = ('<command-message>zloop:autopilot</command-message>\n<command-name>/zloop:autopilot</command-name>\n'
+                 '<command-args>--take-over</command-args>')
+        text, _ = self.native_take_over('fix the typo', typed, session='host-1')
+        taken, item = text.rsplit('take-over-item: ', 1)
+        self.assertEqual(taken, CARD.replace('auto-merge: yes', 'auto-merge: no').replace('terminal: merged', 'terminal:')
+                         .replace('history: waiting-on-user 2026-10-24',
+                                  f'history: waiting-on-user 2026-10-24; merged {today}'))
+        self.assertRegex(item, r'\Anative:[0-9a-f]{64}\n\Z')
+        # A new host session in the T3 conversation the card binds takes it over and replaces the old one.
+        text, _ = self.native_take_over('/zloop:autopilot --take-over', thread='host-1')
+        self.assertIn('\nsession: claude-1, host-1\n', text)
+
+    def test_a_take_over_nobody_typed_here_after_the_card_changed_takes_nothing_over(self):
+        # Rule: the latest autopilot command the user typed in a bound session decides, and only one typed after
+        # the card last changed; anything else leaves the card as it was, waiting on the user with no code to paste.
+        take_over = '/zloop:autopilot --take-over'
+        for name, commands, options, reason in (
+                ('never typed', ('continue the run',), {'thread': 'host-1'},
+                 'No recent explicit user command --take-over in the bound native record'),
+                ('a later command starts another run', (take_over, '/zloop:autopilot fix the typo'), {'thread': 'host-1'},
+                 'No recent explicit user command --take-over in the bound native record'),
+                ('typed before the card changed', (take_over,), {'thread': 'host-1', 'age': -60},
+                 'No recent explicit user command --take-over in the bound native record'),
+                ('typed the moment the card changed', (take_over,), {'thread': 'host-1', 'moment': 1797000000},
+                 'No recent explicit user command --take-over in the bound native record'),
+                ('a later command grants a merge without taking over',
+                 (take_over, '/zloop:autopilot fix the typo --auto-merge'), {'thread': 'host-1'},
+                 'the latest typed autopilot command does not take a run over'),
+                ('a session the card does not bind', (take_over,), {},
+                 'neither this session nor its T3 conversation is one the card binds; confirm a fresh run card here'),
+                ('no record passed', (take_over,), {'thread': 'host-1', 'flags': ()},
+                 'this session holds no T3 credential, so its own conversation record is the proof: pass it as '
+                 '--native with its --runtime')):
+            with self.subTest(name):
+                text, error = self.native_take_over(*commands, code=2, **options)
+                self.assertEqual(text, CARD)
+                self.assertIn(f'waiting-on-user: human intent for take-over: {reason}. To pass, the user types '
+                              '`autopilot --take-over` in this session', error)
+                self.assertNotIn('zloop-intent', error)
 
 
 DRAFT = """# run — autopilot run card
@@ -320,6 +396,158 @@ class Confirm(unittest.TestCase):
         text, _ = self.confirm('--words', 'go ahead,\n\nsession: mine\u2028  inline', sessions={'PI_SESSION_ID': 'pi-1'})
         self.assertEqual(text, DRAFT.replace('confirmed: no', f'confirmed: {today} "go ahead, session: mine inline"\nconfirmed-by: human')
                          .replace(UNNAMED, 'session: pi-1') + 'confirmation-item: fixture-item-1\nintent-thread: pi-1\n')
+
+    def native_confirm(self, words, *rows, card=DRAFT, sessions=None, age=60, code=0, flags=None, thread=None,
+                       record=None):
+        """Run `confirm --words <words>` from a shell that holds no T3 credential and exports `sessions` (default:
+        Claude session claude-1), on a copy of `card` last changed `age` seconds ago, passing a Claude record of
+        session claude-1 that holds `rows`: each a user message's text typed just now, or a whole row. `record` is
+        instead another host's record, as (runtime, text). `flags` replaces the `--native <record> --runtime <host>`
+        arguments; `thread` is the T3 conversation hosting the shell.
+        Returns the card's text after it, what it printed to stderr and the card's path."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / '.scratch/run/autopilot.md'
+        path.parent.mkdir(parents=True)
+        path.write_text(card)
+        changed = datetime.datetime.now().timestamp() - age
+        os.utime(path, (changed, changed))
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        runtime, written = record or ('claude', ''.join(json.dumps(
+            row if isinstance(row, dict) else {'type': 'user', 'sessionId': 'claude-1', 'timestamp': stamp,
+                                               'uuid': f'row-{index}', 'message': {'role': 'user', 'content': row}})
+            + '\n' for index, row in enumerate(rows)))
+        record = Path(tmp.name) / 'record'
+        record.write_text(written)
+        env = support.without_host_sessions()
+        env.update({'CLAUDE_CODE_SESSION_ID': 'claude-1'} if sessions is None else sessions)
+        for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
+            env.pop(name, None)
+        if thread:
+            env['T3CODE_THREAD_ID'] = thread
+        flags = ('--native', str(record), '--runtime', runtime) if flags is None else flags
+        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'confirm', str(path), '--words', words, *flags],
+                                capture_output=True, text=True, timeout=20, env=env)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return path.read_text(), result.stderr, path
+
+    def test_without_a_t3_credential_the_users_own_message_in_the_sessions_record_confirms_a_full_card(self):
+        # Rule: where T3 cannot say who sent a message, the session's own conversation record is the proof: a user
+        # message equal to the words, typed after the card last changed, confirms the card with nothing pasted.
+        today = datetime.date.today().isoformat()
+        text, _, path = self.native_confirm('Confirm the card', 'draft the card', 'Confirm the\n  card')
+        confirmed, item = text.rsplit('confirmation-item: ', 1)
+        self.assertEqual(confirmed, DRAFT.replace('confirmed: no', f'confirmed: {today} "Confirm the card"\nconfirmed-by: human')
+                         .replace(UNNAMED, 'session: claude-1'))
+        self.assertRegex(item, r'\Anative:[0-9a-f]{64}\n\Z')
+        # Outside a T3 conversation the card binds none, so no local receipt claims one.
+        self.assertFalse(path.with_name('local-confirmation.json').exists())
+        # A host that records who wrote each row marks the user's typing as a human's: that is theirs.
+        typed = {'type': 'user', 'sessionId': 'claude-1', 'origin': {'kind': 'human'},
+                 'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                 'message': {'role': 'user', 'content': 'Confirm the card'}}
+        self.assertIn('\nconfirmed-by: human\n', self.native_confirm('Confirm the card', typed)[0])
+
+    def test_a_message_that_is_not_the_users_own_newer_than_the_card_confirms_nothing(self):
+        # Rule: only the user's own message counts, exactly the words and typed after the card last changed; anything
+        # else leaves the card unconfirmed and is refused as waiting on the user, with no code to paste. What the
+        # host or T3 marks as not typed by the user is not theirs, even quoted whole as the words.
+        said = 'Confirm the card'
+        row = {'type': 'user', 'sessionId': 'claude-1', 'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+               'message': {'role': 'user', 'content': said}}
+        agent = '[T3 Code: the agent in T3 thread "mcp:1" sent this message, not the user.]\n\nConfirm the card'
+        tool = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nConfirm the card"
+        never = 'no message the user typed in this session is exactly those words'
+        hosts = 'CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID'
+        needs = 'this session holds no T3 credential, so its own conversation record is the proof: pass it as --native with its --runtime'
+        for name, words, rows, options, reason in (
+                ('other words', said, ('draft the card', 'Confirm the card, but first rename it'), {}, never),
+                ("a message T3 delivered for an agent", agent, (agent,), {}, never),
+                ("a message T3 delivered for a tool", tool, (tool,), {}, never),
+                ('the assistant said it', said, (dict(row, type='assistant'),), {}, never),
+                ('a sub-agent row', said, (dict(row, isSidechain=True), dict(row, agentId='a1')), {}, never),
+                ("a hook's feedback", said, (dict(row, isMeta=True),), {}, never),
+                ('a task notification', said, (dict(row, origin={'kind': 'task-notification'}),), {}, never),
+                ("another session's message", said, (dict(row, origin={'kind': 'peer'}),), {}, never),
+                ('a compaction summary', said, (dict(row, isCompactSummary=True),), {}, never),
+                ("a skill's text", said, (dict(row, sourceToolUseID='toolu_1'),), {}, never),
+                ('typed before the card changed', said, (said,), {'age': -60},
+                 'the user typed those words before the card last changed'),
+                ("another session's record", said, (dict(row, sessionId='claude-9'),), {},
+                 'Control source is not bound to this run'),
+                ('an unreadable record', said, ({'type': 'user', 'sessionId': 'claude-1', 'message': 7},), {},
+                 "the session's record is unreadable"),
+                ('an empty record of another host', said, (), {'record': ('pi', ''), 'sessions': {'PI_SESSION_ID': 'pi-1'}},
+                 "the session's record is unreadable"),
+                ('no record passed', said, (said,), {'flags': ()}, needs),
+                ('no host session', said, (said,), {'sessions': {}}, f'no host session ID is exported here ({hosts})')):
+            with self.subTest(name):
+                text, error, path = self.native_confirm(words, *rows, code=2, **options)
+                self.assertEqual(text, DRAFT)
+                self.assertIn(f'waiting-on-user: human intent for confirmation: {reason}. To pass, the user types', error)
+                self.assertNotIn('zloop-intent', error)
+                self.assertFalse(path.with_name('local-confirmation.json').exists())
+
+    def test_a_confirmed_card_is_decided_again_only_from_a_session_or_conversation_it_binds(self):
+        # Rule: several sessions share a checkout, so once a card binds sessions another session's user cannot
+        # confirm it over them; a session it binds can, and so can a new host session in its T3 conversation.
+        held = (DRAFT.replace('confirmed: no', 'confirmed: 2026-12-01 by rule "ship it"')
+                .replace(UNNAMED, 'session: claude-0, thread-1') + 'intent-thread: thread-1\n')
+        text, error, _ = self.native_confirm('Confirm the card', 'Confirm the card', card=held, code=2)
+        self.assertEqual(text, held)
+        self.assertIn('neither this session nor its T3 conversation is one the card binds', error)
+        text, _, _ = self.native_confirm('Confirm the card', 'Confirm the card', card=held, thread='thread-1')
+        self.assertIn('\nsession: claude-1, thread-1\n', text)
+        own = held.replace('session: claude-0, thread-1', 'session: claude-1').replace('intent-thread: thread-1\n', '')
+        self.assertIn('\nconfirmed-by: human\n', self.native_confirm('Confirm the card', 'Confirm the card', card=own)[0])
+        # A card set back to unconfirmed still belongs to the sessions it names.
+        reset = held.replace('confirmed: 2026-12-01 by rule "ship it"', 'confirmed: no')
+        text, error, _ = self.native_confirm('Confirm the card', 'Confirm the card', card=reset, code=2)
+        self.assertEqual(text, reset)
+        self.assertIn('neither this session nor its T3 conversation is one the card binds', error)
+        # Outside T3 on both sides, having no conversation is not sharing one.
+        other = own.replace('session: claude-1', 'session: claude-0')
+        text, error, _ = self.native_confirm('Confirm the card', 'Confirm the card', card=other, code=2)
+        self.assertEqual(text, other)
+        self.assertIn('neither this session nor its T3 conversation is one the card binds', error)
+
+    def test_a_confirmation_from_the_record_in_a_t3_conversation_binds_it_and_saves_the_local_receipt(self):
+        # Rule: a confirmation proven from the record is the user's confirmation, so a local board gets the same
+        # receipt a T3-verified one does, bound to the conversation hosting the session and to the proving message.
+        text, _, path = self.native_confirm('Confirm the card', 'Confirm the card', thread='thread-1')
+        fields = life.state_fields(text)
+        self.assertEqual((fields['session'], fields['intent-thread']), ('claude-1, thread-1', 'thread-1'))
+        key = fields['confirmation-item'].removeprefix('native:')
+        receipt = json.loads(path.with_name('local-confirmation.json').read_text())
+        self.assertEqual(receipt, {'challenge': key, 'binding': {
+            'card': str(path.resolve()), 'confirmed': fields['confirmed'], 'confirmed-by': 'human',
+            'confirmation-item': 'native:' + key, 'intent-thread': 'thread-1', 'mode': 'full', 'board': 'local',
+            'delivery': ''}})
+        # A card that names a conversation gets no receipt from a session that conversation does not host.
+        earlier = (DRAFT.replace('confirmed: no', 'confirmed: 2026-12-01 by rule "ship it"')
+                   .replace(UNNAMED, 'session: claude-1') + 'intent-thread: thread-0\n')
+        text, _, path = self.native_confirm('Confirm the card', 'Confirm the card', card=earlier)
+        self.assertIn('\nintent-thread: thread-0\n', text)
+        self.assertFalse(path.with_name('local-confirmation.json').exists())
+
+    def test_local_delivery_is_refused_at_confirmation_where_no_t3_conversation_can_bind_its_receipt(self):
+        # Rule: local delivery needs the receipt, and the receipt names the T3 conversation hosting the session, so
+        # a session T3 does not host is told at confirmation, not when delivery is refused later.
+        local = DRAFT.replace('mode: full\n', 'mode: full\ndelivery: local\n')
+        text, error, path = self.native_confirm('Confirm the card', 'Confirm the card', card=local, code=1)
+        self.assertEqual(text, local)
+        refusal = ('delivery: local binds its receipt to the T3 conversation hosting the session, and the card names '
+                   'none that hosts this one: confirm from a session that conversation hosts, or deliver by PR\n')
+        self.assertEqual(error, refusal)
+        # A card that keeps another conversation is no better hosted.
+        kept = (local.replace('confirmed: no', 'confirmed: 2026-12-01 by rule "ship it"')
+                .replace(UNNAMED, 'session: claude-1') + 'intent-thread: thread-0\n')
+        text, error, path = self.native_confirm('Confirm the card', 'Confirm the card', card=kept, code=1,
+                                                thread='thread-1')
+        self.assertEqual((text, error), (kept, refusal))
+        text, _, path = self.native_confirm('Confirm the card', 'Confirm the card', card=local, thread='thread-1')
+        self.assertIn('\nconfirmed-by: human\n', text)
+        self.assertTrue(path.with_name('local-confirmation.json').exists())
 
     def test_confirmation_records_explicit_human_or_named_relay_provenance(self):
         today = datetime.date.today().isoformat()
@@ -446,8 +674,7 @@ class Confirm(unittest.TestCase):
         text, error = self.confirm('--words', 'go', sessions={}, code=2)
         self.assertEqual(text, DRAFT)
         self.assertIn('waiting-on-user: human intent', error)
-        self.assertIn('no current T3 thread is bound', error)
-        self.assertIn('confirm a fresh run card in T3', error)
+        self.assertIn('no host session ID is exported here', error)
         self.assertNotIn('Continue PR-only work', error)
 
     def test_confirming_refuses_a_brief_that_does_not_name_the_crew_profile(self):
@@ -468,6 +695,93 @@ class Confirm(unittest.TestCase):
                                                   scratch=dict(profile, **{'run/alignment.md': cited}))[0])
         # A project with no profile yet has nothing to start from.
         self.confirm('--words', 'go', sessions=session, scratch={'run/alignment.md': brief})
+
+
+class IntentProbe(unittest.TestCase):
+    NATIVE_ASK = ("the user types the confirmation as a message in this session after the card's last change (a "
+                  "question tool's answer is not one); pass that message as --words and this session's own "
+                  'conversation record as --native with its --runtime')
+    T3_ASK = ('the gate prints two lines; the user sends them as one new message in this T3 conversation, and a '
+              "question tool's answer cannot pass")
+
+    def probe(self, *args, sessions=None, t3=False):
+        """Run `intent-probe` from a shell exporting `sessions` (default: Claude session claude-1), holding T3's
+        credential for a local stand-in when `t3`; its exit status, what it printed as JSON, the record path of
+        session claude-1 to pass, and the stand-in."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        record = Path(tmp.name) / 'claude.jsonl'
+        record.write_text(json.dumps({'type': 'user', 'sessionId': 'claude-1', 'timestamp': '2026-12-19T00:00:00Z',
+                                      'message': {'role': 'user', 'content': 'hello'}}) + '\n')
+        env = support.without_host_sessions()
+        env.update({'CLAUDE_CODE_SESSION_ID': 'claude-1'} if sessions is None else sessions)
+        for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
+            env.pop(name, None)
+        host = T3Read(self, Path(tmp.name), env, 'thread-1') if t3 else None
+        empty = Path(tmp.name) / 'empty'
+        empty.write_text('')
+        args = ['intent-probe', *({'RECORD': str(record), 'EMPTY': str(empty)}.get(arg, arg) for arg in args)]
+        if callable(t3):
+            t3(host, env)
+        command = host.command(COMMAND, *args) if host else [sys.executable, '-B', str(COMMAND), *args]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30, env=env)
+        return result.returncode, json.loads(result.stdout), host
+
+    def test_a_session_without_a_t3_credential_proves_a_human_decision_from_its_own_record(self):
+        # Rule: before any question is asked, the probe says how this session proves the user's confirmation and
+        # the form the ask must take; without T3's credential that is the session's own record, checked here.
+        self.assertEqual(self.probe('--native', 'RECORD', '--runtime', 'claude')[:2],
+                         (0, {'proof': 'native', 'ask': self.NATIVE_ASK}))
+
+    def test_a_session_that_cannot_prove_a_human_decision_is_told_why_at_the_start(self):
+        # Rule: a session with no usable proof learns it from the probe, with the reason, and exits non-zero.
+        hosts = 'CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID'
+        for name, args, options, reason in (
+                ('no record passed', (), {},
+                 'this session holds no T3 credential, so its own conversation record is the proof: pass it as '
+                 '--native with its --runtime'),
+                ('an empty record of another host', ('--native', 'EMPTY', '--runtime', 'pi'),
+                 {'sessions': {'PI_SESSION_ID': 'pi-1'}}, "this session's record or T3's answer is unreadable"),
+                ("another session's record", ('--native', 'RECORD', '--runtime', 'claude'),
+                 {'sessions': {'CLAUDE_CODE_SESSION_ID': 'claude-9'}}, 'Control source is not bound to this run'),
+                ('a record of another host', ('--native', 'RECORD', '--runtime', 'codex'), {},
+                 'Control source is not bound to this run'),
+                ('no host session', ('--native', 'RECORD', '--runtime', 'claude'), {'sessions': {}},
+                 f'no host session ID is exported here ({hosts})'),
+                ("T3's credential with no T3 conversation", (), {'t3': lambda host, env: env.pop('T3CODE_THREAD_ID')},
+                 "this session holds T3's credential, but no T3 conversation hosts it (T3CODE_THREAD_ID is unset)"),
+                ('a refused T3 credential', (), {'t3': lambda host, env: env.update(T3_MCP_BEARER_TOKEN='revoked')},
+                 'the T3 MCP credential was refused (expired or revoked): re-run `t3 pair` on that environment and '
+                 'approve the zloop client again')):
+            with self.subTest(name):
+                self.assertEqual(self.probe(*args, **options)[:2], (1, {'proof': None, 'reason': reason}))
+
+    def test_a_session_holding_t3s_credential_proves_it_by_reading_its_conversation(self):
+        # Rule: where T3 can say who sent a message, the proof is the T3 read, so the probe makes one now; a turn
+        # that holds no confirmation yet is still a readable conversation.
+        code, answer, host = self.probe(t3=True)
+        self.assertEqual((code, answer), (0, {'proof': 't3', 'ask': self.T3_ASK}))
+        self.assertEqual([read['arguments']['threadId'] for read in host.reads], ['thread-1'])
+        # A question answered earlier in the turn leaves several messages in it; the conversation is still readable.
+        several = lambda host, env: host.readback(host.item('autopilot'), host.item('yes', item='answer'))
+        self.assertEqual(self.probe(t3=several)[:2], (0, {'proof': 't3', 'ask': self.T3_ASK}))
+
+    def test_only_the_probe_runs_without_a_card(self):
+        # Rule: the probe runs before a card exists; every other command names the card it changes.
+        for command in ('confirm', 'phase', 'take-over'):
+            with self.subTest(command):
+                result = subprocess.run([sys.executable, '-B', str(COMMAND), command], capture_output=True, text=True,
+                                        timeout=20, env=support.without_host_sessions())
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(f'{command} takes the run card', result.stderr)
+
+    def test_the_probe_refuses_a_card_it_would_not_read(self):
+        # Rule: the probe reads no card, so one passed to it is refused by name, never dropped unseen.
+        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'intent-probe', 'autopilot.md'],
+                                capture_output=True, text=True, timeout=20, env=support.without_host_sessions())
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('intent-probe takes no run card', result.stderr)
+        self.assertEqual(result.stdout, '')
 
 
 class PublishProbe(unittest.TestCase):
