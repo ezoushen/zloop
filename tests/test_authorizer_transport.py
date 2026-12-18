@@ -103,7 +103,7 @@ class Transport(ServiceCase):
         with self.assertRaises(authorizer_transport.Refused) as refused:
             self.service.open(FIELDS, 3600)
         self.assertEqual(refused.exception.code, 'unauthorized')
-        self.assertNotIn(self.fake.token, str(refused.exception))
+        self.assertNotIn('0' * 64, str(refused.exception))
         self.fake.configure(self.home)
         for failure in (500, 503, 404, ('raw', {'content': []}), ('raw', {'content': [{'type': 'text', 'text': '[]'}]}),
                         ('raw', {'content': [{'type': 'text', 'text': '{}'}, {'type': 'text', 'text': '{}'}]}),
@@ -148,8 +148,10 @@ class Transport(ServiceCase):
         with patch.object(authorizer_transport, 'DECISION_TIMEOUT', 0.5), \
                 patch.object(authorizer_transport, 'OPEN_TIMEOUT', 0.5):
             for call in (lambda: self.service.open(FIELDS, 3600), lambda: self.service.decision('0' * 32, FIELDS)):
+                started = time.monotonic()
                 with self.assertRaises(authorizer_transport.Unavailable):
                     call()
+                self.assertLess(time.monotonic() - started, self.fake.stall)
 
 
 class Configuration(ServiceCase):
@@ -172,7 +174,7 @@ class Configuration(ServiceCase):
             'missing file': self.config.unlink,
             'config mode': lambda: os.chmod(self.config, 0o644),
             'http url': config(url=self.fake.url.replace('https://', 'http://')),
-            'relative token file': config(token_file='authorizer.token'),
+            'relative token file': config(token_file=os.path.relpath(token)),
             'missing token file': config(token_file=str(self.home / 'absent.token')),
             'token mode': lambda: os.chmod(token, 0o640),
             'uppercase token': lambda: token.write_text(self.fake.token.upper()),
