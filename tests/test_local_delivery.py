@@ -340,6 +340,179 @@ class LocalDelivery(GateRepo):
         self.cli('publish_probe', self.card)
         self.assertIn('publish-route: local', self.card.read_text())
 
+    def explicit_local_card(self, mode='full'):
+        """A card that chooses `delivery: local` in a checkout whose origin is GitHub."""
+        support.run_card(self.card, confirmed='no', session='', phase='align', mode=mode, delivery='local',
+                         **{'dispatch-effort': 'medium', 'review-effort': 'high'})
+        self.git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+
+    def test_delivery_field_accepts_only_pr_only_and_local(self):
+        # Rule: a run chooses its delivery once, as pr-only or local; anything else is refused.
+        for value in ('pr-only', 'local'):
+            self.assertEqual(state_files.state_fields(f'## State\ndelivery: {value}\n')['delivery'], value)
+        for text in ('## State\ndelivery: remote\n', '## State\ndelivery: local\ndelivery: local\n'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                state_files.state_fields(text)
+
+    def test_explicit_local_delivery_with_a_github_remote(self):
+        # Rule: an explicit, human-confirmed `delivery: local` is local with a GitHub origin and probes no network.
+        self.explicit_local_card()
+        self.confirm()
+        receipt = json.loads(self.card.with_name('local-confirmation.json').read_text())
+        self.assertEqual(receipt['binding']['delivery'], 'local')
+        self.assertTrue(state_files.local_eligible(self.card, state_files.state_fields(self.card.read_text())))
+        self.assertRegex(self.cli('publish_probe', self.card), r'publish-probe: ok \S+Z local\n')
+        fields = state_files.state_fields(self.card.read_text())
+        self.assertEqual(fields['publish-route'], 'local')
+        self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+
+        # The automatic route still needs zero remotes, and a failed GitHub probe never becomes local.
+        live = self.card.read_text()
+        automatic = live.replace('delivery: local\n', '')
+        self.card.write_text(automatic)
+        self.card.with_name('local-confirmation.json').write_text(json.dumps(
+            dict(receipt, binding=dict(receipt['binding'], delivery=''))))
+        self.assertFalse(state_files.local_eligible(self.card, state_files.state_fields(automatic)))
+        self.assertNotRegex(self.cli('publish_probe', self.card, code=1), r'ok \S+ local')
+        self.assertTrue(self.calls.exists())
+
+        # A pr-only card is never local, whatever its receipt says, and cannot end delivered-local.
+        unprobed = ''.join(line for line in live.splitlines(keepends=True) if not line.startswith('publish-'))
+        self.card.write_text(unprobed.replace('delivery: local', 'delivery: pr-only'))
+        self.card.with_name('local-confirmation.json').write_text(json.dumps(
+            dict(receipt, binding=dict(receipt['binding'], delivery='pr-only'))))
+        self.assertFalse(state_files.local_eligible(self.card, state_files.state_fields(self.card.read_text())))
+        state = json.loads(self.cli('run_control', 'adopt', self.card, '--source', 'confirmed card'))
+        reason = self.cli('run_control', 'end', self.card, '--expect', str(state['revision']), '--request-id', 'pr-only',
+                          '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', 'no PR', code=2)
+        self.assertIn('PR-only delivery requires a pull request', reason)
+        (self.work / 'autopilot-control.json').unlink()
+
+        # A linked worktree is never the primary checkout, even with a matching receipt.
+        self.card.write_text(live)
+        self.card.with_name('local-confirmation.json').write_text(json.dumps(receipt))
+        self.git('worktree', 'add', '-q', '--detach', str(self.repo.parent / 'linked'))
+        linked = self.repo.parent / 'linked/.scratch/run/autopilot.md'
+        linked.parent.mkdir(parents=True)
+        linked.write_text(live)
+        linked.with_name('local-confirmation.json').write_text(json.dumps(
+            dict(receipt, binding=dict(receipt['binding'], card=str(linked.resolve())))))
+        self.assertFalse(state_files.local_eligible(linked, state_files.state_fields(live)))
+
+    def test_explicit_local_delivery_rejects_a_previous_github_probe(self):
+        self.explicit_local_card()
+        with self.card.open('a') as card:
+            card.write('publish-probe: ok 2026-12-17T00:00:00Z acme/widgets\n')
+        self.confirm()
+
+        for phase in ('dispatch', 'pr'):
+            with self.subTest(phase=phase):
+                reason = self.cli('autopilot_card', 'phase', self.card, phase, code=1)
+                self.assertIn('local publish probe has not passed', reason)
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+        self.cli('autopilot_card', 'phase', self.card, 'pr')
+        self.assertFalse(self.calls.exists())
+
+    def test_unconfirmed_explicit_local_card_fails_the_probe_offline(self):
+        # Rule: `delivery: local` without a valid human confirmation fails the probe, never downgrades and stays offline.
+        for mode in ('full', 'assume'):
+            with self.subTest(mode=mode):
+                self.explicit_local_card(mode=mode)
+                try:
+                    probed = self.command(sys.executable, support.script('publish_probe.py'), self.card, code=1).stdout
+                finally:
+                    self.git('remote', 'remove', 'origin')
+                self.assertRegex(probed, r'publish-probe: failed \S+Z delivery: local needs a human-confirmed local board')
+                self.assertNotIn('publish-route:', self.card.read_text())
+                self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
+        self.explicit_local_card(mode='assume')
+        assumed = self.card.read_bytes()
+        refused = self.cli('autopilot_card', 'confirm', self.card, '--words', 'go', '--confirmed-by', 'human', code=1)
+        self.assertIn('delivery: local', refused)
+        self.assertEqual(self.card.read_bytes(), assumed)
+
+    def test_only_human_confirmation_binds_explicit_local_delivery(self):
+        # Rule: only a person's native confirmation can choose local delivery; other sources are refused unchanged.
+        self.explicit_local_card(mode='assume')
+        assumed = self.card.read_bytes()
+        refused = self.cli('autopilot_card', 'confirm', self.card, '--words', 'autopilot go --assume', code=1)
+        self.assertIn('delivery: local', refused)
+        self.assertEqual(self.card.read_bytes(), assumed)
+        self.git('remote', 'remove', 'origin')
+        self.explicit_local_card()
+        full = self.card.read_bytes()
+        for options in (('--confirmed-by', 'relayed(Agent)'), ('--attestation', str(self.work / 'proof.json'))):
+            with self.subTest(options=options):
+                refused = self.cli('autopilot_card', 'confirm', self.card, '--words', 'go', *options, code=1)
+                self.assertIn('delivery: local', refused)
+                self.assertEqual(self.card.read_bytes(), full)
+        self.confirm()
+        self.cli('publish_probe', self.card)
+        confirmed = self.card.read_text()
+        self.card.write_text(confirmed.replace('delivery: local', 'delivery: pr-only'))
+        self.assertFalse(state_files.local_eligible(self.card, state_files.state_fields(self.card.read_text())))
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch', code=1)
+        self.card.write_text(confirmed.replace('delivery: local\n', ''))
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch', code=1)
+        # Cards that do not choose local delivery keep the pr-only write.
+        support.run_card(self.card, confirmed='no', session='', phase='align', mode='assume',
+                         **{'dispatch-effort': 'medium', 'review-effort': 'high'})
+        self.cli('autopilot_card', 'confirm', self.card, '--words', 'autopilot go --assume')
+        self.assertEqual(state_files.state_fields(self.card.read_text())['delivery'], 'pr-only')
+
+    def test_explicit_local_delivery_ends_delivered_local_at_the_reviewed_head(self):
+        # Rule: with a remote, the explicit local route ends delivered-local only at the reviewed local head.
+        self.explicit_local_card()
+        self.confirm()
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch', code=1)
+        self.cli('publish_probe', self.card)
+        self.cli('autopilot_card', 'phase', self.card, 'dispatch')
+        board = ('next_tickets', '--repo', self.repo, 'run')
+        self.cli(*board, '--set', 'run/01', 'status=implementing', 'worker=inline')
+        (self.repo / 'note').write_text('delivered\n')
+        self.git('add', 'note')
+        self.git('commit', '-m', 'add note')
+        head = self.git('rev-parse', 'HEAD')
+        reports = self.work / 'reports'
+        reports.mkdir(exist_ok=True)
+        (reports / '01.md').write_text(f'base: {self.base}\nbranch: feat/run\n## Implemented\n'
+                                       f'- Commit: {head}\n- [x] add note\n')
+        self.cli(*board, '--accept', 'run/01')
+        self.cli(*board, '--set', 'run/01', 'status=done')
+        target = json.loads(self.cli('review_target', 'feat/run', '--repo', self.repo, '--base', self.base, '--resolve'))
+        self.assertEqual((target['diff_base'], target['head'], target['files']), (self.base, head, ['note']))
+        (self.work.parent / 'crew.md').write_text('# Crew\n- run: builder\n')
+        (reports / 'dispatch.md').write_text('## Candidate ADRs\n\nNone: fixture change.\n')
+        review = reports / 'spec-review.md'
+        review.write_text(f'---\nworkstream_branch: feat/run\nreview_status: clean\ndocumentation_status: passed\n'
+                          f'review_head: {head}\nreview_base: {self.base}\nreview_diff_base: {self.base}\n'
+                          f'e2e_status: passed\ne2e_head: {head}\nreview_by: review/run/1\ne2e_by: e2e/run/1\n---\n')
+        for job, attempt in [('diff-review', 'review/run/1'), ('e2e-gate', 'e2e/run/1')]:
+            support.collected_attempt(self.repo, 'run', attempt, review, job=job, head=head)
+        self.cli('autopilot_card', 'phase', self.card, 'pr')
+        evidence = f'feat/run: {head} delivery passed'
+        self.cli(*board, '--delivery', '--local-evidence', evidence)
+        live = self.card.read_text()
+        state = json.loads(self.cli('run_control', 'adopt', self.card, '--source', 'confirmed card'))
+        for terminal in ('delivered', 'merged'):
+            reason = self.cli('run_control', 'end', self.card, '--terminal', terminal, '--expect', str(state['revision']),
+                              '--source', 'feat/run', '--reason', 'done', '--request-id', terminal, code=2)
+            self.assertIn('requires delivered-local', reason)
+        self.git('commit', '--allow-empty', '-m', 'after review')
+        self.assertIn(f'review_head: {head} is stale', self.cli(*board, '--delivery', '--local-evidence', evidence, code=1))
+        self.cli('run_control', 'end', self.card, '--expect', str(state['revision']), '--request-id', 'moved',
+                 '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{head} delivery passed', code=2)
+        self.git('reset', '-q', '--hard', head)
+        result = self.cli('run_control', 'end', self.card, '--expect', str(state['revision']), '--request-id', 'end',
+                          '--terminal', 'delivered-local', '--source', 'feat/run', '--reason', f'{head} delivery passed')
+        self.assertEqual(json.loads(result)['terminal'], 'delivered-local')
+        self.assertIn(f'evidence: {evidence}', self.card.read_text())
+        self.assertFalse(self.calls.exists(), self.calls.read_text() if self.calls.exists() else '')
+        self.assertNotEqual(live, self.card.read_text())
+
     def test_managed_pr_only_cannot_recover_as_local(self):
         self.confirm()
         receipt = json.loads(self.card.with_name('local-confirmation.json').read_text())

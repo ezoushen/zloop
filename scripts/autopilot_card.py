@@ -8,7 +8,8 @@ A phase of dispatch or pr needs the tickets of the board the card names on `boar
 
 A confirmation records its human, relayed, attested, or by-rule source and the words on `confirmed:`.
 Direct and assume cards default to `by rule`. Local delivery requires a verified human response, so direct
-runs use `--confirmed-by human` for that route. An assume card confirmed by rule is refused words without
+runs use `--confirmed-by human` for that route; a card that chooses `delivery: local` refuses any other confirmation
+source and keeps its bytes. An assume card confirmed by rule is refused words without
 `--assume`, and a direct card words with it; an assume card is written `delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
 `intent-thread:` records the T3 conversation for later human decisions. A direct card whose local board holds more
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
@@ -332,6 +333,10 @@ def main():
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
             if args.command == 'confirm':
                 by_rule = values.get('mode') in BY_RULE and source is None and args.attestation is None
+                if values.get('delivery') == 'local' and (by_rule or relayed or values.get('mode') == 'assume'
+                                                          or args.attestation is not None):
+                    sys.exit('delivery: local needs a native human confirmation; relayed, by-rule, assume and '
+                             'attested confirmations deliver pr-only')
                 initial = re.match(r'no\b|$', values.get('confirmed', ''), re.I)
                 candidate_thread = bound_thread or (thread if initial else None)
                 proposed = confirm(args.card, original, args.words, sessions, today,
@@ -352,7 +357,7 @@ def main():
                                                 candidate_thread, provider_sessions=provider_sessions, consumed=consumed)
                     proposed = run_control.fields(proposed, {'confirmation-item': proof['item']})
                     candidate_thread = proof['thread']
-                    if (values.get('board') == 'local' and not values.get('delivery')
+                    if (values.get('board') == 'local' and values.get('delivery', '') in ('', 'local')
                             and values.get('mode') in ('full', 'direct')):
                         decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread})
                         receipt = {'binding': state_files.confirmation_binding(args.card, decision),

@@ -50,14 +50,20 @@ def state_fields(text, *, validate_authority=True):
                     raise ValueError(f'Duplicate {key} in card State')
                 if key == 'confirmed-by':
                     validate_confirmation_source(value)
-                elif value != 'pr-only':
-                    raise ValueError('Invalid delivery: expected pr-only')
+                elif value not in ('pr-only', 'local'):
+                    raise ValueError('Invalid delivery: expected pr-only or local')
             fields.setdefault(key, '' if value.startswith('<') else value)
     return fields
 
 
+def card_git(card, *args):
+    """Run a read-only Git query in the repository holding the card's `.scratch/<slug>/` folder."""
+    return subprocess.run(['git', *args], cwd=Path(card).resolve().parents[2], check=True, capture_output=True,
+                          text=True, timeout=5).stdout
+
+
 def local_checkout(card):
-    """Match the local board’s main checkout requirement, then require a commit and no remotes."""
+    """Match the local board’s main checkout requirement, then require a commit."""
     repo = Path(card).resolve().parents[2]
 
     def git(*args):
@@ -66,7 +72,15 @@ def local_checkout(card):
     try:
         return (git('rev-parse', '--show-toplevel', '--path-format=absolute', '--git-common-dir')
                 == f'{repo}\n{repo}/.git\n'
-                and bool(git('rev-parse', '--verify', 'HEAD^{commit}').strip()) and not git('remote'))
+                and bool(git('rev-parse', '--verify', 'HEAD^{commit}').strip()))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
+def remote_free(card):
+    """Whether the card's repository has no remotes, which only the automatic local route requires."""
+    try:
+        return not card_git(card, 'remote')
     except (OSError, subprocess.SubprocessError, ValueError):
         return False
 
@@ -83,7 +97,7 @@ def local_eligible(card, fields):
     if (not fields.get('confirmation-item') or not fields.get('intent-thread')
             or not re.fullmatch(r'\d{4}-\d\d-\d\d "\S+(?: \S+)*"', confirmed)
             or fields.get('mode') not in ('full', 'direct') or fields.get('board') != 'local'
-            or fields.get('delivery') or fields.get('confirmed-by') != 'human'):
+            or fields.get('delivery', '') not in ('', 'local') or fields.get('confirmed-by') != 'human'):
         return False
     try:
         datetime.date.fromisoformat(confirmed[:10])
@@ -91,13 +105,14 @@ def local_eligible(card, fields):
     except (OSError, ValueError):
         return False
     return (isinstance(receipt, dict) and receipt.get('binding') == confirmation_binding(card, fields)
-            and bool(re.fullmatch('[a-f0-9]{64}', str(receipt.get('challenge')))) and local_checkout(card))
+            and bool(re.fullmatch('[a-f0-9]{64}', str(receipt.get('challenge')))) and local_checkout(card)
+            and (fields.get('delivery') == 'local' or remote_free(card)))
 
 
 def local_probe(fields, card):
-    """The route survives a damaged result or failed reprobe until a successful GitHub probe."""
+    """An explicit local choice wins; an inferred route survives until a successful GitHub probe."""
     probe = fields.get('publish-probe', '')
-    if fields.get('publish-route') in ('pending-local', 'local'):
+    if fields.get('delivery') == 'local' or fields.get('publish-route') in ('pending-local', 'local'):
         return True
     if re.fullmatch(r'ok \S+ [\w.-]+/[\w.-]+', probe):
         return False

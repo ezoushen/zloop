@@ -204,10 +204,12 @@ python3 "<plugin_root>/scripts/publish_probe.py" "<card>"
 
 For a local run the probe requires the same main checkout as the local board
 (Git metadata at `<root>/.git`, excluding linked worktrees and separate Git directories),
-a committed HEAD and an empty Git remote list. It makes no network call. A missing
+a committed HEAD and either an empty Git remote list or a card that chooses `delivery: local`
+in its State. It makes no network call, even when `origin` is GitHub. A missing
 origin alone, an unsupported URL or a failed Git query cannot establish local delivery.
 On local success, save the local base commit before work starts and pass it as
-`--base <commit>` to the dispatch review handoff so it never queries GitHub.
+`--base <commit>` to the dispatch review handoff so it never queries GitHub. With remotes, that base is
+the local `main` commit, not `origin/main`.
 
 For GitHub it dry-runs the push of the workstream branch to `origin`, checks write permission on
 the GitHub repository, records `publish-probe:` on the card and exits 1 when it fails.

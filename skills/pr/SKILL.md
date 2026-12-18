@@ -29,7 +29,7 @@ before proceeding. Preserve artifacts used by the PR's claims.
 
 ### Delivery without a PR
 
-When the repository has no PR host, confirm delivery evidence as in step 1 and retain the
+When the repository has no PR host, or the card chose `delivery: local`, confirm delivery evidence as in step 1 and retain the
 local delivery report. Skip push, PR creation and the check watch. Do not merge.
 For an autopilot [local probe](../../standards/pr.md#probe-the-publish-route-first), pass the local base
 commit explicitly to `review_target.py --base <commit>` at review handoff. Add
