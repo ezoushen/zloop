@@ -108,6 +108,8 @@ def codex_source():
     try:
         catalog = json.loads(cache.read_text())
         source = f'listed in {cache} (fetched {catalog.get("fetched_at")})'
+        if not isinstance(catalog['models'], list):
+            raise TypeError('`models` is not a list')
         models = []
         for model in catalog['models']:
             successor = (model.get('upgrade') or {}).get('model')
@@ -436,9 +438,11 @@ def resolves(repo, user, target, config, hosts):
             elif real.exists():
                 copy.write_text(real.read_text())
         names = set()
-        for copy in layers:
+        for copy, real in layers.items():
             if copy.exists():
-                names |= set(json.loads(copy.read_text()).get('profiles', {}))
+                # The sibling layer is read through its own validation, so a file that is not an object is refused.
+                layer = config if real.resolve() == target else executor_config.read_executors(real)
+                names |= set(layer.get('profiles', {}))
         saved = {key: os.environ.pop(key) for key in ('ZLOOP_SESSION', 'ZLOOP_PROFILE') if key in os.environ}
         try:
             for host in hosts:
@@ -475,8 +479,10 @@ def holding_runs(repo, target):
             if state is None or state_files.state_fields(state['card_text']).get('terminal') in run_control.ENDED:
                 continue
             # dispatch_state.read refuses routes that are not an object; a receipt that is not one raises TypeError.
-            attempts = sorted(attempt for attempt, receipt in dispatch_state.read(card, state)['routes'].items()
-                              if str(target) in receipt['configuration'])
+            routes = dispatch_state.read(card, state)['routes']
+            if any(not isinstance(receipt['configuration'], dict) for receipt in routes.values()):
+                raise ValueError('a route receipt whose configuration is not an object')
+            attempts = sorted(attempt for attempt, receipt in routes.items() if str(target) in receipt['configuration'])
         except (OSError, ValueError, KeyError, TypeError) as error:
             attempts = [f'unreadable run state: {error}']
         if attempts:

@@ -142,7 +142,7 @@ class Detection(Fixture):
   "--list-models") printf '%s' '{PI_MODELS}';;
   *) echo null;;
 esac""")
-        for listed in (['gpt-new'], [{'slug': 'gpt-old', 'upgrade': 'gpt-new'}], 'gpt-new'):
+        for listed in (['gpt-new'], [{'slug': 'gpt-old', 'upgrade': 'gpt-new'}], 'gpt-new', '', {}):
             with self.subTest(models=listed):
                 (self.codex_home / 'models_cache.json').write_text(json.dumps({'models': listed}))
                 sources = self.detect()['sources']
@@ -390,6 +390,17 @@ class Apply(Fixture):
         self.assertIn("No configured route from 'claude' for model 'sol'", refused.stderr)
         self.assertEqual(self.apply(self.VALID, '--scope', 'user').returncode, 0)
 
+    def test_a_sibling_layer_that_is_not_an_object_is_unreadable_input(self):
+        # Rule: the other configuration layer is read through its validation, so a file that is not an object stops
+        # apply as unreadable input, not with a traceback.
+        (self.repo / '.zloop').mkdir()
+        (self.repo / '.zloop/executors.json').write_text('[]')
+        refused = self.apply(self.VALID, '--scope', 'user')
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn(str((self.repo / '.zloop/executors.json').resolve()), refused.stderr)
+        self.assertNotIn('Traceback', refused.stderr)
+        self.assertFalse(self.user.exists())
+
     def test_a_role_pool_that_no_named_host_can_reach_is_refused(self):
         # Rule: a configured pool must keep a candidate from each host named; a pool with none cannot launch there.
         codex_only = {'models': {'sol': {'description': 'x', 'roles': ['builder'],
@@ -473,11 +484,15 @@ class Apply(Fixture):
         card = self.managed_run()
         control, routes = card.with_name('autopilot-control.json'), card.with_name('dispatch-state.json')
         saved = json.loads(routes.read_text())
-        for case in ('no control record', 'routes not an object', 'null receipt'):
+        for case in ('no control record', 'routes not an object', 'null receipt', 'configuration []',
+                     'configuration ""'):
             with self.subTest(case=case):
                 if case == 'no control record':
                     kept = control.read_bytes()
                     control.unlink()
+                elif case.startswith('configuration'):
+                    receipt = dict(saved['routes']['a/1'], configuration=[] if case.endswith('[]') else '')
+                    routes.write_text(json.dumps(dict(saved, routes={'a/1': receipt})))
                 else:
                     broken = dict(saved, routes=[] if case == 'routes not an object' else {'a/1': None})
                     routes.write_text(json.dumps(broken))

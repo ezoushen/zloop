@@ -423,7 +423,7 @@ class Confirm(unittest.TestCase):
         env.update({'CLAUDE_CODE_SESSION_ID': 'claude-1'} if sessions is None else sessions)
         for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
             env.pop(name, None)
-        if thread:
+        if thread is not None:
             env['T3CODE_THREAD_ID'] = thread
         flags = ('--native', str(record), '--runtime', runtime) if flags is None else flags
         result = subprocess.run([sys.executable, '-B', str(COMMAND), 'confirm', str(path), '--words', words, *flags],
@@ -545,6 +545,10 @@ class Confirm(unittest.TestCase):
         text, error, path = self.native_confirm('Confirm the card', 'Confirm the card', card=kept, code=1,
                                                 thread='thread-1')
         self.assertEqual((text, error), (kept, refusal))
+        # An empty exported thread names no conversation either.
+        text, error, path = self.native_confirm('Confirm the card', 'Confirm the card', card=local, code=1,
+                                                thread='')
+        self.assertEqual((text, error), (local, refusal))
         text, _, path = self.native_confirm('Confirm the card', 'Confirm the card', card=local, thread='thread-1')
         self.assertIn('\nconfirmed-by: human\n', text)
         self.assertTrue(path.with_name('local-confirmation.json').exists())
