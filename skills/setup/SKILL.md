@@ -29,13 +29,14 @@ replays (`calibrate`, `calibration status`, `retro`, `replay`, `check`) follow t
 A direct, fully specified change needs no tour or repeated approval. Apply existing
 authorization and report its effective result.
 
-First look for `~/.config/zloop/executors.json` and `<project>/.zloop/executors.json`.
-When neither exists, follow the [refresh-executors procedure](../refresh-executors/SKILL.md)
-instead of the tour or [select the configuration flow](#select-the-configuration-flow):
-that is the first-time wizard. Follow it too when the user asks to set up or change which
-executors and models the configuration lists, rather than naming a field to `set` or `reset`.
-Its script, `scripts/refresh_executors.py`, is the validator every user or project write
-here goes through.
+Two requests follow the [refresh-executors procedure](../refresh-executors/SKILL.md)
+rather than the tour or the configuration flow. One is `/zloop:setup` with no arguments
+while neither `~/.config/zloop/executors.json` nor `<project>/.zloop/executors.json`
+exists: that is the first-time wizard. The other is a request to set up or change which
+executors and models the configuration lists, rather than naming a field to `set` or
+`reset`. A subcommand, a `--scope session` override or a question keeps its own path,
+configured or not. Its script, `scripts/refresh_executors.py`, is the validator every
+user or project write here goes through.
 
 ## Direct changes
 

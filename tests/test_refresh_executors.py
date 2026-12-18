@@ -135,6 +135,21 @@ class Detection(Fixture):
         self.assertEqual(sources['t3']['status'], 'unknown')
         self.assertIn('orchestrator_capabilities', sources['t3']['evidence'])
 
+    def test_an_unexpected_answer_shape_leaves_its_source_unread_without_stopping_detection(self):
+        # Rule: a cache or CLI answer of an unexpected shape makes that source unread with its reason; detection goes on.
+        self.stub_hosts()
+        self.stub('pi', f"""case "$*" in
+  "--list-models") printf '%s' '{PI_MODELS}';;
+  *) echo null;;
+esac""")
+        for listed in (['gpt-new'], [{'slug': 'gpt-old', 'upgrade': 'gpt-new'}], 'gpt-new'):
+            with self.subTest(models=listed):
+                (self.codex_home / 'models_cache.json').write_text(json.dumps({'models': listed}))
+                sources = self.detect()['sources']
+                self.assertIsNone(sources['codex']['models'])
+                self.assertIn('cannot read the Codex model cache', sources['codex']['models_evidence'])
+                self.assertEqual(sources['pi']['providers']['dgx']['status'], 'unknown')
+
     def test_opencode_models_are_read_only_from_a_server_that_already_answers(self):
         # Rule: `opencode models` talks to the background server, so it never runs while that server is down.
         self.stub_hosts(opencode_server=False)
@@ -279,6 +294,17 @@ class Propose(Fixture):
             self.assertEqual(set(definition), {'description', 'bindings'})
         self.assertFalse(self.user.exists())
 
+    def test_a_starter_description_names_each_source_once(self):
+        # Rule: two ids of one source under the same name add a binding each, but name that source once.
+        self.stub_hosts()
+        self.stub('opencode', '''case "$*" in
+  "service status") echo http://127.0.0.1:4096;;
+  "models") printf 'openai/gpt-new\\nopencode/gpt-new\\n';;
+esac''')
+        gpt_new = self.propose()['config']['models']['gpt-new']
+        self.assertEqual(len(gpt_new['bindings']), 3)
+        self.assertIn('detected through codex, opencode.', gpt_new['description'])
+
     def test_an_existing_config_gets_only_the_successor_renames(self):
         # Rule: a binding id its source has replaced is renamed; pins, roles and everything else stay as written.
         self.stub_hosts()
@@ -404,12 +430,29 @@ class Apply(Fixture):
         self.assertIn('a/1', refused.stderr)
         self.assertFalse(self.user.exists())
 
-    def test_a_symlinked_project_file_is_held_by_the_file_it_names(self):
-        # Rule: receipts record resolved paths, so the guard compares the resolved target, and a write keeps the link.
+    def symlinked_project(self):
         real = self.write(self.root / 'shared/executors.json', {})
         link = self.repo / '.zloop/executors.json'
         link.parent.mkdir()
         link.symlink_to(real)
+        return real, link
+
+    def test_a_symlinked_project_file_is_validated_and_written_through_the_link(self):
+        # Rule: the proposal stands in for the file the link names, so an unresolvable one is refused, and a write
+        # replaces that file and keeps the link.
+        real, link = self.symlinked_project()
+        base = hashlib.sha256(real.read_bytes()).hexdigest()
+        refused = self.apply({'agents': {'reviewer': {'model': 'does-not-exist'}}}, '--write', '--base-sha256', base)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("Unknown model definition 'does-not-exist'", refused.stderr)
+        self.assertEqual(json.loads(real.read_text()), {})
+        self.apply(self.VALID, '--write', '--base-sha256', base, check=True)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(json.loads(real.read_text()), self.VALID)
+
+    def test_a_symlinked_project_file_is_held_by_the_file_it_names(self):
+        # Rule: receipts record resolved paths, so the guard compares the resolved target.
+        real, _ = self.symlinked_project()
         self.managed_run()
         refused = self.apply(self.VALID, '--write', '--base-sha256', hashlib.sha256(real.read_bytes()).hexdigest())
         self.assertEqual(refused.returncode, 1)
@@ -423,6 +466,28 @@ class Apply(Fixture):
         self.assertEqual(refused.returncode, 1)
         self.assertIn('unreadable run state', refused.stderr)
         self.assertFalse(self.user.exists())
+
+    def test_a_managed_run_whose_state_is_missing_or_malformed_holds_the_target(self):
+        # Rule: only a legacy card is skipped; a managed card without its control record, or with dispatch state of an
+        # unexpected shape, may hold receipts, so it stops the write.
+        card = self.managed_run()
+        control, routes = card.with_name('autopilot-control.json'), card.with_name('dispatch-state.json')
+        saved = json.loads(routes.read_text())
+        for case in ('no control record', 'routes not an object', 'null receipt'):
+            with self.subTest(case=case):
+                if case == 'no control record':
+                    kept = control.read_bytes()
+                    control.unlink()
+                else:
+                    broken = dict(saved, routes=[] if case == 'routes not an object' else {'a/1': None})
+                    routes.write_text(json.dumps(broken))
+                refused = self.apply(self.VALID, '--write', '--base-sha256', 'absent')
+                self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertIn('unreadable run state', refused.stderr)
+                self.assertNotIn('Traceback', refused.stderr)
+                self.assertFalse(self.user.exists())
+                if case == 'no control record':
+                    control.write_bytes(kept)
 
     def test_an_ended_run_no_longer_holds_the_target(self):
         # Rule: only a run that has ended (delivered or merged) releases its receipts.

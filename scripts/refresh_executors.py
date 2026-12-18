@@ -107,17 +107,18 @@ def codex_source():
     cache = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'models_cache.json'
     try:
         catalog = json.loads(cache.read_text())
-        listed = catalog['models']
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        source = f'listed in {cache} (fetched {catalog.get("fetched_at")})'
+        models = []
+        for model in catalog['models']:
+            successor = (model.get('upgrade') or {}).get('model')
+            extra = {'successor': successor} if successor else {}
+            models.append(item(model['slug'], status, source,
+                               current=model.get('visibility') == 'list' and not successor,
+                               label=model.get('display_name') or model['slug'], **extra))
+    # AttributeError: an entry or its `upgrade` that is not an object.
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         return dict(status=status, evidence=evidence, models=None,
                     models_evidence=f'cannot read the Codex model cache {cache}: {error}')
-    source = f'listed in {cache} (fetched {catalog.get("fetched_at")})'
-    models = []
-    for model in listed:
-        successor = (model.get('upgrade') or {}).get('model')
-        extra = {'successor': successor} if successor else {}
-        models.append(item(model['slug'], status, source, current=model.get('visibility') == 'list' and not successor,
-                           label=model.get('display_name') or model['slug'], **extra))
     return dict(status=status, evidence=evidence, models=judged(models, status, evidence), complete=True)
 
 
@@ -146,6 +147,8 @@ def pi_auth(provider):
     try:
         answer = json.loads(process.stdout)
     except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
         answer = {}
     shown = f'`{" ".join(argv)}` answered {answer.get("status")!r}'
     if answer.get('status') == 'ready':
@@ -371,6 +374,7 @@ def starter(sources):
         entry = found.setdefault(name, dict(label=model.get('label') or model['id'], via=[], bindings=[]))
         if binding not in entry['bindings']:
             entry['bindings'].append(binding)
+        if via not in entry['via']:
             entry['via'].append(via)
 
     for runtime in HOSTS:
@@ -426,7 +430,8 @@ def resolves(repo, user, target, config, hosts):
         layers = {scratch / 'user.json': user, scratch / 'repo/.zloop/executors.json': project}
         for copy, real in layers.items():
             copy.parent.mkdir(parents=True, exist_ok=True)
-            if real == target:
+            # The target is resolved, so a symlinked layer matches it only once resolved too.
+            if real.resolve() == target:
                 copy.write_text(json.dumps(config))
             elif real.exists():
                 copy.write_text(real.read_text())
@@ -465,17 +470,13 @@ def holding_runs(repo, target):
     import run_control
     held = []
     for card in run_control.cards(repo):
-        if not run_control.location(card).exists():
-            continue
         try:
-            state = run_control.read(card)
-            terminal = state_files.state_fields(state['card_text']).get('terminal') if state else ''
-            if terminal in run_control.ENDED:
+            state = run_control.read(card)  # None for a legacy card; a managed one without its record raises.
+            if state is None or state_files.state_fields(state['card_text']).get('terminal') in run_control.ENDED:
                 continue
-            path = dispatch_state.location(card)
-            routes = json.loads(path.read_text())['routes'] if path.exists() else {}
-            attempts = sorted(attempt for attempt, receipt in routes.items()
-                              if str(target) in (receipt.get('configuration') or {}))
+            # dispatch_state.read refuses routes that are not an object; a receipt that is not one raises TypeError.
+            attempts = sorted(attempt for attempt, receipt in dispatch_state.read(card, state)['routes'].items()
+                              if str(target) in receipt['configuration'])
         except (OSError, ValueError, KeyError, TypeError) as error:
             attempts = [f'unreadable run state: {error}']
         if attempts:

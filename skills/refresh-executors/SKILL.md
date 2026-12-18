@@ -24,17 +24,20 @@ canonical project checkout, as for `agent_models.py`.
 
 ## Detect
 
-1. In a T3-hosted session, call `orchestrator_capabilities` with no `search`. Then call it with a `search` for each
-   configured T3 binding id and each model id another source lists that the answer lacks. Keep searching until the
-   answers add no new model. Save the answers in a scratch file as a JSON list of
+1. In a T3-hosted session, call `orchestrator_capabilities` with no `search`, then with a `search` for each
+   configured T3 binding id the answer lacks. Save the answers in a scratch file as a JSON list of
    `{"search": <text or null>, "answer": <the result>}`. Outside T3 there is no such list: T3 reports `unknown`, so
    say so.
-2. Run `detect --repo <project> [--t3-catalog <file>] --save`. It checks the claude, codex, pi and opencode CLIs
-   (sign-in and each one's own model list), the T3 catalog, each local backend's health URL and the Herdr session.
-   It runs nothing that refreshes a credential or a catalog, repairs, or starts a server. `--save` replaces only the
-   snapshot under `$XDG_STATE_HOME/zloop/`, after comparing with the snapshot it replaces.
-3. Show the user each source's status and evidence. Then show every configured binding that is not `available`, and
-   the changes since the last snapshot. Herdr reports only whether this is a Herdr session; it lists no models.
+2. Run `detect --repo <project> [--t3-catalog <file>]`. It checks the claude, codex, pi and opencode CLIs (sign-in
+   and each one's own model list), the T3 catalog, each local backend's health URL and the Herdr session. It runs
+   nothing that refreshes a credential or a catalog, repairs, or starts a server. When a T3 provider's list is not
+   `complete` and another source lists a model id it lacks, search for that id, add the answer to the file and run
+   `detect` again, until the answers add no new model.
+3. Run it once more with `--save`. That replaces only the snapshot under `$XDG_STATE_HOME/zloop/`, after comparing
+   with the snapshot it replaces.
+4. Show the user each source's status and evidence. Then show every configured binding that is not `available` or
+   that names a `successor`, and the changes since the last snapshot. Herdr reports only whether this is a Herdr
+   session; it lists no models.
 
 Detection is advisory. Never remove or change a pin, binding, provider or transport because a probe reports it
 `unavailable` or `unknown`. A pinned model that disappears or a provider that signs out keeps its pin; the snapshot
@@ -50,7 +53,8 @@ with `/zloop:setup`.
 
 With no executors.json in either layer, `propose --repo <project> [--t3-catalog <file>]` prints a starter. It lists
 each available current model under its own id, with one entry per id across sources and a binding for each source.
-It has no roles, thinking, pins or transports.
+It has no roles, thinking, pins or transports. It has no local models either: a model a local backend serves names
+that backend, whose `capacity` entry detection reports but never creates. Ask whether to add one.
 
 1. Research the starter's models from the providers' official documentation, following the
    [research procedure](../research/SKILL.md). Cite the source of every claim about a model's strengths, limits,
@@ -82,8 +86,9 @@ reported, not offered as an edit.
    runs zloop in.
 2. `apply` checks the file against the schema. It then resolves every agent, job and profile through
    `agent_models.py` from each host, with the proposal in place of the target layer; a pool with no candidate that
-   can launch there is refused. A single pin whose provider's allowance is critical right now is refused too; that
-   passes once the allowance recovers. Last, it looks for a managed run of this project that is not delivered or
+   can launch there is refused. A pin, or a pool whose every candidate is on a provider whose allowance is critical
+   right now, is refused too; that passes once the allowance recovers. Local health URLs are not checked here:
+   detection reports a backend that does not answer. Last, it looks for a managed run of this project that is not delivered or
    merged and holds a route receipt over the target. Writing would change the configuration hash such a receipt
    carries, so its launches would be refused. A refusal exits 1 with its reason; show it, then fix the proposal with
    the user or stop. Without `--write` such a run shows as `blocked`. `apply` sees only this project's runs, and
