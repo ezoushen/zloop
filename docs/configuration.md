@@ -27,11 +27,22 @@ The command prepares the isolated validator environment when needed, validates t
 configuration and reports where it was saved. Names and model controls must exist in
 the target runtime or T3 provider; validation does not prove that a live delegate can run.
 
+## Detect what this machine can run
+
+`/zloop:refresh-executors` checks the installed claude, codex, pi and opencode CLIs, T3's providers (from a
+T3-hosted session), local backends and Herdr, and reports each model as available, unavailable or unknown with its
+evidence. It changes nothing it checks. With no `executors.json` it drafts a starter from what it found and proposes
+roles from the providers' documentation; later runs apply renamed model ids and ask about every other change. It
+writes `~/.config/zloop/executors.json` (user scope) unless `<project>/.zloop/executors.json` exists, which it
+writes instead; `--scope user|project` chooses either. Each write shows its diff first, and none happens while a
+managed run of the project depends on the file. `/zloop:setup` with no arguments starts the same wizard when no
+configuration exists. Detection is advisory: a model that stops answering keeps its pins.
+
 ## Scope, models and pools
 
-Project scope is the default. Add `--scope user` for personal defaults shared across
-projects, or `--scope session` for temporary overrides that survive resume. Changing
-models never changes the main session.
+For `/zloop:setup` edits, project scope is the default. Add `--scope user` for personal
+defaults shared across projects, or `--scope session` for temporary overrides that survive
+resume. Changing models never changes the main session.
 
 Define each model once under `models` with a task-fit `description`, ordered
 `bindings`, optional shared bounded `thinking` (`{"default":"medium","allowed":["medium","high"]}`),

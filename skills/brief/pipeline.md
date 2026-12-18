@@ -37,11 +37,11 @@ For a progress snapshot of the active task or a named workstream, use
 [/zloop:brief](SKILL.md); `/zloop:brief map` shows this map. When an
 explanation loses you, `/zloop:huh` backs up to what you missed and re-pitches it.
 
-Configuration is optional and separate from the delivery phases. Use
-[/zloop:setup](../setup/SKILL.md) to understand the current setup and update it
-at user, project or session scope, or name the setting directly;
-see [configuration examples](../../runtime/config/executors.md). Existing native behavior
-continues without configuration. Setup does not start workers or change review gates.
+Configuration is optional and outside the delivery phases; native work needs none.
+[/zloop:setup](../setup/SKILL.md) explains the setup and edits it at user, project or
+session scope, or one named setting; [/zloop:refresh-executors](../refresh-executors/SKILL.md)
+builds it from what this machine runs ([examples](../../runtime/config/executors.md)).
+Neither starts workers nor alters review gates.
 
 Optional [workflow decisions](../../runtime/decisions/phases.md) use a shared backend only
 at explicitly enabled checkpoints. Worker selection chooses within the allowed pool;

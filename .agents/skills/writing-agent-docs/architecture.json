@@ -38,6 +38,9 @@
    "setup"
   ],
   [
+   "refresh-executors"
+  ],
+  [
    "diagnose",
    "research",
    "prototype",
@@ -252,6 +255,11 @@
     "skills/setup/**/*.md"
    ]
   },
+  "refresh-executors": {
+   "docs": [
+    "skills/refresh-executors/**/*.md"
+   ]
+  },
   "resources": {
    "docs": [
     "runtime/resources/**/*.md"
@@ -294,6 +302,7 @@
    "code": [
     "scripts/agent_models.py",
     "scripts/outcomes.py",
+    "scripts/refresh_executors.py",
     "scripts/seatbelt.py",
     "scripts/t3_preflight.py"
    ]
