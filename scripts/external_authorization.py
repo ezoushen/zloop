@@ -82,11 +82,12 @@ def ask(operation, *args):
 
 
 def opened(answer, now):
-    """The open answer's (id, issued_at, expires_at, notified): issued by now, live, and within MAX_TTL of both."""
+    """The open answer's (id, issued_at, expires_at, notified): issued by now, live, and lasting at most MAX_TTL from
+    issue, so it never outlasts now + MAX_TTL."""
     request, issued, expires = answer.get('id'), answer.get('issued_at'), answer.get('expires_at')
     if (not isinstance(request, str) or not REQUEST.fullmatch(request) or type(issued) is not int
             or type(expires) is not int or not issued < expires <= issued + MAX_TTL or expires <= now
-            or issued > now or expires > now + MAX_TTL
+            or issued > now
             or type(answer.get('reused')) is not bool or type(answer.get('notified')) is not bool):
         raise Unavailable('malformed open answer')
     try:

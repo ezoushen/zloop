@@ -247,7 +247,8 @@ def pack_handoff(card):
 
 def verify_handoff(card):
     """Compare the workstream with its `handoff.json`: ok only when the revision matches and no file is changed,
-    missing or extra; a deleted card is missing and stale. A manifest the handoff schema refuses, or a path outside
+    missing or extra. A deleted legacy card is missing and stale (a managed card's revision comes from its control
+    record, so a deleted one is only missing). A manifest the handoff schema refuses, or a path outside
     the handoff scope, is an invalid manifest."""
     try:
         manifest = json.loads(Path(card).with_name(HANDOFF_NAME).read_bytes())

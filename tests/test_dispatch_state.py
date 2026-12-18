@@ -295,7 +295,7 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
 
     def test_cd_after_or_or_pipe_leaves_the_directory_unknown(self):
         # Rule: a cd joined by || may not run, and one in a pipeline runs in a subshell, so neither fixes the directory
-        # of the && step after it; the ticket must then declare its Test file and plan refuses it.
+        # of the && step after it: the directory is unknown, so plan refuses the command even with a declared Test file.
         freeze = support.load_script('acceptance_freeze.py', 'acceptance_freeze_or')
         for command in ('true || cd tests && pytest test_x.py', 'true | cd tests && pytest test_x.py'):
             with self.subTest(command=command):
@@ -305,8 +305,8 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
                          [(['true'], ''), (['pytest', 'test_x.py'], 'tests')])
         self.assertEqual(list(freeze.commands_with_directory('(true || cd a) && cd tests && pytest test_x.py', 1)),
                          [(['true'], ''), (['pytest', 'test_x.py'], 'tests')])
-        ticket, _, _ = self.frozen_ticket('      Verify (code): `true || cd tests && pytest test_value.py`\n',
-                                          planned=False)
+        ticket, _, _ = self.frozen_ticket('      Verify (code): `true || cd tests && pytest test_value.py`\n'
+                                          '      Test file: tests/test_value.py\n', planned=False)
         with self.assertRaisesRegex(ValueError, 'criterion 1: cannot resolve the working directory'):
             self.plan()
 

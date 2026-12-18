@@ -129,8 +129,9 @@ class Transport(ServiceCase):
                      'card_too_long detail', 'unavailable later', ''):
             with self.subTest(text=text):
                 self.fake.failure = ('tool', text)
-                with self.assertRaises(authorizer_transport.Unavailable):
+                with self.assertRaises(authorizer_transport.Unavailable) as raised:
                     self.service.decision('0' * 32, FIELDS)
+                self.assertIn('answered an unknown error', str(raised.exception))
 
     def test_unusable_ca_at_call_time_is_unavailable(self):
         config = authorizer_transport.load_config()
@@ -180,7 +181,7 @@ class Configuration(ServiceCase):
             'uppercase token': lambda: token.write_text(self.fake.token.upper()),
             'short token': lambda: token.write_text(self.fake.token[:63]),
             'two newlines': lambda: token.write_text(self.fake.token + '\n\n'),
-            'relative ca': config(ca='authorizer-ca.pem'),
+            'relative ca': config(ca=os.path.relpath(self.fake.ca_path)),
             'extra key': config(proxy='https://elsewhere'),
             'not an object': lambda: self.config.write_text('[]'),
         }
