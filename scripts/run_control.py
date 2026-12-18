@@ -493,7 +493,7 @@ def typed_take_over(card, state, source, ended, grant_merge):
     asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
     try:
         proof = user_source(source['native'], source['runtime'], sessions(state['card_text']), 'resume', after)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
         detail = str(error) if type(error) is ValueError else 'the native record is unreadable'
         raise human_intent.WaitingOnUser(f'{detail}. The user types `{asks}` in a session this run binds; pass that '
                                          "session's record as --native with its --runtime") from None

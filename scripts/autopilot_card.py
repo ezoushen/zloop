@@ -469,7 +469,7 @@ def main(argv=None):
                         item, challenge, candidate_thread = proof['item'], proof['challenge'], proof['thread']
                         hosted = True
                     else:
-                        hosted = candidate_thread is not None and candidate_thread == thread
+                        hosted = bool(candidate_thread) and candidate_thread == thread
                         if values.get('delivery') == 'local' and not hosted:
                             sys.exit('delivery: local binds its receipt to the T3 conversation hosting the session, and '
                                      'the card names none that hosts this one: confirm from a session that '

@@ -484,6 +484,15 @@ class RunControl(unittest.TestCase):
         self.assertEqual(resumed['events'][-1]['source']['origin'], 'unverified')
         self.control.require_active(self.card)
 
+    def test_an_empty_native_record_waits_on_the_user_instead_of_failing(self):
+        # Rule: a native record that cannot be read is no take-over; the run waits on the user's typed command.
+        self.control.adopt(self.card, 'confirmed run')
+        empty = self.root / 'empty.jsonl'
+        empty.write_text('')
+        with self.assertRaisesRegex(self.control.human_intent.WaitingOnUser, 'the native record is unreadable'):
+            self.resume(empty, 1, runtime='pi')
+        self.assertEqual(self.control.read(self.card)['revision'], 1)
+
     def test_a_typed_take_over_changes_one_run_once(self):
         self.control.adopt(self.card, 'confirmed run')
         host = {'kind': 'host', 'reference': 'report'}
