@@ -513,7 +513,9 @@ class RunControl(unittest.TestCase):
         huge.write_text(''.join(json.dumps(row) + '\n' for row in rows))
         empty = self.root / 'empty.jsonl'
         empty.write_text('')
-        for name, native in (('empty', empty), ('huge timestamp', huge)):
+        dangling = self.root / 'dangling.jsonl'
+        dangling.write_text(huge.read_text().replace('"parentId": null', '"parentId": "missing"'))
+        for name, native in (('empty', empty), ('huge timestamp', huge), ('dangling parent', dangling)):
             with self.subTest(record=name):
                 result = subprocess.run([sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), 'pause',
                                          str(self.card), '--native', str(native), '--runtime', 'pi',
@@ -521,6 +523,37 @@ class RunControl(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual((result.returncode, result.stderr), (2, 'the native record is unreadable\n'))
                 self.assertEqual(self.control.read(self.card)['revision'], 1)
+
+    def test_pause_after_a_user_decision_fails_closed_on_an_unreadable_older_row(self):
+        # Rule: a pause the record cannot prove after the run's last user decision changes nothing and exits with the
+        # record's reason, even when an older pause the run already passed is readable.
+        broken = {'huge timestamp': {'timestamp': 10 ** 400}, 'null message': {'message': None},
+                  'non-iterable content': {'message': {'role': 'user', 'content': 5}}}
+        for name, fields in broken.items():
+            with self.subTest(row=name):
+                self.card = support.run_card(self.root / name / 'autopilot.md', phase='align',
+                                             **{'intent-thread': 'host-1'})
+                self.control.adopt(self.card, 'confirmed run')
+                time.sleep(0.05)
+                stamp = lambda at: datetime.datetime.fromtimestamp(at, datetime.timezone.utc).isoformat()
+                message = lambda text: {'role': 'user', 'content': [{'type': 'text', 'text': text}]}
+                rows = [{'type': 'session', 'id': 'host-1'},
+                        dict({'type': 'message', 'id': 'u0', 'parentId': None, 'timestamp': stamp(time.time() - 60),
+                              'message': message('hello')}, **fields),
+                        {'type': 'message', 'id': 'u1', 'parentId': 'u0', 'timestamp': stamp(time.time() - 0.02),
+                         'message': message('autopilot --pause')},
+                        {'type': 'message', 'id': 'u2', 'parentId': 'u1', 'timestamp': stamp(time.time()),
+                         'message': message('autopilot --take-over')}]
+                native = self.root / name / 'native.jsonl'
+                native.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+                self.assertEqual(self.resume(native, 1, runtime='pi')['revision'], 2)
+                result = subprocess.run([sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), 'pause',
+                                         str(self.card), '--native', str(native), '--runtime', 'pi',
+                                         '--expect', '2', '--request-id', 'pause', '--reason', 'user took control'],
+                                        capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stderr), (2, 'the native record is unreadable\n'))
+                self.assertEqual(self.control.read(self.card)['revision'], 2)
+                self.control.require_active(self.card)
 
     def test_a_typed_take_over_changes_one_run_once(self):
         self.control.adopt(self.card, 'confirmed run')
