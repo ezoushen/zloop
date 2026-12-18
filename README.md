@@ -1,3 +1,5 @@
+<img src="assets/zloop.svg" width="96" height="96" alt="">
+
 # zloop
 
 One workflow for Claude Code, Codex, Pi and OpenCode: **align → refine → dispatch → review → PR**.

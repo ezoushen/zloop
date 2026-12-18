@@ -2,5 +2,9 @@
   "name": "zloop",
   "version": "0.3.0",
   "skills": "./skills/",
-  "hooks": "./hosts/codex/hooks.json"
+  "hooks": "./hosts/codex/hooks.json",
+  "interface": {
+    "composerIcon": "./assets/zloop.svg",
+    "logo": "./assets/zloop.svg"
+  }
 }
