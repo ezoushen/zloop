@@ -250,6 +250,7 @@ class Gate(ServiceCase):
         support.run_card(self.card, mode='full', phase='align', confirmed='no',
                          **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
         self.record = self.card.with_name('authorizations.json')
+        self.post = authorizer_transport.post
 
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -407,7 +408,7 @@ class Gate(ServiceCase):
         self.fake.failure = None
         self.blocked('authorization request ')
         record = self.record.read_bytes()
-        for code in ('invalid_arguments', 'unknown_request'):
+        for code in ('invalid_arguments',):
             with self.subTest(code=code, call='decision'):
                 self.fake.failure = ('tool', code)
                 self.blocked(f'the authorization service refused the call ({code})')
@@ -431,6 +432,81 @@ class Gate(ServiceCase):
             self.assertIn("breaks the service's field rules; nothing was sent", str(raised.exception))
         self.assertEqual(len(self.fake.calls), calls)
         self.assertEqual(self.record.read_bytes(), record)
+
+    def test_unknown_request_voids_and_reopens(self):
+        fields = self.fields()
+        self.blocked('authorization request ')
+        request = self.latest()
+        self.fake.requests.clear()  # The service lost its state: it no longer knows the request.
+        self.fake.state.clear()
+        err = self.blocked(f'authorization request {request} is void')
+        self.assertNotIn('refused', err)
+        self.assertNotIn('rejected', err)
+        self.assertEqual(self.requests()[request]['status'], 'void')
+        self.assertEqual(self.fake.calls[-1], ('decision', dict(fields, request=request)))
+        self.blocked('authorization request ')
+        reopened = self.latest()
+        self.assertNotEqual(reopened, request)
+        self.assertEqual(self.fake.calls[-1], ('open', dict(fields, ttl=3600)))
+        self.blocked(f'{reopened} is still pending')
+        self.fake.approve(reopened)
+        self.assertEqual(self.confirm()[0], 0)
+        sent = [arguments.get('request') for name, arguments in self.fake.calls if name == 'decision']
+        self.assertEqual(sent.count(request), 1)
+        self.assertEqual(self.requests()[request]['status'], 'void')
+
+    def test_lost_approval_is_recovered_once(self):
+        fields = self.fields()
+        self.blocked('authorization request ')
+        request = self.latest()
+        statement = 'cd' * 32
+        self.fake.approve(request, statement)
+        with patch.object(authorizer_transport, 'post', side_effect=lambda *args: self.lose(*args)):
+            self.blocked('authorization service unavailable')  # The service consumed it; the answer was lost.
+        self.assertEqual(self.fake.state[request], 'consumed')
+        self.assertEqual(self.requests()[request]['status'], 'pending')
+        original = self.card.read_bytes()
+        code, _, err = self.confirm()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.fake.calls[-1], ('decision', dict(fields, request=request)))
+        self.assertEqual(state_files.state_fields(self.card.read_text())['confirmed-by'],
+                         f'authorized({request}:{statement}:account-only:human-presence-unproved)')
+        stored = self.requests()[request]
+        self.assertEqual((stored['status'], stored['statement']), ('consumed', statement))
+        self.card.write_bytes(original)
+        self.blocked('authorization request ')
+        self.assertNotEqual(self.latest(), request)
+        self.assertEqual(self.card.read_bytes(), original)
+
+    def lose(self, config, payload, session, deadline):
+        """Deliver the call but drop the tool result, as a client timeout after the service answered would."""
+        answer = self.post(config, payload, session, deadline)
+        if payload.get('method') == 'tools/call':
+            raise authorizer_transport.Unavailable('the authorization service timed out')
+        return answer
+
+    def test_recheck_results_at_decision(self):
+        for decision in ('invalidated', 'revoked'):
+            with self.subTest(decision=decision):
+                self.blocked('authorization request ')
+                request = self.latest()
+                self.fake.approve(request)
+                with patch.object(authorizer_transport, 'post', side_effect=lambda *args: self.lose(*args)):
+                    self.blocked('authorization service unavailable')
+                self.fake.state[request] = decision  # The re-check of the consumed statement failed.
+                self.blocked(f'{request} was {decision}; the gate is blocked')
+                self.assertEqual(self.requests()[request]['status'], decision)
+        with self.subTest(decision='unavailable'):
+            self.blocked('authorization request ')
+            request = self.latest()
+            self.fake.approve(request)
+            record = self.record.read_bytes()
+            self.fake.failure = ('tool', 'unavailable')
+            self.blocked('authorization service unavailable')
+            self.assertEqual(self.record.read_bytes(), record)
+            self.fake.failure = None
+            self.assertEqual(self.confirm()[0], 0)
+            self.assertEqual([arguments['request'] for name, arguments in self.fake.calls[-2:]], [request, request])
 
     def test_unnotified_request_is_reopened(self):
         self.fake.notified = False

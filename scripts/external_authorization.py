@@ -6,12 +6,17 @@
 
 A gate opens one request for its exact scope (action, run, card, revision, target) and waits, naming the request id.
 On a later run it asks for that request's decision with the scope it is about to change: only an `approved` decision
-from an account-only origin advances, once per request and once per statement. `pending` keeps waiting. The final
-decisions `expired`, `revoked` and `invalidated` stop the gate, and `consumed` (a replay), `mismatch` and `rejected`
-refuse it; each is recorded as the request's status, and the next run opens a new request. An unavailable service, a
-timeout or an unreadable answer changes nothing, so the next run retries the same request. A refused call (HTTP 401,
-`invalid_arguments`, `unknown_request`, `card_too_long`) and a scope outside the service's field rules also change
-nothing; the latter sends nothing. `authorizer_transport.py` carries the calls.
+from an account-only origin advances, once per request and once per statement. A `consumed` decision advances the
+same way only as this client's own approval whose answer was lost: the request is still pending here and has not
+advanced the gate, its statement is recorded here for no request, the local clock is before its `expires_at`, and the
+origin is account-only without proved human presence; any other `consumed` is a replay. `pending` keeps waiting. The
+final decisions `expired`, `revoked` and `invalidated` stop the gate, and a replay, `mismatch` and `rejected` refuse
+it; each is recorded as the request's status, and the next run opens a new request. The tool error `unknown_request`
+at `decision` marks the request `void`: the service no longer knows it, and the next run opens a new request with the
+same fields. An unavailable service, a timeout or an unreadable answer changes nothing, so the next run retries the
+same request. Any other refused call (HTTP 401, `invalid_arguments`, `card_too_long`, `unknown_request` at `open`) and
+a scope outside the service's field rules also change nothing; the latter sends nothing. `authorizer_transport.py`
+carries the calls.
 """
 import argparse
 from datetime import datetime, timezone
@@ -90,9 +95,18 @@ def decided(answer, request):
     if answer.get('request') != request or kind not in ('approved', 'pending', *STOP, *REFUSE):
         raise Unavailable('malformed decision answer')
     statement = answer.get('statement')
-    if kind == 'approved' and (not isinstance(statement, str) or not STATEMENT.fullmatch(statement)):
+    if kind in ('approved', 'consumed') and (not isinstance(statement, str) or not STATEMENT.fullmatch(statement)
+                                             or not {'origin', 'human_presence_proved'} <= set(answer)):
         raise Unavailable('malformed decision answer')
     return kind, statement
+
+
+def lost_approval(entry, answer, requests, now):
+    """Whether a `consumed` answer is this client's own approval whose `approved` answer never arrived."""
+    return (entry['status'] == 'pending' and entry['statement'] is None and entry['consumed_at'] is None
+            and all(other['statement'] != answer['statement'] for other in requests.values())
+            and now < entry['expires_at']
+            and answer['origin'] == ORIGIN and answer['human_presence_proved'] is False)
 
 
 def text(value):
@@ -159,7 +173,17 @@ def authorized(card, action, revision, *, run, target=None, service=None):
                         entry.update(issued_at=answer[1], expires_at=answer[2], notified=answer[3])
                         save()
                 if replacement is None and time.time() < entry['expires_at']:
-                    answer = ask(service.decision, request, fields)
+                    try:
+                        answer = ask(service.decision, request, fields)
+                    except authorizer_transport.Refused as error:
+                        if error.code != 'unknown_request':
+                            raise
+                        entry['status'] = 'void'
+                        save()
+                        raise human_intent.WaitingOnUser(
+                            f'authorization request {request} is void: the authorization service does not know it '
+                            '(unknown_request); the gate stays blocked; run the same command to open a new request '
+                            'for the same fields') from None
                     kind, statement = decided(answer, request)
                     if kind == 'pending':
                         raise human_intent.WaitingOnUser(f'authorization request {request} is still pending')
@@ -168,7 +192,8 @@ def authorized(card, action, revision, *, run, target=None, service=None):
                         save()
                         raise human_intent.WaitingOnUser(f'authorization request {request} was {kind}; the gate is '
                                                          'blocked; run the same command to open a new request')
-                    if kind in REFUSE:
+                    if kind in REFUSE and not (kind == 'consumed'
+                                               and lost_approval(entry, answer, requests, time.time())):
                         entry['status'] = REFUSE[kind]
                         save()
                         reason = {'consumed': 'was already consumed (a replay)', 'mismatch': 'does not match this '

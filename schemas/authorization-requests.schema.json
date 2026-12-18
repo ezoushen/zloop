@@ -36,7 +36,7 @@
         "issued_at": {"$ref": "#/$defs/time"},
         "expires_at": {"$ref": "#/$defs/time"},
         "status": {"enum": ["pending", "consumed", "rejected", "expired", "revoked", "invalidated", "replayed",
-                            "mismatch"]},
+                            "mismatch", "void"]},
         "notified": {"type": "boolean"},
         "statement": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/identifier"}]},
         "origin": {"enum": [null, "account-only"]},
