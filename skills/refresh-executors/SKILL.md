@@ -59,8 +59,9 @@ It has no roles, thinking, pins or transports.
    `roles`. Leave a role out where no cited source supports it, and say so. Show the draft as one table of model,
    roles, description and sources.
 3. Ask which models to keep and which roles to change. Change only what the user names; everything else stays as
-   drafted. A starter only covers the host it resolves from. When the user runs zloop in several hosts, ask whether
-   to add `transports` so cross-runtime bindings can be reached.
+   drafted. Every role pool must keep a candidate on each host the user runs zloop in, and a model bound only to
+   another runtime reaches that host only through `transports`. When the user runs several hosts, ask whether to add
+   them.
 
 ## Refresh an existing configuration
 
@@ -80,11 +81,14 @@ reported, not offered as an edit.
    `apply --repo <project> --proposal <file> --host <host>`, with the current host and each other host the user
    runs zloop in.
 2. `apply` checks the file against the schema. It then resolves every agent, job and profile through
-   `agent_models.py` from each host, with the proposal in place of the target layer. Last, it looks for a managed
-   run of the project that has not ended and holds a route receipt over the target. Writing would change the
-   configuration hash such a receipt carries, so its launches would be refused. A refusal exits 1 with its reason;
-   show the reason, then fix the proposal with the user or stop. A run is reported as `blocked`: the write waits
-   until that run ends.
+   `agent_models.py` from each host, with the proposal in place of the target layer; a pool with no candidate that
+   can launch there is refused. A single pin whose provider's allowance is critical right now is refused too; that
+   passes once the allowance recovers. Last, it looks for a managed run of this project that is not delivered or
+   merged and holds a route receipt over the target. Writing would change the configuration hash such a receipt
+   carries, so its launches would be refused. A refusal exits 1 with its reason; show it, then fix the proposal with
+   the user or stop. Without `--write` such a run shows as `blocked`. `apply` sees only this project's runs, and
+   every receipt also carries the user file: before a user-scope write, ask whether a managed run in another
+   project is under way.
 3. Show the diff. After the user confirms, run the same command with `--write --base-sha256 <the base_sha256 shown>`.
    It replaces the file atomically and writes no backup. If the file has changed since, it refuses; show the new diff.
 4. Report the saved path, and show the effective pools with the setup command's read-only inspection.

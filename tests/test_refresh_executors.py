@@ -217,6 +217,20 @@ class Snapshot(Fixture):
         self.assertEqual(json.loads((self.state / 'zloop/executors-detection.json').read_text())['detected_at'],
                          first['detected_at'])
 
+    def test_a_source_that_cannot_be_read_now_keeps_its_last_known_models(self):
+        # Rule: an unreadable source is not a removal; the snapshot keeps its last readings for the next comparison.
+        self.stub_hosts()
+        self.detect('--save', '--t3-catalog', str(self.catalog()))
+        self.stub_hosts(opencode_server=False)
+        later = self.detect('--save')
+        self.assertEqual(later['changes']['removed'], [])
+        saved = json.loads((self.state / 'zloop/executors-detection.json').read_text())['sources']
+        self.assertEqual([item['id'] for item in saved['opencode']['models']],
+                         ['openai/gpt-new', 'openai/gpt-old', 'opencode/free-one'])
+        self.assertIn('gem-neon', [item['id'] for item in saved['t3']['providers']['antigravity']['models']])
+        self.stub('opencode', 'case "$*" in "service status") echo http://127.0.0.1:4096;; "models") echo openai/gpt-new;; esac')
+        self.assertEqual(self.detect()['changes']['removed'], ['opencode:openai/gpt-old', 'opencode:opencode/free-one'])
+
     def test_configured_bindings_are_marked_and_a_vanished_pin_stays_in_the_config(self):
         # Rule: a binding missing from a complete list is unavailable in the report; the config is not touched.
         self.stub_hosts()
@@ -224,14 +238,17 @@ class Snapshot(Fixture):
                              'neon': {'description': 'x', 'bindings': [
                                  {'transport': 't3', 'provider': 'antigravity', 'id': 'gem-neon'},
                                  {'transport': 't3', 'provider': 'cursor', 'id': 'gem-argon'}]},
-                             'big': {'description': 'x', 'bindings': [{'runtime': 'claude', 'id': 'claude-big'}]}},
+                             'big': {'description': 'x', 'bindings': [{'runtime': 'claude', 'id': 'claude-big'},
+                                                                      {'runtime': 'claude', 'id': 'big'}]}},
                   'agents': {'reviewer': {'model': 'old'}}}
         self.write(self.user, config)
         before = self.user.read_bytes()
         marks = {(mark['model'], mark['id']): mark['status']
                  for mark in self.detect('--save', '--t3-catalog', str(self.catalog()))['configured']}
+        # The Claude CLI also takes aliases T3 does not list, so a Claude id T3 lacks is unknown, never unavailable.
         self.assertEqual(marks, {('old', 'gpt-gone'): 'unavailable', ('neon', 'gem-neon'): 'available',
-                                 ('neon', 'gem-argon'): 'unknown', ('big', 'claude-big'): 'available'})
+                                 ('neon', 'gem-argon'): 'unknown', ('big', 'claude-big'): 'available',
+                                 ('big', 'big'): 'unknown'})
         self.assertEqual(self.user.read_bytes(), before)
 
 
@@ -347,6 +364,17 @@ class Apply(Fixture):
         self.assertIn("No configured route from 'claude' for model 'sol'", refused.stderr)
         self.assertEqual(self.apply(self.VALID, '--scope', 'user').returncode, 0)
 
+    def test_a_role_pool_that_no_named_host_can_reach_is_refused(self):
+        # Rule: a configured pool must keep a candidate from each host named; a pool with none cannot launch there.
+        codex_only = {'models': {'sol': {'description': 'x', 'roles': ['builder'],
+                                         'bindings': [{'runtime': 'codex', 'id': 'gpt-new'}]}}}
+        refused = self.apply(codex_only)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("host claude, agent builder: no candidate can launch: sol: No configured route from 'claude'",
+                      refused.stderr)
+        self.assertEqual(self.run_script('apply', '--proposal', str(self.proposal(codex_only)), '--host', 'codex',
+                                         check=False).returncode, 0)
+
     def managed_run(self, terminal=''):
         """An adopted run card of the repository holding one route receipt over both configuration layers."""
         control = support.load_script('run_control.py')
@@ -374,6 +402,26 @@ class Apply(Fixture):
         self.assertEqual(refused.returncode, 1)
         self.assertIn(str(card.resolve()), refused.stderr)
         self.assertIn('a/1', refused.stderr)
+        self.assertFalse(self.user.exists())
+
+    def test_a_symlinked_project_file_is_held_by_the_file_it_names(self):
+        # Rule: receipts record resolved paths, so the guard compares the resolved target, and a write keeps the link.
+        real = self.write(self.root / 'shared/executors.json', {})
+        link = self.repo / '.zloop/executors.json'
+        link.parent.mkdir()
+        link.symlink_to(real)
+        self.managed_run()
+        refused = self.apply(self.VALID, '--write', '--base-sha256', hashlib.sha256(real.read_bytes()).hexdigest())
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('a/1', refused.stderr)
+
+    def test_an_unreadable_run_state_holds_the_target(self):
+        # Rule: a run whose dispatch state cannot be read may hold receipts, so it stops the write.
+        card = self.managed_run()
+        (card.parent / 'dispatch-state.json').write_text('{')
+        refused = self.apply(self.VALID, '--write', '--base-sha256', 'absent')
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('unreadable run state', refused.stderr)
         self.assertFalse(self.user.exists())
 
     def test_an_ended_run_no_longer_holds_the_target(self):

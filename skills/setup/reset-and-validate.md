@@ -23,7 +23,8 @@ effective result. Do not silently drop user pins across scopes without reporting
 Write a user or project layer only through `scripts/refresh_executors.py apply`, as
 [validate and write](../refresh-executors/SKILL.md#validate-and-write) describes: the schema,
 every agent, job and profile resolved from the hosts the user runs, the run guard, the diff,
-then `--write` against the sha256 shown. A session override is validated by `--save-session`.
+then `--write` against the sha256 shown, with `--scope` naming the layer being edited.
+A session override is validated by `--save-session`.
 Inspect the result with `--list-candidates`, including every affected profile. Resolve
 profile overrides with the relevant `--target-runtime` / `--target-provider` and
 `--candidate` to check thinking.

@@ -33,7 +33,7 @@ the target runtime or T3 provider; validation does not prove that a live delegat
 T3-hosted session), local backends and Herdr, and reports each model as available, unavailable or unknown with its
 evidence. It changes nothing it checks. With no `executors.json` it drafts a starter from what it found and proposes
 roles from the providers' documentation; later runs apply renamed model ids and ask about every other change. Each
-write shows its diff first, and none happens while a managed run depends on the file. `/zloop:setup` starts the
+write shows its diff first, and none happens while a managed run of the project depends on the file. `/zloop:setup` starts the
 same wizard when no configuration exists. Detection is advisory: a model that stops answering keeps its pins.
 
 ## Scope, models and pools

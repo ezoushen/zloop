@@ -44,8 +44,8 @@ import state_files  # noqa: E402
 TIMEOUT = 15  # seconds one probe command may run
 HOSTS = ('claude', 'codex', 'pi', 'opencode')
 DISABLED = 'Provider instance is disabled.'
-# T3's own instance of a host runtime runs the same models as that runtime's binding, so its models count for the
-# runtime; other instances (Cursor, Antigravity, a second Pi) are reached only through direct T3 bindings.
+# T3's own instance of a host runtime runs that runtime, whose own listing the starter uses; only Claude, which has no
+# listing, takes its models from T3. Other instances (Cursor, Antigravity, a second Pi) get direct T3 bindings.
 T3_RUNTIMES = {provider: runtime for runtime, provider in native_settings.DEFAULT_T3_PROVIDERS.items()}
 
 
@@ -93,7 +93,8 @@ def claude_source(t3):
         return dict(status=status, evidence=evidence, models=None,
                     models_evidence='Claude Code has no model list command; a T3 catalog lists its models')
     models = [dict(model, current=True) for model in listed['models']]
-    return dict(status=status, evidence=evidence, models=judged(models, status, evidence), complete=listed['complete'])
+    # The CLI also takes aliases (opus, sonnet) that T3 does not list, so an id missing here is unknown.
+    return dict(status=status, evidence=evidence, models=judged(models, status, evidence), complete=False)
 
 
 def codex_source():
@@ -294,13 +295,24 @@ def snapshot_path():
     return state / 'zloop/executors-detection.json'
 
 
-def changes(report):
+def unread(sources):
+    """The sources whose model lists could not be read this time: they change nothing and keep their last readings."""
+    hosts = {name for name in HOSTS if sources[name].get('models') is None}
+    return hosts | ({'t3'} if sources['t3']['status'] == 'unknown' else set())
+
+
+def previous():
     path = snapshot_path()
-    if not path.is_file():
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def changes(before, sources):
+    if before is None:
         return dict(since=None, added=[], removed=[], changed=[])
-    before = json.loads(path.read_text())
-    old, new = items(before['sources']), items(report['sources'])
-    return dict(since=before['detected_at'], added=sorted(set(new) - set(old)), removed=sorted(set(old) - set(new)),
+    old, new = items(before['sources']), items(sources)
+    skipped = unread(sources)
+    return dict(since=before['detected_at'], added=sorted(set(new) - set(old)),
+                removed=sorted(key for key in set(old) - set(new) if key.split(':', 1)[0] not in skipped),
                 changed=[dict(item=key, **{'from': old[key], 'to': new[key]})
                          for key in sorted(set(old) & set(new)) if old[key] != new[key]])
 
@@ -312,14 +324,20 @@ def detect(repo, user, catalog):
                    t3=t3, local=local_source(layers), herdr=herdr_source())
     report = dict(detected_at=datetime.now(timezone.utc).isoformat(timespec='seconds'), sources=sources,
                   configured=configured(layers, sources))
-    report['changes'] = changes(report)
+    report['changes'] = changes(previous(), sources)
     return report
 
 
 def save_snapshot(report):
+    """Replace the snapshot; a source unread this time keeps the readings the last snapshot had for it."""
     path = snapshot_path()
+    before = previous()
+    sources = dict(report['sources'])
+    for name in unread(sources) if before else ():
+        sources[name] = before['sources'][name]
     path.parent.mkdir(parents=True, exist_ok=True)
-    state_files.write_atomic(path, json.dumps({key: report[key] for key in ('detected_at', 'sources', 'configured')}, indent=2) + '\n')
+    state_files.write_atomic(path, json.dumps(dict(detected_at=report['detected_at'], sources=sources,
+                                                   configured=report['configured']), indent=2) + '\n')
     return path
 
 
@@ -331,7 +349,8 @@ def target_for(repo, user, scope):
     """(scope, path) of the layer a refresh writes: the one asked for, else project when it exists, else user."""
     project = repo / '.zloop/executors.json'
     scope = scope or ('project' if project.exists() else 'user')
-    return scope, (project if scope == 'project' else user)
+    # Resolved, as route receipts record it; writing the resolved path keeps a symlink in place.
+    return scope, (project if scope == 'project' else user).resolve()
 
 
 def sha256(path):
@@ -346,7 +365,8 @@ def starter(sources):
 
     def add(model, binding, via):
         name = model['id'].rsplit('/', 1)[-1]
-        if name in legacy:
+        # `default` is a provider's own automatic choice, not a model.
+        if name in legacy or name == 'default':
             return
         entry = found.setdefault(name, dict(label=model.get('label') or model['id'], via=[], bindings=[]))
         if binding not in entry['bindings']:
@@ -361,8 +381,7 @@ def starter(sources):
         if provider in T3_RUNTIMES:
             continue
         for model in entry['models']:
-            # `default` is a provider's own automatic choice, not a model.
-            if model['status'] == 'available' and model['id'] != 'default':
+            if model['status'] == 'available':
                 add(model, {'transport': 't3', 'provider': provider, 'id': model['id']}, f'T3 {provider}')
     return {'models': {name: {'description': f'{entry["label"]}, detected through {", ".join(entry["via"])}. '
                                              'Describe the work it fits before giving it roles.',
@@ -422,8 +441,13 @@ def resolves(repo, user, target, config, hosts):
                     for job in (None, *sorted(agent_models.JOBS)):
                         for agent in ((agent_models.JOBS[job]['agent'],) if job else agent_models.AGENTS):
                             try:
-                                agent_models.resolve_execution(scratch / 'repo', scratch / 'user.json', host, agent, {},
-                                                               profile, job=job, list_candidates=True, offline=True)
+                                result = agent_models.resolve_execution(
+                                    scratch / 'repo', scratch / 'user.json', host, agent, {}, profile, job=job,
+                                    list_candidates=True, offline=True)
+                                # Inspection lists a pool's unreachable candidates instead of refusing them.
+                                if result.get('unavailable_candidates') and not result.get('candidates'):
+                                    raise ValueError('no candidate can launch: ' + '; '.join(
+                                        f'{name}: {why}' for name, why in result['unavailable_candidates'].items()))
                             except ValueError as error:
                                 message = str(error)
                                 for copy, real in layers.items():
@@ -475,9 +499,9 @@ def apply(repo, user, scope, proposal, hosts, write, base):
     held = holding_runs(repo, target)
     if held:
         runs = '; '.join(f'{card.resolve()} ({", ".join(attempts)})' for card, attempts in held)
-        problem = (f'{target} is part of the route receipts of a managed run that has not ended: {runs}. Writing '
-                   'it would change the configuration hash those receipts carry, so their launches would be refused. '
-                   'Finish or end the run, then refresh again.')
+        problem = (f'{target} is part of the route receipts of a managed run of this project that is not delivered '
+                   f'or merged: {runs}. Writing it would change the configuration hash those receipts carry, so their '
+                   'launches would be refused. Refresh again once the run is delivered or merged.')
         if write:
             raise Refused(problem)
         answer['blocked'] = problem
