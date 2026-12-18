@@ -111,7 +111,7 @@ step. Run `opencode reload` when a new link or skill directory does not appear, 
 reserve `opencode service restart` for service troubleshooting. Confirm registration
 with `opencode api skill.list`, which lists each skill with its `autoinvoke` flag: the
 seven model-invocable ids (diagnose, explain, housekeeping, prototype, research, system-design, tdd) and
-the eleven commands, loadable only by explicit id (`@align` and the like), should be
+the twelve commands, loadable only by explicit id (`@align` and the like), should be
 present. The native check is
 `ZLOOP_NATIVE=1 .venv/bin/python -B tests/test_cross_host.py NativeHosts`.
 

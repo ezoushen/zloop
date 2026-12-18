@@ -20,9 +20,11 @@ effective result. Do not silently drop user pins across scopes without reporting
 
 ## Validate and report
 
-Validate candidate executor JSON with `validate_execution_config` from
-`scripts/agent_models.py` before replacing the original, then resolve every affected
-agent with `--list-candidates`, including every affected profile. Resolve
+Write a user or project layer only through `scripts/refresh_executors.py apply`, as
+[validate and write](../refresh-executors/SKILL.md#validate-and-write) describes: the schema,
+every agent, job and profile resolved from the hosts the user runs, the run guard, the diff,
+then `--write` against the sha256 shown. A session override is validated by `--save-session`.
+Inspect the result with `--list-candidates`, including every affected profile. Resolve
 profile overrides with the relevant `--target-runtime` / `--target-provider` and
 `--candidate` to check thinking.
 A pending selection is valid and never authorizes a worker probe. Preserve unrelated

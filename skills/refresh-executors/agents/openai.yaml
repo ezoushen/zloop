@@ -1,0 +1,5 @@
+interface:
+  short_description: "Detect available executors and set up or refresh executors.json"
+  default_prompt: "Use $zloop:refresh-executors to detect which models and executors this machine can run, then set up executors.json from that detection or refresh the existing one."
+policy:
+  allow_implicit_invocation: false

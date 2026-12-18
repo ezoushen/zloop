@@ -161,7 +161,7 @@ class CrossHost(unittest.TestCase):
         # Codex 0.162 reads a root manifest declaring the Agent Plugins $schema as that format and drops
         # .codex-plugin hooks, so a copied install would register none.
         assert '$schema' not in portable, 'root plugin.json must not declare $schema'
-        commands = {'align', 'refine', 'dispatch', 'review', 'pr', 'autopilot', 'remediate', 'setup', 'brief', 'huh', 'do'}
+        commands = {'align', 'refine', 'dispatch', 'review', 'pr', 'autopilot', 'remediate', 'setup', 'refresh-executors', 'brief', 'huh', 'do'}
         both = {'housekeeping', 'diagnose', 'research', 'prototype', 'explain', 'system-design', 'tdd'}
         assert {path.parent.name for path in (PLUGIN / 'skills').glob('*/SKILL.md')} == commands | both
         for path in (PLUGIN / 'skills').glob('*/SKILL.md'):

@@ -19,7 +19,7 @@ const pi = {
 
 // Every skill has a command alongside /zloop-panel.
 assert.deepEqual([...commands.keys()].sort(), [
-  "align", "autopilot", "brief", "diagnose", "dispatch", "do", "explain", "housekeeping", "huh", "pr", "prototype", "refine", "remediate",
+  "align", "autopilot", "brief", "diagnose", "dispatch", "do", "explain", "housekeeping", "huh", "pr", "prototype", "refine", "refresh-executors", "remediate",
   "research", "review", "setup", "system-design", "tdd",
 ].map((skill) => `zloop:${skill}`).concat("zloop-panel").sort());
 assert.equal(commands.get("zloop-panel").description, "Open or close the zloop panel");
@@ -105,6 +105,7 @@ const START = {
   align: ["--interactive"], autopilot: ["--effort", "--dispatch-effort", "--review-effort", "--assume", "--take-over", "--pause"],
   brief: ["map"], diagnose: null,
   dispatch: ["--effort", "--dispatch-effort", "--review-effort", "--autofix"], explain: null, huh: null, pr: ["--auto-merge"], prototype: null, refine: null,
+  "refresh-executors": ["--scope"],
   remediate: ["tautological-tests", "misleading-comments", "--base", "--project"], research: null,
   review: ["walkthrough", "--effort", "--autofix", "--comments", "--base"],
   setup: ["show", "set", "reset", "calibrate", "calibration", "check", "retro", "replay", "--scope",

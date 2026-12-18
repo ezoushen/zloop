@@ -38,6 +38,7 @@ Each command's procedure lives in `skills/<name>/SKILL.md`.
 | `autopilot` | Settle the goal in one interview and confirm a run card with its stop condition (a small change skips both), then refine, dispatch, review and open the PR hands-off; `--assume` to skip both at any size, recording assumptions and delivering only a PR; `--effort` for both steps, `--dispatch-effort` and `--review-effort` per step; `--take-over` mid-session, `--pause` to take control and `--take-over` to hand it back, `--auto-merge` to merge too |
 | `remediate` | Find, prove and repair tautological tests or misleading comments |
 | `setup` | Explain or change worker, routing and decision settings |
+| `refresh-executors` | Detect which models and executors this machine can run, then set up or refresh `executors.json` from that |
 | `brief` | Report progress; `brief map` shows which command fits |
 | `huh` | Back up to what lost you and re-pitch it plainly |
 | `diagnose` | Find the cause of a bug or failing check and return a reproducer |
@@ -109,7 +110,7 @@ The Markdown is layered so a reader follows links in one direction. Hooks and
 `bootstrap.md` sit on top: the session-start hook injects the bootstrap's path, so docs name
 it instead of linking it. Below them come the skills, what the user types or the agent loads
 (`skills/<command>/`: brief and huh; do; autopilot; dispatch and remediate; pr; review; housekeeping; align,
-refine and setup; diagnose, research, prototype, explain, system-design and tdd). Under them sit the internal
+refine and setup; refresh-executors; diagnose, research, prototype, explain, system-design and tdd). Under them sit the internal
 layers, `agents/`, `standards/`, `hosts/` and the `runtime/` modules
 (interview, board, workers, checks, routing, resources, decisions, config, ask, domain), and
 nothing below the skills links one. A doc links only its own module or a lower one, so a
