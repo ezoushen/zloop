@@ -69,6 +69,9 @@ HANDOFF = ROOT / 'skills/dispatch/handoff.md'
 # hooks/herdr_launch.py appends each `herdr agent start` here, one JSON object per line.
 LAUNCHES = '.scratch/herdr-launches.jsonl'
 MAX_HOLDS = 3
+# What one stop learned of the checkouts' Git common directories and branches; None outside a stop, so other callers
+# read afresh.
+STOP = None
 
 
 class Reminder(str):
@@ -88,10 +91,22 @@ def lifecycle():
 
 
 def pointed(root):
-    """The board script, pointed at this checkout."""
+    """The board script, pointed at this checkout; inside a stop it shares the stop's branch listing."""
     board = script('next_tickets')
     board.ROOT, board.ISSUES = root, root / '.scratch'
+    board.BRANCH_NAMES = STOP['branches'] if STOP is not None else None
     return board
+
+
+@contextmanager
+def one_stop():
+    """Share what Git says of the checkouts' layout and branches across the checks of one stop."""
+    global STOP
+    STOP = {'common': {}, 'branches': {}}
+    try:
+        yield
+    finally:
+        STOP = None
 
 
 @functools.cache
@@ -105,12 +120,16 @@ def script(name):
 
 
 def git_common_dir(cwd):
+    """The absolute Git common directory of the checkout holding cwd, None outside one; read once in a stop."""
+    if STOP is not None and str(cwd) in STOP['common']:
+        return STOP['common'][str(cwd)]
     result = subprocess.run(['git', '-C', str(cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
                             capture_output=True, text=True, timeout=5, env=dict(os.environ, LC_ALL='C'))
-    if result.returncode == 0:
-        return Path(result.stdout.strip())
-    if 'not a git repository' in result.stderr:
-        return None
+    if result.returncode == 0 or 'not a git repository' in result.stderr:
+        common = Path(result.stdout.strip()) if result.returncode == 0 else None
+        if STOP is not None:
+            STOP['common'][str(cwd)] = common
+        return common
     raise RuntimeError(f'git rev-parse exited {result.returncode}: {result.stderr.strip()}')
 
 
@@ -975,21 +994,23 @@ def main():
         return 0
     if sys.argv[1:2] in (['check'], ['stop']) and len(sys.argv) in (3, 4):
         stop, cwd, session = sys.argv[1] == 'stop', Path(sys.argv[2]), (sys.argv[3:] or [None])[0]
-        workers, own, held_roots = stop_gaps(cwd, session, stop)
-        report = {'missing': workers + own, 'reason': reason(workers, own, session)}
-        if stop:
-            hold, notice = count_hold(cwd, session, workers + own, held_roots)
-            report.update(hold=hold, notice=notice)
-            if hold and notice:
-                report['reason'] += '\n' + notice
+        with one_stop():
+            workers, own, held_roots = stop_gaps(cwd, session, stop)
+            report = {'missing': workers + own, 'reason': reason(workers, own, session)}
+            if stop:
+                hold, notice = count_hold(cwd, session, workers + own, held_roots)
+                report.update(hold=hold, notice=notice)
+                if hold and notice:
+                    report['reason'] += '\n' + notice
         print(json.dumps(report))
         return 0
     if sys.argv[1:] not in (['claude'], ['codex']):
         sys.exit('usage: yield_gate.py claude|codex < stop-hook-input, or yield_gate.py check|stop <cwd> [session]')
     payload = json.load(sys.stdin)
     cwd, session = Path(payload.get('cwd') or os.getcwd()), payload.get('session_id')
-    workers, own, held_roots = stop_gaps(cwd, session)
-    hold, notice = count_hold(cwd, session, workers + own, held_roots)
+    with one_stop():
+        workers, own, held_roots = stop_gaps(cwd, session)
+        hold, notice = count_hold(cwd, session, workers + own, held_roots)
     if hold:
         message = reason(workers, own, session)
         print(json.dumps({'decision': 'block', 'reason': message + ('\n' + notice if notice else '')}))
