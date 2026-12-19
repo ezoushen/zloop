@@ -228,6 +228,23 @@ class Smoke(Fixture):
                             'main', env={'CODEX_SESSION_ID': 'smoke-session'})
         self.assertEqual((refused.returncode, refused.stderr), (2, 'review target: --repo must be the checkout root\n'))
 
+    def test_the_decision_clis(self):
+        usage = self.same(support.script('decisions.py'), 'classify-wake', '--capture', 'x', env={'ZLOOP_SMOKE': '1'})
+        self.assertEqual(usage.returncode, 2)
+        self.assertIn('decisions.py: error: the following arguments are required: --repo', usage.stderr)
+        missing = self.base / 'missing.jsonl'
+        refused = self.same(support.script('decision_journal.py'), 'inspect', '--journal', str(missing), '--decision-id',
+                            'd1', env={'ZLOOP_SMOKE': '1'})
+        self.assertEqual((refused.returncode, refused.stderr), (2, f'[Errno 2] No such file or directory: {str(missing)!r}\n'))
+
+    def test_the_spend_cli(self):
+        state = self.base / 'workers.sqlite'
+        support.write_attempts(state, [])
+        report = self.same(support.script('workstream_spend.py'), '--state', str(state), '--claude-root', str(self.base),
+                           '--codex-root', str(self.base), '--pi-root', str(self.base), env={'ZLOOP_SMOKE': '1'})
+        self.assertEqual(report.returncode, 0)
+        self.assertEqual(json.loads(report.stdout)['state'], str(state))
+
 
 if __name__ == '__main__':
     unittest.main()
