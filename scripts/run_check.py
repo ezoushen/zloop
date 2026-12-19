@@ -238,13 +238,18 @@ def current_head(clean=False):
     """The commit checked out where the check runs; with clean, only when no file differs from it (a changed or new
     file git does not ignore). None outside a git checkout or without git."""
     try:
-        head = subprocess.run(['git', 'rev-parse', '--verify', 'HEAD'], capture_output=True, text=True)
-        changes = clean and subprocess.run(['git', 'status', '--porcelain'], capture_output=True, text=True)
+        if not clean:
+            head = subprocess.run(['git', 'rev-parse', '--verify', 'HEAD'], capture_output=True, text=True)
+            return None if head.returncode else head.stdout.strip()
+        # One status: its `# branch.oid` header is the commit, and any other line a change.
+        status = subprocess.run(['git', 'status', '--porcelain=v2', '--branch'], capture_output=True, text=True)
     except OSError:
         return None
-    if head.returncode or changes and (changes.returncode or changes.stdout):
+    lines = status.stdout.splitlines()
+    oids = [line.removeprefix('# branch.oid ') for line in lines if line.startswith('# branch.oid ')]
+    if status.returncode or oids in ([], ['(initial)']) or any(not line.startswith('# ') for line in lines):
         return None
-    return head.stdout.strip()
+    return oids[0]
 
 
 def keep(summary):

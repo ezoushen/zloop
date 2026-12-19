@@ -186,13 +186,15 @@ def unittest_source(name, directory, declared, tracked):
             or next((source for path, source in candidates.items() if path in declared), None))
 
 
-def contract(document, root, base):
+def contract(document, root, base, entry=None):
     """Each code criterion's frozen contract, from a ticket's text: the exact Verify line (its command and expected
     evidence), the test claim, and the repo-relative test paths it names (its Test file and the test files in its
-    backticked command). A path outside the repository or outside a test location is not named."""
-    @cache
+    backticked command). A path outside the repository or outside a test location is not named. `entry` reads a
+    path's (mode, oid) at base, so a caller that reads them too shares what it read."""
+    entry = entry or cache(lambda path: entry_at(root, base, path))
+
     def tracked(path):
-        return entry_at(root, base, path)[1] is not None
+        return entry(path)[1] is not None
 
     section = acceptance_section(document)
     checks = []
@@ -261,10 +263,10 @@ def freeze(ticket, worktree):
     acceptance section, each criterion's contract, and each named path's Git mode and blob there (None when the base
     lacks it)."""
     base = git(worktree, 'rev-parse', '--verify', 'HEAD').decode().strip()
-    sealed = contract(Path(ticket).read_text(), worktree, base)
+    entry = cache(lambda path: entry_at(worktree, base, path))
+    sealed = contract(Path(ticket).read_text(), worktree, base, entry)
     for check in sealed['checks']:
-        check['tests'] = [dict(path=path, **dict(zip(('mode', 'blob'), entry_at(worktree, base, path))))
-                          for path in check['tests']]
+        check['tests'] = [dict(path=path, **dict(zip(('mode', 'blob'), entry(path)))) for path in check['tests']]
     return dict(schema=1, ticket=str(Path(ticket).resolve()), base=base, worktree=str(Path(worktree).resolve()),
                 **sealed)
 

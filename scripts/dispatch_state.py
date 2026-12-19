@@ -2,6 +2,7 @@
 """Validate managed route receipts and dispatch passes; this does not launch or schedule workers."""
 import argparse
 from contextlib import closing
+from functools import cache
 import hashlib
 from ipaddress import ip_address
 import json
@@ -243,7 +244,10 @@ def snapshot(card, db=None):
     return dict(rows=rows, planned=sorted(planned), done=sorted(done), outcomes=outcomes, board=files(board), tickets=tickets)
 
 
+@cache
 def common_dir(path):
+    """The resolved Git common directory of the worktree rooted at path, read once a process; a path that is not a
+    worktree root is refused, and asked again next time."""
     result = subprocess.run(['git', '-C', str(path), 'rev-parse', '--path-format=absolute', '--git-common-dir',
                              '--show-toplevel'], capture_output=True, text=True, timeout=5)
     require(result.returncode == 0, f'Writer needs an existing git worktree: {path}')

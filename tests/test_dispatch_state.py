@@ -104,6 +104,20 @@ class DispatchFixture:
 
 class ManagedDispatch(DispatchFixture, unittest.TestCase):
 
+    def test_a_writer_checkouts_common_directory_is_read_once_a_process(self):
+        # Rule: a worktree root's Git common directory is read once a process, however many writers name it; a path
+        # that is not a worktree root is refused each time it is asked.
+        dispatch = support.load_script('dispatch_state.py', 'dispatch_state_common')
+        inside = self.repo / 'inside'
+        inside.mkdir()
+        with patch.object(subprocess, 'run', wraps=subprocess.run) as run:
+            self.assertEqual({dispatch.common_dir(self.repo) for _ in range(3)}, {str((self.repo / '.git').resolve())})
+            self.assertEqual(run.call_count, 1)
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError, 'Writer path must be its worktree root'):
+                    dispatch.common_dir(inside)
+            self.assertEqual(run.call_count, 3)
+
     def test_inspection_reports_current_gaps_without_changing_admission(self):
         self.plan()
         before = {str(p): p.read_bytes() for p in self.card.parent.rglob('*') if p.is_file()}
@@ -272,6 +286,18 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         self.assertEqual(self.freeze_verdict(added), (0, []))
         changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
         self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
+
+    def test_a_freeze_reads_each_named_path_at_its_base_once(self):
+        # Rule: sealing reads each named test path's tree entry at the base once, whether its contract already
+        # checked that the base holds it or not.
+        ticket, worktree, base = self.frozen_ticket(planned=False)
+        freeze = support.load_script('acceptance_freeze.py', 'acceptance_freeze_once')
+        with patch.object(subprocess, 'run', wraps=subprocess.run) as run:
+            sealed = freeze.freeze(ticket, worktree)
+        self.assertEqual(sorted(call.args[0][-1] for call in run.call_args_list if 'ls-tree' in call.args[0]),
+                         ['tests/test_new.py', 'tests/test_value.py'])
+        self.assertEqual([(entry['path'], entry['blob'] is not None) for check in sealed['checks']
+                          for entry in check['tests']], [('tests/test_new.py', False), ('tests/test_value.py', True)])
 
     def test_freeze_detects_cd_after_assignments_and_adjacent_operators(self):
         command = 'cd tests && pytest test_value.py::ValueTest::test_old test_new.py::test_new'

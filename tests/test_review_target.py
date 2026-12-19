@@ -102,6 +102,24 @@ class ReviewTarget(unittest.TestCase):
         assert rt.resolve(self.args('refs/heads/123', '--base', 'trunk'))['head'] == self.head
         self.rejects(lambda: rt.resolve(self.args('missing', '--base', 'trunk')))
 
+    def test_the_checkout_layout_and_the_integrated_head_are_one_git_call_each(self):
+        # Rule: a start reads the checkout's top and its main checkout with one rev-parse, once, and the integrated
+        # branch's head with one more; a missing integrated branch is refused from that same call.
+        fresh = support.load_script('review_target.py', 'review_target_layout')
+        with patch.object(subprocess, 'run', wraps=subprocess.run) as run:
+            resolved = fresh.resolve(self.args('feature', '--base', 'trunk'))
+            self.assertEqual(fresh.layout(self.repo), (self.repo, self.repo))
+        self.assertEqual(sum('--show-toplevel' in call.args[0] or '--git-common-dir' in call.args[0]
+                             for call in run.call_args_list), 1)
+        for branch, refusal in (('missing', 'no local integrated branch feat/missing'),
+                                ('present', 'requires --gate-log')):
+            if branch == 'present':
+                self.git('branch', 'feat/present', self.head)
+            with patch.object(subprocess, 'run', wraps=subprocess.run) as run, \
+                    self.assertRaisesRegex(ValueError, refusal):
+                fresh.integrated_binding(self.repo, branch, resolved, None)
+            self.assertEqual(run.call_count, 1, branch)
+
     def test_only_autofix_and_comment_options_are_accepted(self):
         self.rejects(lambda: self.args('feature', '--auto'))
         self.rejects(lambda: self.args('feature', '--interactive'))

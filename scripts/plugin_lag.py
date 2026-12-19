@@ -30,15 +30,20 @@ def common_directory(directory):
 
 def lagging(repository, root=ROOT):
     """The refresh advice when `root`, on `main`, lags `origin/main` while `repository` shares its Git directory."""
-    common = common_directory(root)
-    if common is None or common != common_directory(repository):
+    # The root's common directory, then its branch (`HEAD` when detached); none on an unborn branch.
+    found = (git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--symbolic-full-name', 'HEAD')
+             or '').splitlines()
+    if len(found) != 2 or Path(found[0]).resolve() != common_directory(repository):
         return None
-    if git(root, 'symbolic-ref', '--quiet', 'HEAD') != 'refs/heads/main':
+    if found[1] != 'refs/heads/main':
         return None
     count = git(root, 'rev-list', '--count', f'HEAD..{MAIN}')
     if not count or int(count) == 0:
         return None
-    head, main = (git(root, 'rev-parse', '--short', revision) for revision in ('HEAD', MAIN))
+    # HEAD is refs/heads/main here, so one listing shortens both.
+    short = dict(line.split() for line in (git(root, 'for-each-ref', '--format=%(refname) %(objectname:short)',
+                                               'refs/heads/main', MAIN) or '').splitlines())
+    head, main = short.get('refs/heads/main'), short.get(MAIN)
     return (f'the plugin root {root} is at {head}, {count} behind origin/main at {main}, and this session works in '
             f'that repository. Refresh it with `git -C {root} pull --ff-only`, then start a new session (on Claude, '
             '/reload-plugins also works).')
