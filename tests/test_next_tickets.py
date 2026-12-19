@@ -267,8 +267,7 @@ class BoardCLI(unittest.TestCase):
                                    accepted=accepted and 'accepted:' not in extra and 'delivered_by' not in extra)
 
     def cli(self, *args, code=0, input=None):
-        result = subprocess.run([sys.executable, '-B', str(SCRIPT), '--repo', str(self.root), *args],
-                                capture_output=True, text=True, input=input)
+        result = support.run_cli(SCRIPT, '--repo', str(self.root), *args, input=input)
         assert result.returncode == code, result.stdout + result.stderr
         return result
 
@@ -689,8 +688,7 @@ class BoardCLI(unittest.TestCase):
         env.update({"CLAUDE_CODE_SESSION_ID": session, **({"HERDR_PANE_ID": pane} if pane else {})})
         if secondary:
             env["CODEX_SESSION_ID"] = secondary
-        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--repo", str(self.root), slug, "--orchestrate", *flags],
-                                capture_output=True, text=True, env=env)
+        result = support.run_cli(SCRIPT, "--repo", str(self.root), slug, "--orchestrate", *flags, env=env)
         assert result.returncode == code, result.stdout + result.stderr
         return result
 
