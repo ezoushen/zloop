@@ -20,9 +20,9 @@ import decisions
 
 SCRIPT = support.script('worker_lifecycle.py')
 UNSET = object()  # A fixture argument left to its default.
-# Actions that record the lifecycle process's own pid or trap its SIGTERM run as their own process, as does a call
-# from a test's second thread (one run in this process at a time); the rest run in this one.
-OWN_PROCESS = {'submit', 'watch', 'deliver'}
+# Actions that record the lifecycle process's own pid or trap its SIGTERM (escalate delivers its notice) run as their
+# own process, as does a call from a test's second thread (one run in this process at a time); the rest run in this one.
+OWN_PROCESS = {'submit', 'watch', 'deliver', 'escalate'}
 
 
 class WorkerLifecycleCase(unittest.TestCase):

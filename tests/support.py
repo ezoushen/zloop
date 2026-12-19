@@ -231,16 +231,22 @@ def reset_memos():
         sys.modules['yield_gate'].STOP = None
 
 
-def run_cli(path, *argv, env=None, input=None, cwd=None, check=False):
+def run_cli(path, *argv, env=None, input=None, cwd=None, check=False, timeout=None):
     """Run a script as `python -B path argv` would, but in this process, and return its CompletedProcess; with check, a
-    nonzero exit raises CalledProcessError as subprocess.run's does.
+    nonzero exit raises CalledProcessError as subprocess.run's does. A run past timeout seconds ends the whole test
+    process with every thread's traceback, so a hang fails its test instead of stalling the suite.
 
     The script runs as a fresh __main__ module, so its module-level state (ROOT, an environment read at import) starts
-    afresh; argv, the environment (replaced by env when given), cwd, stdin, sys.path and sys.modules['__main__'] are
-    swapped in and restored after. Standard output and error are captured at file descriptors 1 and 2, so a child it
-    spawns without capturing lands there too, in order. SystemExit and an uncaught error end it as the interpreter
-    ends a process. Main thread only: argv, environment and descriptors belong to the process. The script's siblings
-    come from sys.modules once imported, so run only this checkout's scripts, never a copy of the plugin."""
+    afresh; argv, the environment (replaced by env when given), cwd, stdin (input, else empty), sys.path,
+    sys.modules['__main__'] and the interpreter's default warning filters are swapped in and restored after. Standard
+    output and error are captured at file descriptors 1 and 2, so a child it spawns without capturing lands there too,
+    in order. SystemExit and an uncaught Exception give the exit status and stderr the interpreter gives;
+    KeyboardInterrupt reaches the test. Main thread only: argv, environment and descriptors belong to the process. The
+    script's sibling modules come from sys.modules once imported, with what they read at import then (the environment
+    included) and only reset_memos' memos cleared, so run only this checkout's scripts, never a copy of the plugin, and
+    spawn a test whose environment must reach a sibling's import."""
+    import faulthandler
+    import warnings
     import tempfile
     import threading
     import traceback
@@ -262,7 +268,13 @@ def run_cli(path, *argv, env=None, input=None, cwd=None, check=False):
     held = [os.dup(1), os.dup(2)]
     status = 0
     try:
-        with patch.dict(os.environ, env or {}, clear=env is not None):
+        with patch.dict(os.environ, env or {}, clear=env is not None), warnings.catch_warnings():
+            # The interpreter's default filters, ahead of those unittest adds.
+            for action, category, module in (('ignore', ResourceWarning, ''), ('ignore', ImportWarning, ''),
+                                             ('ignore', PendingDeprecationWarning, ''),
+                                             ('ignore', DeprecationWarning, ''),
+                                             ('default', DeprecationWarning, '__main__')):
+                warnings.filterwarnings(action, category=category, module=module)
             main = types.ModuleType('__main__')
             main.__dict__.update(__file__=str(path), __builtins__=__builtins__)
             sys.modules['__main__'] = main
@@ -271,15 +283,18 @@ def run_cli(path, *argv, env=None, input=None, cwd=None, check=False):
             sys.stdin = io.TextIOWrapper(io.BytesIO((input or '').encode()))
             for fd, stream in zip((1, 2), streams):
                 os.dup2(stream.fileno(), fd)
-            sys.stdout, sys.stderr = (io.TextIOWrapper(os.fdopen(os.dup(fd), 'wb'), write_through=True)
-                                      for fd in (1, 2))
+            sys.stdout, sys.stderr = (io.TextIOWrapper(os.fdopen(os.dup(fd), 'wb'), write_through=True,
+                                                       errors=errors) for fd, errors in ((1, 'strict'),
+                                                                                         (2, 'backslashreplace')))
             if cwd is not None:
                 os.chdir(cwd)
+            if timeout is not None:
+                faulthandler.dump_traceback_later(timeout, exit=True, file=held[1])
             try:
                 exec(code, main.__dict__)
             except SystemExit as stop:
                 if stop.code is None or isinstance(stop.code, int):
-                    status = stop.code or 0
+                    status = (stop.code or 0) % 256
                 else:
                     print(stop.code, file=sys.stderr)
                     status = 1
@@ -287,6 +302,7 @@ def run_cli(path, *argv, env=None, input=None, cwd=None, check=False):
                 traceback.print_exc()
                 status = 1
             finally:
+                faulthandler.cancel_dump_traceback_later()
                 sys.stdout.close()
                 sys.stderr.close()
     finally:

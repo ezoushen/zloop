@@ -132,7 +132,7 @@ else:
     def stop(self, cwd=None, active=False, env=None, pane='w1:p1', host='claude', session=None):
         payload = {'hook_event_name': 'Stop', 'cwd': str(cwd or self.repo), 'stop_hook_active': active,
                    **({'session_id': session} if session else {})}
-        result = support.run_cli(HOOK, host, input=json.dumps(payload), env=self.env(pane, **(env or {})))
+        result = support.run_cli(HOOK, host, input=json.dumps(payload), env=self.env(pane, **(env or {})), timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout) if result.stdout.strip() else None
 
@@ -146,7 +146,7 @@ else:
     def check(self, cwd=None, pane='w1:p1', session=None, env=None):
         """The gaps `yield_gate.py check <cwd> [session]` reports: what `stop` names, without counting the stop."""
         result = support.run_cli(HOOK, 'check', str(cwd or self.repo), *filter(None, [session]),
-                                 env=self.env(pane, **(env or {})))
+                                 env=self.env(pane, **(env or {})), timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)['missing']
 
@@ -204,7 +204,7 @@ const ctx = {{ cwd: {json.dumps(str(self.repo))}, sessionManager: {{ getSessionI
         to its value); the finished process, which must exit `code`."""
         result = support.run_cli(TICKETS, '--repo', str(self.repo), *filter(None, [slug]), '--orchestrate',
                                  *(['--autofix'] if autofix else []), *(['--take-over'] if take_over else []),
-                                 env=self.env(pane, **sessions))
+                                 env=self.env(pane, **sessions), timeout=20)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result
 

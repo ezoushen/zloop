@@ -496,7 +496,7 @@ class StopHolds(GateRepo):
                         'probe'], cwd=self.repo, check=True, capture_output=True, env=self.env())
 
     def verdict(self, session='host-1', env=None):
-        result = support.run_cli(HOOK, 'stop', str(self.repo), session, env=self.env(**(env or {})))
+        result = support.run_cli(HOOK, 'stop', str(self.repo), session, env=self.env(**(env or {})), timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -2366,7 +2366,7 @@ class StopReap(HerdrWorkers):
 
     def stop_command(self, pane='w1:p1', session=None):
         """What `yield_gate.py stop <cwd> [session]` answers, as Pi's extension and other hosts call it."""
-        done = support.run_cli(HOOK, 'stop', str(self.repo), *filter(None, [session]), env=self.env(pane))
+        done = support.run_cli(HOOK, 'stop', str(self.repo), *filter(None, [session]), env=self.env(pane), timeout=20)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 

@@ -73,6 +73,34 @@ sys.exit(sys.argv[1])
         self.assertEqual((list(sys.argv), dict(os.environ), os.getcwd(), list(sys.path), sys.modules['__main__']),
                          before)
 
+    def test_an_exit_status_past_255_wraps_and_undecodable_stderr_is_escaped_as_the_interpreter_does(self):
+        probe = self.write('probe.py', "import os, sys\nif sys.argv[1] == 'code':\n    sys.exit(258)\n"
+                                       "sys.exit(os.fsdecode(b'bad \\xff name'))\n")
+        for argv in ('code', 'text'):
+            with self.subTest(argv=argv):
+                expected = spawned(probe, argv)
+                got = support.run_cli(probe, argv)
+                self.assertEqual((got.returncode, got.stdout, got.stderr),
+                                 (expected.returncode, expected.stdout, expected.stderr))
+
+    def test_a_run_past_its_timeout_ends_the_test_process_with_its_traceback(self):
+        # The hang guard a spawned run had in subprocess.run's timeout: here the test process itself is ended.
+        probe = self.write('probe.py', 'import time\ntime.sleep(30)\n')
+        runner = (f'import sys; sys.path.insert(0, {str(support.ROOT / "tests")!r}); import support; '
+                  f'support.run_cli({str(probe)!r}, timeout=1)')
+        ended = subprocess.run([sys.executable, '-B', '-c', runner], capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(ended.returncode, 0)
+        self.assertIn('Timeout', ended.stderr)
+        self.assertIn(f'{probe}", line 2', ended.stderr)
+
+    def test_warnings_a_process_ignores_by_default_stay_out_of_stderr(self):
+        # unittest shows every warning; a script's own process ignores a dropped file and a library's deprecation.
+        self.write('old_library.py', "import warnings\nwarnings.warn('old', DeprecationWarning)\n")
+        probe = self.write('probe.py', 'import gc\nimport old_library\nopen(__file__)\ngc.collect()\n')
+        expected = spawned(probe)
+        got = support.run_cli(probe)
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (expected.returncode, expected.stdout, ''))
+
     def test_an_uncaught_error_exits_1_with_its_traceback_as_the_interpreter_does(self):
         probe = self.write('probe.py', "raise LookupError('no such thing')\n")
         got = support.run_cli(probe)
@@ -156,7 +184,7 @@ class Memos(Fixture):
         self.assertEqual(support.run_cli(cli).stdout, 'None 0\n')
 
     def test_every_memo_in_the_plugin_code_is_one_the_driver_resets(self):
-        # A new functools.cache or module-level memo must join the driver's reset list, or this names it.
+        # A new functools.cache or lru_cache must join the driver's reset list, or this names it.
         cached = set()
         for path in [*support.SCRIPTS.glob('*.py'), *support.HOOKS.glob('*.py')]:
             for node in ast.walk(ast.parse(path.read_text())):
@@ -244,6 +272,11 @@ class Smoke(Fixture):
                            '--codex-root', str(self.base), '--pi-root', str(self.base), env={'ZLOOP_SMOKE': '1'})
         self.assertEqual(report.returncode, 0)
         self.assertEqual(json.loads(report.stdout)['state'], str(state))
+
+    def test_the_route_cli(self):
+        usage = self.same(support.script('agent_models.py'), '--repo', str(self.base), env={'ZLOOP_SMOKE': '1'})
+        self.assertEqual(usage.returncode, 2)
+        self.assertIn('agent_models.py: error: the following arguments are required: --host', usage.stderr)
 
 
 if __name__ == '__main__':
