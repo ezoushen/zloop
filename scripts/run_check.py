@@ -241,8 +241,9 @@ def current_head(clean=False):
         if not clean:
             head = subprocess.run(['git', 'rev-parse', '--verify', 'HEAD'], capture_output=True, text=True)
             return None if head.returncode else head.stdout.strip()
-        # One status: its `# branch.oid` header is the commit, and any other line a change.
-        status = subprocess.run(['git', 'status', '--porcelain=v2', '--branch'], capture_output=True, text=True)
+        # One status: its `# branch.oid` header is the commit, and any line that is not a `# ` header a change.
+        status = subprocess.run(['git', 'status', '--porcelain=v2', '--branch', '--no-ahead-behind'],
+                                capture_output=True, text=True)
     except OSError:
         return None
     lines = status.stdout.splitlines()

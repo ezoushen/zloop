@@ -2315,9 +2315,9 @@ if {first!r} in sys.argv:
         return self.git('-C', str(worktree), 'rev-parse', 'HEAD')
 
     def test_an_acceptance_reads_its_ticket_head_only_at_its_start_and_end(self):
-        # Rule: --accept reads the ticket's head when it starts and again at its end, refusing a branch that moved in
-        # between; the measurement and the stacked dependencies use that head and the branch listing, and one rev-list
-        # both counts the commits past base and shows base an ancestor.
+        # Rule: --accept reads the ticket's head when it starts and again at its end; the measurement and the stacked
+        # dependencies use that head and the branch listing, and one rev-list both counts the commits past base and
+        # shows base an ancestor.
         self.stacked_tickets()
         board = support.load_script('next_tickets.py', 'next_tickets_accept_reads')
         head = self.git('rev-parse', 'inline/second-change')
