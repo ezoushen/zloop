@@ -38,8 +38,7 @@ class WorkstreamSpend(unittest.TestCase):
         self.assertFalse((SCRIPT.parent / 'effort_spend.py').exists())
 
     def lifecycle(self, action, *args):
-        process = subprocess.run([sys.executable, '-B', str(LIFECYCLE), action, '--state', str(self.state), *args],
-                                 capture_output=True, text=True)
+        process = support.run_cli(LIFECYCLE, action, '--state', str(self.state), *args)
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
 
     def record(self, kind, attempt, **fields):
@@ -143,9 +142,8 @@ class WorkstreamSpend(unittest.TestCase):
         return path
 
     def report(self, *args, code=0):
-        process = subprocess.run([sys.executable, '-B', str(SCRIPT), '--state', str(self.state),
-                                  '--claude-root', str(self.claude), '--codex-root', str(self.codex),
-                                  '--pi-root', str(self.pi), *args], capture_output=True, text=True)
+        process = support.run_cli(SCRIPT, '--state', str(self.state), '--claude-root', str(self.claude), '--codex-root',
+                                  str(self.codex), '--pi-root', str(self.pi), *args)
         self.assertEqual(process.returncode, code, process.stdout + process.stderr)
         return json.loads(process.stdout) if code == 0 else process.stderr
 

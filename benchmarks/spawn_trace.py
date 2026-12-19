@@ -2,6 +2,10 @@
 import os
 import sys
 
+# Read once and made absolute: a test that runs a script in-process replaces os.environ and may change the
+# directory for the run, all in the test process.
+LOG = os.path.abspath(os.environ['SPAWN_LOG'])
+
 
 def record(event, args):
     if event != 'subprocess.Popen':
@@ -23,7 +27,7 @@ def record(event, args):
             key = 'git options'
     else:
         return
-    with open(os.environ['SPAWN_LOG'], 'a') as stream:
+    with open(LOG, 'a') as stream:
         stream.write(key + '\n')
 
 

@@ -69,9 +69,7 @@ class DecisionJournal(unittest.TestCase):
                 'observed': observed, 'evidence': ['worker.jsonl:11']}
 
     def cli(self, action, did, *args, code=0):
-        result = subprocess.run([sys.executable, '-B', str(Path(commands.__file__)), action,
-                                 '--journal', str(self.path), '--decision-id', did, *args],
-                                capture_output=True, text=True)
+        result = support.run_cli(Path(commands.__file__), action, '--journal', str(self.path), '--decision-id', did, *args)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout) if result.stdout else result.stderr
 
@@ -98,9 +96,7 @@ class DecisionJournal(unittest.TestCase):
     def scorecard_cli(self, manifest, code=0):
         cases_path = self.root / 'scorecard.json'
         cases_path.write_text(json.dumps(manifest))
-        result = subprocess.run([sys.executable, '-B', str(Path(commands.__file__)), 'scorecard',
-                                 '--journal', str(self.path), '--cases', str(cases_path)],
-                                capture_output=True, text=True)
+        result = support.run_cli(Path(commands.__file__), 'scorecard', '--journal', str(self.path), '--cases', str(cases_path))
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout) if result.stdout else result.stderr
 

@@ -496,8 +496,7 @@ class StopHolds(GateRepo):
                         'probe'], cwd=self.repo, check=True, capture_output=True, env=self.env())
 
     def verdict(self, session='host-1', env=None):
-        result = subprocess.run([sys.executable, str(HOOK), 'stop', str(self.repo), session], capture_output=True,
-                                text=True, timeout=20, env=self.env(**(env or {})))
+        result = support.run_cli(HOOK, 'stop', str(self.repo), session, env=self.env(**(env or {})), timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
@@ -1844,16 +1843,14 @@ class DeliveryHold(GateRepo):
         gaps = self.check(pane='w1:p1', env=env)
         self.assertEqual(len(gaps), 1)
         self.assertIn(routed, gaps[0])
-        delivery = subprocess.run([sys.executable, '-B', str(TICKETS), '--repo', str(self.repo), 'fix', '--delivery'],
-                                  capture_output=True, text=True, env=self.env(None, **env))
+        delivery = support.run_cli(TICKETS, '--repo', str(self.repo), 'fix', '--delivery', env=self.env(None, **env))
         self.assertEqual(delivery.returncode, 1, delivery.stdout + delivery.stderr)
         self.assertIn(routed, delivery.stdout + delivery.stderr)
         config = self.repo / '.zloop/executors.json'
         config.parent.mkdir()
         config.write_text(json.dumps(NO_CODEX_REVIEWER))
         self.assertEqual(self.check(pane='w1:p1', env=env), [])
-        delivery = subprocess.run([sys.executable, '-B', str(TICKETS), '--repo', str(self.repo), 'fix', '--delivery'],
-                                  capture_output=True, text=True, env=self.env(None, **env))
+        delivery = support.run_cli(TICKETS, '--repo', str(self.repo), 'fix', '--delivery', env=self.env(None, **env))
         self.assertEqual(delivery.returncode, 0, delivery.stdout + delivery.stderr)
 
     def test_delivery_takes_no_route_from_the_router_exit_status_not_its_wording(self):
@@ -2122,8 +2119,8 @@ class HerdrWorkers(GateRepo):
             return self.lifecycle('result', attempt, **result)
         request = self.state.parent / 'collect.json'
         request.write_text(json.dumps(dict(result, disposition=disposition)))
-        subprocess.run([sys.executable, '-B', str(LIFECYCLE), 'collect', '--state', str(self.state), '--attempt',
-                        attempt, '--input', str(request)], check=True, capture_output=True, env=self.env())
+        support.run_cli(LIFECYCLE, 'collect', '--state', str(self.state), '--attempt', attempt, '--input', str(request),
+                        check=True, env=self.env())
 
 
 
@@ -2189,11 +2186,10 @@ class StaleTabs(HerdrWorkers):
         self.assertEqual(self.check(pane='w1:p1'), [], 'a design hold waits on the user')
 
     def acknowledge(self):
-        status = subprocess.run([sys.executable, '-B', str(LIFECYCLE), 'status', '--state', str(self.state)],
-                                check=True, capture_output=True, text=True, env=self.env())
+        status = support.run_cli(LIFECYCLE, 'status', '--state', str(self.state), check=True, env=self.env())
         for receipt in json.loads(status.stdout)['pending']:
-            subprocess.run([sys.executable, '-B', str(LIFECYCLE), 'ack', '--state', str(self.state), '--event-id',
-                            str(receipt['id'])], check=True, capture_output=True, env=self.env())
+            support.run_cli(LIFECYCLE, 'ack', '--state', str(self.state), '--event-id', str(receipt['id']), check=True,
+                            env=self.env())
 
     def test_a_user_worker_is_never_reminded_to_be_retired(self):
         # An existing user worker (`owned: false`) is no cleanup target, so no reminder.
@@ -2253,8 +2249,7 @@ class StaleTabs(HerdrWorkers):
                                  (str(self.repo / 'custom.sock'), '--session default tab list --workspace w1')):
             with self.subTest(socket=socket):
                 (self.bin / 'argv').write_text('')
-                done = subprocess.run([sys.executable, str(HOOK), 'check', str(self.repo)], capture_output=True, text=True,
-                                      env=self.env('w1:p1', HERDR_SOCKET_PATH=socket))
+                done = support.run_cli(HOOK, 'check', str(self.repo), env=self.env('w1:p1', HERDR_SOCKET_PATH=socket))
                 self.assertIn(self.gap(), json.loads(done.stdout)['missing'])
                 self.assertIn(expected, (self.bin / 'argv').read_text().splitlines())
 
@@ -2371,8 +2366,7 @@ class StopReap(HerdrWorkers):
 
     def stop_command(self, pane='w1:p1', session=None):
         """What `yield_gate.py stop <cwd> [session]` answers, as Pi's extension and other hosts call it."""
-        done = subprocess.run([sys.executable, str(HOOK), 'stop', str(self.repo), *filter(None, [session])],
-                              capture_output=True, text=True, timeout=20, env=self.env(pane))
+        done = support.run_cli(HOOK, 'stop', str(self.repo), *filter(None, [session]), env=self.env(pane), timeout=20)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
@@ -2532,10 +2526,9 @@ class RepairFindingsHold(GateRepo):
                        evidence=['seam decision needed'], findings=findings)
 
     def plan(self, *findings, replace=False):
-        subprocess.run([sys.executable, '-B', str(LIFECYCLE), 'plan', '--state', str(self.state), '--job', 'repair',
-                        *(['--replace'] if replace else []), *[part for finding in findings
-                                                               for part in ('--finding', finding)]],
-                       check=True, capture_output=True)
+        support.run_cli(LIFECYCLE, 'plan', '--state', str(self.state), '--job', 'repair',
+                        *(['--replace'] if replace else []),
+                        *[part for finding in findings for part in ('--finding', finding)], check=True)
 
     def test_a_stop_is_held_for_planned_findings_no_repair_assignment_holds_once_nothing_runs(self):
         # A session that registered a repair holding findings of the plan is held once no repair
@@ -2581,8 +2574,8 @@ class RepairFindingsHold(GateRepo):
         request.write_text(json.dumps({'status': 'cancelled', 'head': 'head-1', 'report': str(report),
                                        'evidence': ['no worker was started'], 'findings': {'P04-001': 'open'},
                                        'disposition': {'kind': 'retire', 'evidence': ['no worker was started']}}))
-        subprocess.run([sys.executable, '-B', str(LIFECYCLE), 'collect', '--state', str(self.state), '--attempt', 'r1/2',
-                        '--input', str(request)], check=True, capture_output=True, env=self.env())
+        support.run_cli(LIFECYCLE, 'collect', '--state', str(self.state), '--attempt', 'r1/2', '--input', str(request),
+                        check=True, env=self.env())
         self.assertEqual(self.check(), [])
 
 

@@ -213,6 +213,127 @@ def code_samples(text):
                if not name.endswith('.md') and max(map(len, name.split('.'))) > 1])
 
 
+# The functools.cache memos of modules the scripts import by name: they outlive a script run in this process, so
+# run_cli clears each before a run; tests/test_inprocess_cli.py fails when the plugin code has one this list misses.
+CACHED = (('dispatch_state', 'common_dir'), ('review_target', 'layout'), ('yield_gate', 'script'))
+COMPILED = {}  # A script's code by path, kept while its file's size and mtime are unchanged.
+
+
+def reset_memos():
+    """Clear what one run of a script left in the modules it imported by name, so the next run reads Git afresh."""
+    for module, name in CACHED:
+        if module in sys.modules:
+            getattr(sys.modules[module], name).cache_clear()
+    if 'next_tickets' in sys.modules:
+        sys.modules['next_tickets'].BRANCH_NAMES = None
+        sys.modules['next_tickets'].ROUTED.clear()
+    if 'yield_gate' in sys.modules:
+        sys.modules['yield_gate'].STOP = None
+
+
+def run_cli(path, *argv, env=None, input=None, cwd=None, check=False, timeout=None):
+    """Run a script as `python -B path argv` would, but in this process, and return its CompletedProcess; with check, a
+    nonzero exit raises CalledProcessError as subprocess.run's does. A run past timeout seconds ends the whole test
+    process with every thread's traceback, so a hang fails its test instead of stalling the suite.
+
+    The script runs as a fresh __main__ module, so its module-level state (ROOT, an environment read at import) starts
+    afresh; argv, the environment (replaced by env when given), cwd, sys.path, sys.modules['__main__'] and the
+    interpreter's default warning filters are swapped in and restored after. Descriptors 0, 1 and 2 are files for the
+    run: stdin holds input (else nothing), and stdout and stderr are captured there, so a child the script spawns reads
+    the same input and writes into the same output. sys.stdin, sys.stdout and sys.stderr are opened over them as the
+    interpreter opens them on pipes: stdout block-buffered and stderr line-buffered, or both unbuffered when the run's
+    environment sets PYTHONUNBUFFERED. SystemExit and an uncaught Exception give the exit status and stderr the
+    interpreter gives; KeyboardInterrupt reaches the test. Main thread only: argv, environment and descriptors belong to
+    the process. The script's sibling modules come from sys.modules once imported, with what they read at import then
+    (the environment included) and only reset_memos' memos cleared, so run only this checkout's scripts, never a copy
+    of the plugin, and spawn a test whose environment must reach a sibling's import."""
+    import faulthandler
+    import warnings
+    import tempfile
+    import threading
+    import traceback
+    import types
+    from unittest.mock import patch
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError('run_cli runs a script in the main thread only')
+    path = Path(path).resolve()
+    stat = path.stat()
+    key = (stat.st_size, stat.st_mtime_ns)
+    if COMPILED.get(path, (None,))[0] != key:
+        COMPILED[path] = key, compile(path.read_bytes(), str(path), 'exec')
+    code = COMPILED[path][1]
+    reset_memos()
+    saved = sys.argv, list(sys.path), sys.modules['__main__'], sys.stdin, sys.stdout, sys.stderr, os.getcwd()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    streams, held, opened = [], [], []
+    status = 0
+    try:
+        streams = [tempfile.TemporaryFile() for _ in range(3)]
+        streams[0].write((input or '').encode())
+        streams[0].seek(0)
+        held = [os.dup(fd) for fd in (0, 1, 2)]
+        with patch.dict(os.environ, env or {}, clear=env is not None), warnings.catch_warnings():
+            # The interpreter's default filters, ahead of those unittest adds.
+            for action, category, module in (('ignore', ResourceWarning, ''), ('ignore', ImportWarning, ''),
+                                             ('ignore', PendingDeprecationWarning, ''),
+                                             ('ignore', DeprecationWarning, ''),
+                                             ('default', DeprecationWarning, '__main__')):
+                warnings.filterwarnings(action, category=category, module=module)
+            main = types.ModuleType('__main__')
+            main.__dict__.update(__file__=str(path), __builtins__=__builtins__)
+            sys.modules['__main__'] = main
+            sys.argv = [str(path), *map(str, argv)]
+            sys.path.insert(0, str(path.parent))
+            for fd, stream in zip((0, 1, 2), streams):
+                os.dup2(stream.fileno(), fd)
+            buffered = not os.environ.get('PYTHONUNBUFFERED')
+            opened.append(open(os.dup(0), 'r'))
+            for fd, errors in ((1, 'strict'), (2, 'backslashreplace')):
+                raw = open(os.dup(fd), 'wb', buffering=0)
+                opened.append(io.TextIOWrapper(io.BufferedWriter(raw) if buffered else raw, errors=errors,
+                                               line_buffering=buffered and fd == 2, write_through=not buffered))
+            sys.stdin, sys.stdout, sys.stderr = opened
+            if cwd is not None:
+                os.chdir(cwd)
+            if timeout is not None:
+                faulthandler.dump_traceback_later(timeout, exit=True, file=held[2])
+            try:
+                exec(code, main.__dict__)
+            except SystemExit as stop:
+                if stop.code is None or isinstance(stop.code, int):
+                    status = (stop.code or 0) % 256
+                else:
+                    print(stop.code, file=sys.stderr)
+                    status = 1
+            except Exception:
+                traceback.print_exc()
+                status = 1
+            finally:
+                faulthandler.cancel_dump_traceback_later()
+                for stream in opened:  # Closing flushes what the script left buffered, as its exit would.
+                    stream.close()
+        output = []
+        for stream in streams[1:]:
+            stream.seek(0)
+            output.append(stream.read().decode(errors='surrogateescape'))
+    finally:
+        for stream in opened:
+            stream.close()
+        for fd, original in zip((0, 1, 2), held):
+            os.dup2(original, fd)
+            os.close(original)
+        for stream in streams:
+            stream.close()
+        sys.argv, sys.path[:], sys.modules['__main__'], sys.stdin, sys.stdout, sys.stderr, cwd = saved
+        os.chdir(cwd)
+        reset_memos()
+    done = subprocess.CompletedProcess([sys.executable, '-B', str(path), *map(str, argv)], status, *output)
+    if check:
+        done.check_returncode()
+    return done
+
+
 def lifecycle_setup(state, env, action, *args):
     """Run a successful fixture transition without changing the next CLI action's inputs."""
     from unittest.mock import patch

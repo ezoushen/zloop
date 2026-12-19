@@ -112,12 +112,14 @@ else:
             packet.write_text(f'attempt: {attempt}\n' + packet.read_text())
         event = self.state.parent / 'event.json'
         event.write_text(json.dumps(dict(kind=kind, attempt=attempt, **fields)))
-        done = subprocess.run([sys.executable, '-B', str(LIFECYCLE), 'record', '--state', str(self.state),
-                               '--input', str(event)], check=True, capture_output=True, env=self.env(pane, **(env or {})))
+        done = support.run_cli(LIFECYCLE, 'record', '--state', str(self.state), '--input', str(event),
+                               env=self.env(pane, **(env or {})))
+        self.assertEqual(done.returncode, 0, done.stderr)
         if kind == 'result':
             # Collection acknowledges the result receipt; one left unacknowledged is a yield gap of its own.
-            subprocess.run([sys.executable, '-B', str(LIFECYCLE), 'ack', '--state', str(self.state), '--event-id',
-                            str(json.loads(done.stdout)['event_id'])], check=True, capture_output=True)
+            acked = support.run_cli(LIFECYCLE, 'ack', '--state', str(self.state), '--event-id',
+                                    str(json.loads(done.stdout)['event_id']))
+            self.assertEqual(acked.returncode, 0, acked.stderr)
         if kind == 'register':
             self.registrations[attempt] = fields
 
@@ -130,8 +132,7 @@ else:
     def stop(self, cwd=None, active=False, env=None, pane='w1:p1', host='claude', session=None):
         payload = {'hook_event_name': 'Stop', 'cwd': str(cwd or self.repo), 'stop_hook_active': active,
                    **({'session_id': session} if session else {})}
-        result = subprocess.run([sys.executable, str(HOOK), host], input=json.dumps(payload),
-                                capture_output=True, text=True, env=self.env(pane, **(env or {})), timeout=20)
+        result = support.run_cli(HOOK, host, input=json.dumps(payload), env=self.env(pane, **(env or {})), timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout) if result.stdout.strip() else None
 
@@ -144,8 +145,8 @@ else:
 
     def check(self, cwd=None, pane='w1:p1', session=None, env=None):
         """The gaps `yield_gate.py check <cwd> [session]` reports: what `stop` names, without counting the stop."""
-        result = subprocess.run([sys.executable, str(HOOK), 'check', str(cwd or self.repo), *filter(None, [session])],
-                                capture_output=True, text=True, timeout=20, env=self.env(pane, **(env or {})))
+        result = support.run_cli(HOOK, 'check', str(cwd or self.repo), *filter(None, [session]),
+                                 env=self.env(pane, **(env or {})), timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)['missing']
 
@@ -201,10 +202,9 @@ const ctx = {{ cwd: {json.dumps(str(self.repo))}, sessionManager: {{ getSessionI
         """Run dispatch's binding for workstream `slug` (None: every workstream), with `--autofix` when `autofix` and `--take-over` when `take_over`, as an
         orchestrator in Herdr pane `pane` (None: outside Herdr) whose host exports `sessions` (a `worker_lifecycle.SESSION_VARIABLES` name
         to its value); the finished process, which must exit `code`."""
-        result = subprocess.run([sys.executable, '-B', str(TICKETS), '--repo', str(self.repo), *filter(None, [slug]),
-                                 '--orchestrate', *(['--autofix'] if autofix else []),
-                                 *(['--take-over'] if take_over else [])],
-                                capture_output=True, text=True, env=self.env(pane, **sessions), timeout=20)
+        result = support.run_cli(TICKETS, '--repo', str(self.repo), *filter(None, [slug]), '--orchestrate',
+                                 *(['--autofix'] if autofix else []), *(['--take-over'] if take_over else []),
+                                 env=self.env(pane, **sessions), timeout=20)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result
 

@@ -71,14 +71,14 @@ class DispatchFixture:
 
     def lifecycle(self, action, data=None, *args):
         state = self.card.parent / 'reports/workers.sqlite'
-        command = [sys.executable, str(support.script('worker_lifecycle.py')), action, '--state', str(state), *args]
+        command = [action, '--state', str(state), *args]
         if data is not None:
             request = self.card.parent / 'request.json'
             request.write_text(json.dumps(data))
             command += ['--input', str(request)]
-        return subprocess.run(command, capture_output=True, text=True,
-                              env=dict(support.without_host_sessions(), CODEX_SESSION_ID=getattr(self, 'registering_host', 'host-1'),
-                                       XDG_STATE_HOME=str(self.repo / '.scratch/state')))
+        return support.run_cli(support.script('worker_lifecycle.py'), *command,
+                               env=dict(support.without_host_sessions(), CODEX_SESSION_ID=getattr(self, 'registering_host', 'host-1'),
+                                        XDG_STATE_HOME=str(self.repo / '.scratch/state')))
 
     def registration(self, item):
         name = item['assignment']
@@ -846,8 +846,7 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         return self.board_accept()
 
     def board_accept(self):
-        return subprocess.run([sys.executable, str(support.script('next_tickets.py')), '--repo', str(self.repo),
-                               '--accept', 'run/01'], capture_output=True, text=True)
+        return support.run_cli(support.script('next_tickets.py'), '--repo', str(self.repo), '--accept', 'run/01')
 
     def assert_claim_refused(self, item, ticket, request, reason):
         refused = self.collected_board(item, request)
