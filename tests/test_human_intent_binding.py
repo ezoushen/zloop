@@ -128,43 +128,39 @@ class ConversationBinding(unittest.TestCase):
             taken = self.cli(*retry)
             self.assertEqual(taken.returncode, 0, taken.stderr)
 
-    def test_provider_sessions_are_bound_in_both_legacy_previews(self):
-        confirmation = self.card('confirmation', confirmed='no', session='')
-        takeover = self.card('takeover', session=self.THREAD, terminal='delivered', **{'intent-thread': self.THREAD})
+    def test_provider_sessions_are_bound_in_the_confirmation_preview(self):
+        card = self.card('confirmation', confirmed='no', session='')
+        words = 'Confirm this card'
         provider_after = 'codex-session-after'
         self.env['CLAUDE_CODE_SESSION_ID'] = 'claude-session-also-proposed'
-        for card, action, words, options in (
-                (confirmation, 'confirm', 'Confirm this card', ('--words', 'Confirm this card')),
-                (takeover, 'take-over', self.TAKE_OVER, ())):
-            command = ('autopilot_card.py', action, str(card), *options)
-            before = card.read_bytes()
-            self.env['CODEX_SESSION_ID'] = self.PROVIDER
-            self.host.readback()
-            preview = self.cli(*command)
-            first = self.request(preview, words)
-            self.env['CODEX_SESSION_ID'] = provider_after
-            changed = self.cli(*command)
-            second = self.request(changed, words)
-            self.assertNotEqual(first, second, changed.stderr)
-            self.assertIn('with provider sessions ["claude-session-also-proposed", "codex-session-before"]',
-                          preview.stderr)
-            self.assertIn('with provider sessions ["claude-session-also-proposed", "codex-session-after"]',
-                          changed.stderr)
-            self.assertEqual(card.read_bytes(), before)
+        command = ('autopilot_card.py', 'confirm', str(card), '--words', words)
+        before = card.read_bytes()
+        self.env['CODEX_SESSION_ID'] = self.PROVIDER
+        self.host.readback()
+        preview = self.cli(*command)
+        first = self.request(preview, words)
+        self.env['CODEX_SESSION_ID'] = provider_after
+        changed = self.cli(*command)
+        second = self.request(changed, words)
+        self.assertNotEqual(first, second, changed.stderr)
+        self.assertIn('with provider sessions ["claude-session-also-proposed", "codex-session-before"]',
+                      preview.stderr)
+        self.assertIn('with provider sessions ["claude-session-also-proposed", "codex-session-after"]',
+                      changed.stderr)
+        self.assertEqual(card.read_bytes(), before)
 
-            self.host.readback(self.host.item(first, item=f'{action}-intent'))
-            refused = self.cli(*command)
-            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-            self.assertIn('not a fresh matching human response', refused.stderr)
-            self.assertIn(second, refused.stderr)
-            self.assertEqual(card.read_bytes(), before)
+        self.host.readback(self.host.item(first, item='confirm-intent'))
+        refused = self.cli(*command)
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn('not a fresh matching human response', refused.stderr)
+        self.assertIn(second, refused.stderr)
+        self.assertEqual(card.read_bytes(), before)
 
-            self.env['CODEX_SESSION_ID'] = self.PROVIDER
-            result = self.cli(*command)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f'session: claude-session-also-proposed, {self.PROVIDER}, {self.THREAD}\n',
-                          card.read_text())
-
+        self.env['CODEX_SESSION_ID'] = self.PROVIDER
+        result = self.cli(*command)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'session: claude-session-also-proposed, {self.PROVIDER}, {self.THREAD}\n',
+                      card.read_text())
 
 if __name__ == '__main__':
     unittest.main()

@@ -4,9 +4,11 @@ words>"`, `autopilot_card.py phase <card> <align|refine|dispatch|pr>`, or `autop
 [--effort <level>] [--dispatch-effort <level>] [--review-effort <level>]`. `autopilot_card.py intent-probe` takes no
 card: it prints how this session proves a human decision, or why it cannot, before anything is asked.
 
-A human confirmation and a legacy take-over are read back from T3 where the session holds T3's credential. Elsewhere
-the proof is the session's own conversation record, passed as `--native <record> --runtime <host>`: the user's message
-equal to the words, or their typed `autopilot --take-over`, newer than the card's last change.
+Where the session holds T3's credential, a human confirmation is the text the gate asks the user to send in T3, and a
+legacy take-over is the `autopilot --take-over` a person typed in the T3 app to start the current turn, after the card's
+last change. Elsewhere the proof is the session's own conversation record, passed as `--native <record> --runtime
+<host>`: the user's message equal to the words, or their typed `autopilot --take-over`, newer than the card's last
+change.
 
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
@@ -342,6 +344,11 @@ def take_over_command(native, runtime, sessions, changed):
     return proof
 
 
+def typed_take_over(text):
+    """Whether `text` is an autopilot command the user typed to take a run over."""
+    return '--take-over' in (run_control.take_over_flags(text.strip()) or ())
+
+
 def advance(card, value, attestation, authorize=False):
     with state_files.locked(card):
         managed = run_control.read(card)
@@ -359,7 +366,7 @@ def advance(card, value, attestation, authorize=False):
     run_control.phase(card, proposed, managed['revision'], attestation=attestation, authorize=authorize)
 
 
-def main(argv=None):
+def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=['confirm', 'phase', 'take-over', 'intent-probe'])
     parser.add_argument('card', type=Path, nargs='?', help='the run card; intent-probe takes none')
@@ -380,7 +387,7 @@ def main(argv=None):
     parser.add_argument('--effort', choices=LEVELS, help='set both steps to this level')
     parser.add_argument('--dispatch-effort', choices=LEVELS, help="set the dispatch's verification level")
     parser.add_argument('--review-effort', choices=LEVELS, help="set the review's level")
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     if args.confirmed_by is not None and args.command != 'confirm':
         parser.error('--confirmed-by is only supported by confirm')
     if args.command == 'intent-probe':
@@ -502,9 +509,7 @@ def main(argv=None):
                                                               run=args.card.parent.name, target=target)
                     item = external_authorization.source(proof)
                 elif human_intent.t3_credential():
-                    proof = human_intent.verify(args.card, original, 'take-over', 'autopilot --take-over', bound_thread,
-                                                target=target, provider_sessions=provider_sessions, consumed=consumed)
-                    item = proof['item']
+                    item = human_intent.human_turn(bound_thread, typed_take_over, args.card.stat().st_mtime)['item']
                 else:
                     proof = native_proof(args, 'take-over', values, thread, provider_sessions, take_over_command)
                     item = 'native:' + proof['key']

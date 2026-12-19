@@ -303,10 +303,10 @@ def current_item(thread):
     raise ValueError('the T3 pagination did not complete within its read limit')
 
 
-def human_turn(bound_thread, is_command):
+def human_turn(bound_thread, is_command, after=None):
     """Where this session holds T3's credential, attest that a person started the bound thread's active turn from the
-    T3 app with the command `is_command` recognises, so a relayed or agent-sent one changes nothing there; None where
-    the session holds none."""
+    T3 app with the command `is_command` recognises, so a relayed or agent-sent one changes nothing there, and with
+    `after` that the turn was requested after that time; None where the session holds none."""
     if not t3_credential():
         return None
     if not bound_thread:
@@ -322,28 +322,28 @@ def human_turn(bound_thread, is_command):
                 or item['creationSource'] not in ORIGINS or item['visibility'] != 'local'
                 or not is_command(item['text'])):
             raise ValueError('a person did not start the current T3 turn from the T3 app with that command')
+        if after is not None:
+            requested = datetime.fromisoformat(run['requestedAt'])
+            if requested.tzinfo is None or requested.timestamp() <= after:
+                raise ValueError("the command came before the card's last change")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         raise WaitingOnUser(f'the typed command could not be traced to a person in T3 ({refusal(error)}). The user '
                             'types it in the bound T3 conversation') from None
     return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource']}
 
 
-def verify(card, text, action, words, bound_thread, *, target=None, provider_sessions=(), consumed=()):
+def verify(card, text, action, words, bound_thread, *, provider_sessions=(), consumed=()):
     """Attest a fresh exact response for this card state and action, or request scoped human input."""
     if not bound_thread:
         remedy = 'To authorize this action, confirm a fresh run card in T3.'
         raise WaitingOnUser(f'human intent for {action}: no current T3 thread is bound to this card. {remedy}')
     thread = os.environ.get('T3CODE_THREAD_ID')
     scope = {'card': str(card.resolve()), 'view': canonical_hash(text), 'action': action,
-             'thread': bound_thread, 'target': target}
+             'thread': bound_thread}
     if provider_sessions:
         scope['provider_sessions'] = provider_sessions
     challenge = canonical_hash(scope)
     expected = f'{words}\nzloop-intent: {challenge}'
-    accepted = [expected]
-    if (action == 'take-over' and words == 'autopilot --take-over'
-            and os.environ.get('PI_SESSION_ID') in provider_sessions):
-        accepted.extend(['/zloop:' + expected, '$' + expected])
     try:
         if not thread or thread != bound_thread:
             raise ValueError('no current T3 thread is bound to this card')
@@ -355,13 +355,11 @@ def verify(card, text, action, words, bound_thread, *, target=None, provider_ses
         if (requested.tzinfo is None or not isinstance(item.get('messageId'), str) or not item['messageId']
                 or item.get('textTruncated') is not False or not isinstance(item_id, str) or not item_id or item_id in consumed
                 or item['createdBy'] != 'user' or item['creationSource'] not in ORIGINS
-                or item['visibility'] != 'local' or item['text'] not in accepted
+                or item['visibility'] != 'local' or item['text'] != expected
                 or not now - FRESH_SECONDS < at <= now):
             raise NoMatchingItem('the current T3 item is not a fresh matching human response')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
-        destination = f' for {json.dumps(target, sort_keys=True)}' if target else ''
-        if provider_sessions:
-            destination += f' with provider sessions {json.dumps(provider_sessions)}'
+        destination = f' with provider sessions {json.dumps(provider_sessions)}' if provider_sessions else ''
         request = f'human intent for {action} on {card.resolve()}{destination}'
         if isinstance(error, NoMatchingItem):
             raise WaitingOnUser(f'{request} could not be verified ({error}). Ask the bound T3 user to send '

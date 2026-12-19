@@ -1,3 +1,6 @@
+---
+status: superseded by ADR-0028
+---
 # A session's own record proves human intent where T3 cannot say
 
 A session that holds T3's credential still proves a full-card confirmation or a legacy take-over by the text the user sends in T3, read back with that credential; any other session proves it from its own conversation record: the user's message equal to the confirming words, or their typed `autopilot --take-over`, newer than the run card's last change. We chose this because T3 hands its credential to Pi sessions alone, so in any other session no message could ever confirm a full card and the run fell back to an ordinary session: a proof nobody can give protects nothing the user wants protected. It applies ADR 0026's proof to the two actions that ADR left with the pasted code.

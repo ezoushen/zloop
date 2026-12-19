@@ -62,8 +62,8 @@ only accepted ADRs bind, and a change that conflicts with one is raised, not wor
 - The `--auto-merge` a user types with the autopilot command is the merge grant: zloop reads it from the bound host's
   conversation record, checks T3's origin where T3 can say, and merges through GitHub with the reviewed head pinned
   ([ADR 0026](adr/0026-the-typed-auto-merge-flag-is-the-merge-grant.md)).
-- Without T3's credential a session proves human intent from its own record
-  ([ADR 0027](adr/0027-a-session-record-proves-human-intent.md)).
+- A typed take-over proves intent in T3, a session's record elsewhere
+  ([ADR 0028](adr/0028-a-persons-typed-take-over-proves-it-in-t3.md)).
 
 ## Suite and hooks
 

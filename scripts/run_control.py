@@ -327,7 +327,8 @@ def adopt(card, reference, allow_resume=False):
         return state
 
 
-PREFIX = r'(?:[$/]zloop:|/skill:|@)'
+# T3 sends a Pi skill the user typed as `$<name>`.
+PREFIX = r'(?:[$/]zloop:|/skill:|@|\$)'
 TAGGED_COMMAND = re.compile(r'<command-message>zloop:autopilot</command-message>\s*<command-name>/zloop:autopilot'
                             r'</command-name>\s*<command-args>(?P<args>[^<>]*)</command-args>')
 # Pi stores a typed skill command as the skill's own text in a block, then what the user typed after its name.

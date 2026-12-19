@@ -16,7 +16,7 @@ class RepoAdrs(unittest.TestCase):
                                  '--index'], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         out = json.loads(result.stdout)
-        self.assertEqual('0028', out['next'])
+        self.assertEqual('0029', out['next'])
         index = (ROOT / 'docs/adr/README.md').read_text()
         accepted = index[index.index('## Accepted'):index.index('## Superseded')]
         for name in ('0001-adr-numbers-are-checked-on-main.md', '0002-grilling-asks-principles-only.md',
@@ -41,7 +41,7 @@ class RepoAdrs(unittest.TestCase):
                      '0023-worker-transports-follow-the-same-framework-rules.md',
                      '0024-the-control-record-owns-the-managed-run-card.md',
                      '0026-the-typed-auto-merge-flag-is-the-merge-grant.md',
-                     '0027-a-session-record-proves-human-intent.md'):
+                     '0028-a-persons-typed-take-over-proves-it-in-t3.md'):
             self.assertIn(f']({name})', accepted)
 
     def test_adr_0004_states_the_repair_exception(self):
@@ -79,7 +79,8 @@ class RepoAdrs(unittest.TestCase):
         entries = re.findall(r'^- \[\d{4}\]\((\d{4}-[^)]+\.md)\) (.+)$', accepted, re.M)
         self.assertEqual(27, len(entries))
         for name, text in entries:
-            title = (ROOT / 'docs/adr' / name).read_text().splitlines()[0].removeprefix('# ')
+            title = next(line for line in (ROOT / 'docs/adr' / name).read_text().splitlines()
+                         if line.startswith('# ')).removeprefix('# ')
             with self.subTest(adr=name):
                 self.assertTrue(text.startswith((title + ':', f'`{title}`:')), text)
 

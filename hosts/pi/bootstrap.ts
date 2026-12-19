@@ -271,31 +271,9 @@ function userSkills(root) {
     .filter((fields) => fields.name && fields["user-invocable"] !== "false");
 }
 
-// Pi expands /skill:autopilot before the arguments. T3 can append the skill after a $ command.
-async function takeOver(root, prompt, ctx) {
-  if (!prompt || process.env.PI_SUBAGENT_CHILD === "1") return;
-  const command = prompt.replace(/^<skill name="autopilot" [^>]*>[\s\S]*?<\/skill>\n\n/, "autopilot ")
-    .replace(/\n\n<skill name="autopilot" [^>]*>[\s\S]*<\/skill>$/, "");
-  if (!/^(?:\/zloop:|\$)?autopilot --take-over\nzloop-intent: [0-9a-f]{64}$/.test(command)) return;
-  const session = ctx.sessionManager.getSessionId();
-  const env = { ...process.env, PI_SESSION_ID: session };
-  // The Pi SDK owns this turn, even when a parent shell exported another provider's session.
-  for (const key of ["CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "OPENCODE_SESSION_ID"]) delete env[key];
-  let content;
-  try {
-    const { stdout } = await execFileAsync("python3", [join(root, "scripts/pi_take_over.py")],
-      { cwd: ctx.cwd, env, encoding: "utf8", timeout: 20000 });
-    content = `Take-over completed for Pi session ${session} on ${stdout.trim()}. Continue the recorded phase.`;
-  } catch (error) {
-    content = `Take-over not confirmed. Do not record success or resume. Report this result:\n${error.stderr || error.message}`;
-  }
-  return { customType: "zloop_take_over", content, display: true };
-}
-
 export default function (pi) {
   const root = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "../..");
-  pi.on("before_agent_start", async (event, ctx) => {
-    const message = await takeOver(root, event.prompt, ctx);
+  pi.on("before_agent_start", (event) => {
     const herdr = process.env.HERDR_ENV === "1"
       ? ` Herdr environment detected: before delegation also read ${root}/hosts/herdr.md for routing, waits and cleanup.`
       : "";
@@ -306,9 +284,9 @@ export default function (pi) {
     const sections = event.systemPromptOptions?.sections;
     if (sections) {
       sections[SECTION] = hint;
-      return message ? { message } : undefined;
+      return undefined;
     }
-    return { message, systemPrompt: `${event.systemPrompt}\n\n${hint}` };
+    return { systemPrompt: `${event.systemPrompt}\n\n${hint}` };
   });
 
   // Claude Code names a skill the user types /zloop:<skill>; Pi gets the same command, which types the skill command

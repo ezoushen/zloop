@@ -58,11 +58,14 @@ filesystem access still prevents that record being a cryptographic authority.
 
 A full-card confirmation or a legacy take-over is proven one of two ways.
 `autopilot_card.py intent-probe [--native <record> --runtime <host>]` prints which this session has and
-the form of the ask, or why it has none (exit 1). Ask once, in that form: a question tool's answer passes neither.
+the form of a confirmation's ask, or why it has none (exit 1). Ask once, in that form: a question tool's answer
+passes neither.
 
-**Where the session holds T3's credential,** run the gate with the intended card
-and action. When it returns a scoped request, show the card, action
-and any proposed provider sessions to the user. Ask them to
+**Where the session holds T3's credential,** a legacy take-over is the `autopilot --take-over` the user typed
+in the T3 app to start the current turn, after the card last changed: run the take-over in that turn and ask
+nothing more. On a refusal, show its reason and wait for them to type the command again.
+For a full-card confirmation, run the gate with the intended card. When it returns a scoped request, show the
+card and any proposed provider sessions to the user. Ask them to
 send the exact text from the gate, including the `zloop-intent:` line, in the
 bound T3 conversation. Retry the same gate in the turn that handles their reply
 and continue after the retry succeeds. A refusal that prints no text to send names why the session
@@ -70,9 +73,9 @@ cannot read its conversation; no message passes until that is fixed.
 
 The gate verifies the loopback listener against the runtime record in the OS
 account's protected T3 directory and reads with the inherited MCP credential.
-It follows the T3 messages view across pages for the same active run. It requires
+It follows the T3 messages view across pages for the same active run. The confirmation gate requires
 one fresh user item from the web or mobile app and binds its text to the card,
-thread, action, revision and target. Copied transcripts and CLI projections
+thread, action and revision. Copied transcripts and CLI projections
 lack this authority. An unavailable binding, transport or complete read reports
 `waiting-on-user`. The PR-only relay and confirmation by rule remain available
 where the run card permits them.
@@ -120,15 +123,6 @@ here and the T3 thread, and refuses a shell that exports no host session unless 
 authorization (`--authorize`) authorizes it;
 run it even when the card is
 active and its goal is unchanged, so the card names the host session that runs it.
-
-### Pi take-over
-
-Pi runs the legacy card gate before responding to a two-line T3 take-over with `zloop-intent:`.
-The first line accepts `autopilot --take-over`, `/zloop:autopilot --take-over`, or `$autopilot --take-over`.
-Ask for that challenge without level flags: the extension applies none, so the card keeps its levels.
-Continue when the extension reports that it transferred the card to the current Pi session. If it
-reports a refusal, show its message and wait. If no receipt appears, reload the extension or
-run the legacy gate directly and check the card's `session:` before continuing.
 
 ## Take over a managed run
 

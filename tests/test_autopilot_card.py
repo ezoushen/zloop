@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -64,7 +65,7 @@ class TakeOver(unittest.TestCase):
             return subprocess.run(command, capture_output=True, text=True, timeout=20, env=env)
 
         if host:
-            host.accept(run(), 'autopilot --take-over')
+            host.readback(host.item('autopilot --take-over'))
         result = run()
         self.assertEqual(result.returncode, code, result.stderr)
         if error is not None:
@@ -80,6 +81,57 @@ class TakeOver(unittest.TestCase):
                          .replace('history: waiting-on-user 2026-10-24',
                                   f'history: waiting-on-user 2026-10-24; merged {today}'))
 
+    def typed_take_over(self, text, *, written_after=False, **item):
+        """Take over a copy of CARD from Pi session host-2 in T3, whose current turn a message `text` started (with
+        `item`'s fields); with `written_after` the card last changed after that turn was requested. Returns the result, the
+        card's text without its take-over item, and that item."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / 'autopilot.md'
+        path.write_text(CARD)
+        env = support.without_host_sessions()
+        env['PI_SESSION_ID'] = 'host-2'
+        host = T3Read(self, Path(tmp.name), env)
+        host.readback(host.item(text, **{'source': 'mobile', 'item': 'typed-take-over', **item}))
+        if written_after:
+            later = time.time() + 60
+            os.utime(path, (later, later))
+        result = subprocess.run(host.command(COMMAND, 'take-over', str(path)), env=env,
+                                capture_output=True, text=True, timeout=20)
+        lines = path.read_text().split('\n')
+        items = [line for line in lines if line.startswith('take-over-item:')]
+        return result, '\n'.join(line for line in lines if line not in items), items
+
+    def test_in_t3_the_take_over_a_person_types_in_the_app_takes_the_run_over_without_a_code(self):
+        # Rule: where the session holds T3's credential, the user's typed take-over that started the current T3 turn,
+        # sent from the T3 app after the card last changed, takes a legacy run over; its instructions may follow.
+        result, text, items = self.typed_take_over('$autopilot --take-over Make the simulator smoother')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        today = datetime.date.today().isoformat()
+        self.assertEqual(text, CARD.replace('auto-merge: yes', 'auto-merge: no')
+                         .replace('session: host-1', 'session: host-2, host-1')
+                         .replace('terminal: merged', 'terminal:')
+                         .replace('history: waiting-on-user 2026-10-24',
+                                  f'history: waiting-on-user 2026-10-24; merged {today}'))
+        self.assertEqual(items, ['take-over-item: typed-take-over'])
+
+    def test_in_t3_no_other_message_takes_the_run_over_and_no_code_is_offered(self):
+        # Rule: a message an agent or a tool sent, a text that is no take-over, or a take-over typed before the card last
+        # changed takes nothing over; the user is asked to type the command, never to paste a code.
+        person = 'a person did not start the current T3 turn from the T3 app with that command'
+        for text, item, written_after, reason in (
+                ('$autopilot --take-over', dict(source='mcp', author='agent'), False, person),
+                ('$autopilot --take-over', dict(source='provider'), False, person),
+                ('$autopilot make the simulator smoother', {}, False, person),
+                ('autopilot --take-over is how the run comes back', {}, False, person),
+                ('$autopilot --take-over', {}, True, "the command came before the card's last change")):
+            with self.subTest(text=text, item=item, written_after=written_after):
+                result, card_text, items = self.typed_take_over(text, written_after=written_after, **item)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stderr, f'waiting-on-user: the typed command could not be traced to a person '
+                                                f'in T3 ({reason}). The user types it in the bound T3 conversation\n')
+                self.assertEqual((card_text, items), (CARD, []))
+
     def test_an_interrupted_take_over_leaves_the_card_whole(self):
         # Rule: the card holds the unfinished run at stop; a write cut short must not leave it empty.
         tmp = tempfile.TemporaryDirectory()
@@ -90,9 +142,7 @@ class TakeOver(unittest.TestCase):
         env['PI_SESSION_ID'] = 'host-2'
         host = T3Read(self, Path(tmp.name), env)
         argv = ['autopilot_card.py', 'take-over', str(path)]
-        preview = subprocess.run(host.command(COMMAND, *argv[1:]), env=env,
-                                 capture_output=True, text=True, timeout=20)
-        host.accept(preview, 'autopilot --take-over')
+        host.readback(host.item('autopilot --take-over'))
         with (host.trust(), patch.object(sys, 'argv', argv), patch.dict(os.environ, env, clear=True),
               patch('os.replace', side_effect=OSError('interrupted')), self.assertRaises(OSError)):
             card.main()
