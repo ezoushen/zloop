@@ -1730,6 +1730,26 @@ class DeliveryHold(GateRepo):
         self.review(delivered=True)
         self.assertEqual(self.check(pane='w1:p1'), [])
 
+    def test_one_stop_reads_the_checkout_layout_and_the_branch_list_once(self):
+        # Rule: one stop is one snapshot, as one board command is: however many of its checks ask, it reads the Git
+        # common directory of a checkout once and lists the branches once. Outside a stop each call reads afresh,
+        # the board it loaded included.
+        self.bind(pane='w1:p1')
+        gate = support.load_script(HOOK)
+        with patch.dict(os.environ, self.env('w1:p1'), clear=True), \
+                patch.object(sys, 'argv', ['yield_gate.py', 'stop', str(self.repo)]), \
+                patch.object(subprocess, 'run', wraps=subprocess.run) as run, patch('builtins.print') as printed:
+            gate.main()
+            commands = [call.args[0] for call in run.call_args_list if call.args[0][0] == 'git']
+            self.assertEqual(json.loads(printed.call_args.args[0])['missing'], [self.gap()])
+            self.assertEqual(sum('--git-common-dir' in command for command in commands), 1, commands)
+            self.assertEqual(sum('for-each-ref' in command for command in commands), 1, commands)
+            self.assertIsNone(gate.script('next_tickets').BRANCH_NAMES)
+            run.reset_mock()
+            gate.main_checkout(self.repo)
+            gate.main_checkout(self.repo)
+            self.assertEqual(run.call_count, 2)
+
     def test_the_autofix_hold_names_the_problems_the_board_finds_in_its_workstream(self):
         self.bind(pane='w1:p1')
         self.review(delivered=True)

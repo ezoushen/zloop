@@ -199,6 +199,57 @@ class PerformanceContract(unittest.TestCase):
                 if expected:
                     git('branch', '-D', 'feat/name')
 
+    def test_hot_board_commands_spend_a_fixed_git_budget_whatever_the_ticket_count(self):
+        # Rule: the board, its check and the delivery reader the stop hold runs read git a fixed number of times, so a
+        # board of 12 tickets costs what one of 3 does. Ready and check: the checkout's layout. Delivery of a live
+        # branch: the layout, one branch listing that carries each branch's commit, and the merge base of the reviewed
+        # range. Delivery of a finished workstream whose heads only the remote's main holds: the layout, the listing
+        # and one containment query for each recorded head, never one for each main.
+        budget = {'ready': 1, 'check': 1, 'live delivery': 3, 'finished delivery': 4}
+        spent = {}
+        for count in (3, 12):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+
+                def git(*args):
+                    return subprocess.run(['git', '-C', tmp, '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                                          check=True, capture_output=True, text=True).stdout.strip()
+
+                git('init', '-q', '-b', 'main')
+                git('commit', '-q', '--allow-empty', '-m', 'start')
+                start = git('rev-parse', 'HEAD')
+                git('switch', '-q', '-c', 'feat/fx')
+                git('commit', '-q', '--allow-empty', '-m', 'work')
+                head = git('rev-parse', 'HEAD')
+                git('switch', '-q', 'main')
+                for number in range(1, count + 1):
+                    support.ticket_file(root, f'fx/{number:02d}', 'done')
+                report = root / '.scratch/fx/reports/spec-review.md'
+                report.parent.mkdir(parents=True)
+                report.write_text(f'---\nreview_status: clean\ndocumentation_status: passed\ne2e_status: passed\n'
+                                  f'review_head: {head}\ne2e_head: {head}\nreview_base: {start}\n'
+                                  f'review_diff_base: {start}\nreview_by: review/fx/1\ne2e_by: e2e/fx/1\n---\n')
+                board = support.load_script('next_tickets.py', f'next_tickets_budget_{count}')
+
+                def calls(*args, refused=False):
+                    """The git calls of one command; `refused` when it must exit naming its workstream's problems
+                    (this fixture collects no worker attempts), else it must finish."""
+                    with patch.object(subprocess, 'run', wraps=subprocess.run) as run, patch('builtins.print'):
+                        if refused:
+                            with self.assertRaises(SystemExit) as exited:
+                                board.main(['--repo', str(root), *args])
+                            self.assertRegex(str(exited.exception.code), '^fx: review_by: ')
+                        else:
+                            board.main(['--repo', str(root), *args])
+                    return sum(call.args[0][0] == 'git' for call in run.call_args_list)
+
+                spent[count] = {'ready': calls(), 'check': calls('--check'),
+                                'live delivery': calls('fx', '--delivery', refused=True)}
+                git('update-ref', 'refs/remotes/origin/main', head)
+                git('branch', '-D', 'feat/fx')
+                spent[count]['finished delivery'] = calls('fx', '--delivery')
+        self.assertEqual(spent, {3: budget, 12: budget})
+
 
 class BoardCLI(unittest.TestCase):
     def setUp(self):
@@ -2266,6 +2317,24 @@ if {first!r} in sys.argv:
         self.git('-C', str(worktree), 'add', *files)
         self.git('-C', str(worktree), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', message)
         return self.git('-C', str(worktree), 'rev-parse', 'HEAD')
+
+    def test_an_acceptance_reads_its_ticket_head_only_at_its_start_and_end(self):
+        # Rule: --accept reads the ticket's head when it starts and again at its end; the measurement and the stacked
+        # dependencies use that head and the branch listing, and one rev-list both counts the commits past base and
+        # shows base an ancestor.
+        self.stacked_tickets()
+        board = support.load_script('next_tickets.py', 'next_tickets_accept_reads')
+        head = self.git('rev-parse', 'inline/second-change')
+        with patch.object(subprocess, 'run', wraps=subprocess.run) as run, patch('builtins.print'), \
+                self.assertRaises(SystemExit) as exited:
+            board.main(['--repo', str(self.root), 'inline', '--accept', 'inline/02'])
+        self.assertEqual(exited.exception.code, 0)
+        commands = [call.args[0] for call in run.call_args_list if call.args[0][0] == 'git']
+        self.assertEqual([command[-1] for command in commands if 'rev-parse' in command and '--show-toplevel' not in command
+                          and not command[-1].startswith(head)], ['refs/heads/inline/second-change^{commit}'] * 2)
+        self.assertEqual(sum('rev-list' in command for command in commands), 1)
+        # The listed commit's two ancestry checks and the dependency head's two; base's is the rev-list's.
+        self.assertEqual(sum('--is-ancestor' in command for command in commands), 4)
 
     def test_a_stacked_ticket_is_not_blamed_for_its_dependencys_tool_change_but_is_for_its_own(self):
         # Rule: B's change is what differs at B's head from both its fork with the workstream branch and the head of

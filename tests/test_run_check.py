@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import support
 import acceptance_freeze
@@ -495,6 +496,30 @@ class RunCheckTests(unittest.TestCase):
                             str(Path(tmp) / 'no-such-program')], cwd=repo, capture_output=True, timeout=20)
             kept = Path(f'{reused}.summary.json')
             self.assertFalse(kept.exists() and json.loads(kept.read_text())['exit_code'] == 0)
+
+    def test_the_clean_head_is_one_git_call(self):
+        # Rule: the commit a check starts at, and that nothing differs from it, come from one `git status`; a new
+        # untracked file, a staged change or an unborn branch names no head.
+        runner = support.load_script('run_check.py', 'run_check_head')
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(repo)
+
+            def head():
+                with patch.object(subprocess, 'run', wraps=subprocess.run) as run:
+                    found = runner.current_head(clean=True)
+                self.assertEqual(run.call_count, 1)
+                return found
+
+            self.assertIsNone(head())
+            support.git(repo, 'commit', '-q', '--allow-empty', '-m', 'a')
+            self.assertEqual(head(), support.git(repo, 'rev-parse', 'HEAD'))
+            (repo / 'new.txt').write_text('new\n')
+            self.assertIsNone(head())
+            support.git(repo, 'add', 'new.txt')
+            self.assertIsNone(head())
 
     def test_failing_gate_records_board_blocker(self):
         tmp = tempfile.TemporaryDirectory()

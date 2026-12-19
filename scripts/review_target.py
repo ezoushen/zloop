@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Resolve a review target or start its bound report and reviewer workflow."""
 import argparse
+from functools import cache
 import hashlib
 import json
 import os
@@ -27,6 +28,14 @@ def run(repo, *args):
     if result.returncode:
         raise ValueError(result.stderr.strip() or f'{args[0]} failed')
     return result.stdout.rstrip('\n')
+
+
+@cache
+def layout(repo):
+    """(the top of repo's checkout, its main checkout), read with one rev-parse once a process."""
+    top, common = run(repo, 'git', 'rev-parse', '--show-toplevel', '--path-format=absolute',
+                      '--git-common-dir').splitlines()
+    return Path(top), Path(common).parent
 
 
 def parser():
@@ -68,8 +77,7 @@ def repository_url(url):
 
 def resolve(args):
     repo = args.repo.resolve()
-    root = run(repo, 'git', 'rev-parse', '--show-toplevel')
-    if Path(root).resolve() != repo:
+    if layout(repo)[0].resolve() != repo:
         raise ValueError('--repo must be the checkout root')
     target = args.target
     is_pr = pr_target(target)
@@ -135,9 +143,10 @@ def resolve(args):
 def integrated_binding(main, slug, resolved, gate_log):
     """The workstream's integrated head with the full-gate run on it, or why the review cannot be bound to it."""
     branch = run_control.workstream_branch(main / '.scratch' / slug)
-    if subprocess.run(['git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}'], cwd=main).returncode:
+    head = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}^{{commit}}'], cwd=main,
+                          capture_output=True, text=True).stdout.strip()
+    if not head:
         raise ValueError(f'workstream {slug} has no local integrated branch {branch}; integrate its tickets first')
-    head = run(main, 'git', 'rev-parse', '--verify', f'refs/heads/{branch}^{{commit}}')
     if resolved['head'] != head:
         raise ValueError(f'target head {resolved["head"]} does not match the integrated branch {branch} at {head}')
     if not gate_log or not gate_log.is_absolute():
@@ -200,7 +209,7 @@ def start(args):
     if args.workstream is not None and not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]*', args.workstream):
         raise ValueError('--workstream must be a filesystem-safe slug')
     repo = Path(resolved['repo'])
-    main = Path(run(repo, 'git', 'rev-parse', '--path-format=absolute', '--git-common-dir')).parent
+    main = layout(repo)[1]
     if args.workstream is None and args.gate_log:
         raise ValueError('--gate-log belongs to a workstream review (--workstream)')
     integrated = integrated_binding(main, args.workstream, resolved, args.gate_log) if args.workstream else None

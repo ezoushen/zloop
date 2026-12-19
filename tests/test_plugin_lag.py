@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import support
 
@@ -76,6 +77,14 @@ class PluginLag(unittest.TestCase):
         self.assertEqual(got, {'lagging': [f'zloop plugin lag: {self.lag()}'], 'no origin/main': [], 'at origin/main': [],
                                'plugin root in another repository': [], 'session outside any repository': [],
                                'plugin root not a checkout': []})
+
+    def test_a_lagging_plugin_root_is_judged_with_four_git_calls(self):
+        # Rule: the plugin root's common directory and branch are one rev-parse and both short names one for-each-ref;
+        # with the working repository's common directory and the count of commits behind, a lag costs four git calls.
+        lag = support.load_script('plugin_lag.py', 'plugin_lag_calls')
+        with patch.object(subprocess, 'run', wraps=subprocess.run) as run:
+            self.assertEqual(lag.lagging(self.worktree, self.plugin), self.lag())
+        self.assertEqual(run.call_count, 4)
 
     def test_a_plugin_root_off_main_or_a_deleted_cwd_is_not_judged(self):
         # Rule: the lag is judged only for a plugin root on main, where `pull --ff-only` refreshes it; a root it cannot

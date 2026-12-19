@@ -63,6 +63,7 @@ import worker_lifecycle  # noqa: E402
 
 ROOT = Path.cwd()
 BRANCH_NAMES = None
+COMMAND = False  # Whether a CLI command runs (main): it exits when Git cannot list the branches.
 ISSUES = ROOT / ".scratch"
 LIVE = {"implementing", "reviewing", "fixing", "verifying"}
 TEMPLATE = Path(__file__).resolve().parents[1] / "skills" / "refine" / "ticket-template.md"
@@ -299,18 +300,30 @@ def branch_ref(name):
     """refs/heads/<name> when name is an existing local branch, else None."""
     if not isinstance(name, str) or not name or name == "HEAD" or name.startswith("-") or "\0" in name:
         return None
-    # Only CLI invocations share a set of names. Long-lived panel readers need a fresh view.
-    names = BRANCH_NAMES if BRANCH_NAMES is not None else {}
-    if ROOT not in names:
-        listing = subprocess.run(["git", "-C", str(ROOT), "for-each-ref", "--format=%(refname)", "refs/heads/"],
-                                 capture_output=True)
+    ref = f"refs/heads/{name}"
+    return ref if os.fsencode(ref) in (branches() or {}) else None
+
+
+def branch_head(ref):
+    """The commit local branch `ref` (refs/heads/<name>) points at, as the branch listing has it, else None."""
+    return (branches() or {}).get(os.fsencode(ref))
+
+
+def branches():
+    """{full ref name, as bytes: the commit it points at} of the local branches, read with one `for-each-ref`; None
+    when Git cannot list them outside a command. Only one CLI command or one stop shares a listing (BRANCH_NAMES);
+    long-lived panel readers need a fresh view."""
+    listed = BRANCH_NAMES if BRANCH_NAMES is not None else {}
+    if ROOT not in listed:
+        listing = subprocess.run(["git", "-C", str(ROOT), "for-each-ref", "--format=%(objectname) %(refname)",
+                                  "refs/heads/"], capture_output=True)
         if listing.returncode:
-            if BRANCH_NAMES is None:
+            if not COMMAND:
                 return None
             sys.exit("cannot list local branches: " + os.fsdecode(listing.stderr))
-        names[ROOT] = set(listing.stdout.split(b"\n"))
-    ref = f"refs/heads/{name}"
-    return ref if os.fsencode(ref) in names[ROOT] else None
+        listed[ROOT] = {ref: os.fsdecode(sha)
+                        for sha, ref in (line.split(b" ", 1) for line in listing.stdout.splitlines())}
+    return listed[ROOT]
 
 
 def workstream_branch(slug):
@@ -330,16 +343,15 @@ def finished(slug):
             and all(merged(str(fm.get(key) or '')) for key in ('review_head', 'e2e_head')))
 
 
-def in_main(sha, ref='refs/heads/main'):
-    """Whether sha is a 40-hex commit that main (or ref) contains."""
-    return bool(re.fullmatch('[0-9a-f]{40}', sha)) and subprocess.run(
-        ['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', sha, ref], capture_output=True).returncode == 0
-
-
 def merged(sha):
-    """Whether local main, or the remote-tracking main as the repository has it, contains sha. It never fetches: the
-    stop-hook checks that call it run under a time budget."""
-    return in_main(sha) or in_main(sha, 'refs/remotes/origin/main')
+    """Whether sha is a 40-hex commit that local main, or the remote-tracking main as the repository has it, contains,
+    asked of both in one call. It never fetches: the stop-hook checks that call it run under a time budget."""
+    mains = {"refs/heads/main", "refs/remotes/origin/main"}
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        return False
+    found = subprocess.run(["git", "-C", str(ROOT), "for-each-ref", "--contains", sha, "--format=%(refname)",
+                            *sorted(mains)], capture_output=True, text=True)
+    return found.returncode == 0 and bool(mains & set(found.stdout.split()))
 
 
 def delivery_problems(slug, *, local_evidence=None):
@@ -375,9 +387,8 @@ def delivery_problems(slug, *, local_evidence=None):
     if local_evidence is not None and local_evidence != f"{branch}: {fm.get('review_head')} delivery passed":
         problems.append('local delivery evidence must match the branch, reviewed head and passing delivery result')
     ref = branch_ref(branch)
-    head = ref and subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--verify', f'{ref}^{{commit}}'],
-                                  capture_output=True, text=True)
-    if not head or head.returncode:
+    sha = ref and branch_head(ref)
+    if not sha:
         gone = [key for key in ('review_head', 'e2e_head')
                 if re.fullmatch('[0-9a-f]{40}', str(fm.get(key) or '')) and not merged(str(fm[key]))]
         update = (f", and its {' and '.join(gone)} {'is' if len(gone) == 1 else 'are'} in no main; update local main "
@@ -387,7 +398,6 @@ def delivery_problems(slug, *, local_evidence=None):
     base = fm.get('review_base', '')
     if not isinstance(base, str) or not re.fullmatch('[0-9a-f]{40}', base):
         return problems + [f'review_base: {base or "missing"} is not a 40-hex commit']
-    sha = head.stdout.strip()
     reviewed = str(fm.get('review_head') or '')
     if ref == 'refs/heads/main' and re.fullmatch('[0-9a-f]{40}', reviewed) and subprocess.run(
             ['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', reviewed, sha]).returncode == 0:
@@ -808,14 +818,15 @@ def verify(fm, accept_unclaimed):
                         f"branch {branch}, the board's name for this ticket, does not exist; name the ticket branch so, "
                         "or record its branch as `branch: <name>` in the report's first lines")
     elif base:
-        count = subprocess.run(["git", "-C", str(ROOT), "rev-list", "--count", f"{base.group(1)}..{ref}"],
-                               capture_output=True, text=True)
+        # The commits only the branch has, then those only base has: base is an ancestor when it has none.
+        count = subprocess.run(["git", "-C", str(ROOT), "rev-list", "--left-right", "--count",
+                                f"{ref}...{base.group(1)}"], capture_output=True, text=True)
+        past, behind = map(int, count.stdout.split()) if count.returncode == 0 else (0, 0)
         if count.returncode != 0:
             problems.append(f"branch {branch} or base not found: {count.stderr.strip()}")
-        elif subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", base.group(1), ref],
-                            capture_output=True).returncode != 0:
+        elif behind:
             problems.append(f"base is not an ancestor of {branch}")
-        elif int(count.stdout) == 0:
+        elif past == 0:
             problems.append(f"no commit past base on {branch}")
         elif recorded and not listed_commit_on(text, base.group(1), ref):
             problems.append(f"no listed commit under ## Implemented is past base on {branch}")
@@ -826,7 +837,7 @@ def verify(fm, accept_unclaimed):
             delegated=ref != branch_ref(workstream_branch(slug)), accept_unclaimed=accept_unclaimed,
             ticket=ROOT / fm['path'], base=base.group(1))
     if not problems:
-        problems, notes = measurement_results(fm, ref, text)
+        problems, notes = measurement_results(fm, ref, head, text)
     if not problems and (head is None or head != commit_of(ref)):
         problems.append(f'branch {branch} changed during acceptance')
     for p in problems:
@@ -892,9 +903,9 @@ def returned_problems(slug, report, head, branch, delegated, accept_unclaimed, t
     return [f'{attempt}: unclaimed-launch; accept with --accept-unclaimed <reason>'], None
 
 
-def measurement_results(fm, ref, report):
-    """Run the workstream's standing measurements at the ticket head; (problems, notes on what the ticket's `allows`
-    excused).
+def measurement_results(fm, ref, head, report):
+    """Run the workstream's standing measurements at the ticket head, `head` of `ref`; (problems, notes on what the
+    ticket's `allows` excused).
 
     A ticket may not change what measures a metric (its entry's `paths`) nor make a metric worse than its baseline,
     unless its `allows` covers that metric.
@@ -918,11 +929,9 @@ def measurement_results(fm, ref, report):
     if problem:
         return [problem], []
     allowed = allowance_pairs(str(fm["allows"])) if "allows" in fm else {}
-    problems, notes = tool_changes(fm, entries, allowed, ref, report)
+    problems, notes = tool_changes(fm, entries, allowed, ref, head, report)
     if problems:
         return problems, notes
-    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", f"{ref}^{{commit}}"],
-                          capture_output=True, text=True).stdout.strip()
     try:
         evidence = evidence_dir(slug, fm["ticket"].split("/")[1], head)
     except OSError as error:
@@ -953,7 +962,7 @@ def measurement_results(fm, ref, report):
     return problems, notes
 
 
-def tool_changes(fm, entries, allowed, ref, report):
+def tool_changes(fm, entries, allowed, ref, head, report):
     """(problems, notes) for tickets that changed files an entry lists in `paths`.
 
     A delegated ticket is compared with the merge-base with its workstream branch (main when the workstream has
@@ -985,8 +994,8 @@ def tool_changes(fm, entries, allowed, ref, report):
         start = fork.stdout.strip()
     changed = changed_files(start, ref)
     if ref != workstream:
-        for head in dependency_heads(fm, ref, start):
-            changed &= changed_files(head, ref)
+        for dependency in dependency_heads(fm, ref, head, start):
+            changed &= changed_files(dependency, ref)
     problems, notes = [], []
     for entry in entries:
         touched = sorted({f for f in changed for p in entry.get("paths", []) if f == p or f.startswith(p + "/")})
@@ -1005,13 +1014,11 @@ def changed_files(start, ref):
                               capture_output=True, text=True, check=True).stdout.split("\0"))
 
 
-def dependency_heads(fm, ref, fork):
-    """The branch heads of the ticket's same-workstream `blocked_by` tickets that ref contains and is not, and that its
-    fork with the workstream branch does not contain: a stacked ticket forks from them. Each branch is the one its
-    report names, else <slug>/<its ticket file's stem without NN->."""
+def dependency_heads(fm, ref, own, fork):
+    """The branch heads of the ticket's same-workstream `blocked_by` tickets that ref contains and is not (its head is
+    `own`), and that its fork with the workstream branch does not contain: a stacked ticket forks from them. Each branch
+    is the one its report names, else <slug>/<its ticket file's stem without NN->."""
     slug = spec_of(fm["ticket"])
-    own = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", f"{ref}^{{commit}}"],
-                         capture_output=True, text=True).stdout.strip()
     heads = []
     for dependency in fm.get("blocked_by", []):
         if spec_of(dependency) != slug:
@@ -1019,8 +1026,7 @@ def dependency_heads(fm, ref, fork):
         nn = dependency.split("/")[1]
         report = ISSUES / slug / "reports" / f"{nn}.md"
         head = branch_ref(report_branch(slug, nn, report.read_text() if report.is_file() else "")[0])
-        commit = head and subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", f"{head}^{{commit}}"],
-                                         capture_output=True, text=True).stdout.strip()
+        commit = head and branch_head(head)
         if commit and commit != own and all(subprocess.run(
                 ["git", "-C", str(ROOT), "merge-base", "--is-ancestor", *pair], capture_output=True).returncode == want
                                             for pair, want in (((commit, ref), 0), ((commit, fork), 1))):
@@ -1475,13 +1481,13 @@ def counts(tickets):
 
 
 def main(argv):
-    global ROOT, ISSUES, BRANCH_NAMES
-    previous = ROOT, ISSUES, BRANCH_NAMES
-    BRANCH_NAMES = {}
+    global ROOT, ISSUES, BRANCH_NAMES, COMMAND
+    previous = ROOT, ISSUES, BRANCH_NAMES, COMMAND
+    BRANCH_NAMES, COMMAND = {}, True
     try:
         return run(argv)
     finally:
-        ROOT, ISSUES, BRANCH_NAMES = previous
+        ROOT, ISSUES, BRANCH_NAMES, COMMAND = previous
 
 
 def run(argv):
