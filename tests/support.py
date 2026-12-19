@@ -213,6 +213,95 @@ def code_samples(text):
                if not name.endswith('.md') and max(map(len, name.split('.'))) > 1])
 
 
+# The functools.cache memos of modules the scripts import by name: they outlive a script run in this process, so
+# run_cli clears each before a run; tests/test_inprocess_cli.py fails when the plugin code has one this list misses.
+CACHED = (('dispatch_state', 'common_dir'), ('review_target', 'layout'), ('yield_gate', 'script'))
+COMPILED = {}  # A script's code by path, kept while its file's size and mtime are unchanged.
+
+
+def reset_memos():
+    """Clear what one run of a script left in the modules it imported by name, so the next run reads Git afresh."""
+    for module, name in CACHED:
+        if module in sys.modules:
+            getattr(sys.modules[module], name).cache_clear()
+    if 'next_tickets' in sys.modules:
+        sys.modules['next_tickets'].BRANCH_NAMES = None
+        sys.modules['next_tickets'].ROUTED.clear()
+    if 'yield_gate' in sys.modules:
+        sys.modules['yield_gate'].STOP = None
+
+
+def run_cli(path, *argv, env=None, input=None, cwd=None):
+    """Run a script as `python -B path argv` would, but in this process, and return its CompletedProcess.
+
+    The script runs as a fresh __main__ module, so its module-level state (ROOT, an environment read at import) starts
+    afresh; argv, the environment (replaced by env when given), cwd, stdin, sys.path and sys.modules['__main__'] are
+    swapped in and restored after. Standard output and error are captured at file descriptors 1 and 2, so a child it
+    spawns without capturing lands there too, in order. SystemExit and an uncaught error end it as the interpreter
+    ends a process. Main thread only: argv, environment and descriptors belong to the process."""
+    import tempfile
+    import threading
+    import traceback
+    import types
+    from unittest.mock import patch
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError('run_cli runs a script in the main thread only')
+    path = Path(path).resolve()
+    stat = path.stat()
+    key = (stat.st_size, stat.st_mtime_ns)
+    if COMPILED.get(path, (None,))[0] != key:
+        COMPILED[path] = key, compile(path.read_bytes(), str(path), 'exec')
+    code = COMPILED[path][1]
+    reset_memos()
+    saved = sys.argv, list(sys.path), sys.modules['__main__'], sys.stdin, sys.stdout, sys.stderr, os.getcwd()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    streams = [tempfile.TemporaryFile(), tempfile.TemporaryFile()]
+    held = [os.dup(1), os.dup(2)]
+    status = 0
+    try:
+        with patch.dict(os.environ, env or {}, clear=env is not None):
+            main = types.ModuleType('__main__')
+            main.__dict__.update(__file__=str(path), __builtins__=__builtins__)
+            sys.modules['__main__'] = main
+            sys.argv = [str(path), *map(str, argv)]
+            sys.path.insert(0, str(path.parent))
+            sys.stdin = io.TextIOWrapper(io.BytesIO((input or '').encode()))
+            for fd, stream in zip((1, 2), streams):
+                os.dup2(stream.fileno(), fd)
+            sys.stdout, sys.stderr = (io.TextIOWrapper(os.fdopen(os.dup(fd), 'wb'), write_through=True)
+                                      for fd in (1, 2))
+            if cwd is not None:
+                os.chdir(cwd)
+            try:
+                exec(code, main.__dict__)
+            except SystemExit as stop:
+                if stop.code is None or isinstance(stop.code, int):
+                    status = stop.code or 0
+                else:
+                    print(stop.code, file=sys.stderr)
+                    status = 1
+            except Exception:
+                traceback.print_exc()
+                status = 1
+            finally:
+                sys.stdout.close()
+                sys.stderr.close()
+    finally:
+        for fd, original in zip((1, 2), held):
+            os.dup2(original, fd)
+            os.close(original)
+        sys.argv, sys.path[:], sys.modules['__main__'], sys.stdin, sys.stdout, sys.stderr, cwd = saved
+        os.chdir(cwd)
+        reset_memos()
+    output = []
+    for stream in streams:
+        stream.seek(0)
+        output.append(stream.read().decode(errors='surrogateescape'))
+        stream.close()
+    return subprocess.CompletedProcess([sys.executable, '-B', str(path), *map(str, argv)], status, *output)
+
+
 def lifecycle_setup(state, env, action, *args):
     """Run a successful fixture transition without changing the next CLI action's inputs."""
     from unittest.mock import patch
