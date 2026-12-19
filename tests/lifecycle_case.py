@@ -20,6 +20,9 @@ import decisions
 
 SCRIPT = support.script('worker_lifecycle.py')
 UNSET = object()  # A fixture argument left to its default.
+# Actions that record the lifecycle process's own pid or trap its SIGTERM run as their own process, as does a call
+# from a test's second thread (one run in this process at a time); the rest run in this one.
+OWN_PROCESS = {'submit', 'watch', 'deliver'}
 
 
 class WorkerLifecycleCase(unittest.TestCase):
@@ -41,9 +44,13 @@ class WorkerLifecycleCase(unittest.TestCase):
                                              'settings': {'model': 'sonnet', 'effort': 'high'}}))
 
     def cli(self, action, *args, code=0):
-        process = subprocess.run([sys.executable, '-B', str(SCRIPT), action,
-                                  '--state', str(self.state), *args], capture_output=True, text=True,
-                                 env=getattr(self, 'native_env', None))
+        command = (action, '--state', str(self.state), *args)
+        env = getattr(self, 'native_env', None)
+        if action in OWN_PROCESS or threading.current_thread() is not threading.main_thread():
+            process = subprocess.run([sys.executable, '-B', str(SCRIPT), *command], capture_output=True, text=True,
+                                     env=env)
+        else:
+            process = support.run_cli(SCRIPT, *command, env=env)
         self.assertEqual(process.returncode, code, process.stdout + process.stderr)
         if action == 'submit' and process.returncode == 0:
             request = json.loads(Path(args[args.index('--input') + 1]).read_text())
