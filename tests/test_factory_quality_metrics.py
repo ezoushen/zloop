@@ -35,10 +35,9 @@ class FactoryQualityMetrics(unittest.TestCase):
         return str(path)
 
     def metrics(self, *args, code=0):
-        process = subprocess.run([sys.executable, '-B', str(spend.SCRIPT), 'factory-metrics', '--state',
-                                  str(self.fixture.state), '--claude-root', str(self.fixture.claude),
-                                  '--codex-root', str(self.fixture.codex), '--pi-root', str(self.fixture.pi),
-                                  *args], capture_output=True, text=True)
+        process = support.run_cli(spend.SCRIPT, 'factory-metrics', '--state', str(self.fixture.state), '--claude-root',
+                                  str(self.fixture.claude), '--codex-root', str(self.fixture.codex), '--pi-root',
+                                  str(self.fixture.pi), *args)
         self.assertEqual(process.returncode, code, process.stdout + process.stderr)
         if code:
             return process.stderr

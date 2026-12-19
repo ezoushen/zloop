@@ -479,8 +479,7 @@ class CheckpointCLI(unittest.TestCase):
         self.assertFalse(self.thread.is_alive())
 
     def cli(self, script, *args, code=0):
-        result = subprocess.run([sys.executable, '-B', str(support.script(script)), *map(str, args)],
-                                env=self.env, capture_output=True, text=True, timeout=20)
+        result = support.run_cli(support.script(script), *args, env=self.env)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout) if result.stdout else result.stderr
 
