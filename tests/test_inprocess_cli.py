@@ -45,6 +45,7 @@ pickle.dumps(Saved())  # Pickling finds the class through sys.modules['__main__'
 print('argv', sys.argv[1:], 'main', __name__, 'cwd', os.getcwd(), 'env', os.environ.get('PROBE'), os.environ.get('HOME'))
 print('sibling', sibling.NAME)
 print('stdin', sys.stdin.read().strip())
+print('before child', file=sys.stderr)
 subprocess.run([sys.executable, '-c', 'import sys; print("child out"); print("child err", file=sys.stderr)'])
 print('to stderr', file=sys.stderr)
 sys.exit(sys.argv[1])
@@ -53,8 +54,10 @@ sys.exit(sys.argv[1])
     def test_a_probe_answers_the_same_in_process_and_as_a_process(self):
         probe = self.write('probe.py', self.PROBE)
         self.write('sibling.py', "NAME = 'found beside the script'\n")
+        self.addCleanup(sys.modules.pop, 'sibling', None)
+        # Block-buffered stdout and line-buffered stderr, as through a pipe, or neither with PYTHONUNBUFFERED.
         for argv, env in ((['3'], dict(os.environ, PROBE='given')), (['0'], {'PROBE': 'alone'}),
-                          (['ends badly'], None)):
+                          (['4'], {'PROBE': 'unbuffered', 'PYTHONUNBUFFERED': '1'}), (['ends badly'], None)):
             with self.subTest(argv=argv):
                 expected = spawned(probe, *argv, env=env, input='typed\n', cwd=self.base)
                 got = support.run_cli(probe, *argv, env=env, input='typed\n', cwd=self.base)
@@ -63,6 +66,14 @@ sys.exit(sys.argv[1])
         self.assertEqual(expected.returncode, 1)
         self.assertIn('ends badly', got.stderr)
         self.assertIn('child out', got.stdout)
+
+    def test_a_child_the_script_spawns_reads_the_given_input_from_descriptor_0(self):
+        probe = self.write('probe.py', "import subprocess, sys\n"
+                                       "subprocess.run([sys.executable, '-c', 'import sys; print(sys.stdin.read())'])\n")
+        expected = spawned(probe, input='typed for the child\n')
+        got = support.run_cli(probe, input='typed for the child\n')
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, 'typed for the child\n\n', ''))
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (expected.returncode, expected.stdout, expected.stderr))
 
     def test_the_caller_keeps_its_own_argv_environment_cwd_and_path(self):
         probe = self.write('probe.py', "import os, sys\nos.environ['LEAKED'] = '1'\nsys.path.append('/leaked')\n"
@@ -96,6 +107,7 @@ sys.exit(sys.argv[1])
     def test_warnings_a_process_ignores_by_default_stay_out_of_stderr(self):
         # unittest shows every warning; a script's own process ignores a dropped file and a library's deprecation.
         self.write('old_library.py', "import warnings\nwarnings.warn('old', DeprecationWarning)\n")
+        self.addCleanup(sys.modules.pop, 'old_library', None)
         probe = self.write('probe.py', 'import gc\nimport old_library\nopen(__file__)\ngc.collect()\n')
         expected = spawned(probe)
         got = support.run_cli(probe)
@@ -110,10 +122,12 @@ sys.exit(sys.argv[1])
         log = self.base / 'events'
         log.touch()
         probe = self.write('probe.py', "import subprocess\nsubprocess.run(['git', 'version'], check=True)\n")
+        # The log is named relative to the test process's directory, and the run moves to another.
         runner = (f'import sys; sys.path.insert(0, {str(ROOT / "tests")!r}); import support; '
-                  f'sys.exit(support.run_cli({str(probe)!r}, env={{"PATH": {os.environ["PATH"]!r}}}).returncode)')
+                  f'sys.exit(support.run_cli({str(probe)!r}, env={{"PATH": {os.environ["PATH"]!r}}}, '
+                  f'cwd={str(traced)!r}).returncode)')
         done = subprocess.run([sys.executable, '-B', '-c', runner], capture_output=True, text=True, timeout=60,
-                              env=dict(os.environ, PYTHONPATH=str(traced), SPAWN_LOG=str(log)))
+                              cwd=self.base, env=dict(os.environ, PYTHONPATH=str(traced), SPAWN_LOG='events'))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(log.read_text().splitlines(), ['git version'])
 

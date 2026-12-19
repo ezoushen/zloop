@@ -2,8 +2,9 @@
 import os
 import sys
 
-# Read once: a test that runs a script in its own process replaces os.environ for the run.
-LOG = os.environ['SPAWN_LOG']
+# Read once and made absolute: a test that runs a script in-process replaces os.environ and may change the
+# directory for the run, all in the test process.
+LOG = os.path.abspath(os.environ['SPAWN_LOG'])
 
 
 def record(event, args):

@@ -237,14 +237,16 @@ def run_cli(path, *argv, env=None, input=None, cwd=None, check=False, timeout=No
     process with every thread's traceback, so a hang fails its test instead of stalling the suite.
 
     The script runs as a fresh __main__ module, so its module-level state (ROOT, an environment read at import) starts
-    afresh; argv, the environment (replaced by env when given), cwd, stdin (input, else empty), sys.path,
-    sys.modules['__main__'] and the interpreter's default warning filters are swapped in and restored after. Standard
-    output and error are captured at file descriptors 1 and 2, so a child it spawns without capturing lands there too,
-    in order. SystemExit and an uncaught Exception give the exit status and stderr the interpreter gives;
-    KeyboardInterrupt reaches the test. Main thread only: argv, environment and descriptors belong to the process. The
-    script's sibling modules come from sys.modules once imported, with what they read at import then (the environment
-    included) and only reset_memos' memos cleared, so run only this checkout's scripts, never a copy of the plugin, and
-    spawn a test whose environment must reach a sibling's import."""
+    afresh; argv, the environment (replaced by env when given), cwd, sys.path, sys.modules['__main__'] and the
+    interpreter's default warning filters are swapped in and restored after. Descriptors 0, 1 and 2 are files for the
+    run: stdin holds input (else nothing), and stdout and stderr are captured there, so a child the script spawns reads
+    the same input and writes into the same output. sys.stdin, sys.stdout and sys.stderr are opened over them as the
+    interpreter opens them on pipes: stdout block-buffered and stderr line-buffered, or both unbuffered when the run's
+    environment sets PYTHONUNBUFFERED. SystemExit and an uncaught Exception give the exit status and stderr the
+    interpreter gives; KeyboardInterrupt reaches the test. Main thread only: argv, environment and descriptors belong to
+    the process. The script's sibling modules come from sys.modules once imported, with what they read at import then
+    (the environment included) and only reset_memos' memos cleared, so run only this checkout's scripts, never a copy
+    of the plugin, and spawn a test whose environment must reach a sibling's import."""
     import faulthandler
     import warnings
     import tempfile
@@ -264,10 +266,13 @@ def run_cli(path, *argv, env=None, input=None, cwd=None, check=False, timeout=No
     saved = sys.argv, list(sys.path), sys.modules['__main__'], sys.stdin, sys.stdout, sys.stderr, os.getcwd()
     sys.stdout.flush()
     sys.stderr.flush()
-    streams = [tempfile.TemporaryFile(), tempfile.TemporaryFile()]
-    held = [os.dup(1), os.dup(2)]
+    streams, held, opened = [], [], []
     status = 0
     try:
+        streams = [tempfile.TemporaryFile() for _ in range(3)]
+        streams[0].write((input or '').encode())
+        streams[0].seek(0)
+        held = [os.dup(fd) for fd in (0, 1, 2)]
         with patch.dict(os.environ, env or {}, clear=env is not None), warnings.catch_warnings():
             # The interpreter's default filters, ahead of those unittest adds.
             for action, category, module in (('ignore', ResourceWarning, ''), ('ignore', ImportWarning, ''),
@@ -280,16 +285,19 @@ def run_cli(path, *argv, env=None, input=None, cwd=None, check=False, timeout=No
             sys.modules['__main__'] = main
             sys.argv = [str(path), *map(str, argv)]
             sys.path.insert(0, str(path.parent))
-            sys.stdin = io.TextIOWrapper(io.BytesIO((input or '').encode()))
-            for fd, stream in zip((1, 2), streams):
+            for fd, stream in zip((0, 1, 2), streams):
                 os.dup2(stream.fileno(), fd)
-            sys.stdout, sys.stderr = (io.TextIOWrapper(os.fdopen(os.dup(fd), 'wb'), write_through=True,
-                                                       errors=errors) for fd, errors in ((1, 'strict'),
-                                                                                         (2, 'backslashreplace')))
+            buffered = not os.environ.get('PYTHONUNBUFFERED')
+            opened.append(open(os.dup(0), 'r'))
+            for fd, errors in ((1, 'strict'), (2, 'backslashreplace')):
+                raw = open(os.dup(fd), 'wb', buffering=0)
+                opened.append(io.TextIOWrapper(io.BufferedWriter(raw) if buffered else raw, errors=errors,
+                                               line_buffering=buffered and fd == 2, write_through=not buffered))
+            sys.stdin, sys.stdout, sys.stderr = opened
             if cwd is not None:
                 os.chdir(cwd)
             if timeout is not None:
-                faulthandler.dump_traceback_later(timeout, exit=True, file=held[1])
+                faulthandler.dump_traceback_later(timeout, exit=True, file=held[2])
             try:
                 exec(code, main.__dict__)
             except SystemExit as stop:
@@ -303,20 +311,23 @@ def run_cli(path, *argv, env=None, input=None, cwd=None, check=False, timeout=No
                 status = 1
             finally:
                 faulthandler.cancel_dump_traceback_later()
-                sys.stdout.close()
-                sys.stderr.close()
+                for stream in opened:  # Closing flushes what the script left buffered, as its exit would.
+                    stream.close()
+        output = []
+        for stream in streams[1:]:
+            stream.seek(0)
+            output.append(stream.read().decode(errors='surrogateescape'))
     finally:
-        for fd, original in zip((1, 2), held):
+        for stream in opened:
+            stream.close()
+        for fd, original in zip((0, 1, 2), held):
             os.dup2(original, fd)
             os.close(original)
+        for stream in streams:
+            stream.close()
         sys.argv, sys.path[:], sys.modules['__main__'], sys.stdin, sys.stdout, sys.stderr, cwd = saved
         os.chdir(cwd)
         reset_memos()
-    output = []
-    for stream in streams:
-        stream.seek(0)
-        output.append(stream.read().decode(errors='surrogateescape'))
-        stream.close()
     done = subprocess.CompletedProcess([sys.executable, '-B', str(path), *map(str, argv)], status, *output)
     if check:
         done.check_returncode()
