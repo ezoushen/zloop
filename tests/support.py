@@ -231,14 +231,16 @@ def reset_memos():
         sys.modules['yield_gate'].STOP = None
 
 
-def run_cli(path, *argv, env=None, input=None, cwd=None):
-    """Run a script as `python -B path argv` would, but in this process, and return its CompletedProcess.
+def run_cli(path, *argv, env=None, input=None, cwd=None, check=False):
+    """Run a script as `python -B path argv` would, but in this process, and return its CompletedProcess; with check, a
+    nonzero exit raises CalledProcessError as subprocess.run's does.
 
     The script runs as a fresh __main__ module, so its module-level state (ROOT, an environment read at import) starts
     afresh; argv, the environment (replaced by env when given), cwd, stdin, sys.path and sys.modules['__main__'] are
     swapped in and restored after. Standard output and error are captured at file descriptors 1 and 2, so a child it
     spawns without capturing lands there too, in order. SystemExit and an uncaught error end it as the interpreter
-    ends a process. Main thread only: argv, environment and descriptors belong to the process."""
+    ends a process. Main thread only: argv, environment and descriptors belong to the process. The script's siblings
+    come from sys.modules once imported, so run only this checkout's scripts, never a copy of the plugin."""
     import tempfile
     import threading
     import traceback
@@ -299,7 +301,10 @@ def run_cli(path, *argv, env=None, input=None, cwd=None):
         stream.seek(0)
         output.append(stream.read().decode(errors='surrogateescape'))
         stream.close()
-    return subprocess.CompletedProcess([sys.executable, '-B', str(path), *map(str, argv)], status, *output)
+    done = subprocess.CompletedProcess([sys.executable, '-B', str(path), *map(str, argv)], status, *output)
+    if check:
+        done.check_returncode()
+    return done
 
 
 def lifecycle_setup(state, env, action, *args):
