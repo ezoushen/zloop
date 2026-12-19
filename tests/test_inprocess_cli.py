@@ -168,5 +168,66 @@ class Memos(Fixture):
         self.assertEqual(cached, set(support.CACHED))
 
 
+class Smoke(Fixture):
+    """Rule: each CLI the suite runs in-process answers the same as its own process: argv, exit status, stdout and
+    stderr, with an environment of its own that the test process does not share."""
+
+    def same(self, script, *argv, env, input=None):
+        """Run argv both ways under env (which the test process does not hold) and assert one answer; that answer."""
+        for name, value in env.items():
+            self.assertNotEqual(os.environ.get(name), value, f'{name} must be the command\'s own')
+        env = dict(support.without_host_sessions(support.isolated_env(self.base)), **env)
+        expected = spawned(script, *argv, env=env, input=input, cwd=self.base)
+        got = support.run_cli(script, *argv, env=env, input=input, cwd=self.base)
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (expected.returncode, expected.stdout, expected.stderr))
+        return got
+
+    def board(self):
+        repo = self.base / 'repo'
+        support.git(self.base, 'init', '-q', '-b', 'main', str(repo))
+        for name in ('alpha/01', 'beta/01'):
+            support.ticket_file(repo, name, touches=name.split('/')[0])
+        return repo
+
+    def test_the_board_cli(self):
+        repo = self.board()
+        # The workstream order comes from TICKET_PRIORITY, read at import.
+        ready = self.same(support.script('next_tickets.py'), '--repo', str(repo), env={'TICKET_PRIORITY': 'beta'})
+        self.assertEqual([entry['ticket'] for entry in json.loads(ready.stdout)], ['beta/01', 'alpha/01'])
+        refused = self.same(support.script('next_tickets.py'), '--repo', str(repo), '--set', 'alpha/01',
+                            'status=reviewing', env={'TICKET_PRIORITY': 'beta'})
+        self.assertEqual((refused.returncode, refused.stderr), (1, 'alpha/01: cannot change status from ready to reviewing\n'))
+        usage = self.same(support.script('next_tickets.py'), '--repo', str(repo), '--max-live', '0', env={'MAX_LIVE': '2'})
+        self.assertEqual(usage.returncode, 2)
+        self.assertIn('--max-live must be positive', usage.stderr)
+
+    def test_the_lifecycle_cli(self):
+        state = self.base / 'workers.sqlite'
+        lifecycle = support.script('worker_lifecycle.py')
+        empty = self.same(lifecycle, 'gate', '--state', str(state), '--stage', 'yield', env={'ZLOOP_SMOKE': '1'})
+        self.assertEqual((empty.returncode, json.loads(empty.stdout)), (0, {'complete': True, 'missing': []}))
+        refused = self.same(lifecycle, 'record', '--state', str(state), env={'ZLOOP_SMOKE': '1'})
+        self.assertEqual((refused.returncode, refused.stderr), (2, 'This operation requires --input\n'))
+
+    def test_the_stop_gate_cli(self):
+        gate = support.HOOKS / 'yield_gate.py'
+        repo = self.board()
+        checked = self.same(gate, 'check', str(repo), env={'HERDR_PANE_ID': 'w9:p9'})
+        self.assertEqual((checked.returncode, json.loads(checked.stdout)['missing']), (0, []))
+        # Switched off, the hook ends before it reads its input, so even unreadable input passes.
+        off = self.same(gate, 'claude', input='not a payload', env={'ZLOOP_YIELD_HOOK': 'off'})
+        self.assertEqual((off.returncode, off.stdout), (0, ''))
+        usage = self.same(gate, 'nonsense', env={'HERDR_PANE_ID': 'w9:p9'})
+        self.assertEqual(usage.returncode, 1)
+        self.assertIn('usage: yield_gate.py claude|codex', usage.stderr)
+
+    def test_the_review_start_cli(self):
+        repo = self.board()
+        (repo / 'inner').mkdir()
+        refused = self.same(support.script('review_target.py'), '--repo', str(repo / 'inner'), 'feature', '--base',
+                            'main', env={'CODEX_SESSION_ID': 'smoke-session'})
+        self.assertEqual((refused.returncode, refused.stderr), (2, 'review target: --repo must be the checkout root\n'))
+
+
 if __name__ == '__main__':
     unittest.main()
