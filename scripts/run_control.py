@@ -448,6 +448,14 @@ def user_source(path, runtime, sessions, action, after):
     raise ValueError(f'No recent explicit user command {flag} in the bound native record')
 
 
+def pause_source(path, runtime, sessions, after):
+    """The user's typed pause in the bound native record; a record that cannot be read proves no pause."""
+    try:
+        return user_source(path, runtime, sessions, 'pause', after)
+    except (KeyError, IndexError, TypeError, AttributeError, OverflowError):
+        raise ValueError('the native record is unreadable') from None
+
+
 def typed_words(path, runtime, sessions, words, after):
     """The user's newest message that is exactly `words`, whitespace folded, typed after `after`, in the conversation
     record of a session among `sessions`. A message T3 marks as delivered for an agent or a tool is not the user's."""
@@ -493,7 +501,7 @@ def typed_take_over(card, state, source, ended, grant_merge):
     asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
     try:
         proof = user_source(source['native'], source['runtime'], sessions(state['card_text']), 'resume', after)
-    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as error:
         detail = str(error) if type(error) is ValueError else 'the native record is unreadable'
         raise human_intent.WaitingOnUser(f'{detail}. The user types `{asks}` in a session this run binds; pass that '
                                          "session's record as --native with its --runtime") from None
@@ -607,8 +615,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         elif terminal == 'paused-by-user':
             if source.get('kind') != 'user' or source.get('command') != 'pause':
                 raise ValueError('Transition requires the bound user command')
-            proof = user_source(source['native'], source['runtime'], sessions(state['card_text']),
-                                'pause', math.nextafter(user_boundary(state, 'pause'), math.inf))
+            proof = pause_source(source['native'], source['runtime'], sessions(state['card_text']),
+                                 math.nextafter(user_boundary(state, 'pause'), math.inf))
             if proof != source or any(e.get('source', {}).get('key') == source['key'] for e in state['events']):
                 raise ValueError('User command source changed or was already consumed')
         elif source.get('kind') != 'host' or not source.get('reference'):
@@ -874,9 +882,7 @@ def main():
             elif args.command == 'pause':
                 if not args.native or not args.runtime:
                     raise ValueError('User transition needs --native and --runtime')
-                source = user_source(args.native, args.runtime,
-                                     sessions(state['card_text']),
-                                     args.command, state['created_at'])
+                source = pause_source(args.native, args.runtime, sessions(state['card_text']), state['created_at'])
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
             state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
                                merge_base=args.merge_base, merge_pr=args.merge_pr, attestation=args.attestation,
