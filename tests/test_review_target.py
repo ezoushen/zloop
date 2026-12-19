@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import patch
@@ -64,11 +65,14 @@ class ReviewTarget(unittest.TestCase):
         if identified:
             env.update(CODEX_SESSION_ID=session, HERDR_PANE_ID='w1:p9')
         extra = self.integrated(target, extra)
-        # An interrupted start: every rename over a target fails, as when the process dies at that step.
-        runner = [sys.executable, '-c', INTERRUPTED, str(script)] if interrupted else [sys.executable, str(script)]
-        result = subprocess.run([*runner, '--repo', self.directory,
-                                 *(['--host', host] if host else []),
-                                 target, '--base', 'trunk', *extra], capture_output=True, text=True, env=env)
+        argv = ['--repo', self.directory, *(['--host', host] if host else []), target, '--base', 'trunk', *extra]
+        if interrupted or script != SCRIPT or threading.current_thread() is not threading.main_thread():
+            # An interrupted start: every rename over a target fails, as when the process dies at that step. A copy of
+            # the plugin runs as its own process, with its own modules, and so do concurrent starts.
+            runner = [sys.executable, '-c', INTERRUPTED, str(script)] if interrupted else [sys.executable, str(script)]
+            result = subprocess.run([*runner, *argv], capture_output=True, text=True, env=env)
+        else:
+            result = support.run_cli(script, *argv, env=env)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout) if code == 0 else result.stderr
 
@@ -369,8 +373,7 @@ class ReviewTarget(unittest.TestCase):
         binding = json.loads(Path(restarted['binding']).read_text())
         self.assertEqual(binding['resolution']['head'], head)
         env = {key: value for key, value in os.environ.items() if not key.startswith(('ZLOOP_', 'HERDR_'))}
-        checked = subprocess.run([sys.executable, str(support.ROOT / 'hooks/yield_gate.py'), 'check',
-                                  str(self.repo), 'review-session'], capture_output=True, text=True, env=env)
+        checked = support.run_cli(support.HOOKS / 'yield_gate.py', 'check', str(self.repo), 'review-session', env=env)
         self.assertEqual(checked.returncode, 0, checked.stderr)
         gaps = json.loads(checked.stdout)['missing']
         self.assertEqual(len(gaps), 1)
@@ -524,8 +527,7 @@ class ReviewTarget(unittest.TestCase):
         self.assertEqual(self.git('status', '--porcelain'), before)
         self.assertEqual(config.read_text(), '{broken')
         env = {key: value for key, value in os.environ.items() if not key.startswith(('ZLOOP_', 'HERDR_'))}
-        checked = subprocess.run([sys.executable, str(support.ROOT / 'hooks/yield_gate.py'), 'check',
-                                  str(self.repo), 'review-session'], capture_output=True, text=True, env=env)
+        checked = support.run_cli(support.HOOKS / 'yield_gate.py', 'check', str(self.repo), 'review-session', env=env)
         self.assertEqual(checked.returncode, 0, checked.stderr)
         self.assertEqual(json.loads(checked.stdout)['missing'], [])
 
@@ -551,8 +553,7 @@ class ReviewTarget(unittest.TestCase):
                     self.assertIn('native OpenCode dispatch is not supported', result['route']['reason'])
                 else:
                     self.assertEqual(result['route']['result']['host'], host)
-                checked = subprocess.run([sys.executable, str(support.ROOT / 'hooks/yield_gate.py'), 'check',
-                                          str(linked), 'review-session'], capture_output=True, text=True, env=env)
+                checked = support.run_cli(support.HOOKS / 'yield_gate.py', 'check', str(linked), 'review-session', env=env)
                 self.assertEqual(checked.returncode, 0, checked.stderr)
                 gaps = json.loads(checked.stdout)['missing']
                 self.assertEqual(len(gaps), 1)
