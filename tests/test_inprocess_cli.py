@@ -101,6 +101,22 @@ sys.exit(sys.argv[1])
         got = support.run_cli(probe)
         self.assertEqual((got.returncode, got.stdout, got.stderr), (expected.returncode, expected.stdout, ''))
 
+    def test_the_spawn_tracer_counts_a_run_whose_environment_was_replaced(self):
+        # benchmarks/spawn_trace.py, loaded as sitecustomize, counts the test process's spawns; a run_cli env= must
+        # neither break nor hide them.
+        traced = self.base / 'traced'
+        traced.mkdir()
+        (traced / 'sitecustomize.py').write_text((ROOT / 'benchmarks/spawn_trace.py').read_text())
+        log = self.base / 'events'
+        log.touch()
+        probe = self.write('probe.py', "import subprocess\nsubprocess.run(['git', 'version'], check=True)\n")
+        runner = (f'import sys; sys.path.insert(0, {str(ROOT / "tests")!r}); import support; '
+                  f'sys.exit(support.run_cli({str(probe)!r}, env={{"PATH": {os.environ["PATH"]!r}}}).returncode)')
+        done = subprocess.run([sys.executable, '-B', '-c', runner], capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, PYTHONPATH=str(traced), SPAWN_LOG=str(log)))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(log.read_text().splitlines(), ['git version'])
+
     def test_an_uncaught_error_exits_1_with_its_traceback_as_the_interpreter_does(self):
         probe = self.write('probe.py', "raise LookupError('no such thing')\n")
         got = support.run_cli(probe)

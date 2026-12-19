@@ -2,6 +2,9 @@
 import os
 import sys
 
+# Read once: a test that runs a script in its own process replaces os.environ for the run.
+LOG = os.environ['SPAWN_LOG']
+
 
 def record(event, args):
     if event != 'subprocess.Popen':
@@ -23,7 +26,7 @@ def record(event, args):
             key = 'git options'
     else:
         return
-    with open(os.environ['SPAWN_LOG'], 'a') as stream:
+    with open(LOG, 'a') as stream:
         stream.write(key + '\n')
 
 
