@@ -1732,7 +1732,8 @@ class DeliveryHold(GateRepo):
 
     def test_one_stop_reads_the_checkout_layout_and_the_branch_list_once(self):
         # Rule: one stop is one snapshot, as one board command is: however many of its checks ask, it reads the Git
-        # common directory of a checkout once and lists the branches once. Outside a stop each call reads afresh.
+        # common directory of a checkout once and lists the branches once. Outside a stop each call reads afresh,
+        # the board it loaded included.
         self.bind(pane='w1:p1')
         gate = support.load_script(HOOK)
         with patch.dict(os.environ, self.env('w1:p1'), clear=True), \
@@ -1743,6 +1744,7 @@ class DeliveryHold(GateRepo):
             self.assertEqual(json.loads(printed.call_args.args[0])['missing'], [self.gap()])
             self.assertEqual(sum('--git-common-dir' in command for command in commands), 1, commands)
             self.assertEqual(sum('for-each-ref' in command for command in commands), 1, commands)
+            self.assertIsNone(gate.script('next_tickets').BRANCH_NAMES)
             run.reset_mock()
             gate.main_checkout(self.repo)
             gate.main_checkout(self.repo)

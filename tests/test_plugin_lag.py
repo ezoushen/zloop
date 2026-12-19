@@ -79,8 +79,8 @@ class PluginLag(unittest.TestCase):
                                'plugin root not a checkout': []})
 
     def test_a_lagging_plugin_root_is_judged_with_four_git_calls(self):
-        # Rule: the plugin root's common directory and branch are one rev-parse and both short names another; with the
-        # working repository's common directory and the count of commits behind, a lag costs four git calls.
+        # Rule: the plugin root's common directory and branch are one rev-parse and both short names one for-each-ref;
+        # with the working repository's common directory and the count of commits behind, a lag costs four git calls.
         lag = support.load_script('plugin_lag.py', 'plugin_lag_calls')
         with patch.object(subprocess, 'run', wraps=subprocess.run) as run:
             self.assertEqual(lag.lagging(self.worktree, self.plugin), self.lag())

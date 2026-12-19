@@ -231,16 +231,20 @@ class PerformanceContract(unittest.TestCase):
                                   f'review_diff_base: {start}\nreview_by: review/fx/1\ne2e_by: e2e/fx/1\n---\n')
                 board = support.load_script('next_tickets.py', f'next_tickets_budget_{count}')
 
-                def calls(*args):
-                    with patch.object(subprocess, 'run', wraps=subprocess.run) as run, \
-                            patch('builtins.print'), patch('sys.stderr'):
-                        try:
+                def calls(*args, refused=False):
+                    """The git calls of one command; `refused` when it must exit naming its workstream's problems
+                    (this fixture collects no worker attempts), else it must finish."""
+                    with patch.object(subprocess, 'run', wraps=subprocess.run) as run, patch('builtins.print'):
+                        if refused:
+                            with self.assertRaises(SystemExit) as exited:
+                                board.main(['--repo', str(root), *args])
+                            self.assertRegex(str(exited.exception.code), '^fx: review_by: ')
+                        else:
                             board.main(['--repo', str(root), *args])
-                        except SystemExit:
-                            pass
                     return sum(call.args[0][0] == 'git' for call in run.call_args_list)
 
-                spent[count] = {'ready': calls(), 'check': calls('--check'), 'live delivery': calls('fx', '--delivery')}
+                spent[count] = {'ready': calls(), 'check': calls('--check'),
+                                'live delivery': calls('fx', '--delivery', refused=True)}
                 git('update-ref', 'refs/remotes/origin/main', head)
                 git('branch', '-D', 'feat/fx')
                 spent[count]['finished delivery'] = calls('fx', '--delivery')

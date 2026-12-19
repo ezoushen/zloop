@@ -95,6 +95,8 @@ def pointed(root):
     board = script('next_tickets')
     board.ROOT, board.ISSUES = root, root / '.scratch'
     board.BRANCH_NAMES = STOP['branches'] if STOP is not None else None
+    if STOP is not None:
+        STOP['board'] = board
     return board
 
 
@@ -106,6 +108,8 @@ def one_stop():
     try:
         yield
     finally:
+        if 'board' in STOP:
+            STOP['board'].BRANCH_NAMES = None
         STOP = None
 
 
