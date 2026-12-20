@@ -1,13 +1,26 @@
 """Resolve frozen obligations from original observations before projecting either view."""
+import argparse
+import base64
 import hashlib
+from html import escape
+import io
+import os
+import sys
+import tempfile
 from contextlib import closing
 import sqlite3
+import stat
 import json
 from pathlib import Path
 import re
 import shlex
 
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+
 from jsonschema import Draft202012Validator, FormatChecker
+
+from PIL import Image
 
 import check_receipts
 import review_target
@@ -180,6 +193,30 @@ def load_attempt(root, pin):
     return folder, attempt
 
 
+def read_workers(db):
+    # Immutable reads never open sidecars, but cannot see commits held only in a WAL.
+    db = db.parent.resolve() / db.name
+
+    def generation():
+        info = db.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        for suffix in ('-wal', '-journal'):
+            try:
+                if db.with_name(db.name + suffix).stat().st_size:
+                    return None
+            except FileNotFoundError:
+                pass
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    before = generation()
+    if before is None:
+        return None
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1', uri=True)) as connection:
+        workers = worker_lifecycle.attempts(connection)
+    return workers if before == generation() else None
+
+
 def authority(root, scope, state, head, attempts, rows):
     """Reconcile the proposed snapshot with records outside the report inputs."""
     problems = []
@@ -213,8 +250,9 @@ def authority(root, scope, state, head, attempts, rows):
                 if not fields or fields.get('ticket') != source['ticket']:
                     problems.append('Wrong board identity')
         db = root/'reports/workers.sqlite'
-        with closing(sqlite3.connect(db.resolve().as_uri()+'?mode=ro', uri=True)) as connection:
-            workers = worker_lifecycle.attempts(connection)
+        workers = read_workers(db)
+        if workers is None:
+            return problems + ['Worker database is not a regular file, changed or has a pending journal'], None
         collected = {w['attempt']: w for w in workers if w.get('result')}
         for name, worker in collected.items():
             if worker.get('job') == 'ticket':
@@ -249,7 +287,7 @@ def authority(root, scope, state, head, attempts, rows):
 def resolve(root, scope, state, head):
     if scope['schema'] != 1 or state['schema'] != 1:
         raise ValueError('unsupported version')
-    rows = list(inventory(root, scope))
+    rows = read(canonical(list(inventory(root, scope))))
     state = dict(state, **{k: sorted(state[k], key=canonical) for k in ('attempts', 'ready', 'judgments')})
     scope = read(canonical(scope))
     for source in scope['sources']:
@@ -258,8 +296,8 @@ def resolve(root, scope, state, head):
                 rule[field].sort(key=canonical)
     scope['sources'].sort(key=canonical)
     for row in rows:
-        for k in ('levels', 'decision_ids'):
-            row[k] = sorted(row[k], key=canonical)
+        row['levels'].sort()
+        row['decision_ids'].sort()
     gaps, claims, evidence, attempts = [], [], [], {}
     broken = set()
     ids = set()
@@ -403,5 +441,259 @@ def resolve(root, scope, state, head):
     report = dict(schema=1, slug=scope['slug'], base=scope['base'], head=head, phase=state['phase'],
                   review_head=state['review_head'] if binding else None, e2e_head=state['e2e_head'] if binding else None, research_sha256=state['research_sha256'],
                   input_sha256=digest([1, scope, state, head, binding]), claims=claims, gaps=gaps, evidence=evidence, verdict=verdict)
+    evidence.sort(key=lambda p: (p['assignment'], p['attempt'], p['evidence_id']))
+    for proof in evidence:
+        for k in ('tools', 'input_digests'):
+            proof['environment'][k].sort(key=canonical)
+        proof['exports'].sort(key=lambda a: (a['original_sha256'], a['export_sha256'], canonical(a)))
+    gaps.sort(key=lambda g: g['id'])
     validate('verification-report', report)
     return report
+
+
+def safe_text(value):
+    # Permit labels and inert prose, including escaped tag examples, never shell syntax or locations.
+    plain = re.sub(r'</[a-zA-Z]+>', '', value)
+    if (not re.fullmatch(r'[\w .,!?()<>\n-]*', plain)
+            or re.search(r'(?i)(?:^|[\s(])-\w|--|\b(?:bearer|secret|token|password)\b|sk-', plain)):
+        raise ValueError('private content')
+    return value
+
+
+def approve(root, report, scope, state):
+    policy = read(retained(root, 'reports/approval.json'))
+    if (policy['version'] != 1 or policy['audience'] != 'owner' or not policy['reviewer'].strip()
+            or policy['snapshot'] != digest(report) or sorted(policy['fields']) != sorted(report)):
+        raise ValueError('unapproved snapshot')
+    policy['fields'].sort()
+    cards = {}
+    roles, steps = {}, {}
+    for pin in state['attempts']:
+        _, attempt = load_attempt(root, pin)
+        for item in attempt['items']:
+            roles[item['evidence_id']] = sorted(item['artifacts'], key=lambda a: (a['sha256'], canonical(a)))
+            if 'steps' in item['rerun']:
+                steps[item['evidence_id']] = item['rerun']['steps']
+    def project(proof):
+        eid = proof['evidence_id']
+        # Execution arguments are private. Only the separately reviewed instructions leave retention.
+        proof['rerun'] = policy['rerun'][eid]
+        if eid in steps and proof['rerun'] != steps[eid]:
+            raise ValueError('changed manual steps')
+        cards[eid] = []
+        by_digest = {x['original_sha256']: x for x in proof['exports']}
+        for artifact in roles[eid]:
+            original = artifact['sha256']
+            export = by_digest[original]
+            spec = policy['exports'][original]
+            data = retained(root, Path('reports/exports') / spec['sha256'])
+            if sha(data) != spec['sha256'] or not data or spec['adequate'] is not True:
+                raise ValueError('invalid export')
+            if spec['media_type'] == 'image/png' and spec.get('pixels_reviewed') is True:
+                with Image.open(io.BytesIO(data), formats=['PNG']) as image:
+                    clean = image.convert('RGBA')
+                    clean.info.clear()
+                    output = io.BytesIO()
+                    clean.save(output, format='PNG')
+                    data = output.getvalue()
+                if sha(data) != spec['sha256']:
+                    raise ValueError('approve the metadata-free image')
+                content = '<img alt="Reviewed proof" src="data:image/png;base64,' + base64.b64encode(data).decode() + '">'
+            elif spec['media_type'] == 'text/plain' and data.strip():
+                content = '<pre>' + escape(safe_text(data.decode())) + '</pre>'
+            else:
+                raise ValueError('unsupported export')
+            export.update(export_sha256=sha(data), media_type=spec['media_type'], approval=digest(policy))
+            cards[eid].append((artifact['role'], original, content))
+    unavailable = set()
+    for proof in report['evidence']:
+        try:
+            project(proof)
+        except (ValueError, KeyError, OSError, TypeError):
+            unavailable.add(proof['evidence_id'])
+    report['evidence'] = [p for p in report['evidence'] if p['evidence_id'] not in unavailable]
+    for row, claim in zip(sorted(inventory(root, scope), key=lambda r: tuple(r[k] for k in KEY)),
+                          report['claims'], strict=True):
+        ids = claim['evidence_ids']
+        missing = bool(unavailable.intersection(ids))
+        if row.get('visual') and claim['verdict'] == PASS:
+            needed = {'baseline','candidate'} if row['comparison'] else {'observation'}
+            for eid in ids:
+                images = {role for role, _, content in cards.get(eid, []) if content.startswith('<img ')}
+                missing |= not needed <= images
+        if missing:
+            claim['evidence_ids'] = [eid for eid in ids if eid not in unavailable]
+            claim.pop('adjudication', None)
+            claim.update(verdict=FAIL, observed=None)
+            gid = 'X'+str(len(report['gaps'])+1)
+            claim['gap_ids'].append(gid)
+            report['gaps'].append(dict(id=gid, scope=[claim['ticket']], reason='Export unavailable',
+                                       next_probe='Review each required artifact and comparison side'))
+            if claim['required'] and (claim['phase']=='publication' or report['phase']=='completion'):
+                report['verdict'] = FAIL
+    report['gaps'].sort(key=lambda g:g['id'])
+
+    identities = {scope['slug'], *(source['ticket'] for source in scope['sources'])}
+
+    def scope_id(value):
+        if value not in identities:
+            raise ValueError('unknown scope')
+        if not re.fullmatch(r'[\w-][\w.-]*/[0-9]+', value):
+            safe_text(value)
+
+    def scan(value):
+        if isinstance(value, dict):
+            for name, field in value.items():
+                if name == 'media_type' and field in ('text/plain', 'image/png'):
+                    continue
+                if name == 'scope':
+                    for identity in field:
+                        scope_id(identity)
+                    continue
+                if name == 'ticket':
+                    scope_id(field)
+                    continue
+                if name in ('assignment','attempt') and re.fullmatch(r'[\w.-]+(?:/[\w.-]+)*',field):
+                    continue
+                scan(field)
+        elif isinstance(value, list):
+            for entry in value:
+                scan(entry)
+        elif isinstance(value, str):
+            safe_text(value)
+    scan(report)
+    report['input_sha256'] = digest([2, report['input_sha256'], policy])
+    return cards
+
+
+def withheld(report):
+    # Reasons and probes are fixed resolver messages. Never copy a private scope or free-text field.
+    gaps = {g['id']: dict(id=g['id'], scope=['workstream'], reason=g['reason'],
+                          next_probe=g['next_probe']) for g in report['gaps']}
+    claims = []
+    for n, c in enumerate(report['claims'], 1):
+        opaque = 'T'+digest([c[k] for k in KEY])[:16]
+        for gid in c['gap_ids']:
+            gaps[gid]['scope'] = [opaque]
+        gid = f'X{n}'
+        gaps[gid] = dict(id=gid,scope=[opaque],reason='Export unavailable',
+                         next_probe='Review the retained proof and approve a safe export')
+        claims.append(dict(ticket=opaque,criteria=digest(opaque),criterion=n,wording='Withheld',
+                           verify='Withheld',expected='Withheld',rule='Withheld',observed=None,
+                           evidence_ids=[],decision_ids=[],gap_ids=[*c['gap_ids'],gid],verdict=FAIL,
+                           required=c['required'],phase=c['phase'],authority='observer',
+                           comparison=False,levels=['observation']))
+    return dict(schema=1,slug='withheld',base='0'*40,head='0'*40,review_head=None,e2e_head=None,
+                phase=report['phase'],input_sha256=digest(report),research_sha256=digest([]),
+                claims=claims,gaps=[gaps[k] for k in sorted(gaps)],evidence=[],verdict=FAIL)
+
+
+STYLE = """body{font:16px/1.5 system-ui;max-width:68rem;margin:auto;padding:1rem;color:#142d39;
+overflow-wrap:anywhere}article,section{border-top:2px solid #397470;padding:1em 0}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1em}
+pre{white-space:pre-wrap}img{max-width:100%}a{color:#00569d}h2{font-size:1.2rem}"""
+
+
+def html(report, cards):
+    out = ['<!doctype html><html lang="en"><meta charset="utf-8">',
+           """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">""",
+           '<meta name="viewport" content="width=device-width,initial-scale=1">',
+           '<title>Verification</title><style>'+STYLE+'</style><body>',
+           f'<h1>{report["verdict"]}</h1><p>{escape(report["slug"])} · {report["phase"]} · {report["head"]}</p>']
+    links = {p['evidence_id']: f'proof{i}' for i, p in enumerate(report['evidence'])}
+    gaps = {g['id']: escape(g['reason']+' · '+g['next_probe']) for g in report['gaps']}
+    required = {gid for c in report['claims'] if c['required'] for gid in c['gap_ids']}
+    out.append('<h2>Required gaps</h2>')
+    for gid, text in gaps.items():
+        if gid in required or not any(gid in c['gap_ids'] for c in report['claims']):
+            out.append(f'<p><a href="#{gid}">{gid}</a> {text}</p>')
+    out.append('<h2>Outcomes and evidence</h2>')
+    for i, c in enumerate(report['claims']):
+        out.append(f'<article id="row{i}"><b>{escape(c["ticket"])} · {c["criterion"]} · {c["verdict"]}</b>'
+                   f'<h2>{escape(c["wording"])}</h2><p>Expected {escape(c["expected"])} · '
+                   f'Observed {escape(c["observed"] or "pending")}</p>')
+        for eid in c['evidence_ids']:
+            out.append(f'<a href="#{links[eid]}">{escape(eid)} · proof and rerun</a> ')
+        for gid in c['gap_ids']:
+            out.append(f'<p id="{gid}"><a href="#{gid}">{gid}</a> {gaps[gid]} · {escape(c["verify"])}</p>')
+        out.append('</article>')
+    for g in report['gaps']:
+        if not any(g['id'] in c['gap_ids'] for c in report['claims']):
+            out.append(f'<p id="{g["id"]}">{gaps[g["id"]]}</p>')
+    for p in report['evidence']:
+        eid = p['evidence_id']
+        out.append(f'<section id="{links[eid]}"><h2>{escape(eid)} · {escape(p["disposition"])}</h2>')
+        for field in ('source', 'assignment', 'attempt', 'base', 'head', 'observed', 'environment'):
+            out.append(f'<p>{field} · {escape(canonical(p[field]).decode())}</p>')
+        out.append('<div class="pair">')
+        for role, original, content in sorted(cards[eid]):
+            out.append(f'<div><b>{role}</b><p>{original}</p>{content}</div>')
+        out.append('</div><h3>Rerun</h3><ol>')
+        out.extend('<li>'+escape(step)+'</li>' for step in p['rerun'])
+        out.append('</ol></section>')
+    return ''.join(out).encode() + b'</body></html>'
+
+
+def build(root, head, expected=None):
+    if expected and (root / 'reports/inventory.json').exists():
+        raise ValueError('standalone needs a separate output root')
+    scope = read(expected.read_bytes() if expected else retained(root, 'reports/inventory.json'))
+    state = read(retained(root, 'reports/observations.json'))
+    if expected and any(source['kind'] != 'standalone' for source in scope['sources']):
+        raise ValueError('expected set must be standalone')
+    if expected and (state['research_sha256'] != digest([]) or any(
+            row['decision_ids'] for row in inventory(root, scope))):
+        raise ValueError('standalone cannot certify decisions')
+    report = resolve(root, scope, state, head)
+    try:
+        public = read(canonical(report))
+        cards = approve(root, public, scope, state)
+        report = public
+    except (ValueError, KeyError, TypeError, OSError):
+        report = withheld(report)
+        cards = {}
+    validate('verification-report', report)
+    return canonical(report), html(report, cards)
+
+
+def run(action, root, head, expected=None):
+    pair = build(root, head, expected)
+    names = ['verification.json', 'verification.html']
+    folder = root / 'reports'
+    if action == 'check':
+        try:
+            if any(retained(root, 'reports/'+name) != data for name, data in zip(names, pair)):
+                return 1
+        except (ValueError, OSError):
+            return 1
+    else:
+        with tempfile.TemporaryDirectory(dir=folder) as temp:
+            for name, data in zip(names, pair):
+                (Path(temp)/name).write_bytes(data)
+            if build(root, head, expected) != pair:
+                raise ValueError('inputs changed')
+            for name in names:
+                os.replace(Path(temp)/name, folder/name)
+    return 0 if read(pair[0])['verdict'] == PASS else 1
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=('render', 'check'))
+    parser.add_argument('--root', type=Path, required=True)
+    parser.add_argument('--head', required=True)
+    parser.add_argument('--expected', type=Path)
+    args = parser.parse_args()
+    try:
+        if not args.root.is_absolute() or (args.expected and not args.expected.is_absolute()):
+            raise ValueError('absolute paths required')
+        code = run(**vars(args))
+    except (ValueError, OSError, TypeError, KeyError, AttributeError):
+        code = 2
+    if code:
+        print('Verification inputs unusable' if code == 2 else 'Verification gaps or stale output', file=sys.stderr)
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())
