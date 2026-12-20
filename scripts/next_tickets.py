@@ -442,6 +442,8 @@ def adr_candidate_problems(slug):
     ledger = ISSUES / slug / 'ledger.md'
     # A ledger row's ID is the first cell of its table row; the header's `#` is none.
     rows = set(re.findall(r'(?m)^\|[ \t]*([^|#\s-][^|]*?)[ \t]*\|', ledger.read_text())) if ledger.is_file() else set()
+    rows.update(match[1] for row in list(rows)
+                if (match := re.fullmatch(r'([a-zA-Z]+[0-9]+)\s*\([^()]+\)', row)))
     missing = '' if ledger.is_file() else ' (it does not exist)'
     return [f'{report}: candidate `{entry}` names no row ID of {ledger}{missing}' for entry in candidates
             if not any(re.search(rf'(?<![\w-]){re.escape(row)}(?![\w-])', entry) for row in rows)]

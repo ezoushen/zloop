@@ -68,6 +68,9 @@
    "workers"
   ],
   [
+   "research-pack"
+  ],
+  [
    "checks"
   ],
   [
@@ -91,6 +94,9 @@
   ]
  ],
  "modules": {
+  "research-pack": {
+   "code": ["scripts/research_pack.py"]
+  },
   "skills": {
    "docs": [
     ".agents/skills/*/SKILL.md"

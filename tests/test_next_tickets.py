@@ -2584,7 +2584,7 @@ if {first!r} in sys.argv:
                 self.assertIn(f'.scratch/fx/reports/dispatch.md: candidate `{body[2:]}` names no row ID of '
                               f'{ledger.resolve()} (it does not exist)', self.cli('fx', '--delivery', code=1).stderr)
         ledger.write_text('# fx ledger\n\n## User decisions\n\n| # | Decision | Date |\n|---|---|---|\n'
-                          '| U1 | "Fix it" | 2026-11-15 |\n\n## Agent decisions\n\n| # | Decision | Hinge | Rejected |\n'
+                          '| U1 (user) | "Fix it" | 2026-11-15 |\n\n## Agent decisions\n\n| # | Decision | Hinge | Rejected |\n'
                           '|---|---|---|---|\n| A2 | Sandbox the server | F1 | Rules only |\n| FU-1 | Follow-up | x | |\n')
         # A candidate's indented context lines, a numbered list, sub-headings that group candidates
         # and a later section are not candidates of their own.
