@@ -318,7 +318,6 @@ def resolve(root, scope, state, head):
                     gap('Missing comparison ' + side)
                 if missing or len(exports) != len(item['artifacts']):
                     continue
-                present.add(item['level'])
                 exports = list({a['original_sha256']: a for a in exports}.values())
                 digests = sorted({a['original_sha256'] for a in exports})
                 judgments = [j for j in state['judgments'] if j['key'] == key and j['evidence_id'] == eid]
@@ -342,33 +341,39 @@ def resolve(root, scope, state, head):
                         row.get('command') != run['command']):
                     gap('Execution failed or command changed')
                     continue
+                try:
+                    signal = observe(root, row, item, attempt, files, judge)
+                except (KeyError, TypeError, OSError, ValueError):
+                    gap('Invalid receipt, extraction or comparison')
+                    continue
+                if disposition == 'invalidated':
+                    if (attempt['base'] != scope['base'] or not judge.get('cause', '').strip()
+                            or signal != item['observed'] or judge['result'] != signal):
+                        gap('Invalid retirement')
+                    else:
+                        retired[eid] = (judge.get('replacement'), item['level'])
+                    continue
                 if attempt['base'] != scope['base'] or pin['head'] != head:
                     if (row['kind'] in ('review', 'e2e') or not judge or not judge.get('equivalence', '').strip() or judge.get('target') != head
                             or row['authority'] == 'receipt' or attempt['base'] != scope['base']):
                         gap('Stale revision')
                         continue
                     claim['equivalence'] = judge['equivalence']
-                try:
-                    signal = observe(root, row, item, attempt, files, judge)
-                except (KeyError, TypeError, OSError, ValueError):
-                    gap('Invalid receipt, extraction or comparison')
-                    continue
+                present.add(item['level'])
                 if signal is None or disposition == 'ambiguous':
                     gap('Awaiting judgment or unambiguous activity', MAYBE)
                     continue
                 if signal != item['observed'] or (judge and judge['result'] != signal):
                     gap('Observation mismatch')
                     continue
-                if disposition == 'invalidated' and judge.get('cause', '').strip():
-                    retired[eid] = judge.get('replacement')
-                    continue
                 if signal != row['expected'] or disposition not in ('confirmed', 'current'):
                     gap('Contrary result')
                     continue
-                matches[eid] = item['level']
+                if pin['head'] == head:
+                    matches[eid] = item['level']
                 claim.update(observed=signal, adjudication=dict(reference=digest(judge or [key, pin, row['rule'], signal]),
                              actor=row['rule'], head=pin['head'], artifact_digests=digests, disposition=disposition))
-        if any(replacement not in matches for replacement in retired.values()):
+        if any(matches.get(replacement) != level for replacement, level in retired.values()):
             gap('Missing replacement')
         if not claim['evidence_ids']:
             gap('Pending completion check' if row['phase'] == 'completion' else 'No retained observation')

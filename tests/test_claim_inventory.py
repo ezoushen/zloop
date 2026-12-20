@@ -184,6 +184,7 @@ class Contract(unittest.TestCase):
         case = runner.RunCheckTests()
         self.addCleanup(case.doCleanups)
         repo, base, claim = case.claim_fixture()
+        repo = repo.resolve()
         (repo/'test_value.py').write_text(runner.CLAIMED_TEST)
         red, _ = case.claim_check(repo, claim, 'red', '--phase', 'red')
         head = case.committed_fix(repo)
@@ -272,6 +273,39 @@ class Contract(unittest.TestCase):
         self.collect()
         self.state.update(review_head=self.head,e2e_head=self.head)
         self.state['judgments'][0].update(target=self.head,equivalence='same check')
+        self.resolve()
+
+    def test_cross_kind_retirement(self):
+        self.fixture()
+        self.rule.update(levels=['execution', 'observation'], command=['test'])
+        self.add_attempt('2', 'loaded')
+        path = self.log.parent/'evidence.json'
+        record = v.read(path.read_bytes())
+        record['items'][0].update(level='execution', rerun=dict(
+            command=['test'], exit_code=0, duration_ms=1, cwd='.', preconditions=[]))
+        path.write_bytes(v.canonical(record))
+        self.state['attempts'][1]['sha256'] = v.digest(record)
+        self.resolve('VERIFIED')
+        judgment = self.state['judgments'][1]
+        judgment.update(disposition='invalidated', cause='wrong device', replacement='E1')
+        reasons = [gap['reason'] for gap in self.resolve()['gaps']]
+        self.assertIn('Missing execution', reasons)
+        self.assertIn('Missing replacement', reasons)
+
+    def test_forward_review_retirement(self):
+        self.integrated()
+        prior = self.head
+        self.git.commit('next', 'new revision')
+        self.head = self.git.git('rev-parse', 'HEAD')
+        self.collect()
+        self.state.update(review_head=self.head, e2e_head=self.head)
+        self.state['judgments'][0].update(disposition='invalidated', cause='superseded', replacement='E2')
+        self.resolve()
+        self.add_attempt('2', 'loaded')
+        report = self.resolve('VERIFIED')
+        self.assertEqual([p['head'] for p in report['evidence']], [prior, self.head])
+        self.assertEqual(report['claims'][0]['adjudication']['head'], self.head)
+        self.state['judgments'][0]['actor'] = 'other'
         self.resolve()
 
     def test_phases(self):
