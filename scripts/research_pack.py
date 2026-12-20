@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -326,9 +327,46 @@ def render(root, head):
     return result
 
 
+def equivalence(root, pin, head):
+    repo = root.parent.parent if root.parent.name == '.scratch' else root
+    def tree(commit):
+        require(isinstance(commit, str) and re.fullmatch('[0-9a-f]{40}', commit), 'Expected a full Git pin')
+        result = subprocess.run(['git','-C',str(repo),'--no-replace-objects','show','-s','--format=%T',commit],
+                                capture_output=True, text=True)
+        require(not result.returncode and result.stdout.strip(), 'Restore both research commits')
+        return result.stdout.strip()
+    original = tree(pin)
+    require(original == tree(head), 'Tree changed, reopen affected premises and retain fresh evidence')
+    return dict(pin=pin, head=head, tree=original)
+
+
+def reassess(root, head):
+    """Preserve the original attempt and pack while recording a verified tree comparison."""
+    pin = parse((root/'reports/research.json').read_bytes())['head']
+    proof = equivalence(root, pin, head)
+    result = check(root, pin)
+    proof['input_sha256'] = result['input_sha256']
+    target = root/'reports/research-equivalence.json'
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+        temp.write(canonical(proof))
+    Path(temp.name).replace(target)
+    return result
+
+
 def check(root, head):
-    result = build(root, head)
+    proof = root/'reports/research-equivalence.json'
     target = root/'reports/research.json'
+    expected = None
+    if proof.is_file() and target.is_file():
+        record = parse(proof.read_bytes())
+        pack = parse(target.read_bytes())
+        require(isinstance(record, dict) and isinstance(pack, dict), 'Invalid reassessment or pack')
+        if pack.get('head') != head and record.get('head') == head:
+            expected = equivalence(root, pack.get('head'), head)
+            head = expected['pin']
+    result = build(root, head)
+    if expected:
+        require(record == dict(expected, input_sha256=result['input_sha256']), 'Reassess changed research inputs')
     require(target.is_file() and target.read_bytes() == canonical(result),
             f"{result['scope']}: missing or stale pack — next probe: regenerate from retained inputs")
     return result
@@ -402,8 +440,9 @@ def bind(root, head, board, selected):
     decisions = [r for r in rows.values() if scope.intersection(r['scope'])]
     evidence = {i for r in decisions for i in r['evidence_ids']}
     metadata = {}
-    items, finding = retained(root, head, {}, metadata)
-    inputs = dict(head=head, history=decisions, finding=finding, attempts={i:metadata[i] for i in evidence}, items=[items[i] for i in evidence],
+    pin = result['head']
+    items, finding = retained(root, pin, {}, metadata)
+    inputs = dict(head=pin, history=decisions, finding=finding, attempts={i:metadata[i] for i in evidence}, items=[items[i] for i in evidence],
                   mapping=[mapping[o] for o in scope], dependencies={t:board[t] for t in closure})
     require(check(root, head) == result, 'Research changed during admission, retry')
     return dict(sha256=sha256(canonical(inputs)).hexdigest(), decisions=[r['id'] for r in decisions])
@@ -412,7 +451,7 @@ def bind(root, head, board, selected):
 def main():
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('render','check','append'))
+    parser.add_argument('action', choices=('render','check','append','reassess'))
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--head')
     parser.add_argument('--row', type=Path)
@@ -423,9 +462,9 @@ def main():
         append(args.root/'ledger.md', parse(args.row.read_bytes()))
         return
     if not args.head:
-        parser.error('render and check require --head')
+        parser.error('render, check and reassess require --head')
     try:
-        result = (render if args.action == 'render' else check)(args.root, args.head)
+        result = {'render':render, 'check':check, 'reassess':reassess}[args.action](args.root, args.head)
     except (ValueError, OSError) as error:
         parser.exit(2, str(error)+'\n')
     print(canonical(dict(path=str(args.root/'reports/research.json'), pack=result)).decode())

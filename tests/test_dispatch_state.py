@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -740,6 +741,74 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
                  for item in self.items if item['assignment'] in names]
         return dict(tool_name='subagent', tool_input=dict(tasks=tasks), session_id='host-1',
                     cwd=str(self.repo), tool_call_id=call)
+
+    def test_tracker_handoff_across_processes(self):
+        board = 'https://tracker.example/run'
+        state = self.control.read(self.card)
+        before = state['card_text']
+        state['card_text'] = before.replace('board: local','board: '+board)
+        self.control.save(self.card,state,before)
+        for path in (self.card.parent/'issues').glob('*.md'):
+            path.unlink()
+        snapshot = dict(board=board,tickets={'run/01':[],'run/02':[]})
+        request = self.repo/'input.json'
+        request.write_text(json.dumps(self.request))
+        command = [sys.executable,str(support.SCRIPTS/'dispatch_state.py'),'--card',str(self.card),
+                   '--input',str(request)]
+        subprocess.run(command+['plan','--expected-revision','1'],check=True,capture_output=True,
+                       env=dict(os.environ,ZLOOP_NATIVE_BOARD=json.dumps(snapshot)))
+
+        def launch(env=None):
+            result = subprocess.run([sys.executable,str(support.HOOKS/'managed_launch.py'),'check'],
+                                    input=json.dumps(self.event()),capture_output=True,text=True,check=True,env=env)
+            return json.loads(result.stdout)
+
+        def refresh(data=snapshot, attempts=('a/1','b/1')):
+            request.write_text(json.dumps(dict(data,attempts=attempts,observed_at=time.time())))
+            subprocess.run(command+['refresh'],check=True,capture_output=True)
+
+        self.assertTrue(launch()['block'])
+        self.assertTrue(launch(dict(os.environ,ZLOOP_NATIVE_BOARD=json.dumps(snapshot)))['block'])
+        with self.assertRaises(subprocess.CalledProcessError):
+            refresh(dict(snapshot,board=board+'/wrong'))
+        refresh(attempts=['a/1'])
+        self.assertTrue(launch()['block'])
+        refresh()
+        saved = self.dispatch.read(self.card,state)
+        saved['refresh']['time'] -= 120
+        self.dispatch.save(self.card,saved)
+        self.assertTrue(launch()['block'])
+        refresh(dict(board=board,tickets={'run/01':['run/02'],'run/02':[]}))
+        self.assertIn('Research changed', launch()['reason'])
+        refresh()
+        self.assertEqual(launch(),dict(block=False))
+        self.assertTrue(launch()['block'])
+        with self.assertRaises(subprocess.CalledProcessError):
+            subprocess.run(command+['refresh'],check=True,capture_output=True)
+
+    def test_explicit_tree_equivalence_preserves_registered_binding(self):
+        root = self.card.parent
+        db = self.registered()
+        self.plan(dict(self.request, assignments=[], launch=[], deferred={}))
+        original = (root/'reports/research.json').read_bytes()
+        self.git('switch','-qc','feat/run')
+        def move():
+            self.git('-c','user.name=t','-c','user.email=t@t','commit','--allow-empty','-qm','move')
+            return [sys.executable,str(support.SCRIPTS/'research_pack.py'),'reassess',
+                    '--root',str(root),'--head',self.git('rev-parse','HEAD')]
+        command = move()
+        with self.assertRaises(ValueError):
+            self.check('b', db=db, admitted=True)
+        result = subprocess.run(command,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual((root/'reports/research.json').read_bytes(),original)
+        self.check('b', db=db, admitted=True)
+        (self.repo/'premise').write_text('new input')
+        self.git('add','premise')
+        result = subprocess.run(move(),capture_output=True,text=True)
+        self.assertNotEqual(result.returncode,0)
+        with self.assertRaises(ValueError):
+            self.check('b', db=db, admitted=True)
 
     def test_managed_registration_with_no_launch_claim_records_a_gap(self):
         self.plan()

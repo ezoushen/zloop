@@ -11,6 +11,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 from urllib.parse import urlsplit
 import uuid
 
@@ -361,22 +362,54 @@ def plan(card, request, *, expected_revision):
                      integration_owner=request['integration_owner'], base_attempts=[r['attempt'] for r in current['rows']],
                      snapshot={k: current[k] for k in ('planned', 'outcomes', 'board')})
         batch['research'] = research_bindings(card, batch)
+        saved['refresh_after'] = time.time()
+        saved.pop('refresh', None)
         saved['batch'] = batch
         save(card, saved)
         return batch
 
 
-def assignment_research(card, item):
+def refresh(card, data):
+    """Stage one tracker read for the next native call in this batch."""
+    with state_files.locked(card):
+        saved = read(card, managed(card))
+        batch = saved.get('batch')
+        attempts = data['attempts']
+        require(batch and isinstance(attempts, list) and attempts and set(attempts) <= set(batch['launch']),
+                'Refresh needs the selected attempts for one native call')
+        observed = data['observed_at']
+        require(saved['refresh_after'] < observed and 0 <= time.time()-observed <= 60,
+                'Read the tracker again after planning and before each launch')
+        tickets = run_control.native_dependencies(card.parent, snapshot=data)
+        require(tickets is not None, 'Refresh requires a tracker board')
+        saved['refresh_after'] = observed
+        saved['refresh'] = dict(board=data['board'], tickets=tickets, attempts=sorted(attempts), time=observed)
+        save(card, saved)
+        return dict(attempts=attempts)
+
+
+def launch_tickets(card, saved, attempts):
+    if run_control.card_fields(card).get('board','local') == 'local':
+        return None
+    snapshot = saved.pop('refresh', None)
+    require(snapshot, 'Refresh the tracker for this native launch')
+    save(card, saved)
+    require(snapshot['attempts'] == sorted(attempts) and 0 <= time.time()-snapshot['time'] <= 60,
+            'Stale or mismatched tracker refresh, refresh this launch again')
+    return run_control.native_dependencies(card.parent, snapshot=snapshot)
+
+
+def assignment_research(card, item, tickets=None):
     if item['job'] != 'ticket' and not item.get('writes'):
         return None
     ticket = item.get('ticket')
     if ticket and Path(ticket).is_absolute():
         ticket = front_matter.parse(Path(ticket).read_text())['ticket']
-    return run_control.research(card.parent, [ticket] if ticket else [], phase=None if ticket else 'pr')
+    return run_control.research(card.parent, [ticket] if ticket else [], tickets=tickets, phase=None if ticket else 'pr')
 
 
-def research_bindings(card, batch):
-    return {name: assignment_research(card, batch['assignments'][name]) for name in batch['launch']}
+def research_bindings(card, batch, tickets=None):
+    return {name: assignment_research(card, batch['assignments'][name], tickets) for name in batch['launch']}
 
 
 def recheck_research(card, saved):
@@ -388,7 +421,7 @@ def recheck_research(card, saved):
                 'Research changed since registration, reassess the attempt')
 
 
-def current_batch(card, control, saved, db=None):
+def current_batch(card, control, saved, db=None, tickets=None):
     batch = saved.get('batch')
     require(batch, 'Managed launch requires a checked dispatch batch; assess approved independent work first')
     now = snapshot(card, db)
@@ -398,7 +431,7 @@ def current_batch(card, control, saved, db=None):
             and set(row['attempt'] for row in now['rows']) <= set(batch['base_attempts']) | set(batch['launch'])
             and batch['evidence'] == files(batch['evidence']),
             'Dispatch state changed; re-evaluate the batch after completion, resume or capacity/configuration changes')
-    require(batch.get('research') == research_bindings(card, batch), 'Research changed, reassess before launch')
+    require(batch.get('research') == research_bindings(card, batch, tickets), 'Research changed, reassess before launch')
     return batch, now
 
 
@@ -411,7 +444,7 @@ def check(card, attempt, execution, packet, worktree, *, call_id=None, db=None, 
     return checked(card, attempt, execution, packet, worktree, db=db, admitted=admitted)
 
 
-def checked(card, attempt, execution, packet, worktree, *, call_id=None, db=None, admitted=False):
+def checked(card, attempt, execution, packet, worktree, *, call_id=None, db=None, admitted=False, tickets=None):
     control = managed(card)
     if not control:
         return None
@@ -425,7 +458,7 @@ def checked(card, attempt, execution, packet, worktree, *, call_id=None, db=None
                 and Path(registered['worktree']).resolve() == Path(worktree).resolve(),
                 'Productive submission requires its existing, unchanged, unsubmitted managed admission')
     route(card, control, saved, attempt, execution, packet, worktree, admitted=admitted)
-    batch, now = current_batch(card, control, saved, db)
+    batch, now = current_batch(card, control, saved, db, tickets)
     if registered:
         recheck_research(card, registered)
         require(attempt in set(batch['base_attempts']) | set(batch['launch']),
@@ -511,7 +544,7 @@ def inspect(card):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('plan', 'status', 'inspect', 'release', 'probe', 'verify-freeze'))
+    parser.add_argument('action', choices=('plan', 'refresh', 'status', 'inspect', 'release', 'probe', 'verify-freeze'))
     parser.add_argument('--card', required=True, type=Path)
     parser.add_argument('--input', type=Path)
     parser.add_argument('--expected-revision', type=int)
@@ -524,6 +557,10 @@ def main():
         if args.action == 'plan':
             require(args.input, 'plan requires --input')
             result = plan(args.card, json.loads(args.input.read_text()), expected_revision=args.expected_revision)
+        elif args.action == 'refresh':
+            require(args.input, 'refresh requires --input')
+            import research_pack
+            result = refresh(args.card, research_pack.parse(args.input.read_bytes()))
         elif args.action == 'inspect':
             result = inspect(args.card)
         elif args.action == 'probe':

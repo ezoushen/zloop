@@ -214,6 +214,20 @@ class RunControl(unittest.TestCase):
         command = [sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), action, str(card or self.card)]
         return subprocess.run(command, capture_output=True, text=True)
 
+    def test_managed_refine_requires_matching_empty_tracker(self):
+        board = 'https://tracker.example/run'
+        support.run_card(self.card, phase='align',board=board)
+        support.research_fixture(self.root, [])
+        self.control.adopt(self.card,'confirmed')
+        state = self.control.read(self.card)
+        target = self.control.fields(state['card_text'],dict(phase='refine'))
+        with mock.patch.dict(os.environ,ZLOOP_NATIVE_BOARD='{}'):
+            with self.assertRaisesRegex(ValueError,'Refresh'):
+                self.control.phase(self.card,target,state['revision'])
+            os.environ['ZLOOP_NATIVE_BOARD'] = json.dumps(dict(board=board,tickets={}))
+            result = self.control.phase(self.card,target,state['revision'])
+            self.assertEqual(result['card_text'],target)
+
     def test_missing_projection_keeps_managed_phase_and_tracker(self):
         from unittest.mock import patch
         board = 'https://tracker.example/run'

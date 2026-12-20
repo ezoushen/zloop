@@ -995,6 +995,20 @@ class Phase(unittest.TestCase):
         text, _ = self.phase('align', phase_line=False)
         self.assertIn('\nreview-effort: high\nterminal:\nhistory:\nevidence:\ntimer:\nresume: `autopilot --take-over`\nphase: align\n', text)
 
+    def test_empty_tracker_only_allows_pre_cut_refine(self):
+        board = 'https://tracker.example/run'
+        with unittest.mock.patch.dict(os.environ,ZLOOP_NATIVE_BOARD=json.dumps(dict(board=board,tickets={}))):
+            self.phase('align',board)
+            result = subprocess.run([sys.executable,str(COMMAND),'phase',str(self.card),'refine'],
+                                    capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertIn('phase: refine',self.card.read_text())
+            self.phase('refine',board+'/wrong',code=1)
+            for phase in ('dispatch','pr'):
+                self.phase(phase,board,code=1)
+            support.research_fixture(self.card.parent,['T-1'])
+            self.phase('refine',board,code=1)
+
     def test_dispatch_on_a_tracker_board_needs_no_local_tickets_and_a_card_names_its_board(self):
         # Rule: a tracker holds its own tickets; the card says which.
         board = 'https://linear.app/team/project/x'

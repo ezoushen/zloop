@@ -743,17 +743,18 @@ def research_head(root):
     raise ValueError('No Git target, next probe: restore the research checkout')
 
 
-def native_dependencies(root):
+def native_dependencies(root, *, snapshot=None, pre_cut=False):
     card = root/'autopilot.md'
     board = card_fields(card).get('board', 'local')
     if board == 'local':
         return None
     import research_pack
-    snapshot = research_pack.parse(os.environ.get('ZLOOP_NATIVE_BOARD', '{}'))
+    if snapshot is None:
+        snapshot = research_pack.parse(os.environ.get('ZLOOP_NATIVE_BOARD', '{}'))
     if not isinstance(snapshot, dict):
         raise ValueError('Expected a refreshed tracker snapshot')
     tickets = snapshot.get('tickets')
-    if (snapshot.get('board') != board or not isinstance(tickets, dict) or not tickets
+    if (snapshot.get('board') != board or not isinstance(tickets, dict) or (not tickets and not pre_cut)
             or not all(name.strip() and isinstance(deps, list) and all(isinstance(d, str) and d in tickets for d in deps)
                        for name,deps in tickets.items())):
         raise ValueError('Refresh the named tracker and supply ZLOOP_NATIVE_BOARD with native IDs and predecessors')
@@ -766,7 +767,7 @@ def research(root, selected=(), *, tickets=None, cutting=None, head=None, visite
     if root in visited:
         raise ValueError(f'{root.name}: cyclic research dependency, check predecessor IDs')
     if tickets is None:
-        tickets = native_dependencies(root)
+        tickets = native_dependencies(root, pre_cut=phase == 'refine')
     local = tickets is None
     if local:
         tickets = {}
@@ -789,6 +790,8 @@ def research(root, selected=(), *, tickets=None, cutting=None, head=None, visite
         raise ValueError('Research target changed, reopen the affected decisions')
     head = current
     if phase == 'refine' and not tickets:
+        if not local and any(entry['tickets'] for entry in pack.alignment((root/'alignment.md').read_text()).values()):
+            raise ValueError('Refresh missing tracker tickets or reconcile alignment')
         result = pack.check(root, head)
         if any(o['state'] == 'ready' for o in result['outcomes']):
             return result

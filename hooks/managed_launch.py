@@ -135,9 +135,10 @@ def check_event(event):
             selected = [row for row in launches if row[0] == card]
             control = dispatch_state.managed(card)
             saved = dispatch_state.read(card, control)
+            tickets = dispatch_state.launch_tickets(card, saved, [row[1] for row in selected])
             claims = {}
             for row in selected:
-                item = dispatch_state.checked(*row)
+                item = dispatch_state.checked(*row, tickets=tickets)
                 name, data = inputs[(row[0], row[1])]
                 if len(saved['batch']['launch']) > 1:
                     background = (data.get('async') is not False if name == 'subagent' else
