@@ -24,3 +24,11 @@ Recover existing evidence first; rerun only the missing or invalidated checks wh
 needed. The lifecycle owner applies
 [worktree retirement](../resources/retire-worktree.md) after the
 remaining gates and verifies that removal cannot break these evidence links.
+
+For research, retain evidence.json per attempt using the evidence schema. Bind
+each observation to the question, hinge and outcome in covers. Record the exact
+observed signal that rules out a choice in its kill_if. Keep one finding.json
+beside the research attempt for the revision with question, question_id, mode,
+consumers, facts, gaps and optional interpretation. Cite the retained item IDs.
+Rebuild reports/research.json from these inputs, alignment and the ledger.
+A missing file or changed digest requires a fresh check.

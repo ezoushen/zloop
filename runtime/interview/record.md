@@ -35,3 +35,13 @@ gates retain their existing authorization requirements.
 Design choices belong to the design half of `/zloop:align`; ticket slicing to `/zloop:refine`.
 They reuse this filter and ledger. Explicitly human-in-the-loop activities
 still need their live exchange; an agent decision cannot stand in for that human.
+
+For research, append a single inline JSON object to the hinge. Escape pipes as
+`\u007c`. The leading token of `U3 (user)` supplies the ID and the second cell
+supplies the choice or question. Keep annotations for readers. Record the actor
+and reference in source and match both in adjudication with rationale and evidence
+IDs. Use the research pack schema for the remaining fields. In `.scratch/<slug>/alignment.md` put
+one JSON object per line with outcome, decision_ids and tickets. Keep prior rows.
+A successor cites an earlier row with the same question, hinge, premise and outcomes,
+explains the change and adds fresh evidence. Append a material unknown with
+reopens on contradiction. Competing successors block the affected outcomes.
