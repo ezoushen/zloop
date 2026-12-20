@@ -254,13 +254,20 @@ def build(root, head):
                                       for c in finding['consumers']) or any(
                     r.get('material') or r['kind'] == 'override' for r in rows.values()):
                 finding['mode'] = 'full'
+        outcomes = evaluate(rows,mapping,items,finding['gaps'])
         targets = defaultdict(set)
-        for row in rows.values():
-            if row.get('question_id') != finding['question_id']:
-                continue
-            for eid in row['evidence_ids']:
-                for outcome in covers(items[eid], row):
-                    if row['id'] in mapping[outcome]['decision_ids'] or row.get('supersedes'):
+        for result in outcomes:
+            outcome = result['outcome']
+            chain = set(mapping[outcome]['decision_ids'])
+            for key,row in rows.items():
+                if row.get('supersedes') in chain or row.get('reopens') in chain:
+                    chain.add(key)
+                if key not in chain or row.get('question_id') != finding['question_id']:
+                    continue
+                if result['state'] == 'ready' and row['kind'] != 'decision':
+                    continue
+                for eid in row['evidence_ids']:
+                    if outcome in covers(items[eid],row):
                         targets[eid].add(outcome)
         for group in ('facts','consumers'):
             supported = set()
@@ -276,7 +283,7 @@ def build(root, head):
         require(len({c['name'] for c in finding['consumers']}) == len(finding['consumers']), 'duplicate consumer')
         result = dict(finding, schema=1, slug=root.name, head=head, scope=list(mapping),
                       input_sha256=sha256(canonical({'history': sorted(inventory.items())})).hexdigest(),
-                      outcomes=evaluate(rows,mapping,items,finding['gaps']))
+                      outcomes=outcomes)
         for kind in ('decision','assumption','unknown'):
             result[kind+'s'] = [r for r in rows.values() if r['kind'] == kind]
         validate(result, PACK)

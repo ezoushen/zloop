@@ -96,6 +96,26 @@ class Pack(unittest.TestCase):
         self.mapping.write_text(self.mapping.read_text().replace('U3','D2'))
         self.refused()
 
+    def test_unmapped_successor_cannot_support_mapped_decision(self):
+        for group in ('facts','consumers'):
+            self.finding[group][0]['evidence_ids'] = ['B']
+        self.observe('B','other',dict(TARGET,hinge_id='other'))
+        self.row('Q9',kind='unknown',hinge_id='other',material=False,impact='minor',probe='read',evidence_ids=[])
+        self.choose('D9','B',hinge_id='other',supersedes='Q9')
+        self.refused()
+        self.mapping.write_text(json.dumps(dict(outcome='export',decision_ids=['Q9'],tickets=[])))
+        self.assertEqual(self.build()['outcomes'][0]['state'],'ready')
+
+    def test_only_blocked_outcomes_can_cite_provisional_observations(self):
+        for group in ('facts','consumers'):
+            self.finding[group][0]['evidence_ids'] = ['B']
+        self.observe('B','unresolved')
+        self.row('Q9',kind='unknown',material=False,impact='minor',probe='read',evidence_ids=['B'])
+        self.mapping.write_text(json.dumps(dict(outcome='export',decision_ids=['U3','Q9'],tickets=[])))
+        self.refused()
+        self.mapping.write_text(json.dumps(dict(outcome='export',decision_ids=['Q9'],tickets=[])))
+        self.assertEqual(self.build()['outcomes'][0]['state'],'blocked')
+
     def test_exact_citations_and_light_limits(self):
         for group in ('facts','consumers'):
             self.finding[group][0]['evidence_ids'] = ['B']
