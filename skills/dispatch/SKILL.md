@@ -16,6 +16,8 @@ Contents:
 
 First read: the runtime bootstrap (`../../bootstrap.md`), the host session part.
 
+After collecting attempts, render [partial verification](../verification/SKILL.md) at the current head. Include unrun criteria and retain earlier failures.
+
 One orchestrator owns scheduling, worktree integration and board updates.
 Workers receive an agent file, a job file and only that job's inputs. A workstream
 has a local slug for its branch, alignment and reports; tickets live in the

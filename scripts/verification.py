@@ -662,9 +662,14 @@ def run(action, root, head, expected=None):
     folder = root / 'reports'
     if action == 'check':
         try:
-            if any(retained(root, 'reports/'+name) != data for name, data in zip(names, pair)):
-                return 1
+            current = all(retained(root, 'reports/'+name) == data for name, data in zip(names, pair))
         except (ValueError, OSError):
+            current = False
+        if not current or read(pair[0])['verdict'] != PASS:
+            print('Current report with gaps' if current else 'Output stale or absent. Do not present saved files.',
+                  file=sys.stderr)
+            for gap in read(pair[0])['gaps']:
+                print(gap['id'], gap['reason'], gap['next_probe'], file=sys.stderr)
             return 1
     else:
         with tempfile.TemporaryDirectory(dir=folder) as temp:
@@ -690,7 +695,7 @@ def main():
         code = run(**vars(args))
     except (ValueError, OSError, TypeError, KeyError, AttributeError):
         code = 2
-    if code:
+    if code == 2 or code and args.action == 'render':
         print('Verification inputs unusable' if code == 2 else 'Verification gaps or stale output', file=sys.stderr)
     return code
 
