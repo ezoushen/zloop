@@ -8,7 +8,7 @@ R0 stops at design. The 2026-12-21 owner brief scopes R1 and R2 for implementati
 
 ### R1.1 · Give ledger rows and retained observations identities · 2 days
 
-Extend `runtime/interview/record.md` and `runtime/checks/evidence.md`. Add `schemas/research-pack.schema.json`, `schemas/evidence.schema.json` and `scripts/research_pack.py`. Define hinge objects in the pack schema's definitions and validate them directly from the ledger. Keep the existing candidate ADR first-cell lookup intact.
+Extend `runtime/interview/record.md` and `runtime/checks/evidence.md`. Add `schemas/research-pack.schema.json`, `schemas/evidence.schema.json` and a new `research_pack.py` under `scripts/`. Define hinge objects in the pack schema's definitions and validate them directly from the ledger. Keep the existing candidate ADR first-cell lookup intact.
 
 **Accept when** a fixture regenerates the same pack from ledger, scope and retained inputs, even after deleting the view. Test absent, empty, corrupt, stale and ambiguous inputs. Every refusal names the affected outcome and next probe. A new ID for unchanged evidence cannot supersede a choice. A new decisive observation can, with the prior row still readable. Exercise reopening, a kill condition and concurrent conflicting successors.
 
@@ -30,7 +30,7 @@ Add pinned fixtures and a short assessment under `docs/rehearsals/`, following t
 
 | Case and historical evidence | Probe and expected difference |
 |---|---|
-| Direction reversal. `git show 5bdc7b45 -- hosts/pi/bootstrap.ts scripts/pi_take_over.py` adds handling for a two-line T3 take-over. `git show 009940f8 -- hosts/pi/bootstrap.ts scripts/pi_take_over.py` removes that route. [ADR 0027](../0027-a-session-record-proves-human-intent.md) was superseded by [0028](../0028-a-persons-typed-take-over-proves-it-in-t3.md). | Starting at `5bdc7b45^`, ask which hosts can attribute the initiating turn and how many messages a second take-over needs after a card write. Trace two consecutive requests with recorded or synthetic host fixtures, labeling which. Block adopting the mechanism until that cost and coverage are known. Show the later observation that would support a successor row. Preserve the distinct full-card confirmation requirement. |
+| Direction reversal. `git show 5bdc7b45 -- hosts/pi/bootstrap.ts` adds handling for a two-line T3 take-over via the historical helper `pi_take_over.py`. `git show 009940f8 -- hosts/pi/bootstrap.ts` removes that route. [ADR 0027](../0027-a-session-record-proves-human-intent.md) was superseded by [0028](../0028-a-persons-typed-take-over-proves-it-in-t3.md). | Starting at `5bdc7b45^`, ask which hosts can attribute the initiating turn and how many messages a second take-over needs after a card write. Trace two consecutive requests with recorded or synthetic host fixtures, labeling which. Block adopting the mechanism until that cost and coverage are known. Show the later observation that would support a successor row. Preserve the distinct full-card confirmation requirement. |
 | Small fix. `git show 702cf139 -- benchmarks/spawn_trace.py tests/test_inprocess_cli.py` changes when the tracer reads its log path. | At `702cf139^`, ask whether the path survives a CLI replacing its environment. A single local reproduction can settle this factual gap. After that, expect no material fork, one light pack and no extra worker or owner exchange. Confirm the tracer still counts the spawn at the fix. |
 
 **Accept when** both replays retain original refs, commands, evidence IDs, the earliest overlooked question, before/after decisions and affected tickets. Show where the gate would intervene and where it would add no value. If earlier records already answer a question, say so and replace the fixture with a documented case that exercises the missing condition. Do not claim saved time from a counterfactual.
@@ -41,13 +41,13 @@ For the small case, compare the same local Intent-to-ready path with and without
 
 ### R2.1 · Resolve the complete claim inventory · 2–3 days, after R1.1
 
-Add `schemas/verification-report.schema.json`, `scripts/verification.py` and `runtime/checks/verification.md`. Update `runtime/checks/README.md`, `runtime/checks/accept.md`, `skills/dispatch/handoff.md` and `skills/review/report.md` to capture assignments, original check commands, dispositions and criterion joins while evidence exists. Reuse `scripts/check_receipts.py`, `scripts/review_target.py` and `scripts/run_check.py`. Keep `schemas/acceptance-freeze.schema.json`, `schemas/gate-receipt.schema.json` and `schemas/decision.schema.json` unchanged.
+Add `schemas/verification-report.schema.json`, `verification.py` under `scripts/` and `runtime/checks/verification.md`. Update `runtime/checks/README.md`, `runtime/checks/accept.md`, `skills/dispatch/handoff.md` and `skills/review/report.md` to capture assignments, original check commands, dispositions and criterion joins while evidence exists. Reuse `scripts/check_receipts.py`, `scripts/review_target.py` and `scripts/run_check.py`. Keep `schemas/acceptance-freeze.schema.json`, `schemas/gate-receipt.schema.json` and `schemas/decision.schema.json` unchanged.
 
 **Accept when** managed, inline, manual, remote and standalone fixtures enumerate all expected rows, including unrun criteria. Cover all three verdicts. Delete a log after a green run, alter a file, substitute a different attempt, omit a comparison side and try a stale head. Each missing or invalid proof yields an explicit gap and never passes. Preserve a legitimate reuse reason and the original pin. Failed historical attempts remain visible.
 
 ### R2.2 · Render an offline report · 2 days, after R2.1
 
-Implement the [renderer interface](skills.md#deterministic-renderer-contract-for-r2) in `scripts/verification.py`. Add fixture-based rendering tests and an offline inspection case in `docs/rehearsals/`.
+Implement the [renderer interface](skills.md#deterministic-renderer-contract-for-r2) in `verification.py` under `scripts/`. Add fixture-based rendering tests and an offline inspection case in `docs/rehearsals/`.
 
 **Accept when** identical inputs produce byte-identical JSON and HTML across two output roots. Open the single copied HTML file offline at desktop and narrow widths. From each matrix row reach the correct artifact, before/after pair or gap and rerun instructions. Verify text labels without color, safe escaping of hostile titles, no external requests, no exposed secrets and no executable evidence. Reject broken anchors, stale or partial output, and a required visual claim with only a filename. Retain screenshots and the tested HTML for review.
 

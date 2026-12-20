@@ -52,7 +52,7 @@ launches another helper.
 
 ## Gate 1
 
-Project reports/research.json through scripts/research_pack.py. Evaluate
+Project reports/research.json through research_pack.py. Evaluate
 each outcome before align adopts WHAT, WHY or HOW, before refine accepts
 a cut and before dispatch starts dependent work. Return the blocking row
 IDs and what would resolve them. An unresolved material assumption is an
@@ -67,7 +67,7 @@ and its reason before acting. A missing pack never counts as ready.
 
 The light path deliberately changes the [background worker rule](../../../skills/research/SKILL.md#run) only for projecting available local evidence. A fresh investigation keeps the [research job](../../../skills/research/jobs/research.md). Refer a question requiring a throwaway experiment to [prototype](../../../skills/prototype/SKILL.md) and return its retained verdict to the ledger. [System design](../../../skills/system-design/SKILL.md) continues to own the architectural choice.
 
-## R2 · /zloop:verification
+## R2 · Proposed slash command /zloop\:verification
 
 ```markdown
 ---
@@ -87,7 +87,7 @@ publication or new executions. Report missing scope explicitly. When called
 from the loop include every required outcome, even those never run.
 
 Supply only claim wording and clearly labeled interpretation to the generator.
-Use scripts/verification.py to check and render the accepted inventory,
+Use verification.py to check and render the accepted inventory,
 receipts and retained artifacts. Never author a link, verdict or observed
 result. An unretained artifact automatically creates a gap and its claim
 cannot pass. Explain what is missing and the smallest check that would
@@ -102,8 +102,9 @@ A report cannot grant approval or substitute for independent review.
 Proposed interface for both callers, with absolute paths and a resolved target SHA.
 
 ```sh
-python3 "$plugin_root/scripts/verification.py" render --root "$workstream" --head "$head"
-python3 "$plugin_root/scripts/verification.py" check --root "$workstream" --head "$head"
+scripts_dir="$plugin_root/scripts"
+python3 "$scripts_dir/verification.py" render --root "$workstream" --head "$head"
+python3 "$scripts_dir/verification.py" check --root "$workstream" --head "$head"
 ```
 
 Standalone mode also takes `--expected <file>` with the [claim keys and requirements](schema.md) and uses a separate output root. Workstream mode derives the inventory from authoritative inputs. The model may pass plain text keyed by an existing claim ID. Save this wording and interpretation with the report inputs for reproducibility. Ignore markup and refuse supplied evidence fields. Collector bindings and validated records alone determine IDs, paths, observations, verdicts and links.
