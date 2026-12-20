@@ -145,6 +145,7 @@ def evaluate(rows, mapping, items, gaps):
     successors = defaultdict(list)
     states = defaultdict(dict)
     history = {}
+    observations = defaultdict(set)
     for key, row in rows.items():
         kind = row['kind']
         scope = set(row['scope'])
@@ -169,19 +170,27 @@ def evaluate(rows, mapping, items, gaps):
                     ('question_id','hinge_id','premise')), f'changed premise {key}')
             if 'reopens' in row:
                 require(kind == 'unknown' and prior['kind'] == 'decision', f'invalid reopen {key}')
-            old = history[parent]
-            fresh = [items[i] for i in ids if any(a['sha256'] not in old for a in items[i]['artifacts'])]
-            require(scope <= set().union(*(covers(item,row) for item in fresh)), f'no fresh observation {key}')
-            successors[parent].append(key)
-        history[key] = {a['sha256'] for i in ids for a in items[i]['artifacts']}
+        for outcome in scope:
+            identity = (outcome, row['question_id'], row['hinge_id'], row['premise'])
+            seen = observations[identity]
+            relevant = [items[i] for i in ids if outcome in covers(items[i], row)]
+            if parent:
+                require(any(item['observed'] not in seen and
+                            all(a['sha256'] not in seen for a in item['artifacts'])
+                            for item in relevant), f'no fresh observation {key}')
+            for item in relevant:
+                seen.add(item['observed'])
+                seen.update(a['sha256'] for a in item['artifacts'])
         if parent:
-            history[key].update(history[parent])
+            successors[parent].append(key)
+        history[key] = row
 
     for outcome, entry in mapping.items():
         for key in entry['decision_ids']:
             require(key in history and outcome in rows[key]['scope'], f'bad mapping {outcome} {key}')
         mapped = set(entry['decision_ids'])
         active = set()
+        choices = {}
         for key in history:
             row = rows[key]
             if outcome not in row['scope']:
@@ -197,6 +206,9 @@ def evaluate(rows, mapping, items, gaps):
             if successors[key]:
                 continue
             if row['kind'] == 'decision':
+                identity = (row['question_id'], row['hinge_id'], row['premise'])
+                require(choices.setdefault(identity, row['choice']) == row['choice'],
+                        f'competing decisions for {outcome}')
                 active.add(key)
             elif 'reopens' in row or row['material']:
                 states[outcome][key] = 'reopened' if 'reopens' in row else 'blocked'
@@ -235,11 +247,32 @@ def build(root, head):
         items, finding = retained(root, head, inventory)
         require(set(finding) <= {'question','question_id','mode','consumers','facts','interpretation','gaps'},
                 'unexpected finding fields')
+        if finding['mode'] == 'light':
+            require(len({t for entry in mapping.values() for t in entry['tickets']}) <= 2,
+                    'light mode exceeds two tickets')
+            if finding['gaps'] or any(c['coverage'] not in ('all','complete','local') or c.get('gap')
+                                      for c in finding['consumers']) or any(
+                    r.get('material') or r['kind'] == 'override' for r in rows.values()):
+                finding['mode'] = 'full'
+        targets = defaultdict(set)
+        for row in rows.values():
+            if row.get('question_id') != finding['question_id']:
+                continue
+            for eid in row['evidence_ids']:
+                for outcome in covers(items[eid], row):
+                    if row['id'] in mapping[outcome]['decision_ids'] or row.get('supersedes'):
+                        targets[eid].add(outcome)
         for group in ('facts','consumers'):
+            supported = set()
             for entry in finding[group]:
+                if group == 'consumers' and entry['coverage'] == 'partial':
+                    require(entry.get('gap'), 'partial consumer needs a gap')
                 for eid in entry['evidence_ids']:
-                    require(any(t.get('question_id') == finding['question_id'] and t['outcome'] in mapping
-                                for t in items[eid]['covers']), f'unrelated citation {eid}')
+                    require(targets[eid], f'unrelated citation {eid}')
+                    supported.update(targets[eid])
+            require(supported == mapping.keys() or
+                    (group == 'consumers' and any(c.get('gap') for c in finding[group])),
+                    f'incomplete {group}')
         require(len({c['name'] for c in finding['consumers']}) == len(finding['consumers']), 'duplicate consumer')
         result = dict(finding, schema=1, slug=root.name, head=head, scope=list(mapping),
                       input_sha256=sha256(canonical({'history': sorted(inventory.items())})).hexdigest(),

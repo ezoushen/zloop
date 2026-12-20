@@ -76,6 +76,41 @@ class Pack(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'export.*next probe'):
             pack.check(self.root, HEAD)
 
+    def test_timestamp_is_not_a_deciding_observation(self):
+        self.observe('B', 'works')
+        self.items[-1]['artifacts'].append(dict(self.items[0]['artifacts'][0], path='time',
+            sha256=hashlib.sha256(b'now').hexdigest()))
+        (self.path/'time').write_bytes(b'now')
+        self.observe('C', 'unrelated')
+        self.choose('D2', 'B', supersedes='U3')
+        self.refused()
+
+    def test_empty_unknown_does_not_reset_history(self):
+        self.row('Q2', kind='unknown', material=True, impact='cost', probe='read', evidence_ids=[])
+        self.choose('D2', 'A', supersedes='Q2')
+        self.refused()
+
+    def test_alignment_cannot_choose_competing_root(self):
+        self.choose('D2', 'A')
+        self.ledger.write_text(self.ledger.read_text().replace('D2 | use CLI', 'D2 | reject CLI'))
+        self.mapping.write_text(self.mapping.read_text().replace('U3','D2'))
+        self.refused()
+
+    def test_exact_citations_and_light_limits(self):
+        for group in ('facts','consumers'):
+            self.finding[group][0]['evidence_ids'] = ['B']
+            self.observe('B','other',dict(TARGET, hinge_id='other'))
+            self.refused()
+            self.items.pop()
+            self.finding[group][0]['evidence_ids'] = ['A']
+        self.finding['consumers'][0]['coverage'] = 'partial'
+        self.observe('C','extra')
+        self.refused()
+        self.finding['consumers'][0]['coverage'] = 'all'
+        self.observe('D','extra')
+        self.mapping.write_text(json.dumps(dict(outcome='export',decision_ids=['U3'],tickets=['a','b','c'])))
+        self.refused()
+
     def test_invalid_inputs(self):
         for path in [self.ledger, self.path/'A', self.path/'evidence.json', self.path/'finding.json']:
             original = path.read_bytes()
