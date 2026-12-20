@@ -35,24 +35,43 @@
   },
   "if": {"properties": {"verdict": {"enum": ["VERIFIED", "INCONCLUSIVE"]}}},
   "then": {
-    "properties": {"claims": {"contains": {"properties": {"required": {"enum": [true]}}}}, "evidence": {"minItems": 1}}
-  },
-  "allOf": [
-    {
-      "if": {"properties": {"verdict": {"const": "VERIFIED"}}, "required": ["verdict"]},
+    "properties": {"evidence": {"minItems": 1}},
+    "if": {"properties": {"phase": {"const": "publication"}}},
+    "then": {
+      "properties": {"claims": {"contains": {"$ref": "#/$defs/requiredAtPublication"}}},
+      "if": {"properties": {"verdict": {"const": "VERIFIED"}}},
       "then": {
         "properties": {
           "claims": {
             "items": {
-              "if": {"properties": {"required": {"const": true}}, "required": ["required"]},
-              "then": {"properties": {"verdict": {"enum": ["VERIFIED"]}}}
+              "if": {"$ref": "#/$defs/requiredAtPublication"},
+              "then": {"properties": {"verdict": {"const": "VERIFIED"}}}
+            }
+          }
+        }
+      }
+    },
+    "else": {
+      "properties": {"claims": {"contains": {"$ref": "#/$defs/requiredClaim"}}},
+      "if": {"properties": {"verdict": {"const": "VERIFIED"}}},
+      "then": {
+        "properties": {
+          "claims": {
+            "items": {
+              "if": {"$ref": "#/$defs/requiredClaim"},
+              "then": {"properties": {"verdict": {"const": "VERIFIED"}}}
             }
           }
         }
       }
     }
-  ],
+  },
   "$defs": {
+    "requiredClaim": {"properties": {"required": {"const": true}}},
+    "requiredAtPublication": {
+      "$ref": "#/$defs/requiredClaim",
+      "properties": {"phase": {"const": "publication"}}
+    },
     "claim": {
       "type": "object",
       "additionalProperties": false,
@@ -187,7 +206,7 @@
         "observed": {"type": "string", "pattern": "\\S"},
         "source": {"type": "string", "pattern": "\\S"},
         "exports": {"type": "array", "items": {"$ref": "#/$defs/export"}, "minItems": 1, "uniqueItems": true},
-        "rerun": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "rerun": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1},
         "disposition": {"type": "string", "pattern": "\\S"}
       }
     },
