@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "assignment", "attempt", "base", "head", "observed_at", "environment", "items"],
+  "properties": {
+    "schema": {"const": 1},
+    "assignment": {"type": "string", "pattern": "\\S"},
+    "attempt": {"type": "string", "pattern": "\\S"},
+    "base": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "head": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "observed_at": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "tools", "input_digests"],
+      "properties": {
+        "platform": {"type": "string", "pattern": "\\S"},
+        "tools": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "input_digests": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "target": {"type": "string", "pattern": "\\S"}
+      }
+    },
+    "snapshot_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}, "minItems": 1, "uniqueItems": true}
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidence_id", "level", "source", "observed", "covers", "artifacts", "rerun"],
+      "properties": {
+        "evidence_id": {"type": "string", "pattern": "\\S"},
+        "level": {"enum": ["source", "execution", "observation"]},
+        "source": {"type": "string", "pattern": "\\S"},
+        "observed": {"type": "string", "pattern": "\\S"},
+        "covers": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["question_id", "hinge_id", "outcome"],
+                "properties": {
+                  "question_id": {"type": "string", "pattern": "\\S"},
+                  "hinge_id": {"type": "string", "pattern": "\\S"},
+                  "outcome": {"type": "string", "pattern": "\\S"}
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["ticket", "criteria", "criterion"],
+                "properties": {
+                  "ticket": {"type": "string", "pattern": "\\S"},
+                  "criteria": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  "criterion": {"type": "integer", "minimum": 1}
+                }
+              }
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "artifacts": {"type": "array", "items": {"$ref": "#/$defs/artifact"}, "minItems": 1, "uniqueItems": true},
+        "rerun": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["command", "cwd", "preconditions", "exit_code", "duration_ms"],
+              "properties": {
+                "command": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "cwd": {"type": "string", "pattern": "\\S"},
+                "preconditions": {
+                  "type": "array",
+                  "items": {"type": "string", "pattern": "\\S"},
+                  "minItems": 0,
+                  "uniqueItems": true
+                },
+                "exit_code": {"type": "integer"},
+                "duration_ms": {"type": "number", "minimum": 0}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["steps", "observer"],
+              "properties": {
+                "steps": {
+                  "type": "array",
+                  "items": {"type": "string", "pattern": "\\S"},
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "observer": {"type": "string", "pattern": "\\S"}
+              }
+            }
+          ]
+        },
+        "gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["run_id"],
+          "properties": {"run_id": {"type": "string", "pattern": "\\S"}}
+        },
+        "tdd": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["claim"],
+          "properties": {"claim": {"type": "string", "pattern": "\\S"}}
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"level": {"const": "execution"}}, "required": ["level"]},
+          "then": {"properties": {"rerun": {"required": ["command"]}}}
+        }
+      ]
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "media_type", "role"],
+      "properties": {
+        "path": {"type": "string", "pattern": "^(?!/|.*\\\\|(?:.*/)?\\.{1,2}(?:/|$))\\S.*$"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "media_type": {"type": "string", "pattern": "\\S"},
+        "role": {"enum": ["source", "log", "receipt", "baseline", "candidate", "observation"]}
+      }
+    }
+  }
+}

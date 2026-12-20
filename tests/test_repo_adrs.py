@@ -16,7 +16,7 @@ class RepoAdrs(unittest.TestCase):
                                  '--index'], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         out = json.loads(result.stdout)
-        self.assertEqual('0029', out['next'])
+        self.assertEqual('0030', out['next'])
         index = (ROOT / 'docs/adr/README.md').read_text()
         accepted = index[index.index('## Accepted'):index.index('## Superseded')]
         for name in ('0001-adr-numbers-are-checked-on-main.md', '0002-grilling-asks-principles-only.md',
@@ -41,7 +41,8 @@ class RepoAdrs(unittest.TestCase):
                      '0023-worker-transports-follow-the-same-framework-rules.md',
                      '0024-the-control-record-owns-the-managed-run-card.md',
                      '0026-the-typed-auto-merge-flag-is-the-merge-grant.md',
-                     '0028-a-persons-typed-take-over-proves-it-in-t3.md'):
+                     '0028-a-persons-typed-take-over-proves-it-in-t3.md',
+                     '0029-bind-decisions-and-delivery-to-evidence.md'):
             self.assertIn(f']({name})', accepted)
 
     def test_adr_0004_states_the_repair_exception(self):

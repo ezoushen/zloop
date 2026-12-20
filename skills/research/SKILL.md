@@ -1,6 +1,6 @@
 ---
 name: research
-description: "Answer a question from primary sources, citing every claim and checking every real consumer, and save the findings as notes. Use when a plan, review or decision depends on a fact nobody has checked: documentation, an API, code usage or behavior."
+description: "Build a cited Research Pack at Intent before choosing direction or cutting tickets. Answer direct questions from primary sources. Use when a plan, review or decision depends on a fact nobody has checked: documentation, an API, code usage or behavior."
 argument-hint: "<question>"
 ---
 
@@ -30,7 +30,11 @@ the caller decides what to do with it.
 
 ## Run
 
-Run it as a background worker so the caller keeps working while it reads: the
+For one or two expected tickets with complete local coverage, no material fork
+and no pause-list action, make a light pack inline from one or more retained
+primary observations. Add no worker, model turn or owner prompt. Otherwise use
+a full pack with alternatives and a distinguishing probe for each uncertainty.
+For a full pack, run it as a background worker so the caller keeps working while it reads: the
 registered [research job](jobs/research.md) of the researcher, on the cheapest
 permitted model adequate for reading. Follow the shared launch, registration,
 wait, collection and retirement contract; pass the absolute adapter, agent and job
@@ -43,10 +47,30 @@ convention; with none, use the workstream's `.scratch/<slug>/` folder and say wh
 Return the file's path, the answer in a few lines, and the open points with what
 each would take to settle.
 
+## Research Pack at Intent
+
+The caller records the pack manually in `reports/research.json` under the
+workstream or topic using the [pack schema](../../schemas/research-pack.schema.json).
+Automated generation and enforcement belong to R1. Retain the finding and
+[attempt metadata](../../schemas/evidence.schema.json) separately. Record
+question and hinge IDs, scoped consumer coverage, cited facts, gaps, decisions,
+assumptions and readiness per outcome. Separate interpretation from observation.
+If no facts survive, return a diagnostic and next probe.
+
+Before settling direction, check the [ledger](../../runtime/interview/record.md).
+The decision-maker records why the observation addresses the deciding premise.
+A change needs new relevant evidence and a successor that supersedes the earlier
+row for that same scope and hinge. Reject cycles and competing successors.
+Reopen on contradiction and stop a choice when its kill condition holds.
+A missing or stale pack is never ready. An unresolved material unknown or
+assumption blocks dependent refine, dispatch and delivery even with `--assume`.
+Keep independent work moving. A recorded grant can cover only recovery of
+missing evidence, never readiness or wider investigation.
+
 ## Invoked directly
 
 When the user asks for research, the user's question is the question and this session
 is the caller. With no workstream under way and no notes convention, save the findings in
-`.scratch/<topic>/`, named for the question. With no dispatch report, name the helper in the answer.
+`.scratch/<topic>/`, named for the question. Record only the bounded finding as the decision. With a worker and no dispatch report, name the helper in the answer.
 Then answer in the conversation: the answer with its citations, the file's path, and
 the open points.

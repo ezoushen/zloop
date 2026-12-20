@@ -162,7 +162,7 @@ class CrossHost(unittest.TestCase):
         # .codex-plugin hooks, so a copied install would register none.
         assert '$schema' not in portable, 'root plugin.json must not declare $schema'
         commands = {'align', 'refine', 'dispatch', 'review', 'pr', 'autopilot', 'remediate', 'setup', 'refresh-executors', 'brief', 'huh', 'do'}
-        both = {'housekeeping', 'diagnose', 'research', 'prototype', 'explain', 'system-design', 'tdd'}
+        both = {'housekeeping', 'diagnose', 'research', 'verification', 'prototype', 'explain', 'system-design', 'tdd'}
         assert {path.parent.name for path in (PLUGIN / 'skills').glob('*/SKILL.md')} == commands | both
         for path in (PLUGIN / 'skills').glob('*/SKILL.md'):
             name = path.parent.name
@@ -173,7 +173,7 @@ class CrossHost(unittest.TestCase):
             if name != 'huh':
                 assert len(text.encode()) >= 2500, f'{path}: a skill holds its procedure'
             first_read = re.search(r'^First read:.*?(?:\n\n|\Z)', text, re.M | re.S).group(0)
-            if name in {'huh', 'explain', 'system-design'}:
+            if name in {'huh', 'explain', 'system-design', 'verification'}:
                 # They launch nothing, so they skip the bootstrap the session hook points to.
                 assert 'Skip the runtime bootstrap and the host session part' in ' '.join(first_read.split()), path
             elif name == 'housekeeping':

@@ -43,6 +43,7 @@
   [
    "diagnose",
    "research",
+   "verification",
    "prototype",
    "explain",
    "system-design",
@@ -196,6 +197,11 @@
   "diagnose": {
    "docs": [
     "skills/diagnose/**/*.md"
+   ]
+  },
+  "verification": {
+   "docs": [
+    "skills/verification/**/*.md"
    ]
   },
   "research": {
