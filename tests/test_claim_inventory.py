@@ -49,7 +49,7 @@ class Contract(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         self.log = folder / 'log'
         self.log.write_text(signal)
-        key = dict(ticket='T1', criteria=self.source['criteria'], criterion=ordinal)
+        key = dict(ticket=self.source['ticket'], criteria=self.source['criteria'], criterion=ordinal)
         artifact = dict(role='observation', path='log', media_type='text/plain',
                         sha256=hashlib.sha256(self.log.read_bytes()).hexdigest())
         item = dict(evidence_id='E'+number, level='observation', source='run', observed=signal,
@@ -230,7 +230,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(list(v.inventory(self.root,self.scope))),5)
         self.resolve()
 
-    def integrated(self):
+    def start_workstream(self):
         import test_integrated_review_receipt as gate
         import test_next_tickets as board
         self.fixture()
@@ -240,16 +240,20 @@ class Contract(unittest.TestCase):
         repo = self.git.repo
         self.root = repo/'.scratch/fx'
         self.head = self.git.post
-        self.ticket = self.root/'ticket.md'
         self.root.mkdir(parents=True)
-        self.ticket.write_text('## Acceptance criteria\n- [ ] loads\n      Verify (agent): open\n')
         self.scope.update(slug='fx', base=self.git.git('rev-parse','trunk'))
+        self.state.update(attempts=[], judgments=[], review_head=None, e2e_head=None)
+        self.board = board.BoardCLI()
+        self.board.root = repo
+
+    def integrated(self):
+        self.start_workstream()
+        self.ticket = self.root/'ticket.md'
+        self.ticket.write_text('## Acceptance criteria\n- [ ] loads\n      Verify (agent): open\n')
         self.source.update(kind='review')
         self.state.update(attempts=[], judgments=[], review_head=self.head, e2e_head=self.head)
         self.add_attempt('1','loaded')
         self.freeze()
-        self.board = board.BoardCLI()
-        self.board.root = repo
         self.collect()
 
     def freeze(self):

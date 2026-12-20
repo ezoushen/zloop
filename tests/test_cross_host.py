@@ -527,6 +527,8 @@ class NativeHosts(unittest.TestCase):
                         assert found[path.parent.name].get('autoinvoke') is False, path
                     else:
                         assert found[path.parent.name].get('autoinvoke') is not False, path
+                from test_refresh_report import invoke_discovered
+                invoke_discovered(found['verification'])
                 print(f'OpenCode native skills: {len(found)} registered, '
                       f'{sum(policies.values())} model-invocable')
             finally:
