@@ -62,8 +62,11 @@ The decision-maker records why the observation addresses the deciding premise.
 A change needs new relevant evidence and a successor that supersedes the earlier
 row for that same scope and hinge. Reject cycles and competing successors.
 Reopen on contradiction and stop a choice when its kill condition holds.
-A missing or stale pack is never ready. An unresolved material unknown or
-assumption blocks dependent refine, dispatch and delivery even with `--assume`.
+A missing or stale pack is never ready. An unresolved material fact blocks dependent refine, dispatch and delivery.
+Under `--assume`, record an authorized reversible policy default that preserves
+existing behavior and proceed. It cannot settle an empirical premise.
+Use `blocked` for missing proof once independent work and probes are exhausted.
+Use `waiting-on-user` only for a required owner action under the card rules.
 Keep independent work moving. A recorded grant can cover only recovery of
 missing evidence, never readiness or wider investigation.
 
