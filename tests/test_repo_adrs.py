@@ -78,7 +78,7 @@ class RepoAdrs(unittest.TestCase):
         index = (ROOT / 'docs/adr/README.md').read_text()
         accepted = index[index.index('## Accepted'):index.index('## Superseded')]
         entries = re.findall(r'^- \[\d{4}\]\((\d{4}-[^)]+\.md)\) (.+)$', accepted, re.M)
-        self.assertEqual(27, len(entries))
+        self.assertEqual(28, len(entries))
         for name, text in entries:
             title = next(line for line in (ROOT / 'docs/adr' / name).read_text().splitlines()
                          if line.startswith('# ')).removeprefix('# ')

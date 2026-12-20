@@ -50,7 +50,7 @@ Each command's procedure lives in `skills/<name>/SKILL.md`.
 | `tdd` | Build or fix test-first, one business rule at a time |
 | `housekeeping` | Clean up task residue, update affected docs and preserve useful evidence |
 
-You can invoke all 19 skills directly. For the last eight, from `diagnose` through
+You can invoke all 20 skills directly. For the last eight, from `diagnose` through
 `housekeeping`, the agent also loads them itself when a request matches their description.
 
 ## Concepts

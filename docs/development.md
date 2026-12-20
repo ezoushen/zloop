@@ -1,9 +1,8 @@
 # Development
 
-Changes to the plugin follow its own architecture rules
-([writing-agent-docs](../.agents/skills/writing-agent-docs/SKILL.md)); the checks
-below enforce them. Read the [decision index](adr/README.md) before an architectural change:
-only accepted ADRs bind, and a change that conflicts with one is raised, not worked around.
+Follow [writing-agent-docs](../.agents/skills/writing-agent-docs/SKILL.md).
+Read the [decision index](adr/README.md) before an architectural change.
+Raise conflicts because only accepted ADRs bind.
 
 - A new ADR's number is re-checked against the fetched `main` before review, and renumbered on a collision
   ([ADR 0001](adr/0001-adr-numbers-are-checked-on-main.md)).
@@ -64,6 +63,7 @@ only accepted ADRs bind, and a change that conflicts with one is raised, not wor
   ([ADR 0026](adr/0026-the-typed-auto-merge-flag-is-the-merge-grant.md)).
 - A typed take-over proves intent in T3, a session's record elsewhere
   ([ADR 0028](adr/0028-a-persons-typed-take-over-proves-it-in-t3.md)).
+- Require evidence for direction and delivery ([ADR 0029](adr/0029-bind-decisions-and-delivery-to-evidence.md)).
 
 ## Suite and hooks
 
