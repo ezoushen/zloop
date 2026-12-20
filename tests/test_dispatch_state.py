@@ -786,6 +786,31 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             subprocess.run(command+['refresh'],check=True,capture_output=True)
 
+        env = support.without_host_sessions()
+        env.pop('ZLOOP_NATIVE_BOARD', None)
+        stop = [sys.executable, str(support.HOOKS/'yield_gate.py'), 'stop', str(self.repo), 'host-1']
+        def stopped():
+            return json.loads(subprocess.check_output(stop, env=env, text=True))
+
+        with patch.dict(os.environ, env, clear=True):
+            denied = self.lifecycle('record', self.registration(self.items[0]))
+            self.assertEqual(denied.returncode, 2, denied.stderr)
+            self.assertIn('Refresh', denied.stderr)
+            for item in self.items:
+                with patch.dict(os.environ, ZLOOP_NATIVE_BOARD=json.dumps(snapshot)):
+                    registered = self.lifecycle('record', self.registration(item))
+                self.assertEqual(registered.returncode, 0, registered.stderr)
+                self.verify_startup(item, f"{item['assignment']}.jsonl")
+                if item == self.items[0]:
+                    pending = stopped()
+            gate = self.lifecycle('gate', None, '--stage', 'yield')
+            self.assertTrue(json.loads(gate.stdout)['complete'], gate.stderr)
+            for _ in range(4):
+                result = stopped()
+                self.assertFalse(result['hold'], result['missing'])
+            self.assertTrue(pending['hold'])
+            self.assertIn('b/1: selected ready assignment has not been registered', ' '.join(pending['missing']))
+
     def test_explicit_tree_equivalence_preserves_registered_binding(self):
         root = self.card.parent
         db = self.registered()
@@ -821,16 +846,20 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
             self.assertEqual(db.execute("SELECT attempt FROM events WHERE kind = 'unclaimed-launch'").fetchall(),
                              [('a/1',)])
 
-    def completion(self, item):
+    def verify_startup(self, item, filename='native.jsonl'):
         attempt = item['attempt']
         registration = self.registration(item)
-        native = support.session_record(self.card.parent / 'native.jsonl', 'pi', registration['native_session'],
+        native = support.session_record(self.card.parent / filename, 'pi', registration['native_session'],
                                         item['worktree'], model='fixture/model')
         support.user_message(native, 'pi', Path(item['packet']).read_text())
         support.assistant_turn(native, 'pi')
         startup = self.lifecycle('record', dict(kind='startup', attempt=attempt, native=str(native)))
         self.assertEqual(startup.returncode, 0, startup.stderr)
         self.assertTrue(json.loads(startup.stdout)['verified'])
+        return native
+
+    def completion(self, item):
+        native = self.verify_startup(item)
         report = self.card.parent / 'reports/01.md'
         base = self.git('rev-parse', 'HEAD')
         worktree = item['worktree']

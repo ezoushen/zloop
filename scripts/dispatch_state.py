@@ -421,7 +421,8 @@ def recheck_research(card, saved):
                 'Research changed since registration, reassess the attempt')
 
 
-def current_batch(card, control, saved, db=None, tickets=None):
+def current_batch(card, control, saved, db=None):
+    """Check shared dispatch state without requiring a tracker read at yield."""
     batch = saved.get('batch')
     require(batch, 'Managed launch requires a checked dispatch batch; assess approved independent work first')
     now = snapshot(card, db)
@@ -431,7 +432,6 @@ def current_batch(card, control, saved, db=None, tickets=None):
             and set(row['attempt'] for row in now['rows']) <= set(batch['base_attempts']) | set(batch['launch'])
             and batch['evidence'] == files(batch['evidence']),
             'Dispatch state changed; re-evaluate the batch after completion, resume or capacity/configuration changes')
-    require(batch.get('research') == research_bindings(card, batch, tickets), 'Research changed, reassess before launch')
     return batch, now
 
 
@@ -458,7 +458,8 @@ def checked(card, attempt, execution, packet, worktree, *, call_id=None, db=None
                 and Path(registered['worktree']).resolve() == Path(worktree).resolve(),
                 'Productive submission requires its existing, unchanged, unsubmitted managed admission')
     route(card, control, saved, attempt, execution, packet, worktree, admitted=admitted)
-    batch, now = current_batch(card, control, saved, db, tickets)
+    batch, now = current_batch(card, control, saved, db)
+    require(batch.get('research') == research_bindings(card, batch, tickets), 'Research changed, reassess before launch')
     if registered:
         recheck_research(card, registered)
         require(attempt in set(batch['base_attempts']) | set(batch['launch']),
