@@ -2,7 +2,7 @@
 name: verifier
 description: Runs assigned zloop checks and gates, records execution evidence and changes no code. Launched only by the zloop orchestrator with an assignment.
 writes: none
-core_skills: ["runtime/checks/plan.md", "runtime/checks/accept.md", "runtime/checks/run.md", "runtime/checks/evidence.md", "runtime/checks/test-claims.md"]
+core_skills: ["runtime/checks/plan.md", "runtime/checks/accept.md", "runtime/checks/run.md", "runtime/checks/evidence.md", "runtime/checks/test-claims.md", "runtime/checks/verification.md"]
 tools: Bash, Read, Edit, SendMessage, Monitor, TaskStop
 disallowedTools: Write
 ---

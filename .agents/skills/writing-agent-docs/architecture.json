@@ -27,6 +27,9 @@
    "pr"
   ],
   [
+   "verification-report"
+  ],
+  [
    "review"
   ],
   [
@@ -175,6 +178,11 @@
    ],
    "code": [
     "scripts/lint_pr_body.py"
+   ]
+  },
+  "verification-report": {
+   "code": [
+    "scripts/verification.py"
    ]
   },
   "review": {
