@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop verification report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "slug",
+    "base",
+    "head",
+    "review_head",
+    "e2e_head",
+    "input_sha256",
+    "research_sha256",
+    "phase",
+    "claims",
+    "evidence",
+    "gaps",
+    "verdict"
+  ],
+  "properties": {
+    "schema": {"const": 1},
+    "slug": {"type": "string", "pattern": "\\S"},
+    "base": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "head": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "review_head": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"}, {"type": "null"}]},
+    "e2e_head": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"}, {"type": "null"}]},
+    "input_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "research_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "phase": {"enum": ["publication", "completion"]},
+    "claims": {"type": "array", "items": {"$ref": "#/$defs/claim"}, "minItems": 1, "uniqueItems": true},
+    "evidence": {"type": "array", "items": {"$ref": "#/$defs/resolved"}, "minItems": 0, "uniqueItems": true},
+    "gaps": {"type": "array", "items": {"$ref": "#/$defs/gap"}, "minItems": 0, "uniqueItems": true},
+    "verdict": {"enum": ["VERIFIED", "NOT VERIFIED", "INCONCLUSIVE"]}
+  },
+  "if": {"properties": {"verdict": {"enum": ["VERIFIED", "INCONCLUSIVE"]}}},
+  "then": {
+    "properties": {"evidence": {"minItems": 1}},
+    "if": {"properties": {"phase": {"const": "publication"}}},
+    "then": {
+      "properties": {"claims": {"contains": {"$ref": "#/$defs/requiredAtPublication"}}},
+      "if": {"properties": {"verdict": {"const": "VERIFIED"}}},
+      "then": {
+        "properties": {
+          "claims": {
+            "items": {
+              "if": {"$ref": "#/$defs/requiredAtPublication"},
+              "then": {"properties": {"verdict": {"const": "VERIFIED"}}}
+            }
+          }
+        }
+      }
+    },
+    "else": {
+      "properties": {"claims": {"contains": {"$ref": "#/$defs/requiredClaim"}}},
+      "if": {"properties": {"verdict": {"const": "VERIFIED"}}},
+      "then": {
+        "properties": {
+          "claims": {
+            "items": {
+              "if": {"$ref": "#/$defs/requiredClaim"},
+              "then": {"properties": {"verdict": {"const": "VERIFIED"}}}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "requiredClaim": {"properties": {"required": {"const": true}}},
+    "requiredAtPublication": {
+      "$ref": "#/$defs/requiredClaim",
+      "properties": {"phase": {"const": "publication"}}
+    },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ticket",
+        "criteria",
+        "criterion",
+        "wording",
+        "required",
+        "verify",
+        "levels",
+        "expected",
+        "observed",
+        "evidence_ids",
+        "decision_ids",
+        "verdict",
+        "gap_ids",
+        "authority",
+        "rule",
+        "comparison",
+        "phase"
+      ],
+      "properties": {
+        "ticket": {"type": "string", "pattern": "\\S"},
+        "criteria": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "criterion": {"type": "integer", "minimum": 1},
+        "claim": {"type": "string", "pattern": "\\S"},
+        "wording": {"type": "string", "pattern": "\\S"},
+        "required": {"type": "boolean"},
+        "verify": {"type": "string", "pattern": "\\S"},
+        "levels": {
+          "type": "array",
+          "items": {"enum": ["source", "execution", "observation"]},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "expected": {"type": "string", "pattern": "\\S"},
+        "observed": {"anyOf": [{"type": "string", "pattern": "\\S"}, {"type": "null"}]},
+        "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 0, "uniqueItems": true},
+        "decision_ids": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "verdict": {"enum": ["VERIFIED", "NOT VERIFIED", "INCONCLUSIVE"]},
+        "gap_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 0, "uniqueItems": true},
+        "interpretation": {"type": "string", "pattern": "\\S"},
+        "equivalence": {"type": "string", "pattern": "\\S"},
+        "authority": {"enum": ["receipt", "extraction", "observer"]},
+        "rule": {"type": "string", "pattern": "\\S"},
+        "comparison": {"type": "boolean"},
+        "phase": {"enum": ["publication", "completion"]},
+        "adjudication": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference", "actor", "head", "artifact_digests", "disposition"],
+          "properties": {
+            "reference": {"type": "string", "pattern": "\\S"},
+            "actor": {"type": "string", "pattern": "\\S"},
+            "head": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+            "artifact_digests": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "disposition": {"type": "string", "pattern": "\\S"}
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"verdict": {"const": "VERIFIED"}}, "required": ["verdict"]},
+          "then": {
+            "required": ["adjudication"],
+            "properties": {
+              "observed": {"type": "string", "pattern": "\\S"},
+              "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+              "gap_ids": {"maxItems": 0}
+            }
+          }
+        }
+      ],
+      "if": {"properties": {"verdict": {"enum": ["NOT VERIFIED", "INCONCLUSIVE"]}}},
+      "then": {
+        "properties": {
+          "gap_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true}
+        }
+      }
+    },
+    "resolved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_id",
+        "assignment",
+        "attempt",
+        "base",
+        "head",
+        "environment",
+        "level",
+        "observed",
+        "source",
+        "exports",
+        "rerun",
+        "disposition"
+      ],
+      "properties": {
+        "evidence_id": {"type": "string", "pattern": "\\S"},
+        "assignment": {"type": "string", "pattern": "\\S"},
+        "attempt": {"type": "string", "pattern": "\\S"},
+        "base": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+        "head": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+        "environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["platform", "tools", "input_digests"],
+          "properties": {
+            "platform": {"type": "string", "pattern": "\\S"},
+            "tools": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+            "input_digests": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "target": {"type": "string", "pattern": "\\S"}
+          }
+        },
+        "level": {"enum": ["source", "execution", "observation"]},
+        "observed": {"type": "string", "pattern": "\\S"},
+        "source": {"type": "string", "pattern": "\\S"},
+        "exports": {"type": "array", "items": {"$ref": "#/$defs/export"}, "minItems": 1, "uniqueItems": true},
+        "rerun": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1},
+        "disposition": {"type": "string", "pattern": "\\S"}
+      }
+    },
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["original_sha256", "export_sha256", "approval", "media_type"],
+      "properties": {
+        "original_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "export_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "approval": {"type": "string", "pattern": "\\S"},
+        "media_type": {"enum": ["text/plain", "image/png"]}
+      }
+    },
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scope", "reason", "next_probe"],
+      "properties": {
+        "id": {"type": "string", "pattern": "\\S"},
+        "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "reason": {"type": "string", "pattern": "\\S"},
+        "next_probe": {"type": "string", "pattern": "\\S"}
+      }
+    }
+  }
+}

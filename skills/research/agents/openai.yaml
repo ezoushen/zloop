@@ -1,5 +1,5 @@
 interface:
   short_description: "Answer a question from primary sources, with citations"
-  default_prompt: "Use $zloop:research <question> to gather cited evidence from primary sources and save the findings."
+  default_prompt: "Use $zloop:research <question> to build a Research Pack from primary sources, flag material gaps and return the pack path and citations."
 policy:
   allow_implicit_invocation: true

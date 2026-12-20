@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop research pack",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "slug",
+    "head",
+    "mode",
+    "question",
+    "question_id",
+    "scope",
+    "consumers",
+    "facts",
+    "decisions",
+    "unknowns",
+    "assumptions",
+    "gaps",
+    "input_sha256",
+    "outcomes"
+  ],
+  "properties": {
+    "schema": {"const": 1},
+    "slug": {"type": "string", "pattern": "\\S"},
+    "head": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "mode": {"enum": ["light", "full"]},
+    "question": {"type": "string", "pattern": "\\S"},
+    "question_id": {"type": "string", "pattern": "\\S"},
+    "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+    "consumers": {"type": "array", "items": {"$ref": "#/$defs/consumer"}, "minItems": 1, "uniqueItems": true},
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["statement", "evidence_ids"],
+        "properties": {
+          "statement": {"type": "string", "pattern": "\\S"},
+          "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true}
+        }
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "interpretation": {"type": "string", "pattern": "\\S"},
+    "decisions": {"type": "array", "items": {"$ref": "#/$defs/decision"}, "minItems": 0, "uniqueItems": true},
+    "unknowns": {"type": "array", "items": {"$ref": "#/$defs/unknown"}, "minItems": 0, "uniqueItems": true},
+    "assumptions": {"type": "array", "items": {"$ref": "#/$defs/assumption"}, "minItems": 0, "uniqueItems": true},
+    "gaps": {"type": "array", "items": {"$ref": "#/$defs/gap"}, "minItems": 0, "uniqueItems": true},
+    "input_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "outcomes": {"type": "array", "items": {"$ref": "#/$defs/outcome"}, "minItems": 1, "uniqueItems": true}
+  },
+  "if": {"properties": {"outcomes": {"contains": {"properties": {"state": {"enum": ["ready"]}}}}}},
+  "then": {"properties": {"decisions": {"minItems": 1}}},
+  "$defs": {
+    "consumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "coverage", "evidence_ids"],
+      "properties": {
+        "name": {"type": "string", "pattern": "\\S"},
+        "coverage": {"type": "string", "pattern": "\\S"},
+        "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 0, "uniqueItems": true},
+        "gap": {"type": "string", "pattern": "\\S"}
+      },
+      "anyOf": [{"properties": {"evidence_ids": {"minItems": 1}}}, {"required": ["gap"]}]
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "scope",
+        "question_id",
+        "hinge_id",
+        "premise",
+        "reopen_if",
+        "kind",
+        "choice",
+        "evidence_ids",
+        "depends_on",
+        "kill_if",
+        "adjudication"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["actor", "reference"],
+          "properties": {"actor": {"enum": ["user", "agent"]}, "reference": {"type": "string", "pattern": "\\S"}}
+        },
+        "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "question_id": {"type": "string", "pattern": "\\S"},
+        "hinge_id": {"type": "string", "pattern": "\\S"},
+        "premise": {"type": "string", "pattern": "\\S"},
+        "reopen_if": {"type": "string", "pattern": "\\S"},
+        "kind": {"enum": ["decision"]},
+        "choice": {"type": "string", "pattern": "\\S"},
+        "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "depends_on": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "kill_if": {"type": "string", "pattern": "\\S"},
+        "supersedes": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+        "why_changed": {"type": "string", "pattern": "\\S"},
+        "adjudication": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["actor", "reference", "rationale", "evidence_ids"],
+          "properties": {
+            "actor": {"type": "string", "pattern": "\\S"},
+            "reference": {"type": "string", "pattern": "\\S"},
+            "rationale": {"type": "string", "pattern": "\\S"},
+            "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true}
+          }
+        }
+      },
+      "dependentRequired": {"supersedes": ["why_changed"], "why_changed": ["supersedes"]}
+    },
+    "unknown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "scope",
+        "question_id",
+        "hinge_id",
+        "premise",
+        "reopen_if",
+        "kind",
+        "question",
+        "evidence_ids",
+        "material",
+        "impact",
+        "probe"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["actor", "reference"],
+          "properties": {"actor": {"enum": ["user", "agent"]}, "reference": {"type": "string", "pattern": "\\S"}}
+        },
+        "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "question_id": {"type": "string", "pattern": "\\S"},
+        "hinge_id": {"type": "string", "pattern": "\\S"},
+        "premise": {"type": "string", "pattern": "\\S"},
+        "reopen_if": {"type": "string", "pattern": "\\S"},
+        "kind": {"enum": ["unknown"]},
+        "question": {"type": "string", "pattern": "\\S"},
+        "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 0, "uniqueItems": true},
+        "material": {"type": "boolean"},
+        "impact": {"type": "string", "pattern": "\\S"},
+        "probe": {"type": "string", "pattern": "\\S"},
+        "reopens": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"}
+      }
+    },
+    "assumption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "scope",
+        "question_id",
+        "hinge_id",
+        "premise",
+        "reopen_if",
+        "kind",
+        "question",
+        "evidence_ids",
+        "material",
+        "impact",
+        "probe"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["actor", "reference"],
+          "properties": {"actor": {"enum": ["user", "agent"]}, "reference": {"type": "string", "pattern": "\\S"}}
+        },
+        "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "question_id": {"type": "string", "pattern": "\\S"},
+        "hinge_id": {"type": "string", "pattern": "\\S"},
+        "premise": {"type": "string", "pattern": "\\S"},
+        "reopen_if": {"type": "string", "pattern": "\\S"},
+        "kind": {"enum": ["assumption"]},
+        "question": {"type": "string", "pattern": "\\S"},
+        "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 0, "uniqueItems": true},
+        "material": {"type": "boolean"},
+        "impact": {"type": "string", "pattern": "\\S"},
+        "probe": {"type": "string", "pattern": "\\S"},
+        "reopens": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"}
+      }
+    },
+    "override": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "scope",
+        "kind",
+        "gate",
+        "action",
+        "probe",
+        "reason",
+        "head",
+        "expires_at",
+        "authorization_id",
+        "evidence_ids"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["actor", "reference"],
+          "properties": {"actor": {"enum": ["user", "agent"]}, "reference": {"type": "string", "pattern": "\\S"}}
+        },
+        "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "kind": {"enum": ["override"]},
+        "gate": {"enum": ["research"]},
+        "action": {"enum": ["recover-evidence"]},
+        "probe": {"type": "string", "pattern": "\\S"},
+        "reason": {"type": "string", "pattern": "\\S"},
+        "head": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+        "expires_at": {"type": "string", "format": "date-time", "pattern": "Z$"},
+        "authorization_id": {"type": "string", "pattern": "\\S"},
+        "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 0, "uniqueItems": true}
+      }
+    },
+    "use": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "scope", "kind", "override_id", "authorization_id", "evidence_ids"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["actor", "reference"],
+          "properties": {"actor": {"enum": ["user", "agent"]}, "reference": {"type": "string", "pattern": "\\S"}}
+        },
+        "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "kind": {"enum": ["use"]},
+        "override_id": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+        "authorization_id": {"type": "string", "pattern": "\\S"},
+        "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 0, "uniqueItems": true}
+      }
+    },
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scope", "reason", "next_probe"],
+      "properties": {
+        "id": {"type": "string", "pattern": "\\S"},
+        "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
+        "reason": {"type": "string", "pattern": "\\S"},
+        "next_probe": {"type": "string", "pattern": "\\S"}
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "state", "blocking_ids"],
+      "properties": {
+        "outcome": {"type": "string", "pattern": "\\S"},
+        "state": {"enum": ["ready", "blocked", "reopened", "stopped"]},
+        "blocking_ids": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"state": {"const": "ready"}}, "required": ["state"]},
+          "then": {"properties": {"blocking_ids": {"maxItems": 0}}}
+        }
+      ]
+    }
+  }
+}

@@ -42,14 +42,15 @@ Each command's procedure lives in `skills/<name>/SKILL.md`.
 | `brief` | Report progress; `brief map` shows which command fits |
 | `huh` | Back up to what lost you and re-pitch it plainly |
 | `diagnose` | Find the cause of a bug or failing check and return a reproducer |
-| `research` | Answer a question from primary sources, citing every claim |
+| `research` | Build a cited Research Pack before deciding direction |
+| `verification` | Check outcomes against artifacts and prepare an offline report on request |
 | `prototype` | Settle one design question with throwaway code and report the verdict |
 | `explain` | Explain code, a change or a design in layers |
 | `system-design` | Choose a service architecture from workload and failure evidence, and define how to verify it |
 | `tdd` | Build or fix test-first, one business rule at a time |
 | `housekeeping` | Clean up task residue, update affected docs and preserve useful evidence |
 
-You can invoke all 18 skills directly. For the last seven, from `diagnose` through
+You can invoke all 20 skills directly. For the last eight, from `diagnose` through
 `housekeeping`, the agent also loads them itself when a request matches their description.
 
 ## Concepts
@@ -110,7 +111,7 @@ The Markdown is layered so a reader follows links in one direction. Hooks and
 `bootstrap.md` sit on top: the session-start hook injects the bootstrap's path, so docs name
 it instead of linking it. Below them come the skills, what the user types or the agent loads
 (`skills/<command>/`: brief and huh; do; autopilot; dispatch and remediate; pr; review; housekeeping; align,
-refine and setup; refresh-executors; diagnose, research, prototype, explain, system-design and tdd). Under them sit the internal
+refine and setup; refresh-executors; diagnose, research, verification, prototype, explain, system-design and tdd). Under them sit the internal
 layers, `agents/`, `standards/`, `hosts/` and the `runtime/` modules
 (interview, board, workers, checks, routing, resources, decisions, config, ask, domain), and
 nothing below the skills links one. A doc links only its own module or a lower one, so a
