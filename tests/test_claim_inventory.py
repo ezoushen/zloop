@@ -30,7 +30,7 @@ class Contract(unittest.TestCase):
         self.assertEqual([r['verify'] for r in rows], ['open', 'save'])
         self.assertEqual({r['criteria'] for r in rows}, {baseline['criteria']})
 
-    def fixture(self, kind='inline'):
+    def fixture(self, kind='standalone'):
         example = fixtures.EvidenceContracts().verified_report()
         self.head = example['head']
         self.rule = {k: example['claims'][0][k] for k in
@@ -74,7 +74,7 @@ class Contract(unittest.TestCase):
     def test_origins_and_unrun(self):
         for kind in ('managed', 'inline', 'remote', 'standalone', 'manual'):
             self.fixture(kind)
-            self.resolve('VERIFIED')
+            self.resolve('VERIFIED' if kind == 'standalone' else 'NOT VERIFIED')
             self.state.update(attempts=[], judgments=[])
             self.assertIsNone(self.resolve()['claims'][0]['observed'])
 
@@ -139,6 +139,141 @@ class Contract(unittest.TestCase):
         self.rule.update(authority='receipt', rule='gate', command=['test'])
         self.resolve()
 
+    def test_omissions_and_orphans(self):
+        self.fixture()
+        self.add_attempt('2', 'failed')
+        self.state['attempts'].pop()
+        self.resolve()
+        self.state['judgments'].pop()
+        self.resolve()
+        (self.root/'issues').mkdir()
+        (self.root/'issues/02-extra.md').write_text(self.ticket.read_text())
+        self.resolve()
+
+    def test_missing_kind_outranks_pending(self):
+        self.fixture()
+        self.rule.update(levels=['execution','observation'], command=['test'])
+        self.state['judgments'].clear()
+        self.assertIn('Missing execution', [g['reason'] for g in self.resolve()['gaps']])
+
+    def test_original_digest_alone(self):
+        self.fixture()
+        self.log.write_text('different')
+        self.assertIn('Missing or changed observation', [g['reason'] for g in self.resolve()['gaps']])
+
+    def test_equal_pair(self):
+        self.fixture()
+        self.rule.update(authority='extraction', rule='equal-bytes', expected='equal', comparison=True)
+        self.state['judgments'].clear()
+        path = self.log.parent/'evidence.json'
+        attempt = v.read(path.read_bytes())
+        item = attempt['items'][0]
+        item['observed'] = 'equal'
+        artifact = item['artifacts'][0]
+        artifact['role'] = 'baseline'
+        (self.log.parent/'candidate').write_bytes(self.log.read_bytes())
+        item['artifacts'].append(dict(artifact, role='candidate', path='candidate'))
+        path.write_bytes(v.canonical(attempt))
+        self.state['attempts'][0]['sha256'] = v.digest(attempt)
+        self.assertEqual(len(self.resolve('VERIFIED')['evidence'][0]['exports']), 1)
+
+    def test_managed_ticket_and_assignment(self):
+        import sys
+        import test_run_check as runner
+        from unittest.mock import patch
+        case = runner.RunCheckTests()
+        self.addCleanup(case.doCleanups)
+        repo, base, claim = case.claim_fixture()
+        (repo/'test_value.py').write_text(runner.CLAIMED_TEST)
+        red, _ = case.claim_check(repo, claim, 'red', '--phase', 'red')
+        head = case.committed_fix(repo)
+        green, _ = case.claim_check(repo, claim, 'green', '--phase', 'green')
+        revert = case.revert_check(repo, base, claim, 'revert')
+        with patch.object(check_receipts, 'problems', wraps=check_receipts.problems) as capture:
+            self.assertEqual(case.acceptance(repo, base, claim, head, red, green, revert), [])
+            saved = capture.call_args.args[0]
+        saved['dispatch_assignment'] = dict(assignment='ticket-1')
+        source = repo.parent/'saved'
+        source.write_bytes(v.canonical(saved))
+        files = dict(log=green, receipt=Path(str(green)+'.summary.json'), source=source)
+        row = dict(claim=claim, assignment='ticket-1', path='ticket.md', kind='managed',
+                   command=[sys.executable,'-B','-m','unittest','-v','test_value'],
+                   criteria=saved['check_receipts']['criteria'])
+        item = dict(tdd=dict(claim=claim), rerun=dict(command=row['command'],exit_code=0))
+        attempt = dict(attempt='value-1', head=head, base=base, assignment='ticket-1')
+        self.assertEqual(v.receipt(repo.parent,row,item,attempt,files),'passed')
+        (repo.parent/'other.md').write_bytes((repo.parent/'ticket.md').read_bytes())
+        for change in (dict(path='other.md'),dict(assignment='other')):
+            with self.assertRaises(ValueError):
+                v.receipt(repo.parent,dict(row,**change),item,attempt,files)
+
+    def test_inline_and_storage(self):
+        self.fixture()
+        self.log.write_text('PASS: example.test\n')
+        red = self.log.with_name('red')
+        red.write_text('FAIL: example.test\n')
+        row = dict(command=['test'], claim='example.test', kind='inline', rule='marker')
+        item = dict(rerun=dict(command=['test'],exit_code=0))
+        self.assertEqual(v.receipt(self.root,row,item,{},dict(log=self.log,source=red)), 'passed')
+        self.assertEqual(v.attempt_folder(dict(assignment='A',attempt='ticket-12/implementation-1',head=self.head)),
+                         Path('reports/evidence/A/ticket-12%2Fimplementation-1')/self.head)
+
+    def test_contract_keys(self):
+        self.fixture()
+        self.scope['sources'] = []
+        for kind in ('project','effort','review','e2e','hosted'):
+            path = self.root/(kind+'.md')
+            path.write_text(self.ticket.read_text().replace('loads',kind))
+            self.scope['sources'].append(dict(self.source,kind=kind,path=path.name,ticket='case',
+                                              criteria=check_receipts.criteria(path)['criteria']))
+        self.assertEqual(len(list(v.inventory(self.root,self.scope))),5)
+        self.resolve()
+
+    def integrated(self):
+        import test_integrated_review_receipt as gate
+        import test_next_tickets as board
+        self.fixture()
+        self.git = gate.IntegratedReviewReceipt()
+        self.git.setUp()
+        self.addCleanup(self.git.doCleanups)
+        repo = self.git.repo
+        self.root = repo/'.scratch/fx'
+        self.head = self.git.post
+        self.ticket = self.root/'ticket.md'
+        self.root.mkdir(parents=True)
+        self.ticket.write_text('## Acceptance criteria\n- [ ] loads\n      Verify (agent): open\n')
+        self.scope.update(slug='fx', base=self.git.git('rev-parse','trunk'))
+        self.source.update(kind='review')
+        self.state.update(attempts=[], judgments=[], review_head=self.head, e2e_head=self.head)
+        self.add_attempt('1','loaded')
+        self.freeze()
+        self.board = board.BoardCLI()
+        self.board.root = repo
+        self.collect()
+
+    def freeze(self):
+        (self.root/'verification-freeze.json').write_bytes(v.canonical(self.scope))
+
+    def collect(self):
+        self.git.start('--gate-log',str(self.git.gate()))
+        self.report, _ = self.board.deliver('fx','feat/fx',self.scope['base'],self.head)
+
+    def test_independent_binding(self):
+        self.integrated()
+        self.resolve('VERIFIED')
+        for field in ('review_head','e2e_head'):
+            self.state[field] = self.git.pre
+            self.resolve()
+            self.state[field] = self.head
+        self.report.write_text(self.report.read_text().replace('clean','findings').replace('passed','not-run'))
+        self.resolve()
+        self.git.commit('later','changed')
+        self.head = self.git.git('rev-parse','HEAD')
+        self.collect()
+        self.state.update(review_head=self.head,e2e_head=self.head)
+        self.state['judgments'][0].update(target=self.head,equivalence='same check')
+        self.resolve()
+
     def test_phases(self):
         self.fixture()
         self.rule['required'] = False
@@ -148,6 +283,7 @@ class Contract(unittest.TestCase):
         self.source.update(criteria=check_receipts.criteria(self.ticket)['criteria'],
                            rules=[self.rule, dict(self.rule, phase='completion')])
         self.state.update(attempts=[], judgments=[])
+        (self.log.parent/'evidence.json').unlink()
         self.add_attempt('2', 'loaded')
         self.assertIsNone(self.resolve('VERIFIED')['claims'][1]['observed'])
         self.state['phase'] = 'completion'

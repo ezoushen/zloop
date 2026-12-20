@@ -32,3 +32,18 @@ Invalidated proof needs disposition invalidated, cause and replacement evidence
 ID. For permitted reuse include target and equivalence without moving the
 original pin. Preserve failures. Review the [report](../../schemas/verification-report.schema.json)
 against these private records before export.
+
+Keep the complete accepted inventory in verification-freeze.json at the
+workstream root, with sources sorted by canonical bytes and sorted levels
+and decision_ids. The collector compares the proposed inventory to that
+record and every local issues file. Use one source per distinct acceptance
+digest under the same slug for project, effort, review, E2E and hosted checks.
+Keep native IDs and all collected attempts. In directory names encode each
+slash in an assignment or attempt as %2F. Preserve original IDs in records.
+
+For inline code use receipt authority with marker or unittest as rule. Retain
+the failing output as source and the passing output as log. Managed tests
+need the original ticket path and dispatch assignment. For integrated work
+refresh the gate binding and collect independent review and E2E results at
+the target. Reuse cannot substitute for either. Standalone sources use kind
+standalone in a separate directory and carry no integrated coverage.

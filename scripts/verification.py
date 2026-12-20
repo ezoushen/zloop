@@ -1,5 +1,7 @@
 """Resolve frozen obligations from original observations before projecting either view."""
 import hashlib
+from contextlib import closing
+import sqlite3
 import json
 from pathlib import Path
 import re
@@ -9,6 +11,10 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 import check_receipts
 import review_target
+import next_tickets
+import run_control
+import worker_lifecycle
+import front_matter
 
 SCHEMAS = Path(__file__).resolve().parents[1] / 'schemas'
 PASS, MAYBE, FAIL = 'VERIFIED', 'INCONCLUSIVE', 'NOT VERIFIED'
@@ -76,9 +82,10 @@ def inventory(root, scope):
         if source['kind'] not in ('managed', 'inline', 'remote', 'manual', 'standalone',
                                   'project', 'effort', 'review', 'e2e', 'hosted'):
             raise ValueError('unknown source kind')
-        if ticket in seen:
+        identity = ticket, source['criteria']
+        if identity in seen:
             raise ValueError('duplicate ticket')
-        seen.add(ticket)
+        seen.add(identity)
         retained(root, source['path'])
         rows = criteria(root / source['path'], ticket)
         if not rows or rows[0]['criteria'] != source['criteria']:
@@ -94,7 +101,7 @@ def inventory(root, scope):
                 raise ValueError('code criterion requires test receipts')
             if source['kind'] in ('review', 'e2e') and rule['phase'] != 'publication':
                 raise ValueError('integrated judgment required before publication')
-            yield dict(row, **rule)
+            yield dict(row, kind=source['kind'], path=source['path'], **rule)
 
 
 def receipt(root, row, item, attempt, files):
@@ -102,6 +109,12 @@ def receipt(root, row, item, attempt, files):
     command = item['rerun']['command']
     if command != row['command'] or item['rerun']['exit_code'] != 0:
         raise ValueError('different command or failed execution')
+    if row['kind'] == 'inline':
+        if (row['rule'] not in ('marker','unittest') or not all(
+                check_receipts.observed_claim(files[role], phase, row['claim'], row['rule'])
+                for role, phase in [('source','red'), ('log','green')])):
+            raise ValueError('unproven inline test')
+        return 'passed'
     if 'gate' in item and 'claim' not in row:
         bound = review_target.integrated_binding(root.parent.parent, root.name, attempt, log)
         if bound['command'] != command or bound['run_id'] != item['gate']['run_id']:
@@ -119,7 +132,9 @@ def receipt(root, row, item, attempt, files):
                 or proof['source']['head'] != attempt['head'] or summary['log'] != str(log)
                 or proof['command_sha256'] != sha(json.dumps(command).encode())
                 or saved['result']['check_receipts'].get(str(files['receipt'])) != sha(files['receipt'].read_bytes())
-                or check_receipts.problems(saved, attempt['head'], base=attempt['base'])):
+                or saved['dispatch_assignment']['assignment'] != row['assignment']
+                or attempt['assignment'] != row['assignment']
+                or check_receipts.problems(saved, attempt['head'], ticket=root/row['path'], base=attempt['base'])):
             raise ValueError('unbound test')
     return 'passed'
 
@@ -139,12 +154,17 @@ def observe(root, row, item, attempt, files, judgment):
     raise ValueError('unknown extraction')
 
 
-def load_attempt(root, pin):
+def attempt_folder(pin):
     folder = Path('reports/evidence')
     for key in ('assignment', 'attempt', 'head'):
-        if not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', pin[key]):
+        if not all(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', part) for part in pin[key].split('/')):
             raise ValueError('invalid attempt identity')
-        folder /= pin[key]
+        folder /= pin[key].replace('/', '%2F')
+    return folder
+
+
+def load_attempt(root, pin):
+    folder = attempt_folder(pin)
     data = retained(root, folder / 'evidence.json')
     attempt = read(data)
     validate('evidence', attempt)
@@ -153,12 +173,83 @@ def load_attempt(root, pin):
     return folder, attempt
 
 
+def authority(root, scope, state, head, attempts, rows):
+    """Reconcile the proposed snapshot with records outside the report inputs."""
+    problems = []
+    expected = {folder/'evidence.json' for _, folder, _ in attempts.values()}
+    actual = {p.relative_to(root) for p in (root/'reports/evidence').rglob('evidence.json')}
+    for path in actual - expected:
+        record = read(retained(root, path))
+        if any('ticket' in key for item in record['items'] for key in item['covers']):
+            problems.append('Unlisted retained attempt')
+    joins = {(canonical(key), item['evidence_id'], canonical(pin))
+             for pin, _, attempt in attempts.values() for item in attempt['items'] for key in item['covers']}
+    if any((canonical(j['key']), j['evidence_id'], canonical(j['pin'])) not in joins for j in state['judgments']):
+        problems.append('Orphan judgment')
+    tickets = {p.relative_to(root).as_posix() for p in (root/'issues').glob('*.md')}
+    if tickets != {r['path'] for r in rows if r['path'].startswith('issues/')}:
+        problems.append('Board differs from inventory')
+    if any(r['kind'] == 'standalone' for r in rows) and any(r['kind'] != 'standalone' for r in rows):
+        problems.append('Mixed standalone scope')
+    if all(r['kind'] == 'standalone' for r in rows) and not (root.parent.name == '.scratch' and
+            (tickets or (root/'reports/review.json').exists() or (root/'reports/workers.sqlite').exists())):
+        return problems, None
+    if root.name != scope['slug'] or root.parent.name != '.scratch':
+        return problems + ['Missing workstream binding'], None
+    try:
+        frozen = read(retained(root, 'verification-freeze.json'))
+        if frozen != scope:
+            problems.append('Changed frozen inventory')
+        for source in scope['sources']:
+            if source['path'] in tickets:
+                fields = front_matter.parse(retained(root, source['path']).decode())
+                if not fields or fields.get('ticket') != source['ticket']:
+                    problems.append('Wrong board identity')
+        db = root/'reports/workers.sqlite'
+        with closing(sqlite3.connect(db.resolve().as_uri()+'?mode=ro', uri=True)) as connection:
+            workers = worker_lifecycle.attempts(connection)
+        collected = {w['attempt']: w for w in workers if w.get('result')}
+        for name, worker in collected.items():
+            if worker.get('job') == 'ticket':
+                assignment = worker['dispatch_assignment']['assignment']
+                if (assignment, name) not in attempts:
+                    problems.append('Unlisted collected attempt')
+        fm = run_control.review_fields(root) or {}
+        binding = read(retained(root, 'reports/review.json'))
+        gate = binding['integrated']
+        log = Path(gate['receipt'].removesuffix('.summary.json'))
+        if (binding['resolution']['head'] != head or gate != review_target.integrated_binding(
+                root.parent.parent, root.name, dict(head=head), log)
+                or Path(binding['report']) != root/'reports/spec-review.md'
+                or fm.get('review_diff_base') != scope['base']):
+            problems.append('Conflicting integrated binding')
+        for field, job in [('review_by','diff-review'), ('e2e_by','e2e-gate')]:
+            names = fm[field] if isinstance(fm[field], list) else [fm[field]]
+            if not names or any(fm.get(k) != (value or (scope['base'] if k == 'review_diff_base' else head))
+                                for k,value in next_tickets.VERDICTS[field].items()):
+                problems.append('Missing current '+field)
+            for name in names:
+                worker = collected[name]
+                if (worker['job'] != job or worker['result']['status'] != 'completed'
+                        or worker['result']['head'] != head
+                        or next_tickets.returned_verdict_problems(field, name, worker, fm)):
+                    problems.append('Invalid collected '+field)
+        return problems, digest([fm, binding])
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+        return problems + ['Missing independent review or E2E binding'], None
+
+
 def resolve(root, scope, state, head):
     if scope['schema'] != 1 or state['schema'] != 1:
         raise ValueError('unsupported version')
     rows = list(inventory(root, scope))
     state = dict(state, **{k: sorted(state[k], key=canonical) for k in ('attempts', 'ready', 'judgments')})
-    scope = dict(scope, sources=sorted(scope['sources'], key=canonical))
+    scope = read(canonical(scope))
+    for source in scope['sources']:
+        for rule in source['rules']:
+            for field in ('levels', 'decision_ids'):
+                rule[field].sort(key=canonical)
+    scope['sources'].sort(key=canonical)
     for row in rows:
         for k in ('levels', 'decision_ids'):
             row[k] = sorted(row[k], key=canonical)
@@ -184,7 +275,7 @@ def resolve(root, scope, state, head):
         key = {k: row[k] for k in KEY}
         assignment = row['assignment']
         claim = dict(row, gap_ids=[], verdict=PASS, evidence_ids=[], observed=None)
-        for field in ('assignment', 'command', 'visual'):
+        for field in ('assignment', 'command', 'visual', 'kind', 'path'):
             claim.pop(field, None)
         claims.append(claim)
 
@@ -200,7 +291,7 @@ def resolve(root, scope, state, head):
             gap('Missing or changed attempt')
         if set(row['decision_ids']) - set(state['ready']):
             gap('Decision unavailable')
-        matches, retired = {}, {}
+        matches, retired, present = {}, {}, set()
         for pin, folder, attempt in attempts.values():
             if pin['assignment'] != assignment:
                 continue
@@ -227,6 +318,8 @@ def resolve(root, scope, state, head):
                     gap('Missing comparison ' + side)
                 if missing or len(exports) != len(item['artifacts']):
                     continue
+                present.add(item['level'])
+                exports = list({a['original_sha256']: a for a in exports}.values())
                 digests = sorted({a['original_sha256'] for a in exports})
                 judgments = [j for j in state['judgments'] if j['key'] == key and j['evidence_id'] == eid]
                 if len(judgments) > 1:
@@ -250,7 +343,7 @@ def resolve(root, scope, state, head):
                     gap('Execution failed or command changed')
                     continue
                 if attempt['base'] != scope['base'] or pin['head'] != head:
-                    if (not judge or not judge.get('equivalence', '').strip() or judge.get('target') != head
+                    if (row['kind'] in ('review', 'e2e') or not judge or not judge.get('equivalence', '').strip() or judge.get('target') != head
                             or row['authority'] == 'receipt' or attempt['base'] != scope['base']):
                         gap('Stale revision')
                         continue
@@ -279,19 +372,24 @@ def resolve(root, scope, state, head):
             gap('Missing replacement')
         if not claim['evidence_ids']:
             gap('Pending completion check' if row['phase'] == 'completion' else 'No retained observation')
-        elif claim['verdict'] == PASS and set(row['levels']) - set(matches.values()):
-            gap('Missing evidence kind')
+        for level in sorted(set(row['levels']) - present):
+            gap('Missing ' + level)
 
     required = [c['verdict'] for c in claims if c['required'] and
                 (state['phase'] == 'completion' or c['phase'] == 'publication')]
     verdict = FAIL if not required or FAIL in required else MAYBE if MAYBE in required else PASS
+    problems, binding = authority(root, scope, state, head, attempts, rows)
+    for reason in sorted(set(problems)):
+        gaps.append(dict(id=f'G{len(gaps)+1}', scope=[scope['slug']], reason=reason,
+                         next_probe='Reconcile frozen scope, attempts and review records'))
+        verdict = FAIL
     for field in ('review_head', 'e2e_head'):
-        if state[field] != head:
+        if binding is not None and state[field] != head:
             gaps.append(dict(id=f'G{len(gaps)+1}', scope=[scope['slug']], reason='Missing current '+field,
                              next_probe='Refresh the integrated binding'))
             verdict = FAIL
     report = dict(schema=1, slug=scope['slug'], base=scope['base'], head=head, phase=state['phase'],
-                  review_head=state['review_head'], e2e_head=state['e2e_head'], research_sha256=state['research_sha256'],
-                  input_sha256=digest([1, scope, state, head]), claims=claims, gaps=gaps, evidence=evidence, verdict=verdict)
+                  review_head=state['review_head'] if binding else None, e2e_head=state['e2e_head'] if binding else None, research_sha256=state['research_sha256'],
+                  input_sha256=digest([1, scope, state, head, binding]), claims=claims, gaps=gaps, evidence=evidence, verdict=verdict)
     validate('verification-report', report)
     return report
