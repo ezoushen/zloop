@@ -104,7 +104,7 @@ def inventory(root, scope):
             yield dict(row, kind=source['kind'], path=source['path'], **rule)
 
 
-def receipt(root, row, item, attempt, files):
+def receipt(root, row, item, attempt, files, *, retired=False):
     log = files['log']
     command = item['rerun']['command']
     if command != row['command'] or item['rerun']['exit_code'] != 0:
@@ -116,7 +116,13 @@ def receipt(root, row, item, attempt, files):
             raise ValueError('unproven inline test')
         return 'passed'
     if 'gate' in item and 'claim' not in row:
-        bound = review_target.integrated_binding(root.parent.parent, root.name, attempt, log)
+        if retired:
+            main, head = root.parent.parent, attempt['head']
+            if review_target.run(main, 'git', 'rev-parse', '--verify', '--end-of-options', f'{head}^{{commit}}') != head:
+                raise ValueError('unknown historical commit')
+            bound = review_target.gate_at_commit(main, head, log)
+        else:
+            bound = review_target.integrated_binding(root.parent.parent, root.name, attempt, log)
         if bound['command'] != command or bound['run_id'] != item['gate']['run_id']:
             raise ValueError('different gate')
     else:
@@ -145,7 +151,8 @@ def observe(root, row, item, attempt, files, judgment):
             raise ValueError('different observer')
         return judgment and judgment['result']
     if row['authority'] == 'receipt':
-        return receipt(root, row, item, attempt, files)
+        return receipt(root, row, item, attempt, files,
+                       retired=judgment and judgment['disposition'] == 'invalidated')
     if row['rule'] == 'exact-text' and not row['comparison']:
         [path] = files.values()
         return path.read_text().strip()
@@ -337,8 +344,8 @@ def resolve(root, scope, state, head):
                 if judge and (judge['pin'] != pin or judge['digests'] != digests or judge['actor'] != row['rule']):
                     gap('Unbound judgment')
                     continue
-                if item['level'] == 'execution' and (run['exit_code'] != 0 or
-                        row.get('command') != run['command']):
+                if item['level'] == 'execution' and (row.get('command') != run['command'] or
+                        (disposition != 'invalidated' and run['exit_code'] != 0)):
                     gap('Execution failed or command changed')
                     continue
                 try:

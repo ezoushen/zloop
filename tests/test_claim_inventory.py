@@ -292,6 +292,61 @@ class Contract(unittest.TestCase):
         self.assertIn('Missing execution', reasons)
         self.assertIn('Missing replacement', reasons)
 
+    def execution(self, code, gate=False):
+        path = self.log.parent/'evidence.json'
+        record = v.read(path.read_bytes())
+        item = record['items'][0]
+        item.update(level='execution', rerun=dict(command=self.rule['command'], exit_code=code,
+                                                 duration_ms=1, cwd='.', preconditions=[]))
+        judge = self.state['judgments'][-1]
+        if gate:
+            self.git.logs = self.log.parent
+            log = self.git.gate()
+            summary = v.read(Path(str(log)+'.summary.json').read_bytes())
+            item.update(gate=dict(run_id=summary['gate']['run_id']), observed='passed')
+            digest = v.sha(log.read_bytes())
+            item['artifacts'][0].update(role='log', path=log.name, sha256=digest)
+            judge.update(actor='gate', result='passed', digests=[digest])
+        path.write_bytes(v.canonical(record))
+        self.state['attempts'][-1]['sha256'] = v.digest(record)
+
+    def test_failed_execution_retirement(self):
+        self.fixture()
+        self.rule.update(levels=['execution'], command=['test'])
+        self.execution(1)
+        self.resolve()
+        self.state['judgments'][0].update(disposition='invalidated', cause='wrong device', replacement='E2')
+        self.add_attempt('2', 'loaded')
+        self.execution(1)
+        self.resolve()
+        self.execution(0)
+        self.resolve('VERIFIED')
+
+    def test_forward_gate_retirement(self):
+        from test_integrated_review_receipt import GATE
+        self.integrated()
+        self.source.update(kind='project')
+        self.rule.update(levels=['execution'], command=GATE, rule='gate', authority='receipt', expected='passed')
+        self.freeze()
+        self.execution(0, gate=True)
+        self.resolve('VERIFIED')
+        prior = self.head
+        old = self.state['judgments'][0]
+        old.update(disposition='invalidated', cause='superseded', replacement='E2')
+        self.git.commit('next', 'new revision')
+        self.head = self.git.git('rev-parse', 'HEAD')
+        self.collect()
+        self.state.update(review_head=self.head, e2e_head=self.head)
+        self.add_attempt('2', 'passed')
+        self.execution(0, gate=True)
+        report = self.resolve('VERIFIED')
+        self.assertEqual([(p['head'], p['disposition']) for p in report['evidence']],
+                         [(prior, 'invalidated'), (self.head, 'confirmed')])
+        _, attempt = v.load_attempt(self.root, old['pin'])
+        run = attempt['items'][0]['gate']['run_id']
+        (v.review_target.state_files.full_gate_records(self.git.repo)/(run+'.json')).unlink()
+        self.assertIn('Invalid receipt, extraction or comparison', [g['reason'] for g in self.resolve()['gaps']])
+
     def test_forward_review_retirement(self):
         self.integrated()
         prior = self.head

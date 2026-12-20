@@ -149,6 +149,11 @@ def integrated_binding(main, slug, resolved, gate_log):
         raise ValueError(f'workstream {slug} has no local integrated branch {branch}; integrate its tickets first')
     if resolved['head'] != head:
         raise ValueError(f'target head {resolved["head"]} does not match the integrated branch {branch} at {head}')
+    return dict(branch=branch, **gate_at_commit(main, head, gate_log))
+
+
+def gate_at_commit(main, head, gate_log):
+    """Validate retained runner records at their original commit without asserting branch freshness."""
     if not gate_log or not gate_log.is_absolute():
         raise ValueError(f'a workstream review requires --gate-log, the absolute log of the full gate run at {head}')
     receipt = Path(f'{gate_log}.summary.json')
@@ -183,7 +188,7 @@ def integrated_binding(main, slug, resolved, gate_log):
         matched = False
     if not matched:
         raise ValueError('gate receipt: no matching runner record in the repository Git directory')
-    return dict(branch=branch, head=head, receipt=str(receipt), command=summary['gate']['command'],
+    return dict(head=head, receipt=str(receipt), command=summary['gate']['command'],
                 cwd=summary['gate']['cwd'], log_sha256=summary['gate']['log_sha256'], run_id=summary['gate']['run_id'])
 
 
