@@ -60,6 +60,7 @@
       "required": ["name", "coverage", "evidence_ids"],
       "properties": {
         "name": {"type": "string", "pattern": "\\S"},
+        "scope": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 1, "uniqueItems": true},
         "coverage": {"type": "string", "pattern": "\\S"},
         "evidence_ids": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "minItems": 0, "uniqueItems": true},
         "gap": {"type": "string", "pattern": "\\S"}

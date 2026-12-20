@@ -178,3 +178,6 @@ While paused, collect already running work and preserve its evidence. Productive
 continuation and acceptance wait for authorized resume.
 
 For a due unattended continuation, use the [external supervisor](supervisor.md).
+For evidence recovery use authorize_recovery on the bound owner command, then
+reserve_recovery under the control lock. Reconcile interrupted reservations as
+spent. Only the exact probe may run, once. No readiness follows.

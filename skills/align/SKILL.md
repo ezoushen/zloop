@@ -152,3 +152,5 @@ clear enough for executable tickets and no unresolved decision blocks that scope
 Close with the [mandate](../../runtime/interview/record.md)'s exit block: user
 decisions, agent decisions open to veto, pending user actions, and any carried-over
 findings with their disposition.
+
+Before adopting WHAT, WHY or HOW, [generate the pack](../../runtime/interview/research.md). Keep material unknowns provisional.

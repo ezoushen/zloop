@@ -30,5 +30,5 @@ Return `## Findings` with the answer, source citations, per-consumer coverage an
 open points. Give the caller stable question, hinge and outcome IDs, the
 deciding premise, retained artifact references and a probe for each uncertainty.
 Flag material gaps and contradictions. The caller judges relevance and writes
-the pack and ledger. Write only the assigned report, or return its complete text when the
+the [pack and ledger](../../../runtime/interview/research.md). Write only the assigned report, or return its complete text when the
 assignment names `report_transport: return`. Include assignment ID and pinned head.

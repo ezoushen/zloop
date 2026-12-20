@@ -1087,9 +1087,24 @@ def allowance_problem(fm, slug):
     if not ledger_row(slug, str(fm["allows_source"])):
         return f"allows_source {fm['allows_source']} is not a row of {ledger}"
     try:
-        allowance_pairs(str(fm["allows"]))
+        requested = allowance_pairs(str(fm["allows"]))
     except ValueError as error:
         return f"allows {fm['allows']!r} {error}"
+
+    import research_pack
+    rows = research_pack.ledger((ISSUES / slug / 'ledger.md').read_text())
+    key = str(fm['allows_source'])
+    row = rows.get(key, {})
+    prefix = f"Allow {fm['ticket']} "
+    choice = row.get('choice', '')
+    if (row.get('kind') != 'decision' or row['source']['actor'] != 'user'
+            or not row['source'].items() <= row['adjudication'].items()
+            or set(row['evidence_ids']) != set(row['adjudication']['evidence_ids'])
+            or any(key in (r.get('supersedes'), r.get('reopens')) for r in rows.values())
+            or not run_control.approved_allowance(ISSUES / slug / 'autopilot.md', row)
+            or not choice.startswith(prefix)
+            or not {f'{k} {v}' for k,v in requested.items()} <= {p.strip() for p in choice[len(prefix):].split(',')}):
+        return f'allows_source {key} needs an owner decision for this ticket and exact allowances'
 
 
 def allowance_pairs(text):

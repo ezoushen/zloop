@@ -65,6 +65,37 @@ class Pack(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'export.*next probe'):
             self.build()
 
+    def test_intent_and_direct(self):
+        import subprocess
+        def invoke(action, code):
+            result = subprocess.run([sys.executable, pack.__file__, action, '--root', str(self.root),
+                                     '--head', HEAD], capture_output=True, text=True)
+            self.assertEqual(result.returncode, code, result.stderr)
+            return result.stdout
+        invoke('check', 2)
+        self.assertEqual(invoke('render', 0), invoke('check', 0))
+        self.finding['consumers'].append(dict(name='mobile', coverage='partial', gap='offline', evidence_ids=[]))
+        self.observe('B', 'partial')
+        blocked = json.loads(invoke('render', 1))['pack']
+        self.assertEqual(blocked['gaps'][0]['next_probe'], 'inspect mobile')
+        self.finding['consumers'].pop()
+        self.row('Q2', kind='unknown', material=True, impact='design', probe='prototype', evidence_ids=['B'])
+        self.assertEqual(self.build()['outcomes'][0]['state'], 'blocked')
+        self.observe('C', 'prototype passed')
+        self.choose('D2', 'C', supersedes='Q2')
+        self.assertEqual(self.build()['outcomes'][0]['state'], 'ready')
+
+    def test_consumer_gap_is_scoped(self):
+        self.mapping.write_text(self.mapping.read_text()+'\n'+json.dumps(
+            dict(outcome='local', decision_ids=['D4'], tickets=[])))
+        self.finding['consumers'].append(dict(name='mobile', coverage='partial', gap='offline',
+                                              scope=['export'], evidence_ids=[]))
+        for group in ('consumers','facts'):
+            self.finding[group][0]['evidence_ids'].append('C')
+        self.observe('C','works locally',dict(TARGET,outcome='local'))
+        self.choose('D4','C',scope=['local'])
+        self.assertEqual([o['state'] for o in self.build()['outcomes']], ['blocked','ready'])
+
     def test_regenerate(self):
         view = self.root / 'reports/research.json'
         self.assertEqual(self.build()['outcomes'][0]['state'], 'ready')

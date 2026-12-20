@@ -418,6 +418,8 @@ def user_messages(path, runtime, sessions):
             continue
         origin = row.get('origin')
         human = not origin or isinstance(origin, dict) and origin.get('kind') == 'human'
+        if runtime == 't3' and not human:
+            continue
         if runtime == 'claude' and (any(row.get(flag) for flag in CLAUDE_HOST_ROWS) or not human):
             continue
         yield dict(session=session, id=row.get('id'), reference=f'{path}#{row.get("id", index)}', text=text.strip(),
@@ -641,6 +643,131 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                     terminal=terminal, previous=old, reason=reason, at=time.time(), request=request))
         save(card, state, before)
         return state
+
+
+def owner_turn(card, state, words):
+    thread = state_files.state_fields(state['card_text']).get('intent-thread')
+    origin = human_intent.human_turn(thread, lambda text: text.strip() == words,
+                                    after=user_boundary(state, 'resume'))
+    if not origin:
+        raise ValueError('Need a verified owner turn')
+    key = digest(json.dumps([thread, origin['item']]))
+    if key in used_commands(card) or any(e.get('source', {}).get('key') == key for e in state['events']):
+        raise ValueError('Owner turn already consumed')
+    return dict(kind='user', origin=origin, key=key, reference=origin['item'])
+
+
+def authorize_allowance(card, identity):
+    import research_pack
+    path = card.parent/'ledger.md'
+    with state_files.locked(card), state_files.locked(path):
+        state = read(card)
+        row = research_pack.ledger(path.read_text())[identity]
+        if not state or row['kind'] != 'decision' or row['source']['actor'] != 'user':
+            raise ValueError('Need a managed owner decision')
+        proof = owner_turn(card, state, row['choice'])
+        if proof['reference'] != row['source']['reference']:
+            raise ValueError('Wrong allowance source')
+        state['revision'] += 1
+        state['events'].append(dict(id=identity, allowance=row, source=proof, at=time.time()))
+        write_control(card, state)
+
+
+def approved_allowance(card, row):
+    if not card.is_file():
+        return False
+    state = read(card)
+    if not state:
+        return False
+    thread = state_files.state_fields(state['card_text']).get('intent-thread')
+    for event in state['events']:
+        source = event.get('source', {})
+        origin = source.get('origin')
+        if (event.get('allowance') == row and isinstance(origin, dict) and thread
+                and origin.get('thread') == thread and origin.get('origin') in human_intent.ORIGINS
+                and origin.get('item') == row['source']['reference'] and source.get('kind') == 'user'
+                and source.get('key') == digest(json.dumps([thread, origin['item']]))):
+            return True
+    return False
+
+
+def authorize_recovery(card, identity, native, runtime):
+    """Record only the bound owner's exact recovery command."""
+    import research_pack as pack
+
+    with state_files.locked(card), state_files.locked(card.parent / 'ledger.md'):
+        state = read(card)
+        row = pack.ledger((card.parent / 'ledger.md').read_text())[identity]
+        if not state or row['kind'] != 'override' or row['source']['actor'] != 'user':
+            raise ValueError('Need an owner recovery request')
+        grant = dict(row, run_id=state['run_id'], revision=state['revision']+1, status='approved')
+        grant.pop('id')
+        words = 'recover-evidence ' + pack.canonical(grant).decode()
+        typed_words(native, runtime, sessions(state['card_text']), words, user_boundary(state, 'resume'))
+        proof = owner_turn(card, state, words)
+        state['revision'] += 1
+        state['events'].append(dict(id=row['authorization_id'], source=proof, at=time.time(), recovery=grant))
+        write_control(card, state)
+
+
+def research_head(root):
+    if root.parent.name == '.scratch':
+        repo = root.parent.parent
+        branch = workstream_branch(root)
+        result = subprocess.run(['git','-C',str(repo),'show-ref','--heads'],capture_output=True)
+        if not result.returncode:
+            refs = dict(line.split()[::-1] for line in result.stdout.splitlines())
+            target = refs.get(os.fsencode(f'refs/heads/{branch}')) or refs.get(b'refs/heads/main')
+            if target:
+                return target.decode()
+    else:
+        result = subprocess.run(['git','-C',str(root),'rev-parse','--verify','HEAD^{commit}'],
+                                capture_output=True, text=True)
+        if not result.returncode:
+            return result.stdout.strip()
+    raise ValueError('No Git target, next probe: restore the research checkout')
+
+
+def reserve_recovery(card, identity, head, scope, probe):
+    """Spend the owner event before returning permission for the exact probe."""
+    import research_pack as pack
+
+    path = card.parent / 'ledger.md'
+    with state_files.locked(card), state_files.locked(path):
+        state = read(card)
+        if not state:
+            raise ValueError('Recovery needs managed control')
+        rows = pack.ledger(path.read_text())
+        row = rows.get(identity, {})
+        if row.get('kind') != 'override' or row['source']['actor'] != 'user':
+            raise ValueError('Recovery needs an owner override')
+        auth = row['authorization_id']
+        spent = state.setdefault('recovery_uses', {})
+        if auth in spent:
+            use = spent[auth]
+            if use['id'] not in rows:
+                pack.append(path, use, locked=True)
+            raise ValueError('Recovery already reserved')
+        events = [event.get('recovery') for event in state['events'] if event.get('id') == auth
+                  and event.get('source', {}).get('kind') == 'user' and event['source'].get('key')
+                  and event['source'].get('origin', {}).get('origin') in human_intent.ORIGINS
+                  and event['source']['origin'].get('item')]
+        expected = dict(row, run_id=state['run_id'], revision=state['revision'], status='approved')
+        expected.pop('id')
+        expiry = datetime.datetime.fromisoformat(row['expires_at'].replace('Z','+00:00'))
+        if (events != [expected] or row['head'] != head or sorted(scope) != sorted(row['scope'])
+                or row['probe'] != probe or expiry.timestamp() <= time.time()
+                or sum(r.get('authorization_id') == auth for r in rows.values()) != 1):
+            raise ValueError('Recovery lacks a unique current owner grant')
+        if research_head(card.parent) != head:
+            raise ValueError('Recovery target changed, request a fresh grant')
+        use = dict(id='Use'+str(uuid.uuid4().int), kind='use', source=row['source'],
+                   authorization_id=auth, override_id=identity, scope=scope, evidence_ids=[])
+        spent[auth] = use
+        state['revision'] += 1
+        write_control(card, state)
+        pack.append(path, use, locked=True)
+        return probe
 
 
 def require_grant(card, state, values):
