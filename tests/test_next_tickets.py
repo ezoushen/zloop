@@ -1797,13 +1797,35 @@ if {first!r} in sys.argv:
         self.record_measurement('echo recall.x 100', metric='recall.x')
         self.cli('inline', '--accept', 'inline/01')
 
-    def write_ledger(self):
+    def write_ledger(self, ticket='inline/01'):
+        source = dict(actor='user', reference='owner-'+ticket)
+        decision = dict(kind='decision', source=source, scope=['measure'], evidence_ids=['E1'],
+                        question_id='Q1', hinge_id='H1', premise='owner tolerance', depends_on=[],
+                        reopen_if='change', kill_if='withdrawn',
+                        adjudication=dict(**source, rationale='approved', evidence_ids=['E1']))
+        choice = f'Allow {ticket} recall 80, recall tool, latency 130, latency tool, latency 80, recall_t4 80, recall 85'
         ledger = self.root / '.scratch/inline/ledger.md'
         ledger.parent.mkdir(parents=True, exist_ok=True)
         ledger.write_text('# inline: ledger\n\n| # | Decision | Hinge | Rejected |\n|---|---|---|---|\n'
                           '| A1 (agent) | Cut the fixture | the tool | none |\n'
-                          '| U3 (user) | The SSN rule may lower recall to 80 | "go ahead" | keep 100 |\n'
+                          f'| U3 (user) | {choice} | {json.dumps(decision)} | keep 100 |\n'
                           '| U12 (user) | Keep the recall tool | quoted | drop it |\n')
+
+        control = nt.run_control
+        card = ledger.parent/'autopilot.md'
+        if not card.exists():
+            support.run_card(card, **{'intent-thread':'host-1'})
+            control.adopt(card, 'confirmed')
+        origin = dict(thread='host-1', run='test', item=source['reference'], origin='web')
+        with patch.object(control.human_intent, 'human_turn', return_value=origin):
+            control.authorize_allowance(card, 'U3')
+
+    def test_invented_owner_source(self):
+        self.write_ledger()
+        self.measured_ticket('echo recall 83', extra='allows: recall 80\nallows_source: U3\n')
+        path = self.root/'.scratch/inline/ledger.md'
+        path.write_text(path.read_text().replace('owner-inline/01', 'nonexistent'))
+        self.assertIn('owner decision', self.refusal())
 
     def test_a_cited_allowance_accepts_a_regression_up_to_its_bound_and_no_further(self):
         # `allows` is the worst value the ticket tolerates, inclusive, in the metric's own direction.
@@ -1924,7 +1946,13 @@ if {first!r} in sys.argv:
             self.write_ticket('inline/01', 'implementing', extra=f'allows: recall 80\nallows_source: {cited}\n')
             assert self.refusal() == expected.format(cited), (cited, self.refusal())
         self.write_ticket('inline/01', 'implementing', extra='allows: recall 80\nallows_source: A1\n')
-        self.cli('inline', '--accept', 'inline/01')
+        assert 'owner decision' in self.refusal()
+        for allows in ('recall 79', 'other tool'):
+            self.write_ticket('inline/01', 'implementing', extra=f'allows: {allows}\nallows_source: U3\n')
+            assert 'owner decision' in self.refusal()
+        self.write_ledger('inline/02')
+        self.write_ticket('inline/01', 'implementing', extra='allows: recall 80\nallows_source: U3\n')
+        assert 'owner decision' in self.refusal()
 
     def test_an_allowance_that_does_not_read_metric_then_numeric_bound_is_refused(self):
         self.write_ledger()

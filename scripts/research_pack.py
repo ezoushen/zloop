@@ -254,6 +254,11 @@ def build(root, head):
                                       for c in finding['consumers']) or any(
                     r.get('material') or r['kind'] == 'override' for r in rows.values()):
                 finding['mode'] = 'full'
+        for consumer in finding['consumers']:
+            if 'gap' in consumer:
+                finding['gaps'].append(dict(id='consumer-'+consumer['name'], scope=consumer.get('scope',list(mapping)),
+                                            reason=consumer['gap'], next_probe='inspect '+consumer['name']))
+        require(len({g['id'] for g in finding['gaps']}) == len(finding['gaps']), 'duplicate gap')
         outcomes = evaluate(rows,mapping,items,finding['gaps'])
         targets = defaultdict(set)
         for result in outcomes:
@@ -274,11 +279,21 @@ def build(root, head):
             for entry in finding[group]:
                 if group == 'consumers' and entry['coverage'] == 'partial':
                     require(entry.get('gap'), 'partial consumer needs a gap')
+                affected = set(entry.get('scope', []))
+                require(affected <= mapping.keys(), 'unmapped consumer')
+                cited = set()
                 for eid in entry['evidence_ids']:
                     require(targets[eid], f'unrelated citation {eid}')
-                    supported.update(targets[eid])
-            require(supported == mapping.keys() or
-                    (group == 'consumers' and any(c.get('gap') for c in finding[group])),
+                    cited.update(targets[eid])
+                if entry.get('gap'):
+                    if not affected:
+                        require(len(mapping) == 1, 'gap needs consumer scope')
+                        affected = set(mapping)
+                    require(not cited or cited & affected, 'unrelated gap')
+                else:
+                    require(affected <= cited, 'unsupported consumer scope')
+                supported.update(affected or cited)
+            require(supported == mapping.keys(),
                     f'incomplete {group}')
         require(len({c['name'] for c in finding['consumers']}) == len(finding['consumers']), 'duplicate consumer')
         result = dict(finding, schema=1, slug=root.name, head=head, scope=list(mapping),
@@ -307,3 +322,57 @@ def check(root, head):
     require(target.is_file() and target.read_bytes() == canonical(result),
             f"{result['scope']}: missing or stale pack — next probe: regenerate from retained inputs")
     return result
+
+
+def append(path, row, *, annotation='', locked=False):
+    """Serialize all callers on the ledger sibling lock, preserving the original bytes."""
+    import fcntl
+    import os
+
+    if not locked:
+        with path.with_name(path.name+'.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return append(path, row, annotation=annotation, locked=True)
+    fields = row.copy()
+    key = fields.pop('id')
+    label = fields.pop('choice', fields.pop('question', fields['kind']))
+    require(not any(c in label+annotation for c in '|\r\n'), 'invalid ledger cell')
+    require(not annotation or re.fullmatch(r'\([^()]+\)', annotation), 'invalid annotation')
+    hinge = canonical(fields).decode().replace('|', r'\u007c')
+    original = path.read_bytes() if path.exists() else b''
+    line = f'| {key} {annotation} | {label} | {hinge} | |\n'
+    data = original + (b'\n' if original and not original.endswith(b'\n') else b'') + line.encode()
+    require(canonical(ledger(data.decode())[key]) == canonical(row), 'ambiguous row')
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        temp.write(data)
+        temp.flush()
+        os.fsync(temp.fileno())
+    Path(temp.name).replace(path)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=('render','check','append'))
+    parser.add_argument('--root', type=Path, required=True)
+    parser.add_argument('--head')
+    parser.add_argument('--row', type=Path)
+    args = parser.parse_args()
+    if args.action == 'append':
+        if not args.row:
+            parser.error('append requires --row')
+        append(args.root/'ledger.md', parse(args.row.read_bytes()))
+        return
+    if not args.head:
+        parser.error('render and check require --head')
+    try:
+        result = (render if args.action == 'render' else check)(args.root, args.head)
+    except (ValueError, OSError) as error:
+        parser.exit(2, str(error)+'\n')
+    print(canonical(dict(path=str(args.root/'reports/research.json'), pack=result)).decode())
+    if any(row['state'] != 'ready' for row in result['outcomes']):
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    main()

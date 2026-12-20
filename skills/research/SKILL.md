@@ -49,9 +49,9 @@ each would take to settle.
 
 ## Research Pack at Intent
 
-The caller records the pack manually in `reports/research.json` under the
+The caller generates the pack in `reports/research.json` under the
 workstream or topic using the [pack schema](../../schemas/research-pack.schema.json).
-Automated generation and enforcement belong to R1. Retain the finding and
+Follow [the shared procedure](../../runtime/interview/research.md). Retain the finding and
 [attempt metadata](../../schemas/evidence.schema.json) separately. Record
 question and hinge IDs, scoped consumer coverage, cited facts, gaps, decisions,
 assumptions and readiness per outcome. Separate interpretation from observation.

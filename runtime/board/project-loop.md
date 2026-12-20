@@ -73,7 +73,17 @@ A ticket may excuse metrics with front matter `allows:` holding one or more comm
 pairs, each `<metric> <bound>` (the worst value it tolerates) or `<metric> tool` (it may change
 that entry's `paths`) and excusing only its own metric, such as `allows: recall 80, latency tool`. One
 `allows_source: <row id>`, such as `U3`, cites a row of `.scratch/<slug>/ledger.md`. The row must
-record the user's decision, and the orchestrator judging acceptance checks that it does. When a
+record the user's decision. Use a managed card bound to the owner's T3 thread.
+The owner types the exact choice, for example `Allow demo/01 recall 80, latency tool`,
+in a new web or mobile turn. Use that turn's item ID as the user source reference
+and in the adjudication. During that same turn, run this from the plugin root
+with the absolute path to the card and the decision ID.
+
+```sh
+PYTHONPATH=scripts python3 -c 'from pathlib import Path; import sys, run_control; run_control.authorize_allowance(Path(sys.argv[1]), sys.argv[2])' /repo/.scratch/demo/autopilot.md U3
+```
+
+Acceptance requires the saved verified turn and the matching ledger decision. When a
 ticket with an allowed drop is integrated, the orchestrator sets that entry's baseline to the
 new value and cites the same row. A workstream without the file is accepted without measuring.
 
