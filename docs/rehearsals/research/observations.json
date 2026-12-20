@@ -1,0 +1,666 @@
+{
+  "takeover": {
+    "E1": [
+      2,
+      2
+    ],
+    "E2": [
+      1,
+      1
+    ],
+    "before": {
+      "assumptions": [],
+      "consumers": [
+        {
+          "coverage": "all",
+          "evidence_ids": [
+            "E1"
+          ],
+          "name": "takeover"
+        }
+      ],
+      "decisions": [],
+      "facts": [
+        {
+          "evidence_ids": [
+            "E1"
+          ],
+          "statement": "[2, 2]"
+        }
+      ],
+      "gaps": [],
+      "head": "95f9553f5f55430e613f97c09c314e4a01b0d809",
+      "input_sha256": "5a448c832effd715718433ca7c3a05a98476a300ffc23671fe051fa9c6b83e7a",
+      "mode": "full",
+      "outcomes": [
+        {
+          "blocking_ids": [
+            "D1"
+          ],
+          "outcome": "takeover",
+          "state": "blocked"
+        }
+      ],
+      "question": "Can the host attribute two successive one-message take-overs?",
+      "question_id": "Q1",
+      "schema": 1,
+      "scope": [
+        "takeover"
+      ],
+      "slug": "takeover",
+      "unknowns": [
+        {
+          "evidence_ids": [
+            "E1"
+          ],
+          "hinge_id": "H1",
+          "id": "D1",
+          "impact": "route choice",
+          "kind": "unknown",
+          "material": true,
+          "premise": "Can the host attribute two successive one-message take-overs?",
+          "probe": "compare turn proof",
+          "question": "Can the host attribute two successive one-message take-overs?",
+          "question_id": "Q1",
+          "reopen_if": "consumer changes",
+          "scope": [
+            "takeover"
+          ],
+          "source": {
+            "actor": "agent",
+            "reference": "fixture adjudication"
+          }
+        }
+      ]
+    },
+    "after": {
+      "assumptions": [],
+      "consumers": [
+        {
+          "coverage": "all",
+          "evidence_ids": [
+            "E2"
+          ],
+          "name": "takeover"
+        }
+      ],
+      "decisions": [
+        {
+          "adjudication": {
+            "actor": "agent",
+            "evidence_ids": [
+              "E2"
+            ],
+            "rationale": "observed the deciding scenario",
+            "reference": "fixture adjudication"
+          },
+          "choice": "use typed turn",
+          "depends_on": [],
+          "evidence_ids": [
+            "E2"
+          ],
+          "hinge_id": "H1",
+          "id": "D2",
+          "kill_if": "probe contradicts result",
+          "kind": "decision",
+          "premise": "Can the host attribute two successive one-message take-overs?",
+          "question_id": "Q1",
+          "reopen_if": "consumer changes",
+          "scope": [
+            "takeover"
+          ],
+          "source": {
+            "actor": "agent",
+            "reference": "fixture adjudication"
+          },
+          "supersedes": "D1",
+          "why_changed": "one message on both turns under the new proof"
+        }
+      ],
+      "facts": [
+        {
+          "evidence_ids": [
+            "E2"
+          ],
+          "statement": "[1, 1]"
+        }
+      ],
+      "gaps": [],
+      "head": "009940f89334d36185fd1419dcd0e394436dbbd0",
+      "input_sha256": "96fb5d43e13b30f5a192bba7457827f60555195a27f627b5fadb63f73ea653d7",
+      "mode": "full",
+      "outcomes": [
+        {
+          "blocking_ids": [],
+          "outcome": "takeover",
+          "state": "ready"
+        }
+      ],
+      "question": "Can the host attribute two successive one-message take-overs?",
+      "question_id": "Q1",
+      "schema": 1,
+      "scope": [
+        "takeover"
+      ],
+      "slug": "takeover",
+      "unknowns": [
+        {
+          "evidence_ids": [
+            "E1"
+          ],
+          "hinge_id": "H1",
+          "id": "D1",
+          "impact": "route choice",
+          "kind": "unknown",
+          "material": true,
+          "premise": "Can the host attribute two successive one-message take-overs?",
+          "probe": "compare turn proof",
+          "question": "Can the host attribute two successive one-message take-overs?",
+          "question_id": "Q1",
+          "reopen_if": "consumer changes",
+          "scope": [
+            "takeover"
+          ],
+          "source": {
+            "actor": "agent",
+            "reference": "fixture adjudication"
+          }
+        }
+      ]
+    },
+    "attempts": [
+      {
+        "assignment": "research",
+        "attempt": "E1",
+        "base": "95f9553f5f55430e613f97c09c314e4a01b0d809",
+        "environment": {
+          "input_digests": [
+            "456058fee7e381efbc80ede3b99f5162722f808385f23ca7dafcb3dda27517cf",
+            "8dd2f8a9e8231f06e3c781c95570aa13be97a2299b85e23444f499816cefa4e4",
+            "c31a06fa5bce95d9b3ecad9e43d01006e6858c5600043da05ee9e69518e4965c"
+          ],
+          "platform": "darwin",
+          "tools": [
+            "3.13.14"
+          ]
+        },
+        "head": "95f9553f5f55430e613f97c09c314e4a01b0d809",
+        "items": [
+          {
+            "artifacts": [
+              {
+                "media_type": "application/json",
+                "path": "result.json",
+                "role": "observation",
+                "sha256": "1ad6041faf516d0043ca4b91348ab8c8a713496b5b5ce302e0e907e4f7bcbc24"
+              }
+            ],
+            "covers": [
+              {
+                "hinge_id": "H1",
+                "outcome": "takeover",
+                "question_id": "Q1"
+              }
+            ],
+            "evidence_id": "E1",
+            "level": "observation",
+            "observed": "[2, 2]",
+            "rerun": {
+              "observer": "synthetic host",
+              "steps": [
+                "Run replay.py with the pinned host fixture"
+              ]
+            },
+            "source": "95f9553f5f55430e613f97c09c314e4a01b0d809"
+          }
+        ],
+        "observed_at": "2026-12-20T22:04:25.221952Z",
+        "schema": 1
+      },
+      {
+        "assignment": "research",
+        "attempt": "E2",
+        "base": "009940f89334d36185fd1419dcd0e394436dbbd0",
+        "environment": {
+          "input_digests": [
+            "3e49768e5b78f5f7d35eb9462e6ee826463fccbc30cfea7f865cb75b454f036a",
+            "b864aa842208583ee52a3db2e80f7f7481e56475077cb179b48ed20a44c04cce",
+            "c3a088c20d426099e1dbf769652986a30c418d6dca5e9bdba88380498e9f4d1b"
+          ],
+          "platform": "darwin",
+          "tools": [
+            "3.13.14"
+          ]
+        },
+        "head": "009940f89334d36185fd1419dcd0e394436dbbd0",
+        "items": [
+          {
+            "artifacts": [
+              {
+                "media_type": "application/json",
+                "path": "result.json",
+                "role": "observation",
+                "sha256": "e61b9f584dbe27741cef6e9ee440831d7d94470c0871b0871541f0308916efea"
+              }
+            ],
+            "covers": [
+              {
+                "hinge_id": "H1",
+                "outcome": "takeover",
+                "question_id": "Q1"
+              }
+            ],
+            "evidence_id": "E2",
+            "level": "observation",
+            "observed": "[1, 1]",
+            "rerun": {
+              "observer": "synthetic host",
+              "steps": [
+                "Run replay.py with the pinned host fixture"
+              ]
+            },
+            "source": "009940f89334d36185fd1419dcd0e394436dbbd0"
+          }
+        ],
+        "observed_at": "2026-12-20T22:04:25.328770Z",
+        "schema": 1
+      }
+    ],
+    "findings": [
+      {
+        "consumers": [
+          {
+            "coverage": "all",
+            "evidence_ids": [
+              "E1"
+            ],
+            "name": "takeover"
+          }
+        ],
+        "facts": [
+          {
+            "evidence_ids": [
+              "E1"
+            ],
+            "statement": "[2, 2]"
+          }
+        ],
+        "gaps": [],
+        "mode": "full",
+        "question": "Can the host attribute two successive one-message take-overs?",
+        "question_id": "Q1"
+      },
+      {
+        "consumers": [
+          {
+            "coverage": "all",
+            "evidence_ids": [
+              "E2"
+            ],
+            "name": "takeover"
+          }
+        ],
+        "facts": [
+          {
+            "evidence_ids": [
+              "E2"
+            ],
+            "statement": "[1, 1]"
+          }
+        ],
+        "gaps": [],
+        "mode": "full",
+        "question": "Can the host attribute two successive one-message take-overs?",
+        "question_id": "Q1"
+      }
+    ],
+    "inputs": [
+      {
+        "scripts/human_intent.py": "456058fee7e381efbc80ede3b99f5162722f808385f23ca7dafcb3dda27517cf",
+        "scripts/run_control.py": "c31a06fa5bce95d9b3ecad9e43d01006e6858c5600043da05ee9e69518e4965c",
+        "fixture": "8dd2f8a9e8231f06e3c781c95570aa13be97a2299b85e23444f499816cefa4e4"
+      },
+      {
+        "scripts/human_intent.py": "c3a088c20d426099e1dbf769652986a30c418d6dca5e9bdba88380498e9f4d1b",
+        "scripts/run_control.py": "b864aa842208583ee52a3db2e80f7f7481e56475077cb179b48ed20a44c04cce",
+        "fixture": "3e49768e5b78f5f7d35eb9462e6ee826463fccbc30cfea7f865cb75b454f036a"
+      }
+    ]
+  },
+  "tracer": {
+    "inputs": {
+      "benchmarks/spawn_trace.py": "b6c3170d5dc81d8642a81cd3eb1c8a13fea2528068c644944d04c014af2c4119",
+      "probe": "21c281e688131f81f4ddacbac3d13eaf5fd62afc68b7244f8292c5edb733ac70"
+    },
+    "E1": {
+      "exit": 1,
+      "events": [],
+      "error": [
+        "KeyError: 'SPAWN_LOG'"
+      ],
+      "duration_ms": 25,
+      "probe": "import os,subprocess\nos.environ.clear()\nsubprocess.run(['git','version'],check=True,stdout=subprocess.DEVNULL)\n"
+    },
+    "fix": {
+      "exit": 0,
+      "events": [
+        "git version"
+      ],
+      "error": []
+    },
+    "pack": {
+      "assumptions": [],
+      "consumers": [
+        {
+          "coverage": "all",
+          "evidence_ids": [
+            "E1"
+          ],
+          "name": "tracer/01"
+        }
+      ],
+      "decisions": [
+        {
+          "adjudication": {
+            "actor": "agent",
+            "evidence_ids": [
+              "E1"
+            ],
+            "rationale": "observed the deciding scenario",
+            "reference": "fixture adjudication"
+          },
+          "choice": "capture path before replacement",
+          "depends_on": [],
+          "evidence_ids": [
+            "E1"
+          ],
+          "hinge_id": "H1",
+          "id": "D1",
+          "kill_if": "probe contradicts result",
+          "kind": "decision",
+          "premise": "Does the spawn log path survive environment replacement?",
+          "question_id": "Q1",
+          "reopen_if": "consumer changes",
+          "scope": [
+            "tracer/01"
+          ],
+          "source": {
+            "actor": "agent",
+            "reference": "fixture adjudication"
+          }
+        }
+      ],
+      "facts": [
+        {
+          "evidence_ids": [
+            "E1"
+          ],
+          "statement": "{\"exit\": 1, \"events\": [], \"error\": [\"KeyError: 'SPAWN_LOG'\"], \"duration_ms\": 25, \"probe\": \"import os,subprocess\\nos.environ.clear()\\nsubprocess.run(['git','version'],check=True,stdout=subprocess.DEVNULL)\\n\"}"
+        }
+      ],
+      "gaps": [],
+      "head": "f252fb365545efcd03ffe4ab300a20b57075320f",
+      "input_sha256": "b79aff76240f82533363124d3b57b19f4e114e2db32cdf7751a6e74c6a78fbe0",
+      "mode": "light",
+      "outcomes": [
+        {
+          "blocking_ids": [],
+          "outcome": "tracer/01",
+          "state": "ready"
+        }
+      ],
+      "question": "Does the spawn log path survive environment replacement?",
+      "question_id": "Q1",
+      "schema": 1,
+      "scope": [
+        "tracer/01"
+      ],
+      "slug": "tracer",
+      "unknowns": []
+    },
+    "attempt": {
+      "assignment": "research",
+      "attempt": "E1",
+      "base": "f252fb365545efcd03ffe4ab300a20b57075320f",
+      "environment": {
+        "input_digests": [
+          "21c281e688131f81f4ddacbac3d13eaf5fd62afc68b7244f8292c5edb733ac70",
+          "b6c3170d5dc81d8642a81cd3eb1c8a13fea2528068c644944d04c014af2c4119"
+        ],
+        "platform": "darwin",
+        "tools": [
+          "3.13.14"
+        ]
+      },
+      "head": "f252fb365545efcd03ffe4ab300a20b57075320f",
+      "items": [
+        {
+          "artifacts": [
+            {
+              "media_type": "application/json",
+              "path": "result.json",
+              "role": "observation",
+              "sha256": "1697ba0ffc4270cea24bd81211c1f1279214414190639b4a78136e705b1b621f"
+            }
+          ],
+          "covers": [
+            {
+              "hinge_id": "H1",
+              "outcome": "tracer/01",
+              "question_id": "Q1"
+            }
+          ],
+          "evidence_id": "E1",
+          "level": "execution",
+          "observed": "{\"exit\": 1, \"events\": [], \"error\": [\"KeyError: 'SPAWN_LOG'\"], \"duration_ms\": 25, \"probe\": \"import os,subprocess\\nos.environ.clear()\\nsubprocess.run(['git','version'],check=True,stdout=subprocess.DEVNULL)\\n\"}",
+          "rerun": {
+            "command": [
+              "python3",
+              "-B",
+              "-c",
+              "import os,subprocess\nos.environ.clear()\nsubprocess.run(['git','version'],check=True,stdout=subprocess.DEVNULL)\n"
+            ],
+            "cwd": ".",
+            "duration_ms": 25,
+            "exit_code": 1,
+            "preconditions": [
+              "load the pinned tracer as sitecustomize"
+            ]
+          },
+          "source": "f252fb365545efcd03ffe4ab300a20b57075320f"
+        }
+      ],
+      "observed_at": "2026-12-20T22:04:25.388095Z",
+      "schema": 1
+    }
+  },
+  "pairs": [
+    {
+      "first": 0,
+      "off_ns": 78917,
+      "on_ns": 30034250,
+      "added_ns": 29955333
+    },
+    {
+      "first": 1,
+      "off_ns": 111500,
+      "on_ns": 29440083,
+      "added_ns": 29328583
+    },
+    {
+      "first": 0,
+      "off_ns": 66667,
+      "on_ns": 28432458,
+      "added_ns": 28365791
+    },
+    {
+      "first": 1,
+      "off_ns": 68333,
+      "on_ns": 28838166,
+      "added_ns": 28769833
+    },
+    {
+      "first": 0,
+      "off_ns": 62166,
+      "on_ns": 29663791,
+      "added_ns": 29601625
+    },
+    {
+      "first": 1,
+      "off_ns": 75584,
+      "on_ns": 28891583,
+      "added_ns": 28815999
+    },
+    {
+      "first": 0,
+      "off_ns": 95917,
+      "on_ns": 28957625,
+      "added_ns": 28861708
+    },
+    {
+      "first": 1,
+      "off_ns": 98584,
+      "on_ns": 27856125,
+      "added_ns": 27757541
+    },
+    {
+      "first": 0,
+      "off_ns": 87417,
+      "on_ns": 29209791,
+      "added_ns": 29122374
+    },
+    {
+      "first": 1,
+      "off_ns": 68916,
+      "on_ns": 29704792,
+      "added_ns": 29635876
+    },
+    {
+      "first": 0,
+      "off_ns": 54916,
+      "on_ns": 29447583,
+      "added_ns": 29392667
+    },
+    {
+      "first": 1,
+      "off_ns": 133125,
+      "on_ns": 28728584,
+      "added_ns": 28595459
+    },
+    {
+      "first": 0,
+      "off_ns": 80250,
+      "on_ns": 29182083,
+      "added_ns": 29101833
+    },
+    {
+      "first": 1,
+      "off_ns": 74333,
+      "on_ns": 28960750,
+      "added_ns": 28886417
+    },
+    {
+      "first": 0,
+      "off_ns": 60083,
+      "on_ns": 29539208,
+      "added_ns": 29479125
+    },
+    {
+      "first": 1,
+      "off_ns": 77208,
+      "on_ns": 29435833,
+      "added_ns": 29358625
+    },
+    {
+      "first": 0,
+      "off_ns": 94042,
+      "on_ns": 28858041,
+      "added_ns": 28763999
+    },
+    {
+      "first": 1,
+      "off_ns": 86959,
+      "on_ns": 28590708,
+      "added_ns": 28503749
+    },
+    {
+      "first": 0,
+      "off_ns": 87625,
+      "on_ns": 28584542,
+      "added_ns": 28496917
+    },
+    {
+      "first": 1,
+      "off_ns": 62875,
+      "on_ns": 29703333,
+      "added_ns": 29640458
+    },
+    {
+      "first": 0,
+      "off_ns": 54958,
+      "on_ns": 30098458,
+      "added_ns": 30043500
+    },
+    {
+      "first": 1,
+      "off_ns": 99750,
+      "on_ns": 28995500,
+      "added_ns": 28895750
+    },
+    {
+      "first": 0,
+      "off_ns": 68709,
+      "on_ns": 28655917,
+      "added_ns": 28587208
+    },
+    {
+      "first": 1,
+      "off_ns": 69542,
+      "on_ns": 29485375,
+      "added_ns": 29415833
+    },
+    {
+      "first": 0,
+      "off_ns": 56875,
+      "on_ns": 29756958,
+      "added_ns": 29700083
+    },
+    {
+      "first": 1,
+      "off_ns": 76833,
+      "on_ns": 29122292,
+      "added_ns": 29045459
+    },
+    {
+      "first": 0,
+      "off_ns": 87958,
+      "on_ns": 28490292,
+      "added_ns": 28402334
+    },
+    {
+      "first": 1,
+      "off_ns": 118459,
+      "on_ns": 31297375,
+      "added_ns": 31178916
+    },
+    {
+      "first": 0,
+      "off_ns": 82125,
+      "on_ns": 33066125,
+      "added_ns": 32984000
+    },
+    {
+      "first": 1,
+      "off_ns": 100208,
+      "on_ns": 33016958,
+      "added_ns": 32916750
+    }
+  ],
+  "median_ns": 29112103.5,
+  "p95_ns": 32916750,
+  "workers": 0,
+  "model_turns": 0,
+  "owner_prompts": 0,
+  "platform": "darwin",
+  "python": "3.13.14"
+}
