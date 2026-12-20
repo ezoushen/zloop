@@ -124,3 +124,5 @@ failed/incomplete status with concrete blockers. Never invent a passing run.
 Add numbered rounds as needed; don't overwrite previous evidence. The report is
 the durable record, not the conversational word limit. A complete review with open
 findings is `findings`; a gap in coverage or required evidence is `incomplete`.
+
+Record [judgments and dispositions](../../runtime/checks/verification.md) against the integrated revision while the evidence is available. Preserve contradictory runs.
