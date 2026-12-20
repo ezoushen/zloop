@@ -147,3 +147,10 @@ never follow-ups without a user decision: those introduced by the batch, those
 sharing a root cause with selected work, and those narrowing a user decision (see
 review workflow's review-to-coverage-completion section). The [overall-scope rules](scope.md)
 decide whether dispatch queues them for a later batch under existing authorization.
+
+Pass live ticket IDs and predecessor lists to run_control.research before cutting, claiming or accepting. For trackers refresh directly without a local ticket mirror.
+Before phase changes, planning, submission and acceptance, export a fresh
+`ZLOOP_NATIVE_BOARD` from the tracker in that command’s environment.
+For example, `{"board":"https://tracker.example/project","tickets":{"T-1":[],"T-2":["T-1"]}}`
+binds the card URL and lists every ticket with its direct predecessors.
+Discard the snapshot after each command. Include every split and external predecessor. Recheck the affected closure at launch. Keep independent ready work moving.

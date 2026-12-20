@@ -13,7 +13,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "pattern": "^(autopilot\\.md|ledger\\.md|issues/[^/]+\\.md|reports/([^/]+/)*[^/]+)$",
+            "pattern": "^(autopilot\\.md|alignment\\.md|ledger\\.md|issues/[^/]+\\.md|reports/([^/]+/)*[^/]+)$",
             "not": {"pattern": "(^|/)\\.\\.?(/|$)|(^|/)([^/]*\\.lock|[^/]*-shm|\\.[^/]*\\.tmp)$"}
           },
           "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}

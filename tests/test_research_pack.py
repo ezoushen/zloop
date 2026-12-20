@@ -32,12 +32,13 @@ class Pack(unittest.TestCase):
         self.choose('U3 (user)', 'A')
 
     def observe(self, name, value, target=TARGET):
+        head = getattr(self, 'head', HEAD)
         (self.path / name).write_text(value)
         digest = hashlib.sha256(value.encode()).hexdigest()
-        self.items.append(dict(evidence_id=name, source='file@'+HEAD, observed=value, level='source',
+        self.items.append(dict(evidence_id=name, source='file@'+head, observed=value, level='source',
                                artifacts=[dict(path=name, sha256=digest, role='source', media_type='text/plain')],
                                covers=[target], rerun=dict(steps=['read'], observer='agent')))
-        attempt = dict(schema=1, assignment='research', attempt='1', head=HEAD, base=HEAD,
+        attempt = dict(schema=1, assignment='research', attempt='1', head=head, base=head,
                        observed_at='2026-01-01T00:00:00Z', items=self.items,
                        environment=dict(platform='test', tools=['test 1'], input_digests=[digest]))
         (self.path / 'evidence.json').write_text(json.dumps(attempt))

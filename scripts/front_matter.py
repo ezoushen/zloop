@@ -49,3 +49,10 @@ def bracketed(value):
 
 def unquoted(value):
     return value.strip().strip("`\"'")
+
+
+TICKET_KEYS = {"blocked_by", "touches", "devices", "worker"}  # A front matter holding one is a ticket's.
+
+
+def ticket_candidate(fields):
+    return bool(fields and ("ticket" in fields or set(fields) & TICKET_KEYS))

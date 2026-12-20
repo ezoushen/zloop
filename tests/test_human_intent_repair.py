@@ -170,6 +170,7 @@ class AuthorityRepair(unittest.TestCase):
             script = support.SCRIPTS / 'autopilot_card.py'
             confirm = host.command(script, 'confirm', card, '--words', 'Confirm this card', '--confirmed-by', 'human')
             host.accept(subprocess.run(confirm, env=env, capture_output=True, text=True, timeout=10), 'Confirm this card')
+            support.research_fixture(root, [])
             reading, release = threading.Event(), threading.Event()
 
             def hold_read():

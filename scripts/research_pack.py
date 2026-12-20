@@ -100,11 +100,11 @@ def alignment(text):
     return mapping
 
 
-def retained(root, head, inventory):
+def retained(root, head, inventory, metadata=None):
     items = {}
     findings = []
     for path in (root/'reports/evidence').glob('*/*/*/evidence.json'):
-        if path.parent.name != head:
+        if path.parent.name != head and path.parents[2].name != 'research':
             continue
 
         def read(file):
@@ -121,7 +121,9 @@ def retained(root, head, inventory):
         require(list(path.parts[-4:-1]) == [attempt[k] for k in ('assignment','attempt','head')],
                 'mismatched attempt identity')
         if attempt['assignment'] == 'research' and (path.parent/'finding.json').exists():
-            findings.append(parse(read(path.parent/'finding.json')))
+            finding = parse(read(path.parent/'finding.json'))
+            if attempt['head'] == head:
+                findings.append(finding)
         for item in attempt['items']:
             eid = item['evidence_id']
             require(eid not in items, f'duplicate {eid}')
@@ -132,6 +134,8 @@ def retained(root, head, inventory):
                 names.add(file)
                 require(sha256(read(file)).hexdigest() == artifact['sha256'], f'stale {eid}')
             items[eid] = item
+            if metadata is not None:
+                metadata[eid] = {k:v for k,v in attempt.items() if k != 'items'}
     require(len(findings) == 1, 'need one research finding at this head')
     return items, findings[0]
 
@@ -244,7 +248,13 @@ def build(root, head):
         rows = ledger((root/'ledger.md').read_text())
         inventory = {'ledger': sha256(canonical({'history': list(rows.values())})).hexdigest(),
                      'alignment': sha256(canonical(mapping)).hexdigest()}
-        items, finding = retained(root, head, inventory)
+        metadata = {}
+        items, finding = retained(root, head, inventory, metadata)
+        prior = {r.get('supersedes') or r.get('reopens') for r in rows.values()}
+        for key,row in rows.items():
+            if key not in prior and row['kind'] == 'decision':
+                require(all(metadata[i]['head'] == head for i in row['evidence_ids']),
+                        f'{key} needs fresh evidence after target drift')
         require(set(finding) <= {'question','question_id','mode','consumers','facts','interpretation','gaps'},
                 'unexpected finding fields')
         if finding['mode'] == 'light':
@@ -348,6 +358,55 @@ def append(path, row, *, annotation='', locked=False):
         temp.flush()
         os.fsync(temp.fileno())
     Path(temp.name).replace(path)
+
+
+def bind(root, head, board, selected):
+    """Resolve local or refreshed native ticket IDs and their predecessor closure."""
+    result = check(root, head)
+    mapping = alignment((root/'alignment.md').read_text())
+    owners = defaultdict(set)
+    for outcome, entry in mapping.items():
+        for ticket in entry['tickets']:
+            owners[ticket].add(outcome)
+    require(set(owners) == set(board), f'{root.name}: scope changed, next probe: reconcile alignment and board')
+    closure = set()
+    visiting = set()
+
+    def visit(ticket):
+        require(ticket in board and ticket not in visiting, f'{ticket}: check dependencies and scope')
+        if ticket in closure:
+            return
+        visiting.add(ticket)
+        for parent in board[ticket]:
+            visit(parent)
+        closure.add(ticket)
+        visiting.remove(ticket)
+
+    for ticket in selected:
+        visit(ticket)
+    scope = set().union(*(owners[t] for t in closure))
+    if not selected:
+        scope = set(mapping)
+    rows = ledger((root/'ledger.md').read_text())
+    while True:
+        prior = scope.copy()
+        for row in rows.values():
+            if scope.intersection(row['scope']):
+                for dep in row.get('depends_on', []):
+                    scope.update(rows[dep]['scope'])
+        if prior == scope:
+            break
+    blocked = [o for o in result['outcomes'] if o['outcome'] in scope and o['state'] != 'ready']
+    if blocked:
+        raise ValueError(f'{blocked}: next probe: resolve blocking premises in the ledger')
+    decisions = [r for r in rows.values() if scope.intersection(r['scope'])]
+    evidence = {i for r in decisions for i in r['evidence_ids']}
+    metadata = {}
+    items, finding = retained(root, head, {}, metadata)
+    inputs = dict(head=head, history=decisions, finding=finding, attempts={i:metadata[i] for i in evidence}, items=[items[i] for i in evidence],
+                  mapping=[mapping[o] for o in scope], dependencies={t:board[t] for t in closure})
+    require(check(root, head) == result, 'Research changed during admission, retry')
+    return dict(sha256=sha256(canonical(inputs)).hexdigest(), decisions=[r['id'] for r in decisions])
 
 
 def main():

@@ -116,3 +116,5 @@ terminal state, on `dispatch` or `pr` without a passing publish probe.
 
 The user's typed `--auto-merge` is the merge grant: record it with the
 [managed take-over](../../runtime/workers/control.md#take-over-a-managed-run).
+
+On transfer verify alignment against the [handoff](../../runtime/workers/control.md), restore missing originals and refresh the board before resuming. A recovery probe grants no phase advance.

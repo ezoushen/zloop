@@ -52,6 +52,7 @@ class Attestations(unittest.TestCase):
         self.root = Path(directory.name)
         self.card = self.root / '.scratch' / 'attested-run' / 'autopilot.md'
         self.card.parent.mkdir(parents=True)
+        support.research_fixture(self.card.parent, [])
         support.run_card(self.card, mode='full', phase='align', confirmed='no',
                          **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
         self.proof = self.root / 'attestation.json'

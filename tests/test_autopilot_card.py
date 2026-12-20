@@ -942,6 +942,8 @@ class Phase(unittest.TestCase):
         self.card = self.repo / '.scratch' / 'run' / 'autopilot.md'
         self.card.parent.mkdir(parents=True)
 
+        support.research_fixture(self.card.parent, [])
+
     def phase(self, phase, board='local', code=0, phase_line=True):
         """Set `phase` on a card naming `board` (None: no board line), with or without a `phase:` line; the card
         after, and stderr."""
@@ -957,6 +959,7 @@ class Phase(unittest.TestCase):
 
     def ticket(self, number, blocked_by=''):
         support.ticket_file(self.repo, f'run/{number}', blocked_by=blocked_by, touches='')
+        support.research_fixture(self.card.parent, ['run/'+p.name[:2] for p in (self.card.parent/'issues').glob('[0-9]*.md')])
 
     def test_a_phase_is_one_of_the_four_and_dispatch_needs_the_local_boards_tickets(self):
         # Rule: a phase is one of the four, set by this command, and dispatch and pr only with tickets to work.
@@ -994,7 +997,12 @@ class Phase(unittest.TestCase):
 
     def test_dispatch_on_a_tracker_board_needs_no_local_tickets_and_a_card_names_its_board(self):
         # Rule: a tracker holds its own tickets; the card says which.
-        self.assertIn('\nphase: dispatch\n', self.phase('dispatch', board='https://linear.app/team/project/x')[0])
+        board = 'https://linear.app/team/project/x'
+        with unittest.mock.patch.dict(os.environ, ZLOOP_NATIVE_BOARD=json.dumps(dict(board=board,tickets={}))):
+            self.assertIn('Refresh', self.phase('dispatch', board=board, code=1)[1])
+        support.research_fixture(self.card.parent, ['TEAM-8'])
+        with unittest.mock.patch.dict(os.environ, ZLOOP_NATIVE_BOARD=json.dumps(dict(board=board,tickets={'TEAM-8':[]}))):
+            self.assertIn('\nphase: dispatch\n', self.phase('dispatch', board=board)[0])
         for board, refusal in ((None, 'the card has no `board:` line'),
                                ("<local | the tracker's URL>", "the card's `board:` is neither `local` nor a tracker's URL: ''"),
                                ('jira', "the card's `board:` is neither `local` nor a tracker's URL: 'jira'"),

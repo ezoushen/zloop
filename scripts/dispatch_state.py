@@ -235,6 +235,8 @@ def snapshot(card, db=None):
     tickets = {}
     for path in board:
         fm = front_matter.parse(path.read_text()) or {}
+        if not front_matter.ticket_candidate(fm):
+            continue
         require(fm.get('ticket') and fm.get('status') and isinstance(fm.get('blocked_by'), list)
                 and isinstance(fm.get('touches'), list), f'Unreadable board ticket: {path}')
         tickets[fm['ticket']] = fm
@@ -358,9 +360,32 @@ def plan(card, request, *, expected_revision):
                      capacity=capacity, evidence=proof, decomposition=request['decomposition'],
                      integration_owner=request['integration_owner'], base_attempts=[r['attempt'] for r in current['rows']],
                      snapshot={k: current[k] for k in ('planned', 'outcomes', 'board')})
+        batch['research'] = research_bindings(card, batch)
         saved['batch'] = batch
         save(card, saved)
         return batch
+
+
+def assignment_research(card, item):
+    if item['job'] != 'ticket' and not item.get('writes'):
+        return None
+    ticket = item.get('ticket')
+    if ticket and Path(ticket).is_absolute():
+        ticket = front_matter.parse(Path(ticket).read_text())['ticket']
+    return run_control.research(card.parent, [ticket] if ticket else [], phase=None if ticket else 'pr')
+
+
+def research_bindings(card, batch):
+    return {name: assignment_research(card, batch['assignments'][name]) for name in batch['launch']}
+
+
+def recheck_research(card, saved):
+    item = saved.get('dispatch_assignment')
+    if not item and saved.get('job') == 'ticket' and (card.parent/'alignment.md').exists():
+        assignment_research(card, saved)
+    if item:
+        require(assignment_research(card, item) == saved.get('research'),
+                'Research changed since registration, reassess the attempt')
 
 
 def current_batch(card, control, saved, db=None):
@@ -373,6 +398,7 @@ def current_batch(card, control, saved, db=None):
             and set(row['attempt'] for row in now['rows']) <= set(batch['base_attempts']) | set(batch['launch'])
             and batch['evidence'] == files(batch['evidence']),
             'Dispatch state changed; re-evaluate the batch after completion, resume or capacity/configuration changes')
+    require(batch.get('research') == research_bindings(card, batch), 'Research changed, reassess before launch')
     return batch, now
 
 
@@ -401,6 +427,7 @@ def checked(card, attempt, execution, packet, worktree, *, call_id=None, db=None
     route(card, control, saved, attempt, execution, packet, worktree, admitted=admitted)
     batch, now = current_batch(card, control, saved, db)
     if registered:
+        recheck_research(card, registered)
         require(attempt in set(batch['base_attempts']) | set(batch['launch']),
                 'Re-evaluated batch does not account for the admitted worker')
         return registered['dispatch_assignment']

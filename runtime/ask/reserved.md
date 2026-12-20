@@ -28,3 +28,5 @@ Research can replace a question; it cannot create authority:
 | Grant-only | Ask; act only on a grant the user gave | Stop the work that depends on it, finish independent work, then wait for the user's grant or ruling |
 
 An assumption is the agent's decision, open to veto, never the user's approval.
+
+A material assumption changes scope, approach, acceptance or reversibility. A reversible policy default may settle a preference under assume. It cannot establish a fact. Keep the affected choice provisional until observed.

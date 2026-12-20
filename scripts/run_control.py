@@ -28,7 +28,7 @@ DISPATCH_POLICY = dict(version=1, routing='configured', scheduling='independent-
                        isolation='worktree-per-writer', integration='single-owner', max_live=8)
 CARD_NAME = 'autopilot.md'
 HANDOFF_NAME = 'handoff.json'
-HANDOFF_PATH = re.compile(r'autopilot\.md|ledger\.md|issues/[^/]+\.md|reports/(?:[^/]+/)*[^/]+')
+HANDOFF_PATH = re.compile(r'autopilot\.md|alignment\.md|ledger\.md|issues/[^/]+\.md|reports/(?:[^/]+/)*[^/]+')
 HANDOFF_TRANSIENT = re.compile(r'[^/]*\.lock|[^/]*-shm|\.[^/]*\.tmp')  # Lock, SQLite shared-memory, write_atomic staging.
 CONTROL_NAME = state_files.CONTROL_NAME
 SESSION_VARIABLES = ('CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'PI_SESSION_ID', 'OPENCODE_SESSION_ID')
@@ -205,7 +205,7 @@ def handoff_inventory(card):
     def raise_listing_error(error):
         raise error
 
-    paths = [CARD_NAME, 'ledger.md']
+    paths = [CARD_NAME, 'ledger.md', 'alignment.md']
     for directory in ('issues', 'reports'):
         directory_path = root / directory
         try:
@@ -229,7 +229,7 @@ def handoff_inventory(card):
         try:
             mode = (root / path).stat().st_mode
         except FileNotFoundError:
-            if path in (CARD_NAME, 'ledger.md'):
+            if path in (CARD_NAME, 'ledger.md', 'alignment.md'):
                 continue
             raise
         if stat.S_ISREG(mode):
@@ -237,8 +237,21 @@ def handoff_inventory(card):
     return inventory
 
 
+def card_fields(card):
+    if not present(card):
+        return {}
+    state = read(card)
+    return state_files.state_fields(state['card_text'] if state else card.read_text())
+
+
+def alignment_required(card):
+    return card_fields(card).get('phase') in ('refine','dispatch','pr')
+
+
 def pack_handoff(card):
     """Write `handoff.json` beside the card, recording the revision and the exact-byte digests, and return it."""
+    if alignment_required(card) and not card.with_name('alignment.md').is_file():
+        raise ValueError('Restore alignment.md before handoff')
     manifest = dict(schema=1, revision=handoff_revision(card),
                     files=[dict(path=path, sha256=sha) for path, sha in handoff_inventory(card).items()])
     state_files.write_atomic(Path(card).with_name(HANDOFF_NAME), json.dumps(manifest, indent=2) + '\n')
@@ -259,6 +272,8 @@ def verify_handoff(card):
                          and not HANDOFF_TRANSIENT.fullmatch(path.rpartition('/')[2])
                          and re.fullmatch('[0-9a-f]{64}', sha) for path, sha in recorded.items()))
         human_intent.validate_schema(manifest, 'handoff')
+        if alignment_required(card) and 'alignment.md' not in recorded:
+            valid = False
     except (TypeError, KeyError, ValueError):
         valid = False
     if not valid:
@@ -728,6 +743,93 @@ def research_head(root):
     raise ValueError('No Git target, next probe: restore the research checkout')
 
 
+def native_dependencies(root):
+    card = root/'autopilot.md'
+    board = card_fields(card).get('board', 'local')
+    if board == 'local':
+        return None
+    import research_pack
+    snapshot = research_pack.parse(os.environ.get('ZLOOP_NATIVE_BOARD', '{}'))
+    if not isinstance(snapshot, dict):
+        raise ValueError('Expected a refreshed tracker snapshot')
+    tickets = snapshot.get('tickets')
+    if (snapshot.get('board') != board or not isinstance(tickets, dict) or not tickets
+            or not all(name.strip() and isinstance(deps, list) and all(isinstance(d, str) and d in tickets for d in deps)
+                       for name,deps in tickets.items())):
+        raise ValueError('Refresh the named tracker and supply ZLOOP_NATIVE_BOARD with native IDs and predecessors')
+    return tickets
+
+
+def research(root, selected=(), *, tickets=None, cutting=None, head=None, visited=(), planning=False, phase=None):
+    import research_pack as pack
+
+    if root in visited:
+        raise ValueError(f'{root.name}: cyclic research dependency, check predecessor IDs')
+    if tickets is None:
+        tickets = native_dependencies(root)
+    local = tickets is None
+    if local:
+        tickets = {}
+        for path in (root/'issues').glob('*.md'):
+            fm = front_matter.parse(path.read_text()) or {}
+            if not front_matter.ticket_candidate(fm):
+                continue
+            name = fm.get('ticket')
+            if not name or name in tickets or not isinstance(fm.get('blocked_by'), list):
+                raise ValueError(f'Check ticket identity and dependencies at {path}')
+            tickets[name] = fm['blocked_by']
+    current = research_head(root)
+    manifest = root/HANDOFF_NAME
+    if manifest.exists() and alignment_required(root/CARD_NAME):
+        recorded = json.loads(manifest.read_bytes())['files']
+        pins = [f['sha256'] for f in recorded if f['path'] == 'alignment.md']
+        if pins != [state_files.digest((root/'alignment.md').read_bytes())]:
+            raise ValueError('Restore alignment.md from the trusted handoff or repack the changed mapping')
+    if head and head != current:
+        raise ValueError('Research target changed, reopen the affected decisions')
+    head = current
+    if phase == 'refine' and not tickets:
+        result = pack.check(root, head)
+        if any(o['state'] == 'ready' for o in result['outcomes']):
+            return result
+    if cutting is not None or planning:
+        for entry in pack.alignment((root/'alignment.md').read_text()).values():
+            for name in entry['tickets']:
+                tickets.setdefault(name, [])
+        if cutting is not None:
+            tickets[selected[0]] = cutting
+    if phase == 'pr':
+        selected = list(tickets)
+        result = pack.check(root, head)
+        blocked = [o for o in result['outcomes'] if o['state'] != 'ready']
+        if blocked:
+            raise ValueError(f'{blocked}: resolve blocking premises before pr')
+    if not selected and tickets:
+        errors = []
+        for name in tickets:
+            try:
+                return research(root, [name], tickets=None if local else tickets, head=head)
+            except ValueError as error:
+                errors.append(str(error))
+        raise ValueError('\n'.join(dict.fromkeys(errors)))
+    external = {}
+    pending = list(selected)
+    seen = set()
+    while local and pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for dep in tickets.get(name, []):
+            if dep in tickets:
+                pending.append(dep)
+            elif re.fullmatch(r'[a-z0-9-]+/[0-9]+', dep) and dep.split('/')[0] != root.name:
+                external[dep] = research(root.parent/dep.split('/')[0], [dep], visited=(*visited,root),
+                                         planning=planning or cutting is not None)
+                tickets[name] = [d for d in tickets[name] if d != dep]
+    return dict(pack.bind(root, head, tickets, selected), external=external)
+
+
 def reserve_recovery(card, identity, head, scope, probe):
     """Spend the owner event before returning permission for the exact probe."""
     import research_pack as pack
@@ -885,6 +987,8 @@ def phase(card, text, expected, *, attestation=None, authorize=False):
         target = {'phase': after.get('phase', '')}
         if text != previous and fields(previous, target) != text:
             raise ValueError('Phase update changed fields beyond its phase')
+        if target['phase'] in ('refine', 'dispatch', 'pr'):
+            research(card.parent, phase=target["phase"])
         source = {'kind': 'phase'}
         if attestation is not None:
             proof = human_intent.attested(attestation, card, 'phase-advance', f'rev-{expected:04d}')

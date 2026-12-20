@@ -18,3 +18,5 @@ conversation is ready and no `alignment.md` exists for it.
 
 `/zloop:align` stays available for a plan that needs it: unsettled goals, competing
 designs or a contract change the conversation did not decide.
+
+Reuse the chat decisions without another interview. [Check research](../../runtime/interview/research.md) before writing tickets. Investigate material gaps and continue independent outcomes.

@@ -280,6 +280,7 @@ class Gate(ServiceCase):
     def setUp(self):
         super().setUp()
         self.card = self.root / '.scratch' / 'authorized-run' / 'autopilot.md'
+        support.research_fixture(self.card.parent, [])
         support.run_card(self.card, mode='full', phase='align', confirmed='no',
                          **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
         self.record = self.card.with_name('authorizations.json')

@@ -114,3 +114,5 @@ Goal: every selected ticket accepted and integrated, or blocked with the attempt
    pending check, before processing queued notifications. For a gate expected to take over 15 minutes, report
    its milestones and ETA from the start and keep reporting them; never go silent. Persist authorization and scope changes with the board updates, and
    carry unresolved selected work through follow-ups. Once implementation is complete, continue into the handoff.
+
+Recheck [research](../../runtime/interview/research.md) at selection, claim, inline execution, guarded launch and acceptance. Refresh native IDs and dependencies directly. On drift replan. Hold running output unaccepted on reopening. Restore original paths and Git bindings or refreeze unchanged criteria and rerun.

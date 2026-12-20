@@ -491,6 +491,7 @@ class RuleContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             # An absolute card in a folder outside any repository: the verdict never depends on the checkout running it.
             path = Path(tmp).resolve() / '.scratch/run/autopilot.md'
+            support.research_fixture(path.parent, [])
             for value in ('dispatch', 'pr'):
                 with self.assertRaises(SystemExit):
                     card.phase(path, self.STATE.format(confirmed='2026-11-06 by rule "go"'), value)
@@ -552,6 +553,7 @@ class RuleContracts(unittest.TestCase):
         self.assertNotEqual(probed, unprobed)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / '.scratch/run/autopilot.md'
+            support.research_fixture(path.parent, [])
             for value in ('dispatch', 'pr'):
                 with self.assertRaises(SystemExit):
                     card.phase(path, unprobed, value)

@@ -32,6 +32,7 @@ class LocalDelivery(GateRepo):
         self.git('commit', '--allow-empty', '-m', 'base')
         self.base = self.git('rev-parse', 'HEAD')
         self.git('switch', '-c', 'feat/run')
+        support.research_fixture(self.work, ['run/01'])
         support.ticket_file(self.repo, 'run/01', worker='')
 
     def command(self, *args, code=0):
@@ -91,6 +92,7 @@ class LocalDelivery(GateRepo):
         reports.mkdir(exist_ok=True)
         (reports / '01.md').write_text(f'base: {self.base}\nbranch: feat/run\n## Implemented\n'
                                        f'- Commit: {head}\n- [x] add note\n')
+        support.research_fixture(self.work, ['run/01'])
         self.cli(*board, '--accept', 'run/01')
         self.cli(*board, '--set', 'run/01', 'status=done')
         target = json.loads(self.cli('review_target', 'feat/run', '--repo', self.repo, '--base', self.base, '--resolve'))
@@ -480,6 +482,7 @@ class LocalDelivery(GateRepo):
         reports.mkdir(exist_ok=True)
         (reports / '01.md').write_text(f'base: {self.base}\nbranch: feat/run\n## Implemented\n'
                                        f'- Commit: {head}\n- [x] add note\n')
+        support.research_fixture(self.work, ['run/01'])
         self.cli(*board, '--accept', 'run/01')
         self.cli(*board, '--set', 'run/01', 'status=done')
         target = json.loads(self.cli('review_target', 'feat/run', '--repo', self.repo, '--base', self.base, '--resolve'))

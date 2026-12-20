@@ -132,7 +132,7 @@ def ticket_files(issues):
             fields = front_matter.parse(path.read_text()) or {}
         except (OSError, ValueError):  # Unreadable, or not text: the board refuses it, so it is one.
             return True
-        return 'ticket' in fields or bool(set(fields) & next_tickets.TICKET_KEYS)
+        return front_matter.ticket_candidate(fields)
     return [path for path in issues.glob('*.md') if ticket(path)]
 
 
@@ -188,6 +188,11 @@ def phase(card, text, value):
                                                or publish_problem(card, state_fields(state[0])))
     if problem:
         sys.exit(problem)
+    if value in ('refine', 'dispatch', 'pr'):
+        try:
+            run_control.research(card.parent, phase=value)
+        except (OSError, ValueError) as error:
+            sys.exit(str(error))
     lines = state[0]
     if not re.search(r'^phase:', lines, re.M):  # A State that lost its line gets one.
         kept = lines.rstrip('\n')

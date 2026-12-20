@@ -63,6 +63,54 @@ def without_host_sessions(env=None):
             if key not in (*worker_lifecycle.SESSION_VARIABLES, 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN')}
 
 
+def research_fixture(root, tickets):
+    """Ready retained evidence for fixtures exercising independent board checks."""
+    import json
+    from test_research_pack import Pack, pack
+    repo = root.parent.parent if root.parent.name == '.scratch' else root
+    repo.mkdir(parents=True,exist_ok=True)
+    def git(*args):
+        return subprocess.run(['git','-C',str(repo),*args], capture_output=True, text=True)
+    if not (repo/'.git').exists():
+        git('init','-q').check_returncode()
+    if git('rev-parse','--verify','HEAD').returncode:
+        git('-c','user.name=t','-c','user.email=t@t','commit','--allow-empty','-qm','base').check_returncode()
+    import run_control
+    if root.parent.name == '.scratch' and git('show-ref','--verify','refs/heads/main').returncode:
+        git('branch','main','HEAD').check_returncode()
+    HEAD = run_control.research_head(root)
+    for old in (root/'reports/evidence/research/1').glob('*/evidence.json'):
+        if old.parent.name != HEAD:
+            old.unlink()
+
+
+    case = Pack()
+    case.root = root
+    case.head = HEAD
+    case.path = root/'reports/evidence/research/1'/HEAD
+    case.path.mkdir(parents=True, exist_ok=True)
+    case.ledger = root/'ledger.md'
+    if not case.ledger.exists() or 'D900' not in case.ledger.read_text():
+        case.choose('D900', 'A')
+    case.items = []
+    case.finding = dict(question='Can we export?', question_id='Q', mode='full', gaps=[],
+                        consumers=[dict(name='cli', coverage='all', evidence_ids=['A'])],
+                        facts=[dict(statement='works', evidence_ids=['A'])])
+    case.observe('A', 'works')
+    (root/'alignment.md').write_text(json.dumps(dict(outcome='export', decision_ids=['D900'], tickets=list(tickets))))
+    pack.render(root, HEAD)
+
+
+def block_research(root):
+    import research_pack as pack
+    head = json.loads((root/'reports/research.json').read_text())['head']
+    row = dict(id='Q99', question='Cost?', kind='unknown', source=dict(actor='agent', reference='probe'),
+               scope=['export'], question_id='Q', hinge_id='H', premise='supported',
+               reopen_if='change', material=True, impact='cost', probe='read', evidence_ids=[])
+    pack.append(root/'ledger.md', row)
+    pack.render(root, head)
+
+
 def ticket_file(repo, name, status='ready', *, blocked_by='', touches=None, devices='', worker=None, title=None,
                 extra='', blocker=None, accepted=True, path=None, skills=()):
     """A local ticket `name` ('slug/NN') under repo's `.scratch/slug/issues/` with the front matter the board reads,
@@ -179,7 +227,7 @@ def plugin_repository(base, name, ahead=2):
     import shutil
     repo, plugin = Path(base) / name, Path(base) / f'{name}-plugin'
     git(base, 'init', '-q', '-b', 'main', str(repo))
-    for folder in ('hooks', 'scripts'):
+    for folder in ('hooks', 'scripts', 'schemas'):
         shutil.copytree(ROOT / folder, repo / folder, ignore=shutil.ignore_patterns('__pycache__'))
     git(repo, 'add', '.')
     git(repo, 'commit', '-q', '-m', 'plugin')

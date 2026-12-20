@@ -30,10 +30,13 @@ class DispatchFixture:
         self.control = support.load_script('run_control.py')
         self.control.adopt(self.card, 'approved independent tasks; configured provider pool', allow_resume=True)
         self.dispatch = support.load_script('dispatch_state.py')
-        self.git('init', '-q')
+        self.git('init', '-q', '-b', 'main')
         with (self.repo / '.git/info/exclude').open('a') as excludes:
             excludes.write('\n.scratch/\n.worktrees/\n')
         self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base', '--allow-empty')
+        support.research_fixture(self.card.parent, ['run/01', 'run/02'])
+        support.ticket_file(self.repo, 'run/01', touches='a')
+        support.ticket_file(self.repo, 'run/02', touches='b')
         self.items = [self.item('a'), self.item('b')]
         self.proof = self.repo / 'capacity.txt'
         self.proof.write_text('native status reconciled: two free account slots; no other reservations\n')
@@ -50,7 +53,7 @@ class DispatchFixture:
         self.git('worktree', 'add', '-q', '--detach', str(worktree), 'HEAD')
         packet = self.repo / f'{name}.txt'
         route = self.repo / f'{name}.json'
-        complete = support.assignment_file(worktree, 'ticket', attempt=f'{name}/1').read_text()
+        complete = support.assignment_file(worktree, 'ticket', attempt=f'{name}/1').read_text().replace('ticket: fx/01', 'ticket: run/02' if name == 'b' else 'ticket: run/01')
         packet.write_text(f'assignment: {name}  attempt: {name}/1\ndispatch_card: {self.card}\n'
                           f'execution: {route}\n{complete}\nchange {name}.txt\n')
         execution = dict(host='pi', agent='builder', job='ticket', native_dispatch=True,
@@ -83,7 +86,7 @@ class DispatchFixture:
     def registration(self, item):
         name = item['assignment']
         return dict(kind='register', attempt=item['attempt'], assignment=name, repo=str(self.repo),
-                    worktree=item['worktree'], head='head-1', execution=item['execution'], runtime='pi',
+                    worktree=item['worktree'], head=self.git('rev-parse','HEAD'), execution=item['execution'], runtime='pi',
                     worker=f'worker-{name}', native_session=f'native-{name}', owned=True, packet=item['packet'])
 
 
@@ -104,6 +107,64 @@ class DispatchFixture:
 
 class ManagedDispatch(DispatchFixture, unittest.TestCase):
 
+    def test_native_board_is_read_again_under_guard(self):
+        url = 'https://tracker.example/run'
+        card = self.card
+        state = self.control.read(card)
+        before = state['card_text']
+        state['card_text'] = before.replace('board: local','board: '+url)
+        self.control.save(card,state,before)
+        for path in (card.parent/'issues').glob('*.md'):
+            path.unlink()
+        native = dict(board=url,tickets={'run/01':[],'run/02':[]})
+        with patch.dict(os.environ,ZLOOP_NATIVE_BOARD=json.dumps(native)):
+            self.plan()
+            self.check()
+            native['tickets']['run/01'].append('run/02')
+            os.environ['ZLOOP_NATIVE_BOARD'] = json.dumps(native)
+            with self.assertRaisesRegex(ValueError,'Research changed'):
+                self.check()
+
+    def test_workstream_ref_moves_without_main_checkout(self):
+        root = self.card.parent
+        base = self.git('rev-parse','HEAD')
+        self.control.research(root,['run/01'])
+        linked = self.repo/'.worktrees/run'
+        self.git('worktree','add','-qb','feat/run',str(linked),base)
+        self.git('-C',str(linked),'-c','user.name=t','-c','user.email=t@t',
+                 'commit','--allow-empty','-qm','workstream moves')
+        self.assertEqual(self.git('rev-parse','HEAD'),base)
+        self.assertEqual(self.control.research_head(root),self.git('rev-parse','feat/run'))
+        with self.assertRaisesRegex(ValueError,'finding'):
+            self.control.research(root,['run/01'])
+        self.git('branch','custom',base)
+        (root/'reports/spec-review.md').write_text('---\nworkstream_branch: custom\n---\n')
+        self.assertEqual(self.control.research_head(root),base)
+        self.control.research(root,['run/01'])
+
+    def test_metadata_and_target_drift(self):
+        import research_pack
+        root = self.card.parent
+        (root/'issues/note.md').write_text('---\ntitle: historical\n---\n')
+        self.plan()
+        path = next(root.glob('reports/evidence/*/*/*/evidence.json'))
+        data = json.loads(path.read_text())
+        data['environment']['platform'] = 'other'
+        path.write_text(json.dumps(data))
+        research_pack.render(root, data['head'])
+        with self.assertRaisesRegex(ValueError, 'Research changed'):
+            self.check()
+        self.git('-c','user.name=t','-c','user.email=t@t','commit','--allow-empty','-qm','new target')
+        with self.assertRaisesRegex(ValueError, 'finding'):
+            self.plan()
+
+    def test_research_drift_before_admission(self):
+        self.plan()
+        path = self.card.parent/'alignment.md'
+        path.write_text(path.read_text().replace('run/01','run/03'))
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            self.check()
+
     def test_a_writer_checkouts_common_directory_is_read_once_a_process(self):
         # Rule: a worktree root's Git common directory is read once a process, however many writers name it; a path
         # that is not a worktree root is refused each time it is asked.
@@ -123,7 +184,7 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         before = {str(p): p.read_bytes() for p in self.card.parent.rglob('*') if p.is_file()}
         status = self.dispatch.inspect(self.card)
         self.assertEqual(status['revision'], self.control.read(self.card)['revision'])
-        self.assertEqual(status['known_unfinished'], ['ticket:a', 'ticket:b'])
+        self.assertEqual(status['known_unfinished'], ['ticket:a', 'ticket:b', 'ticket:run/01', 'ticket:run/02'])
         self.assertEqual(status['batch']['launch'], ['a/1', 'b/1'])
         self.assertEqual(len(status['gaps']), 2)
         self.assertEqual(before, {str(p): p.read_bytes() for p in self.card.parent.rglob('*') if p.is_file()})
@@ -145,6 +206,7 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
     def frozen_ticket(self, verify=VERIFY, *, existing_test='tests/test_value.py', planned=True):
         """A local ticket naming `tests/test_value.py` and a new `tests/test_new.py`, committed at the base of worker
         a's worktree and then planned."""
+        support.ticket_file(self.repo, 'run/02', touches='b')
         ticket = support.ticket_file(self.repo, 'run/01')
         with ticket.open('a') as output:
             output.write('## Acceptance criteria\n- [ ] The product exposes its value.\n' + verify)
@@ -156,11 +218,12 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         (self.repo / 'product.py').write_text('value = 1\n')
         self.git('add', 'product.py', 'tests')
         self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'product base')
+        support.research_fixture(self.card.parent, ['run/01','run/02'])
         base = self.git('rev-parse', 'HEAD')
         item = self.items[0]
         subprocess.run(['git', '-C', item['worktree'], 'checkout', '-q', '--detach', base], check=True)
         packet, execution = Path(item['packet']), Path(item['execution'])
-        packet.write_text(packet.read_text().replace('ticket: fx/01', f'ticket: {ticket}'))
+        packet.write_text(packet.read_text().replace('ticket: run/01', f'ticket: {ticket}'))
         execution.write_text(json.dumps(self.dispatch.issue_route(
             self.card, self.repo, item['attempt'], packet, item['worktree'], json.loads(execution.read_text()), [])))
         item['assignment'] = 'run/01'
@@ -474,6 +537,20 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
             self.plan()
         self.assertEqual(location.read_bytes() if location.exists() else None, before)
 
+    def test_moved_and_retired_worktree_cannot_supply_a_freeze(self):
+        ticket, worktree, head = self.frozen_ticket()
+        moved = worktree.with_name('relocated')
+        self.git('worktree', 'move', str(worktree), str(moved))
+        self.assertNotEqual(self.freeze_verdict(head)[0], 0)
+        self.git('worktree', 'move', str(moved), str(worktree))
+        self.assertEqual(self.freeze_verdict(head), (0, []))
+        self.git('worktree', 'remove', '--force', str(worktree))
+        self.assertNotEqual(self.freeze_verdict(head)[0], 0)
+        self.git('worktree', 'add', '-q', '--detach', str(moved), head)
+        fresh = self.dispatch.acceptance_freeze.freeze(ticket, moved)
+        self.assertEqual(fresh['criteria'], self.dispatch.frozen(self.card, 'a/1')['criteria'])
+        self.assertEqual(self.dispatch.acceptance_freeze.freeze_problems(fresh, head), [])
+
     def test_freeze_reports_one_diagnostic_per_modified_test(self):
         _, worktree, _ = self.frozen_ticket(
             '      Verify (code): `pytest tests/test_value.py::ValueTest::test_old`\n'
@@ -487,14 +564,17 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
 
     def test_inspection_exposes_unplanned_board_work_without_creating_lifecycle_state(self):
         issues = self.card.parent / 'issues'
-        issues.mkdir()
+        issues.mkdir(exist_ok=True)
         (issues / '03-missing.md').write_text('---\nticket: missing\nstatus: todo\nblocked_by: []\ntouches: [api]\n---\n')
+        def reports():
+            return {p:p.read_bytes() for p in (self.card.parent/'reports').rglob('*') if p.is_file()}
+        before = reports()
         status = self.dispatch.inspect(self.card)
         self.assertIn('ticket:missing', status['known_unfinished'])
         self.assertIn('checked dispatch batch', status['gaps'][0])
         self.assertEqual(status['input_template']['capacity']['limit'], None)
         self.assertEqual(status['input_template']['assignments'], [])
-        self.assertFalse((self.card.parent / 'reports').exists())
+        self.assertEqual(reports(), before)
         self.control.transition(self.card, 'blocked', dict(kind='host', reference='capacity unavailable'),
                                 'temporary failure', 1, 'block-inspection')
         self.assertEqual(self.dispatch.inspect(self.card)['state']['terminal'], 'blocked')
@@ -609,14 +689,14 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
 
     def test_board_prerequisite_cannot_be_hidden_by_an_empty_dependency_list(self):
         issues = self.card.parent / 'issues'
-        issues.mkdir()
+        issues.mkdir(exist_ok=True)
         for number, item in enumerate(self.items, 1):
             ticket = f'run/{number:02}'
             item['ticket'] = ticket
-            (issues / f'{number:02}.md').write_text(f'---\nticket: {ticket}\nstatus: ready\n'
+            (issues / f'{number:02}-task.md').write_text(f'---\nticket: {ticket}\nstatus: ready\n'
                 f'blocked_by: [{"run/01" if number == 2 else ""}]\ntouches: [{item["assignment"]}]\n---\n')
             packet = Path(item['packet'])
-            packet.write_text(packet.read_text().replace('ticket: fx/01', f'ticket: {ticket}'))
+            packet.write_text(packet.read_text().replace('ticket: run/01', f'ticket: {ticket}'))
             execution = json.loads(Path(item['execution']).read_text())
             routed = self.dispatch.issue_route(self.card, self.repo, item['attempt'], packet,
                 Path(item['worktree']), execution, [])
@@ -769,6 +849,7 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
 
     def claimed_ticket(self, declare=True, claim='test_value.ValueTest.test_wanted', test_file=None, frozen_test=None,
                        verify=None):
+        support.ticket_file(self.repo, 'run/02', touches='b')
         ticket = support.ticket_file(self.repo, 'run/01')
         verification = verify or f'Run the value test{frozen_test and f" in `{frozen_test}`"}.'
         with ticket.open('a') as output:
@@ -786,13 +867,14 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
                                                  '    def test_old(self): self.assertEqual(1, 1)\n')
         self.git('add', '-A')
         self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'product base')
+        support.research_fixture(self.card.parent, ['run/01','run/02'])
         base = self.git('rev-parse', 'HEAD')
         item = self.items[0]
         worktree = Path(item['worktree'])
         (worktree / 'ticket-assignment.txt').rename(self.card.parent / 'fixture-assignment.txt')
         self.worktree_git(item, 'checkout', '--detach', base)
         execution, packet = Path(item['execution']), Path(item['packet'])
-        packet.write_text(packet.read_text().replace('ticket: fx/01', f'ticket: {ticket}'))
+        packet.write_text(packet.read_text().replace('ticket: run/01', f'ticket: {ticket}'))
         execution.write_text(json.dumps(self.dispatch.issue_route(
             self.card, self.repo, item['attempt'], packet, worktree, json.loads(execution.read_text()), [])))
         item['assignment'] = 'run/01'
@@ -897,6 +979,41 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         self.worktree_git(item, 'add', 'tests/test_old.py')
         request = self.fixed_result(item)
         self.assert_claim_refused(item, ticket, request, 'tests/test_old.py changed since dispatch')
+
+    def test_both_acceptance_writers_recheck_registered_research(self):
+        import research_pack
+        ticket, item, claim, base = self.claimed_ticket()
+        self.write_claimed_test(item)
+        red = self.phase_check(item,claim,'red')
+        request = self.fixed_result(item)
+        request['evidence'] += [red,self.phase_check(item,claim,'green'),self.revert_check(item,claim,base)]
+        root = self.card.parent
+        path = next(root.glob('reports/evidence/*/*/*/evidence.json'))
+        data = json.loads(path.read_text())
+        data['environment']['platform'] = 'changed'
+        path.write_text(json.dumps(data))
+        self.assertEqual(research_pack.render(root,base)['outcomes'][0]['state'],'ready')
+        board = self.collected_board(item,request)
+        lifecycle = self.lifecycle('record',dict(kind='accepted',attempt=item['attempt'],
+                                                 commit=request['head'],evidence=['review']))
+        for result in (board,lifecycle):
+            self.assertNotEqual(result.returncode,0,result.stdout)
+            self.assertIn('Research changed since registration',result.stderr)
+        self.assertNotIn('accepted:',ticket.read_text())
+
+    def test_new_receipts_after_restoring_relocated_worker(self):
+        ticket, item, claim, base = self.claimed_ticket()
+        worktree = Path(item['worktree'])
+        moved = worktree.with_name('relocated')
+        self.git('worktree','move',str(worktree),str(moved))
+        self.git('worktree','move',str(moved),str(worktree))
+        self.write_claimed_test(item)
+        red = self.phase_check(item,claim,'red')
+        request = self.fixed_result(item)
+        request['evidence'] += [red,self.phase_check(item,claim,'green'),self.revert_check(item,claim,base)]
+        accepted = self.collected_board(item,request)
+        self.assertEqual(accepted.returncode,0,accepted.stderr)
+        self.assertIn('accepted:',ticket.read_text())
 
     def test_managed_acceptance_pairs_an_unchanged_unittest_after_a_new_test_file_is_added(self):
         ticket, item, claim, base = self.claimed_ticket()
@@ -1185,16 +1302,16 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         self.assert_claim_refused(item, ticket, request, f'{claim}: missing red receipt')
 
     def test_board_acceptance_records_the_reason_for_the_returned_attempt(self):
+        support.ticket_file(self.repo, 'run/02', touches='b')
         ticket = support.ticket_file(self.repo, 'run/01')
         item = self.items[0]
         execution = Path(item['execution'])
         packet = Path(item['packet'])
-        packet.write_text(packet.read_text().replace('ticket: fx/01', 'ticket: run/01'))
         routed = self.dispatch.issue_route(self.card, self.repo, item['attempt'], packet, Path(item['worktree']),
                                           json.loads(execution.read_text()), [])
         execution.write_text(json.dumps(routed))
         self.plan()
-        wrong = self.lifecycle('record', self.registration(item))
+        wrong = self.lifecycle('record', dict(self.registration(item),head='head-1'))
         self.assertEqual(wrong.returncode, 2, wrong.stdout)
         self.assertIn('not the assigned base head-1', wrong.stderr)
         registration = self.lifecycle('record', dict(self.registration(item), head=self.worktree_git(item, 'rev-parse', 'HEAD')))
@@ -1296,7 +1413,7 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         with patch.dict('os.environ', CODEX_SESSION_ID='host-1'):
             for item in self.items:
                 life.record(db, dict(kind='register', attempt=item['attempt'], assignment=item['assignment'],
-                    repo=str(self.repo), worktree=item['worktree'], head='head-1', execution=item['execution'], runtime='pi',
+                    repo=str(self.repo), worktree=item['worktree'], head=self.git('rev-parse','HEAD'), execution=item['execution'], runtime='pi',
                     worker=f'worker-{item["assignment"]}', native_session=f'native-{item["assignment"]}',
                     owned=True, packet=item['packet']))
         return db
@@ -1417,7 +1534,7 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         self.plan()
         item = self.items[0]
         registration = dict(kind='register', attempt='a/1', assignment='a', repo=str(self.repo),
-            worktree=item['worktree'], head='head-1', execution=item['execution'], runtime='pi',
+            worktree=item['worktree'], head=self.git('rev-parse','HEAD'), execution=item['execution'], runtime='pi',
             worker='worker-a', native_session='native-a', owned=True, packet=item['packet'])
         original = Path(item['execution']).read_text()
         forged = json.loads(original)
@@ -1432,11 +1549,35 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         self.assertEqual(saved['dispatch_assignment']['touches'], ['a'])
         self.assertEqual(saved['dispatch_assignment']['assignment'], 'a')
 
+    def test_registered_replan_checks_original_scope(self):
+        db = self.registered()
+        support.block_research(self.card.parent)
+        self.plan(dict(self.request, assignments=[], launch=[], deferred={}))
+        with self.assertRaisesRegex(ValueError, 'Q99'):
+            self.check('b', db=db, admitted=True)
+
+    def test_blocked_worker_collects_but_cannot_accept(self):
+        self.plan()
+        self.hook.check_event(self.event())
+        item = self.items[0]
+        result = self.lifecycle('record', self.registration(item))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        request = self.completion(item)
+        support.block_research(self.card.parent)
+        collected = self.lifecycle('collect', request, '--attempt', 'a/1')
+        self.assertEqual(collected.returncode, 0, collected.stderr)
+        proof = dict(commit=request['head'], evidence=['review'])
+        for data in (dict(kind='accepted', **proof), dict(kind='closed', evidence=['ended'],
+                                                        acceptance=dict(decision='accepted', **proof))):
+            result = self.lifecycle('record', dict(data,attempt='a/1'))
+            self.assertIn('Q99', result.stderr)
+
     def test_registered_pending_work_can_continue_after_a_completion_recheck(self):
         import worker_lifecycle as life
         db = self.registered()
         finished = life.get(db, 'a/1')
         finished['result'] = dict(status='completed')
+        support.ticket_file(self.repo,'run/01',status='done')
         with db:
             life.save(db, finished)
         request = dict(self.request, assignments=[], launch=[], deferred={})

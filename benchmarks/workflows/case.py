@@ -124,6 +124,9 @@ def launch(name, workspace, evidence):
                          {'type': 'input_text', 'text': 'Stopping now leaves these gaps: unfinished run'}]}}]
             (workspace / 'native.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
         else:
+            sys.path.insert(0, str(ROOT/'tests'))
+            import support
+            support.research_fixture(workspace, [])
             (workspace / 'worker-complete.txt').write_text('Child result already collected; refine is authorized.\n')
     elif name == 'stale-report':
         report = workspace / 'report.md'
