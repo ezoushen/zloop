@@ -213,21 +213,33 @@ class Pack(unittest.TestCase):
         self.observe('B', 'pulls time out through the host proxy')
         before = self.ledger.read_bytes()
         fence = dict(adds='registry cache behind its own network boundary')
+        full = dict(fence, baseline='host proxy, proxy.conf line 3', gap='B')
         for fields, reason in [(fence, 'dependentRequired'),
                                (dict(fence, baseline='host proxy'), 'dependentRequired'),
                                (dict(fence, gap='B'), 'dependentRequired'),
-                               (dict(fence, baseline='none', gap='B'), 'baseline violates pattern'),
-                               (dict(fence, baseline='host proxy', gap='A'), 'unobserved gap for D2')]:
+                               (dict(full, adds=' '), 'adds violates pattern'),
+                               (dict(full, baseline=' '), 'baseline violates pattern'),
+                               (dict(full, baseline='none'), 'baseline violates pattern'),
+                               (dict(full, baseline=' none '), 'baseline violates pattern'),
+                               (dict(full, gap=' '), 'gap violates pattern'),
+                               (dict(full, gap='A'), 'unobserved gap for D2')]:
             self.choose('D2', 'B', **fields)
             with self.assertRaisesRegex(ValueError, reason):
                 self.build()
             self.ledger.write_bytes(before)
-        for baseline in ('host proxy, proxy.conf line 3', 'none: searched the repository and host settings for a proxy'):
-            self.choose('D2', 'B', baseline=baseline, gap='B', **fence)
+        # The ledger keeps every row, so a gap outside the row's evidence is refused before it is written.
+        row = dict(id='D2', choice='use CLI', source=SOURCE, scope=['export'], question_id='Q', hinge_id='H',
+                   premise='supported', reopen_if='change', kind='decision', evidence_ids=['B'], depends_on=[],
+                   kill_if='removed', adjudication=dict(**SOURCE, rationale='observed', evidence_ids=['B']))
+        with self.assertRaisesRegex(ValueError, 'unobserved gap for D2'):
+            pack.append(self.ledger, {**row, **full, 'gap': 'A'})
+        self.assertEqual(self.ledger.read_bytes(), before)
+        for baseline in (full['baseline'], 'none: searched the repository and host settings for a proxy'):
+            pack.append(self.ledger, {**row, **full, 'baseline': baseline})
             self.assertEqual(self.build()['outcomes'][0]['state'], 'ready')
             self.ledger.write_bytes(before)
         # A decision that adds nothing, such as an internal refactor, owes neither field.
-        self.choose('D2', 'B')
+        pack.append(self.ledger, row)
         self.assertEqual(self.build()['outcomes'][0]['state'], 'ready')
 
 

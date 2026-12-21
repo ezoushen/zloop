@@ -18,17 +18,15 @@ A decision that adds an external tool, component or service, or a custom securit
 or network boundary, sets `adds` to what it adds. The script then refuses the row without:
 
 - `baseline`: what already does the job in the repository, host or network layer,
-  else the mainstream practice with its primary source. `none` needs the one-line
-  query that found nothing.
+  else the mainstream practice, either one cited to its primary source. `none`
+  needs the one-line query that found nothing.
 - `gap`: the ID, among the row's evidence, of the observation showing the baseline
   fails an accepted requirement. Without one the baseline is the choice.
 
 An internal refactor or other change that adds none of these sets no such field.
-Before adopting the row, have a second model judge it from the goal, the current
-environment and the proposed HOW alone, without the author's rationale. A premise
-about the target environment that the choice rests on needs execution evidence from
-that environment. Until then record it as a material assumption whose `probe` is the
-preflight: its dependents wait and other work continues.
+Only when the choice departs from its baseline or adds a boundary, have a second
+model judge it before adoption from the goal, the current environment and the
+proposed HOW alone, without the author's rationale.
 
 ## Evidence recovery
 

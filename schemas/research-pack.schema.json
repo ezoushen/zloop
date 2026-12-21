@@ -111,7 +111,7 @@
         "supersedes": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
         "why_changed": {"type": "string", "pattern": "\\S"},
         "adds": {"type": "string", "pattern": "\\S"},
-        "baseline": {"type": "string", "pattern": "^(?![Nn][Oo][Nn][Ee]\\W*$).*\\S"},
+        "baseline": {"type": "string", "pattern": "^(?!\\s*[Nn][Oo][Nn][Ee]\\W*$).*\\S"},
         "gap": {"type": "string", "pattern": "\\S"},
         "adjudication": {
           "type": "object",
