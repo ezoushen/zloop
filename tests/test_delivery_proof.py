@@ -37,10 +37,10 @@ class Delivery(unittest.TestCase):
         self.case = case
         self.render()
 
-    def render(self):
+    def render(self, code=0):
         self.case.save()
         self.case.approve()
-        self.assertEqual(v.run('render',self.root,self.c.head),0)
+        self.assertEqual(v.run('render',self.root,self.c.head),code)
 
     def view(self, phase='publication', owner=False):
         return v.delivery(self.root,self.c.head,phase,owner)
@@ -73,6 +73,54 @@ class Delivery(unittest.TestCase):
                     self.assertEqual(self.card.read_text(),original)
                 finally:
                     report.write_bytes(saved)
+
+    def add_passing_source(self, source):
+        c = self.c
+        path = self.root/'different.md'
+        path.write_text(c.ticket.read_text().replace('loads','different'))
+        c.source = dict(source,path=path.name,criteria=v.check_receipts.criteria(path)['criteria'])
+        self.assertNotEqual(c.source['criteria'],source['criteria'])
+        c.scope['sources'].append(c.source)
+        c.add_attempt('3','loaded')
+        support.research_fixture(c.root,['T1'])
+        c.scope['sources'].sort(key=v.canonical)
+        c.freeze()
+
+    def test_conflicting_remote_criteria(self):
+        self.complete()
+        c = self.c
+        source = c.scope['sources'][0]
+        self.add_passing_source(source)
+        for reverse in (False, True):
+            c.scope['sources'].sort(key=v.canonical,reverse=reverse)
+            self.render(code=1)
+            report = json.loads((self.reports/'verification.json').read_bytes())
+            self.assertEqual([claim['verdict'] for claim in report['claims']], [v.PASS]*3)
+            for digest in (source['criteria'],c.source['criteria']):
+                snapshot = dict(self.snapshot,criteria={'T1':digest})
+                for phase in ('publication','completion'):
+                    with self.subTest(reverse=reverse,digest=digest,phase=phase), patch.dict(
+                            'os.environ', ZLOOP_NATIVE_BOARD=json.dumps(snapshot)):
+                        result = self.view(phase)
+                        problem = run_control.delivery_problem(self.card,completion=phase=='completion')
+                        self.assertFalse(result['ok'])
+                        self.assertTrue(problem)
+                        self.assertIn('G1 Conflicting remote ticket criteria',result['gaps'])
+
+    def test_workstream_sources_can_share_a_slug(self):
+        self.complete()
+        self.add_passing_source(dict(self.c.source,kind='project'))
+        self.render()
+        self.assertIsNone(run_control.delivery_problem(self.card,completion=True))
+
+    def test_board_reports_missing_independent_binding(self):
+        self.complete()
+        (self.reports/'review.json').unlink()
+        result = support.run_cli(support.script('next_tickets.py'),'--repo',str(self.root.parents[1]),
+                                 'fx','--delivery','--completion')
+        self.assertEqual(result.returncode,1)
+        self.assertIn('G1 Missing independent review or E2E binding',result.stderr)
+        self.assertNotIn(str(self.root),result.stderr)
 
     def test_reject_malformed_tracker_completion(self):
         self.complete()

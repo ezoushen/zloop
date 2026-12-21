@@ -492,7 +492,9 @@ def unfinished_runs(root, session, named, *, nested=False):
             if owned or owns_run(session, view, path):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
                 local = script('state_files').local_probe(saved or view, path)
-                gap_type = Required if local or (owned and not saved.get('terminal')) else Unchecked
+                invalid_access = (isinstance(error, control_api.state_files.InvalidReportAccess)
+                                  and view.get('terminal') not in life.PAUSED)
+                gap_type = Required if local or invalid_access or (owned and not saved.get('terminal')) else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))
             continue
         state = state_fields(control['card_text']) if control else life.card_state(path)

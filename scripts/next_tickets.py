@@ -369,7 +369,7 @@ def delivery_problems(slug, *, local_evidence=None, phase='completion'):
         gaps = json.loads(checked.stdout)['gaps']
         if isinstance(gaps, list):
             reasons = [gap for gap in gaps if isinstance(gap, str) and re.fullmatch(
-                r'(?:[GX][0-9]+ )?[A-Za-z][A-Za-z ,_-]*', gap)]
+                r'(?:[GX][0-9]+ )?[A-Za-z][A-Za-z0-9 ,_-]*', gap)]
             if reasons:
                 return [failure + ': ' + '; '.join(reasons)]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
