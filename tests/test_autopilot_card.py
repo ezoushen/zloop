@@ -1064,6 +1064,10 @@ class Phase(unittest.TestCase):
                     self.assertEqual((result.returncode, result.stderr.strip()), (1, refusal))
                     self.assertEqual(self.card.read_text(), before)
                 result, before = phase(value, card_with(OK_PROBE), managed)
+                if value == 'pr':
+                    self.assertIn('delivery verification failed',result.stderr)
+                    self.assertEqual(self.card.read_text(),before)
+                    continue
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.card.read_text(), before.replace('phase: refine\n', f'phase: {value}\n'))
 
@@ -1089,7 +1093,7 @@ class Phase(unittest.TestCase):
         self.assertEqual(subprocess.run([sys.executable, '-B', str(COMMAND), 'phase', str(self.card), 'dispatch'],
                                         capture_output=True, text=True, timeout=30).returncode, 0)
 
-    def test_an_assume_card_moves_to_dispatch_and_pr_with_more_than_two_tickets(self):
+    def test_an_assume_card_with_three_tickets_still_needs_pr_proof(self):
         # Rule: the user's flag, not the size of the work, chose the assume path, so neither the direct path's ticket
         # cap nor the refusal of a full card confirmed by rule applies to it.
         self.card.parent.mkdir(exist_ok=True)
@@ -1101,6 +1105,10 @@ class Phase(unittest.TestCase):
             with self.subTest(phase=phase):
                 result = subprocess.run([sys.executable, '-B', str(COMMAND), 'phase', str(self.card), phase],
                                         capture_output=True, text=True, timeout=30)
+                if phase == 'pr':
+                    self.assertIn('delivery verification failed', result.stderr)
+                    self.assertIn('phase: dispatch', self.card.read_text())
+                    continue
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f'\nphase: {phase}\n', self.card.read_text())
 
@@ -1132,7 +1140,7 @@ class Phase(unittest.TestCase):
         self.assertIn('\nphase: dispatch\n', self.card.read_text())
         # The user's own confirmation, recorded by the command, clears it.
         self.human_confirm('ok')
-        self.assertEqual(run('phase', 'pr').returncode, 0)
+        self.assertIn('delivery verification failed', run('phase', 'pr').stderr)
 
     def test_a_full_card_the_user_confirmed_in_words_that_say_by_rule_is_not_taken_for_a_confirmation_by_rule(self):
         # Rule: only the form `confirm` writes for a direct card is a confirmation by rule; the user's own words

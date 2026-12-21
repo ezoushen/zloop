@@ -193,6 +193,8 @@ def phase(card, text, value):
             run_control.research(card.parent, phase=value)
         except (OSError, ValueError) as error:
             sys.exit(str(error))
+    if value == 'pr' and (problem := run_control.delivery_problem(card)):
+        sys.exit(problem)
     lines = state[0]
     if not re.search(r'^phase:', lines, re.M):  # A State that lost its line gets one.
         kept = lines.rstrip('\n')

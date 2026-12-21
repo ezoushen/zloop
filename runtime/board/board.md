@@ -136,8 +136,22 @@ the reviewed head must instead be an ancestor of the current `main`, which keeps
 later commits on `main` are not covered by that evidence. Verify
 `review_base` resolves and its unique merge base with that head equals
 `review_diff_base`; inspect coverage, accepted decisions and actual check/artifact
-evidence. Missing or stale evidence fails the gate. Remote dispatch performs these
-Git/report checks directly; it never creates local tickets to call `--delivery`.
+evidence. Missing or stale evidence fails the gate. For either board run
+`next_tickets.py --repo <repo> <slug> --delivery` immediately before each
+publication. Add `--completion` for terminal states, including local delivery.
+Refresh the named tracker in `ZLOOP_NATIVE_BOARD` with its dependency map,
+`criteria` mapping native IDs to acceptance digests and `done` listing completed IDs.
+Keep native criteria in frozen sources without creating local tickets.
+Freeze required hosted results as completion rows for PR delivery. Retain
+the observed checks on the published SHA. Only a local route can omit them.
+
+Recheck all selected decisions and predecessors. Pin `research_sha256` to the
+PR research binding's sha256, or the canonical digest of the whole binding
+when it includes external dependencies. Render both reports at the reviewed
+head for each phase. Restore the original freeze, receipt paths and Git
+records after transfer or rerun. A missing file, changed dependency or
+reopened premise blocks delivery even with a fresh report.
+
 Snapshot-based check evidence can validate that final head only after the host
 records [relevant-input equivalence](../checks/plan.md#identify-executed-inputs),
 retaining the original execution snapshot and artifacts. Setting `e2e_head` alone

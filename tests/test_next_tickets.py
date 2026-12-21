@@ -247,7 +247,7 @@ class PerformanceContract(unittest.TestCase):
                                 'live delivery': calls('fx', '--delivery', refused=True)}
                 git('update-ref', 'refs/remotes/origin/main', head)
                 git('branch', '-D', 'feat/fx')
-                spent[count]['finished delivery'] = calls('fx', '--delivery')
+                spent[count]['finished delivery'] = calls('fx', '--delivery', refused=True)
         self.assertEqual(spent, {3: budget, 12: budget})
 
 
@@ -2619,7 +2619,7 @@ if {first!r} in sys.argv:
         profile.write_text('# Crew\n- fxtra: builder\n')
         self.assertIn('.scratch/crew.md', self.cli('fx', '--delivery', code=1).stderr)
         profile.write_text('# Crew\n- fx: builder\n')
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_delivery_requires_the_dispatch_reports_candidate_adr_section(self):
         # Rule: a workstream delivers only once its dispatch report lists its candidate ADRs.
@@ -2637,7 +2637,7 @@ if {first!r} in sys.argv:
         (self.root / dispatch).write_text('# fx dispatch\n\n## Workers\n\n- review/fx/1\n')
         self.assertIn(f'{dispatch} {expected}', self.cli('fx', '--delivery', code=1).stderr)
         (self.root / dispatch).write_text('# fx dispatch\n\n## Candidate ADRs\n\nNone: nothing outlives the fix.\n')
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_a_candidate_adr_section_without_candidates_needs_its_reason(self):
         # Rule: a list with no candidate counts only as `None: <reason>`; the reason is the judgement the step asks
@@ -2656,7 +2656,7 @@ if {first!r} in sys.argv:
                      '- None — a one-line fix nobody builds on.'):
             with self.subTest(body=body):
                 self.deliver('fx', 'feat/fx', start, head, adrs=body)
-                self.cli('fx', '--delivery')
+                self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_each_candidate_adr_names_the_ledger_row_it_comes_from(self):
         # Rule: a candidate counts only when its line names the ID of a row in the workstream's ledger, the decision it
@@ -2683,7 +2683,7 @@ if {first!r} in sys.argv:
                      '- A2: the sandbox\n\n## Workers\n\n- review/fx/1'):
             with self.subTest(body=body, ledger=True):
                 self.deliver('fx', 'feat/fx', start, head, adrs=body)
-                self.cli('fx', '--delivery')
+                self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
         for body, entry in (('- the sandbox decision', 'the sandbox decision'), ('- A9: not a row', 'A9: not a row'),
                             ('- U12: a longer ID than a row', 'U12: a longer ID than a row'),
                             ('- #: the header row', '#: the header row'), ('- ---: a separator', '---: a separator'),
@@ -2704,7 +2704,7 @@ if {first!r} in sys.argv:
         self.assertIn('Setup', refused)
         support.collected_attempt(self.root, 'fx', 'readiness/fx', self.root / '.scratch/fx/reports/spec-review.md',
                                   job='readiness', head=start)
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_delivery_without_autofix_needs_no_readiness_attempt(self):
         self.write_ticket('fx/01', 'done')
@@ -2712,7 +2712,7 @@ if {first!r} in sys.argv:
         self.git('checkout', '-b', 'feat/fx')
         head = self.commit('reviewed work')
         self.deliver('fx', 'feat/fx', start, head, readiness=False)
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_delivery_requires_the_named_review_attempt_to_be_a_diff_review(self):
         self.write_ticket('fx/01', 'done')
@@ -2733,20 +2733,20 @@ if {first!r} in sys.argv:
         start = self.commit('start')
         head = self.commit('ticket work on main')
         review, evidence = self.deliver('onmain', 'main', start, head)
-        self.cli('onmain', '--delivery')
+        self.assertIn('verification failed', self.cli('onmain', '--delivery', code=1).stderr)
         assert self.ready_names('later') == ['later/01', 'later/02']
         self.git('branch', 'feat/later', start)
         self.deliver('later', 'main', start, start)
         self.commit('later/01 lands on main')
-        self.cli('onmain', '--delivery')
+        self.assertIn('verification failed', self.cli('onmain', '--delivery', code=1).stderr)
         assert self.ready_names('later') == ['later/01', 'later/02']
         # A report naming no branch, or one that is no branch, records its branch deleted with every reviewed head in
-        # main: finished, so --delivery passes as the stop check does; it still releases no dependent.
+        # main. Historical ancestry alone cannot release a dependent or prove current delivery.
         review.write_text(evidence.replace('workstream_branch: main\n', ''))
-        self.cli('onmain', '--delivery')
+        self.assertIn('not an existing branch', self.cli('onmain', '--delivery', code=1).stderr)
         assert self.ready_names('later') == []
         review.write_text(evidence.replace('workstream_branch: main', 'workstream_branch: main~1'))
-        self.cli('onmain', '--delivery')
+        self.assertIn('not an existing branch', self.cli('onmain', '--delivery', code=1).stderr)
         review.write_text(evidence)
         later_review, later_evidence = self.deliver('later', 'main', start, start)
         later_review.write_text(later_evidence.replace('workstream_branch: main', 'workstream_branch: main~1'))
@@ -2861,7 +2861,7 @@ if {first!r} in sys.argv:
         support.collected_attempt(self.root, 'fx', 'review/fx/2', reviewer, job='diff-review', head=head)
         support.collected_attempt(self.root, 'fx', 'e2e/fx/2', verifier, job='e2e-gate', head=head)
         review.write_text(evidence.replace('review/fx/1', 'review/fx/2').replace('e2e/fx/1', 'e2e/fx/2'))
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
         reviewer.write_text(evidence.replace(f'review_head: {head}', f'review_head: {start}'))
         refused = self.cli('fx', '--delivery', code=1).stderr
         assert refused == f'fx: review_by: review/fx/2 report now says review_head: {start}, not {head}\n', refused
@@ -2878,7 +2878,7 @@ if {first!r} in sys.argv:
         support.collected_attempt(self.root, 'fx', 'review/fx/axis-2', split, job='diff-review', head=head)
         review.write_text(evidence.replace('review_by: review/fx/1', 'review_by: [review/fx/2, review/fx/axis-2]')
                           .replace('e2e/fx/1', 'e2e/fx/2'))
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_a_review_by_written_as_a_block_list_names_each_attempt_in_it(self):
         self.write_ticket('fx/01', 'done')
@@ -2896,7 +2896,7 @@ if {first!r} in sys.argv:
         angle.write_text(evidence)
         support.collected_attempt(self.root, 'fx', 'review/fx/angle-2', angle, job='diff-review', head=head)
         review.write_text(evidence.replace('review_by: review/fx/1', 'review_by:\n  - review/fx/1\n  - review/fx/angle-2'))
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_e2e_the_orchestrator_ran_itself_counts_only_as_passing_checks_at_the_head(self):
         self.write_ticket('fx/01', 'done')
@@ -2919,9 +2919,9 @@ if {first!r} in sys.argv:
         review, evidence = self.deliver('fx', 'feat/fx', start, head)
         run_by = evidence.replace('e2e_by: e2e/fx/1', f'e2e_by: [{suite}, {lint}]')
         review.write_text(evidence.replace('e2e_by: e2e/fx/1', f'e2e_by: {lint}'))
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
         review.write_text(run_by)
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
         review.write_text(run_by.replace(str(lint), str(failing)))
         assert self.cli('fx', '--delivery', code=1).stderr == f'fx: e2e_by: {failing} exited 4\n'
         review.write_text(run_by.replace(str(lint), str(earlier)))
@@ -2942,13 +2942,11 @@ if {first!r} in sys.argv:
         self.git('switch', '-q', 'main')
         self.deliver('fx', 'feat/fx', start, head)
         refused = self.cli('fx', '--delivery', code=1).stderr
-        assert refused == 'fx: tickets not done: fx/02 (implementing), fx/03 (blocked)\n', refused
+        self.assertIn('fx: tickets not done: fx/02 (implementing), fx/03 (blocked)\n',refused)
 
-    def test_delivery_of_a_finished_workstream_passes_as_the_stop_check_does(self):
-        # Rule: --delivery judges a workstream with the shared undelivered reader, so one finished (branch deleted,
-        # reviewed heads in main) passes instead of failing on the branch it no longer has.
+    def test_delivery_requires_live_proof_even_after_branch_deletion(self):
         self.merged_on_remote('fx')
-        self.cli('fx', '--delivery')
+        self.assertIn('not an existing branch', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_delivery_without_a_slug_includes_workstreams_with_only_refused_files(self):
         path = self.root.resolve() / '.scratch/broken/issues/01-bad.md'
@@ -2969,7 +2967,7 @@ if {first!r} in sys.argv:
         head = self.commit('reviewed work')
         self.git('switch', '-q', 'main')
         self.deliver('fx', 'feat/fx', start, head)
-        self.cli('fx', '--delivery')
+        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
         refused = self.cli('broken', '--delivery', code=1).stderr
         assert refused.startswith('broken: it cannot be checked: '), refused
         assert 'status done with no acceptance' in self.cli('other', '--delivery', code=1).stderr

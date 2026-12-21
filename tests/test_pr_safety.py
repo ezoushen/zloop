@@ -494,9 +494,11 @@ print(json.dumps(reply))
     def test_managed_takeover_does_not_change_delivery_or_grant_without_required_checks(self):
         card = support.run_card(self.root / 'autopilot.md', phase='pr', **{'intent-thread': 'host-1'})
         self.assertEqual(self.run_cli('run_control.py', 'adopt', str(card), '--source', 'confirmed').returncode, 0)
-        self.assertEqual(self.run_cli('run_control.py', 'end', str(card), '--source', 'delivery proof',
-                                      '--terminal', 'delivered', '--reason', 'delivered',
-                                      '--expect', '1', '--request-id', 'delivered').returncode, 0)
+        from unittest.mock import patch
+        import run_control
+        with patch.object(run_control,'delivery_problem',return_value=None):
+            run_control.transition(card,'delivered',dict(kind='host',reference='delivery proof'),
+                                   'delivered',1,'delivered')
         before = card.read_bytes()
         result = self.approve_resume(card, 2)
         self.assertEqual((result.returncode, result.stderr.strip()),

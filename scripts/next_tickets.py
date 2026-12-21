@@ -239,11 +239,11 @@ def cycles(graph):
     return found
 
 
-def undelivered(slug, board=None, *, local_evidence=None):
+def undelivered(slug, board=None, *, local_evidence=None, phase='completion'):
     """What keeps workstream `slug` from delivered, [] when nothing does: its own problems on the board's check, its
-    tickets not done, and the evidence `--delivery` judges, unless it finished (its branch deleted after the merge, its
-    reviewed heads in main). With local_evidence, even a finished workstream needs a live branch and matching
-    evidence. `board` is `judged()` when the caller has it."""
+    tickets not done, and the current evidence `--delivery` judges. `board` is `judged()` when the caller has it."""
+    if run_control.card_fields(ISSUES/slug/'autopilot.md').get('board','local') != 'local':
+        return delivery_problems(slug, local_evidence=local_evidence, phase=phase)
     tickets, refused, found = board or judged()
     if bearing(refused, slug):
         return [f"it cannot be checked: {text}" for text in bearing(refused, slug)]
@@ -254,9 +254,8 @@ def undelivered(slug, board=None, *, local_evidence=None):
     undone = [f"{name} ({fm.get('status')})" for name, fm in tickets.items()
               if spec_of(name) == slug and fm.get('status') != 'done']
     problems += [f"tickets not done: {', '.join(undone)}"] if undone else []
-    # A local completion must verify a live branch, even if its commits are already on main.
-    if local_evidence is not None or not finished(slug):
-        problems += delivery_problems(slug, local_evidence=local_evidence)
+    if not problems or undone:
+        problems += delivery_problems(slug, local_evidence=local_evidence, phase=phase)
     return problems
 
 
@@ -333,7 +332,7 @@ def workstream_branch(slug):
 
 
 def delivery_evidence(slug):
-    return not delivery_problems(slug)
+    return not structural_problems(slug)
 
 
 def finished(slug):
@@ -355,7 +354,30 @@ def merged(sha):
     return found.returncode == 0 and bool(mains & set(found.stdout.split()))
 
 
-def delivery_problems(slug, *, local_evidence=None):
+def delivery_problems(slug, *, local_evidence=None, phase='completion'):
+    problems = structural_problems(slug, local_evidence=local_evidence)
+    if problems:
+        return problems
+    head = review_front_matter(slug)['review_head']
+    failure = f'verification failed for {phase} at {head}'
+    try:
+        checked = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('verification.py')),
+                                  phase, '--root', str(ISSUES/slug), '--head', head],
+                                 capture_output=True, text=True, timeout=45)
+        if checked.returncode == 0:
+            return []
+        gaps = json.loads(checked.stdout)['gaps']
+        if isinstance(gaps, list):
+            reasons = [gap for gap in gaps if isinstance(gap, str) and re.fullmatch(
+                r'(?:[GX][0-9]+ )?[A-Za-z][A-Za-z ,_-]*', gap)]
+            if reasons:
+                return [failure + ': ' + '; '.join(reasons)]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        pass
+    return [failure]
+
+
+def structural_problems(slug, *, local_evidence=None):
     """Structural delivery gate: each recorded field that fails it, [] when none does. The orchestrator must also
     judge the recorded evidence.
 
@@ -1559,6 +1581,7 @@ def run(argv):
     actions.add_argument("--board", action="store_true")
     actions.add_argument("--accept", metavar="TICKET")
     actions.add_argument("--can-verify", metavar="TICKET")
+    parser.add_argument('--completion', action='store_true', help='include hosted results at delivery')
     parser.add_argument("--local-evidence", help="bind --delivery to this local terminal's branch, SHA and result")
     actions.add_argument("--delivery", action="store_true", help="require done tickets and current review/E2E evidence")
     actions.add_argument("--set", nargs="+", metavar=("TICKET", "ASSIGNMENT"))
@@ -1627,7 +1650,8 @@ def run(argv):
         if not slugs:
             parser.error(f"no tickets in requested scope under {ISSUES}")
         bad = [f'{slug}: {problem}' for slug in slugs for problem in
-               undelivered(slug, board, local_evidence=args.local_evidence)]
+               undelivered(slug, board, local_evidence=args.local_evidence,
+                           phase='completion' if args.completion or args.local_evidence is not None else 'publication')]
         if bad:
             sys.exit('\n'.join(bad))
         print('delivery evidence matches selected workstream heads; inspect the recorded artifacts')

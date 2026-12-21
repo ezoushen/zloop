@@ -495,8 +495,12 @@ class RuleContracts(unittest.TestCase):
             for value in ('dispatch', 'pr'):
                 with self.assertRaises(SystemExit):
                     card.phase(path, self.STATE.format(confirmed='2026-11-06 by rule "go"'), value)
-                self.assertIn(f'\nphase: {value}\n',
-                              card.phase(path, self.STATE.format(confirmed='2026-11-06 "go"'), value))
+                confirmed = self.STATE.format(confirmed='2026-11-06 "go"')
+                if value == 'pr':
+                    with self.assertRaisesRegex(SystemExit,'delivery verification failed'):
+                        card.phase(path,confirmed,value)
+                else:
+                    self.assertIn(f'\nphase: {value}\n',card.phase(path,confirmed,value))
         # Rule: a relayed confirmation delivers PR-only and cannot authorize auto-merge.
         self.assertEqual(support.rule_owners('board.relayed-card-delivers-pr-only'),
                          [(ROOT / 'runtime/board/approval-path.md', None)])
@@ -557,7 +561,11 @@ class RuleContracts(unittest.TestCase):
             for value in ('dispatch', 'pr'):
                 with self.assertRaises(SystemExit):
                     card.phase(path, unprobed, value)
-                self.assertIn(f'\nphase: {value}\n', card.phase(path, probed, value))
+                if value == 'pr':
+                    with self.assertRaisesRegex(SystemExit,'delivery verification failed'):
+                        card.phase(path,probed,value)
+                else:
+                    self.assertIn(f'\nphase: {value}\n', card.phase(path, probed, value))
 
 
 if __name__ == '__main__':

@@ -45,7 +45,11 @@ headline is the goal and the most consequential current fact. Then cover:
 
 - What is complete, with its meaningful result.
 - What is running now, what comes next and what remains outside this batch.
-- Review and verification status, separating passed checks from gaps or failures.
+- Review status and the read-only result of
+  `verification.py publication --owner --root "$workstream" --head "$head"`
+  (use `completion` for delivered work). Show verdict, head, gaps and the
+  returned reviewer or owner file link. On failure name the missing proof
+  without refreshing files or claiming delivery.
 - Blockers and decisions that actually need the user, with a recommendation and
   consequence. Say when no user decision is needed.
 

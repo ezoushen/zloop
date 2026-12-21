@@ -149,6 +149,13 @@ rules the script can't:
 - merge risk and rollback are stated;
 - the Summary answers the four questions.
 
+Show the verification verdict, full head, gap IDs, HTML SHA-256 and availability.
+Include only the returned reviewer link. For separately authorized sharing,
+the host supplies `ZLOOP_REVIEWER_URL` and `ZLOOP_REVIEWER_SHA256` for the
+approved snapshot. Probe as the intended reviewer. Require a direct HTTPS
+response with identical bytes. Otherwise report owner-only access and omit
+private paths. Never upload the report implicitly.
+
 ## Watch the required checks
 
 Watch the required checks for each pushed SHA. When the repository configures

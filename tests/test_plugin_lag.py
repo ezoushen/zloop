@@ -98,7 +98,7 @@ class PluginLag(unittest.TestCase):
         doomed.mkdir()
         deleted = self.session_start(self.plugin, doomed, deleted=True)
         got['deleted working directory'] = (deleted[1:], deleted[0] == context[0])
-        self.assertEqual(got, {'detached': ([], (0, '')), 'on a feature branch': ([], (0, '')),
+        self.assertEqual(got, {'detached': ([], (0, '')), 'on a feature branch': ([], (1, 'delivery verification failed')),
                                'deleted working directory': ([], True)})
 
     def phase(self, phase, plugin=None):
@@ -124,7 +124,8 @@ class PluginLag(unittest.TestCase):
         for phase in ('dispatch', 'pr'):
             status, error, before, after = self.phase(phase)
             got[f'{phase} at origin/main'] = (status, error, after)
-            expected[f'{phase} at origin/main'] = (0, '', before.replace('phase: refine\n', f'phase: {phase}\n'))
+            expected[f'{phase} at origin/main'] = ((1,'delivery verification failed',before) if phase == 'pr'
+                else (0, '', before.replace('phase: refine\n', f'phase: {phase}\n')))
         self.assertEqual(got, expected)
 
 
