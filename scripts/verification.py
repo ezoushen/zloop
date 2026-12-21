@@ -741,9 +741,6 @@ def delivery(root, head, phase, owner=False):
         sources = read(retained(root,'verification-freeze.json'))['sources']
         card = root/'autopilot.md'
         fields = run_control.card_fields(card)
-        if fields.get('report-access') not in (None, 'local', 'remote'):
-            gaps.append('Unknown report access requirement')
-            return result
         hosted = [rule for source in sources if source['kind'] == 'hosted'
                   for rule in source['rules'] if rule['required'] and rule['phase'] == 'completion']
         if not hosted and not run_control.state_files.local_probe(fields, card):
@@ -756,17 +753,21 @@ def delivery(root, head, phase, owner=False):
                 gaps.append('Invalid tracker URL')
                 return result
             snapshot = read(os.environ['ZLOOP_NATIVE_BOARD'].encode())
-            if (set(native) != set(remote) or snapshot['criteria'] != remote
-                    or set(snapshot['done']) != set(native)):
+            done = snapshot.get('done')
+            if (not isinstance(done, list) or not done
+                    or not all(isinstance(ticket, str) and ticket.strip() for ticket in done)
+                    or len(set(done)) != len(done) or set(done) != set(native)
+                    or set(native) != set(remote) or snapshot['criteria'] != remote):
                 gaps.append('Tracker scope or completion changed')
                 return result
         elif remote:
             gaps.append('Missing tracker binding')
             return result
         link = reviewer_link(page)
-        if link and (build(root, head) != (data, page) or run_control.research(root, phase='pr') != binding
-                     or retained(root, 'reports/verification.html') != page
-                     or retained(root, 'reports/verification.json') != data):
+        if (build(root, head) != (data, page) or run_control.research(root, phase='pr') != binding
+                or retained(root, 'reports/verification.html') != page
+                or retained(root, 'reports/verification.json') != data
+                or run_control.card_fields(card) != fields):
             gaps.append('Evidence changed during access check')
             return result
         result.update(sha256=sha(page), availability='reviewers' if link else 'owner only')

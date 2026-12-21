@@ -51,11 +51,14 @@ def state_fields(text, *, validate_authority=True):
         key, colon, value = line.partition(':')
         if colon and re.fullmatch(r'[a-z-]+', key):
             value = value.strip()
-            if validate_authority and key in ('confirmed-by', 'delivery'):
+            if validate_authority and key in ('confirmed-by', 'delivery', 'report-access'):
                 if key in fields:
                     raise ValueError(f'Duplicate {key} in card State')
                 if key == 'confirmed-by':
                     validate_confirmation_source(value)
+                elif key == 'report-access':
+                    if value not in ('local', 'remote'):
+                        raise ValueError('Invalid report-access: expected local or remote')
                 elif value not in ('pr-only', 'local'):
                     raise ValueError('Invalid delivery: expected pr-only or local')
             fields.setdefault(key, '' if value.startswith('<') else value)

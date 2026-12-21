@@ -3128,7 +3128,9 @@ console.log(JSON.stringify(settles));
         (self.repo / '.scratch/crew.md').write_text('# Crew\n- run: builder\n')
         (self.repo / '.scratch/run/reports/dispatch.md').write_text('## Candidate ADRs\n\nNone: a fixture run.\n')
         self.card(terminal='merged', evidence='PR 1 merged', phase='pr')
-        self.assertEqual(self.check(session='host-1'), held(f'verification failed for completion at {head}'))
+        missing_proof = held(f'verification failed for completion at {head}: '
+                             'Restore verification inputs and recheck research')
+        self.assertEqual(self.check(session='host-1'), missing_proof)
         # Another workstream's problem is not this session's to fix, so it holds nothing here; this
         # workstream's own does.
         other = self.repo / '.scratch/other/issues'
@@ -3136,19 +3138,19 @@ console.log(JSON.stringify(settles));
         support.ticket_file(self.repo, 'other/01', 'done', accepted=False)
         support.ticket_file(self.repo, 'other/02', 'implementing')
         support.ticket_file(self.repo, 'other/03', blocked_by='x')
-        self.assertEqual(self.check(session='host-1'), held(f'verification failed for completion at {head}'))
+        self.assertEqual(self.check(session='host-1'), missing_proof)
         # Nor is another workstream's file that cannot be read, as text or at all.
         (other / '04-task.md').write_bytes(b'---\nticket: other/04\nstatus: \xff\n---\n')
         unreadable = other / '05-task.md'
         unreadable.write_text('---\nticket: other/five\n---\n')
         unreadable.chmod(0)
         self.addCleanup(unreadable.chmod, 0o644)
-        self.assertEqual(self.check(session='host-1'), held(f'verification failed for completion at {head}'))
+        self.assertEqual(self.check(session='host-1'), missing_proof)
         # A ticket of it waiting on one in another workstream's refused file waits on a ticket the board
         # cannot judge, not on one missing, so leaving that file out makes no problem of its own.
         ours = issues / '02-task.md'
         ours.write_text(accepted.replace('run/01', 'run/02').replace('blocked_by: []', 'blocked_by: [other/03, other/04]'))
-        self.assertEqual(self.check(session='host-1'), held(f'verification failed for completion at {head}'))
+        self.assertEqual(self.check(session='host-1'), missing_proof)
         # One it waits on that no file there holds is still missing.
         ours.write_text(accepted.replace('run/01', 'run/02').replace('blocked_by: []', 'blocked_by: [other/99]'))
         self.assertEqual(self.check(session='host-1'), held('run/02: blocked_by other/99 does not exist'))

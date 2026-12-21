@@ -45,16 +45,7 @@ class Delivery(unittest.TestCase):
     def view(self, phase='publication', owner=False):
         return v.delivery(self.root,self.c.head,phase,owner)
 
-    def test_terminal_and_interrupted_transfer(self):
-        original = self.card.read_text()
-        for board in ('local',self.snapshot['board']):
-            self.card.write_text(original.replace(self.snapshot['board'],board))
-            for terminal in run_control.ENDED:
-                self.assertTrue(run_control.local_delivery_problem(self.card,dict(board=board),terminal,'PR'))
-        (self.reports/'verification.json').unlink()
-        self.assertFalse(self.view()['ok'])
-
-    def test_tracker_completion_rechecks_interrupted_projection(self):
+    def complete(self):
         c = self.c
         c.state['phase'] = 'completion'
         c.source = c.scope['sources'][1]
@@ -62,6 +53,100 @@ class Delivery(unittest.TestCase):
         support.research_fixture(c.root,['T1'])
         self.render()
         self.assertIsNone(run_control.delivery_problem(self.card,completion=True))
+
+    def test_terminal_and_interrupted_transfer(self):
+        self.complete()
+        original = self.card.read_text()
+        report = self.reports/'verification.json'
+        for terminal in run_control.ENDED:
+            with self.subTest(terminal=terminal):
+                evidence = f'feat/fx: {self.c.head} delivery passed' if terminal == 'delivered-local' else 'PR'
+                values = run_control.card_fields(self.card)
+                self.assertIsNone(run_control.local_delivery_problem(self.card,values,terminal,evidence))
+                state = dict(card_text=original+f'terminal: {terminal}\nevidence: {evidence}\n',
+                             pending_view=run_control.digest(original))
+                saved = report.read_bytes()
+                report.unlink()
+                try:
+                    with self.assertRaisesRegex(ValueError,'delivery verification failed'):
+                        run_control.recover(self.card,state)
+                    self.assertEqual(self.card.read_text(),original)
+                finally:
+                    report.write_bytes(saved)
+
+    def test_reject_malformed_tracker_completion(self):
+        self.complete()
+        for done in ({'T1':False}, 'T1', ['T1','T1'], [], [''], [' '], [1], [None], [[]], ['T2'], None):
+            with self.subTest(done=done), patch.dict('os.environ',
+                    ZLOOP_NATIVE_BOARD=json.dumps(dict(self.snapshot,done=done))):
+                self.assertFalse(self.view('completion')['ok'])
+                self.assertTrue(run_control.delivery_problem(self.card,completion=True))
+
+    def test_report_access_authority(self):
+        self.complete()
+        support.run_card(self.card,board=self.snapshot['board'],phase='pr')
+        for managed in (False, True):
+            if managed:
+                state = run_control.adopt(self.card,'confirmed run')
+            original = self.card.read_text()
+            self.assertIsNone(run_control.delivery_problem(self.card,completion=True))
+            for entries in [('local','remote'),('remote','local'),('local','local'),('other',),('',)]:
+                with self.subTest(managed=managed,entries=entries):
+                    text = original + ''.join(f'report-access: {entry}\n' for entry in entries)
+                    self.card.write_text(text)
+                    if managed:
+                        run_control.write_control(self.card,dict(state,card_text=text))
+                    with self.assertRaisesRegex(ValueError,'report-access'):
+                        run_control.card_fields(self.card)
+                    self.assertFalse(self.view('completion')['ok'])
+                    self.assertTrue(run_control.delivery_problem(self.card,completion=True))
+            self.card.write_text(original)
+
+    def failed_probe(self, mutate):
+        self.complete()
+        self.share()
+        self.body = b'wrong bytes'
+        self.assertEqual(self.view('completion')['availability'],'owner only')
+
+        def read(size):
+            mutate()
+            return self.body
+
+        self.open.return_value.__enter__.return_value.read.side_effect = read
+        result = self.view('completion',owner=True)
+        self.assertFalse(result['ok'])
+        self.assertNotIn('link',result)
+        self.assertTrue(result['gaps'])
+
+    def test_failed_probe_loses_log(self):
+        self.failed_probe(lambda: self.c.log.unlink())
+
+    def test_failed_probe_reopens_research(self):
+        self.failed_probe(lambda: support.block_research(self.root))
+
+    def test_board_reports_safe_gaps(self):
+        self.complete()
+        self.c.log.unlink()
+        result = support.run_cli(support.script('next_tickets.py'),'--repo',str(self.root.parents[1]),
+                                 'fx','--delivery','--completion')
+        self.assertEqual(result.returncode,1)
+        self.assertRegex(result.stderr,r'G[0-9]+ Missing or changed observation')
+        self.assertNotIn(str(self.root),result.stderr)
+
+    def test_board_filters_private_diagnostics(self):
+        import next_tickets as board
+        with patch.object(board, 'structural_problems', return_value=[]), \
+                patch.object(board, 'review_front_matter', return_value=dict(review_head=self.c.head)), \
+                patch.object(board.subprocess, 'run') as check:
+            check.return_value.returncode = 1
+            check.return_value.stdout = json.dumps(dict(
+                gaps=['G1 Missing observation', 'G2 Missing '+str(self.c.log)], link=str(self.root)))
+            check.return_value.stderr = str(self.root)
+            self.assertEqual(board.delivery_problems('fx'), [
+                f'verification failed for completion at {self.c.head}: G1 Missing observation'])
+
+    def test_tracker_completion_rechecks_interrupted_projection(self):
+        self.complete()
         self.assertIn('PR-only',run_control.local_delivery_problem(
             self.card,dict(delivery='pr-only'),'delivered-local','PR'))
         original = self.card.read_text()

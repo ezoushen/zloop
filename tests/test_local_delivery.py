@@ -109,7 +109,7 @@ class LocalDelivery(GateRepo):
         case.approve()
         self.assertEqual(v.run('render',self.work,head),0)
 
-    def test_local_flow(self):
+    def prepare_local_delivery(self):
         self.confirm()
         self.cli('autopilot_card', 'phase', self.card, 'refine')
         self.cli('publish_probe', self.card)
@@ -144,6 +144,25 @@ class LocalDelivery(GateRepo):
         self.retain_delivery(head)
         self.cli('autopilot_card', 'phase', self.card, 'pr')
         self.cli(*board, '--delivery')
+        return board, head, reports, review
+
+    def test_local_recovery_requires_current_report(self):
+        import run_control
+        board, head, reports, _ = self.prepare_local_delivery()
+        evidence = f'feat/run: {head} delivery passed'
+        self.cli(*board,'--delivery','--local-evidence',evidence)
+        original = self.card.read_text()
+        ended = run_control.fields(original,dict(terminal='delivered-local',evidence=evidence))
+        state = dict(card_text=ended,pending_view=run_control.digest(original))
+        self.assertIsNone(run_control.local_delivery_problem(
+            self.card, state_files.state_fields(ended), 'delivered-local', evidence))
+        (reports/'verification.json').unlink()
+        with self.assertRaisesRegex(ValueError,'local delivery verification failed'):
+            run_control.recover(self.card,state)
+        self.assertEqual(self.card.read_text(),original)
+
+    def test_local_flow(self):
+        board, head, reports, review = self.prepare_local_delivery()
         live = self.card.read_text()
         for wrong in ('other: ' + head + ' delivery passed', f'feat/run: {self.base} delivery passed',
                       f'feat/run: {head} delivery failed'):

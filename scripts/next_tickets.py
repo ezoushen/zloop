@@ -359,15 +359,22 @@ def delivery_problems(slug, *, local_evidence=None, phase='completion'):
     if problems:
         return problems
     head = review_front_matter(slug)['review_head']
+    failure = f'verification failed for {phase} at {head}'
     try:
         checked = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('verification.py')),
                                   phase, '--root', str(ISSUES/slug), '--head', head],
                                  capture_output=True, text=True, timeout=45)
         if checked.returncode == 0:
             return []
-    except (OSError, subprocess.SubprocessError):
+        gaps = json.loads(checked.stdout)['gaps']
+        if isinstance(gaps, list):
+            reasons = [gap for gap in gaps if isinstance(gap, str) and re.fullmatch(
+                r'(?:[GX][0-9]+ )?[A-Za-z][A-Za-z ,_-]*', gap)]
+            if reasons:
+                return [failure + ': ' + '; '.join(reasons)]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         pass
-    return ['verification failed for '+phase+' at '+head]
+    return [failure]
 
 
 def structural_problems(slug, *, local_evidence=None):
