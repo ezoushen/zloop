@@ -2633,12 +2633,15 @@ class AutopilotCardHold(GateRepo):
         state = control.adopt(path, 'confirmed run')
         original = state['card_text']
         paused = control.fields(original, {'terminal': 'blocked', 'evidence': 'waiting'})
+        invalid = 'report-access: other\n'
         for terminal in ('', 'delivered'):
             base = control.fields(original, {'terminal': terminal, 'evidence': 'PR 1' if terminal else ''})
-            for access in ('remote', 'other'):
-                text = base + f'report-access: {access}\n'
+            for authority in ('report-access: remote\n', invalid,
+                              'delivery: other\n' + invalid, invalid + 'delivery: other\n',
+                              'confirmed-by: other\n' + invalid, invalid + 'confirmed-by: other\n'):
+                text = base + authority
                 for previous in (None, paused, original, control.fields(paused, {'session': 'host-2'})):
-                    with self.subTest(terminal=terminal, access=access, previous=previous):
+                    with self.subTest(terminal=terminal, authority=authority, previous=previous):
                         record = dict(state, card_text=text)
                         if previous is None:
                             path.unlink(missing_ok=True)
@@ -2646,13 +2649,13 @@ class AutopilotCardHold(GateRepo):
                             path.write_text(previous)
                             record['pending_view'] = control.digest(previous)
                         control.write_control(path, record)
-                        if access == 'other':
+                        if invalid in authority:
                             with self.assertRaises(control.state_files.InvalidReportAccess):
                                 control.read(path)
                         stops = [self.stop(session='host-1') for _ in range(4)]
                         self.assertIsNone(self.stop(session='host-2'))
                         self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 4)
-                        if access == 'other':
+                        if invalid in authority:
                             self.assertIn('report-access', stops[-1]['reason'])
 
     def test_tracker_access_holds_every_stop_for_the_owner(self):
