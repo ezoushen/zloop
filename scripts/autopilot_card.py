@@ -13,7 +13,7 @@ change.
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
-A confirmation records its human, relayed, attested, externally authorized or by-rule source and the words on `confirmed:`.
+A confirmation records its human, relayed, externally authorized or by-rule source and the words on `confirmed:`.
 Direct and assume cards default to `by rule`. Local delivery requires a verified human response, so direct
 runs use `--confirmed-by human` for that route; a card that chooses `delivery: local` refuses any other confirmation
 source, and a confirmation from the session's own record unless the T3 conversation the card names hosts that
@@ -356,21 +356,19 @@ def typed_take_over(text):
     return '--take-over' in (run_control.take_over_flags(text.strip()) or ())
 
 
-def advance(card, value, attestation, authorize=False):
+def advance(card, value, *, authorize=False):
     with state_files.locked(card):
         managed = run_control.read(card)
         if managed is None:
-            original, view = read_view(card, attestation is not None or authorize)
+            original, view = read_view(card, authorize)
             proposed = phase(card, original, value)
-            if attestation is not None:
-                human_intent.attested(attestation, card, 'phase-advance', state_files.digest(view))
-            elif authorize:
+            if authorize:
                 external_authorization.authorized(card, 'phase-advance', state_files.digest(view),
                                                   run=card.parent.name, target=value)
             state_files.write_atomic(card, proposed)
             return
         proposed = phase(card, managed['card_text'], value)
-    run_control.phase(card, proposed, managed['revision'], attestation=attestation, authorize=authorize)
+    run_control.phase(card, proposed, managed['revision'], authorize=authorize)
 
 
 def main():
@@ -381,7 +379,6 @@ def main():
     parser.add_argument('--words', help="confirm: the user's words that confirmed the card")
     provenance = parser.add_mutually_exclusive_group()
     provenance.add_argument('--confirmed-by', help='confirm: human or relayed(agent)')
-    provenance.add_argument('--attestation', type=Path, help='signed human intent for this action')
     provenance.add_argument('--authorize', action='store_true',
                             help="wait on the external authorization service's decision for this action")
     parser.add_argument('--native', type=Path,
@@ -404,31 +401,26 @@ def main():
         return
     if args.card is None:
         parser.error(f'{args.command} takes the run card')
-    external = args.attestation is not None or args.authorize
-    if external:
+    if args.authorize:
         args.card = args.card.resolve()
     today = datetime.date.today().isoformat()
     try:
         merging = args.auto_merge or args.merge_pr is not None or args.merge_base is not None
-        if args.attestation is not None and merging:
-            raise human_intent.WaitingOnUser('attestations cannot authorize merge')
         if args.authorize and merging:
             raise human_intent.WaitingOnUser('external authorization cannot authorize merge')
         if args.command == 'phase':
             if not args.phase:
                 parser.error(f'phase takes one of {", ".join(PHASES)}')
-            advance(args.card, args.phase, args.attestation, args.authorize)
+            advance(args.card, args.phase, authorize=args.authorize)
             return
         with state_files.locked(args.card):
             if run_control.read(args.card):
                 parser.error('Managed run: use run_control.py for pause or resume and grant verification')
-            original, view = read_view(args.card, external)
+            original, view = read_view(args.card, args.authorize)
             values = state_fields(original)
             source = args.confirmed_by or values.get('confirmed-by')
             if source is not None:
                 state_files.validate_confirmation_source(source)
-            if args.confirmed_by and args.confirmed_by.startswith('attested('):
-                raise human_intent.WaitingOnUser('attested confirmation requires --attestation')
             if args.confirmed_by and args.confirmed_by.startswith('authorized('):
                 raise human_intent.WaitingOnUser('externally authorized confirmation requires --authorize')
             relayed = source is not None and source.startswith('relayed(')
@@ -441,7 +433,7 @@ def main():
             provider_sessions = host_sessions()
             if args.command == 'take-over':
                 provider_sessions = [session for session in provider_sessions if card_sessions({'session': session})]
-                if thread and not external and not provider_sessions:
+                if thread and not args.authorize and not provider_sessions:
                     sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): take over from the '
                              'shell of the host session that runs this autopilot')
             sessions = provider_sessions.copy()
@@ -451,24 +443,21 @@ def main():
                 raise ValueError('Host session IDs must fit one line')
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
             if args.command == 'confirm':
-                by_rule = values.get('mode') in BY_RULE and source is None and not external
+                by_rule = values.get('mode') in BY_RULE and source is None and not args.authorize
                 if values.get('delivery') == 'local' and (by_rule or relayed or values.get('mode') == 'assume'
-                                                          or external):
-                    sys.exit('delivery: local needs a native human confirmation; relayed, by-rule, assume, attested '
+                                                          or args.authorize):
+                    sys.exit('delivery: local needs a native human confirmation; relayed, by-rule, assume '
                              'and externally authorized confirmations deliver pr-only')
                 initial = re.match(r'no\b|$', values.get('confirmed', ''), re.I)
                 candidate_thread = bound_thread or (thread if initial else None)
                 proposed = confirm(args.card, original, args.words, sessions, today,
                                    source if by_rule or relayed else 'human')
-                if not external and (by_rule or relayed) and not sessions:
+                if not args.authorize and (by_rule or relayed) and not sessions:
                     sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): confirm from the '
                              'shell of the host session that runs this autopilot')
-                if relayed or values.get('mode') == 'assume' or external:
+                if relayed or values.get('mode') == 'assume' or args.authorize:
                     proposed = run_control.fields(proposed, {'delivery': 'pr-only'})
-                if args.attestation is not None:
-                    proof = human_intent.attested(args.attestation, args.card, 'confirm', state_files.digest(view))
-                    proposed = run_control.fields(proposed, {'confirmed-by': human_intent.attestation_source(proof)})
-                elif args.authorize:
+                if args.authorize:
                     proof = external_authorization.authorized(args.card, 'confirm', state_files.digest(view),
                                                               run=args.card.parent.name)
                     proposed = run_control.fields(proposed, {'confirmed-by': external_authorization.source(proof)})
@@ -508,10 +497,7 @@ def main():
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
                 target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
-                if args.attestation is not None:
-                    proof = human_intent.attested(args.attestation, args.card, 'take-over', state_files.digest(view))
-                    item = human_intent.attestation_source(proof)
-                elif args.authorize:
+                if args.authorize:
                     proof = external_authorization.authorized(args.card, 'take-over', state_files.digest(view),
                                                               run=args.card.parent.name, target=target)
                     item = external_authorization.source(proof)

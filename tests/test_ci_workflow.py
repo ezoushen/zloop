@@ -75,11 +75,11 @@ class CIWorkflow(unittest.TestCase):
                 self.assertIn('        with:\n          persist-credentials: false', checkout[0])
                 self.assertIn("python-version: '3.13'", python[0])
                 self.assertIn('cache: pip', python[0])
-                self.assertIn('cache-dependency-path: requirements.txt', python[0])
+                self.assertIn('cache-dependency-path: |\n            requirements.txt\n            tests/requirements.txt', python[0])
                 prepare = self.step(entries, 'Prepare test tools')
                 self.assertNotRegex(prepare, r'(?m)^        if:')
                 self.assertIn('python -m venv .venv', prepare)
-                self.assertIn('.venv/bin/python -m pip install -r requirements.txt', prepare)
+                self.assertIn('.venv/bin/python -m pip install -r tests/requirements.txt', prepare)
                 for step in entries:
                     self.assertNotRegex(step, r'(?m)^        if:\s*\$\{\{\s*!cancelled', name)
 
@@ -143,8 +143,8 @@ class CIWorkflow(unittest.TestCase):
         self.assertIn('runs-on: ubuntu-24.04', minimum)
         self.assertIn("python: ['3.9', '3.10']", minimum)
         self.assertIn('python-version: ${{ matrix.python }}', minimum)
-        self.assertIn('python -m pip install -r requirements.txt', self.commands(minimum))
-        self.assertIn('python tests/test_attestations.py', self.commands(minimum))
+        self.assertIn('python -m pip install -r tests/requirements.txt', self.commands(minimum))
+        self.assertIn('python tests/test_authorizer_transport.py', self.commands(minimum))
 
     def test_ci_ok_passes_only_when_every_other_job_succeeded(self):
         # Rule: one stable check name that is red when any job failed, was cancelled or was skipped, and green only

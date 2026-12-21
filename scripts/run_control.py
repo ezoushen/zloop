@@ -521,7 +521,7 @@ def typed_words(path, runtime, sessions, words, after):
 
 def user_boundary(state, action):
     """Keep user decisions ordered; a resume must also follow the terminal decision it clears."""
-    events = [event for event in state['events'] if event.get('source', {}).get('kind') in ('user', 'attested', 'authorized')
+    events = [event for event in state['events'] if event.get('source', {}).get('kind') in ('user', 'authorized')
               or action == 'resume' and event.get('terminal')]
     return max([state['created_at']] + [event.get('source', {}).get('at', event['at']) for event in events])
 
@@ -543,7 +543,7 @@ def typed_take_over(card, state, source, ended, grant_merge):
     command, newer than the run's last user decision and, for an ended run, than the decision that ended it. The
     command that started a run is older than its control record and grants that run's merge while it has not ended."""
     user = [event['source'].get('at', event['at']) for event in state['events']
-            if event.get('source', {}).get('kind') in ('user', 'attested', 'authorized')]
+            if event.get('source', {}).get('kind') in ('user', 'authorized')]
     after = math.nextafter(user_boundary(state, 'resume') if ended else max([0, *user]), math.inf)
     asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
     try:
@@ -564,20 +564,14 @@ def typed_take_over(card, state, source, ended, grant_merge):
 
 
 def transition(card, terminal, source, reason, expected, request_id, updates=None, *, merge_base=None, merge_pr=None,
-               attestation=None, authorize=False):
-    """Commit a transition at the expected revision. Native requests are idempotent; attestations and external
+               authorize=False):
+    """Commit a transition at the expected revision. Native requests are idempotent; external
     authorizations are single-use."""
     if terminal not in ('', *TERMINAL_STATES) or not reason.strip() or not request_id:
         raise ValueError('Transition requires a known state, reason and request ID')
     card = Path(card)
     request = dict(terminal=terminal, source=source, reason=reason, updates=updates or {})
     grant_merge = not terminal and (merge_base is not None or merge_pr is not None)
-    if attestation is not None:
-        card = card.resolve()
-        if grant_merge:
-            raise human_intent.WaitingOnUser('attestations cannot authorize merge')
-        if terminal or source.get('kind') != 'attested':
-            raise ValueError('attestations can only authorize take-over here')
     if authorize:
         card = card.resolve()
         if grant_merge:
@@ -592,12 +586,12 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         state = read(card)
         if state is None:
             raise ValueError('Legacy card: adopt its confirmed state explicitly first')
-        if attestation is None and not authorize:
+        if not authorize:
             recover(card, state)
         previous = next((e for e in state['events'] if e['id'] == request_id), None)
         if previous:
-            if attestation is not None or authorize:
-                raise human_intent.WaitingOnUser('attested or authorized take-over request ID was already used')
+            if authorize:
+                raise human_intent.WaitingOnUser('authorized take-over request ID was already used')
             if previous.get('request') != request:
                 raise ValueError('Transition request ID was already used for different input')
             return state
@@ -629,8 +623,7 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                     or event['request']['control_revision'] != state['revision']):
                 raise ValueError('Wake no longer owns this allowance pause')
         elif terminal == '':
-            if attestation is None and not authorize and (source.get('kind') != 'user'
-                                                          or source.get('command') != 'resume'):
+            if not authorize and (source.get('kind') != 'user' or source.get('command') != 'resume'):
                 raise human_intent.WaitingOnUser("take-over requires the bound user's typed autopilot command")
             if updates:
                 raise ValueError('Take-over retains the bound session, phase and pending instructions')
@@ -642,11 +635,7 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             provider_sessions = list(dict.fromkeys(session for variable in SESSION_VARIABLES
                                                    if (session := os.environ.get(variable)) and session not in bound
                                                    and re.fullmatch(r'[\w.-]+', session)))
-            if attestation is not None:
-                proof = human_intent.attested(attestation, card, 'take-over', f'rev-{expected:04d}')
-                source = dict(kind='attested', reference=human_intent.attestation_source(proof))
-                recover(card, state)
-            elif authorize:
+            if authorize:
                 proof = external_authorization.authorized(card, 'take-over', f'rev-{expected:04d}', run=state['run_id'])
                 source = dict(kind='authorized', reference=external_authorization.source(proof))
                 recover(card, state)
@@ -1006,7 +995,7 @@ def timer_source(queue, event_id):
                 wake={'event_id': event_id, 'request': {k: v for k, v in wake['request'].items() if k != 'config'}})
 
 
-def phase(card, text, expected, *, attestation=None, authorize=False):
+def phase(card, text, expected, *, authorize=False):
     """Record a validated phase view without changing grants or user control."""
     card = Path(card)
     with state_files.locked(card):
@@ -1024,10 +1013,7 @@ def phase(card, text, expected, *, attestation=None, authorize=False):
         if target['phase'] == 'pr' and (problem := delivery_problem(card)):
             raise ValueError(problem)
         source = {'kind': 'phase'}
-        if attestation is not None:
-            proof = human_intent.attested(attestation, card, 'phase-advance', f'rev-{expected:04d}')
-            source['reference'] = human_intent.attestation_source(proof)
-        elif authorize:
+        if authorize:
             proof = external_authorization.authorized(card, 'phase-advance', f'rev-{expected:04d}',
                                                       run=state['run_id'], target=target['phase'])
             source['reference'] = external_authorization.source(proof)
@@ -1089,7 +1075,6 @@ def main():
     parser.add_argument('--terminal', choices=TERMINAL_STATES)
     parser.add_argument('--wake', type=Path)
     parser.add_argument('--event-id')
-    parser.add_argument('--attestation', type=Path, help='resume: a signed human intent file')
     parser.add_argument('--authorize', action='store_true',
                         help="resume: wait on the external authorization service's decision")
     target = parser.add_mutually_exclusive_group()
@@ -1100,18 +1085,11 @@ def main():
     parser.add_argument('--expect-view', help='reviewed SHA-256 of a diverged view; restore-view only')
     args = parser.parse_args()
     try:
-        if args.attestation is not None:
-            if args.command == 'merge' or args.merge_base is not None or args.merge_pr is not None:
-                raise human_intent.WaitingOnUser('attestations cannot authorize merge')
-            if args.command != 'resume' or args.native or args.runtime or args.wake:
-                parser.error('--attestation is only supported by resume without --native, --runtime or --wake')
-            args.card = args.card.resolve()
         if args.authorize:
             if args.command == 'merge' or args.merge_base is not None or args.merge_pr is not None:
                 raise human_intent.WaitingOnUser('external authorization cannot authorize merge')
-            if args.command != 'resume' or args.native or args.runtime or args.wake or args.attestation:
-                parser.error('--authorize is only supported by resume without --native, --runtime, --wake or '
-                             '--attestation')
+            if args.command != 'resume' or args.native or args.runtime or args.wake:
+                parser.error('--authorize is only supported by resume without --native, --runtime or --wake')
             args.card = args.card.resolve()
         if args.command == 'merge':
             print(merge(args.card, args.expect, args.merge_pr, args.head, args.method), end='')
@@ -1136,9 +1114,7 @@ def main():
             if not state:
                 raise ValueError('Explicit adoption required')
             source = {'kind': 'host', 'reference': args.source}
-            if args.attestation is not None:
-                source = {'kind': 'attested'}
-            elif args.authorize:
+            if args.authorize:
                 source = {'kind': 'authorized'}
             elif args.command == 'resume' and args.wake:
                 source = timer_source(args.wake, args.event_id)
@@ -1151,7 +1127,7 @@ def main():
                 source = pause_source(args.native, args.runtime, sessions(state['card_text']), state['created_at'])
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
             state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
-                               merge_base=args.merge_base, merge_pr=args.merge_pr, attestation=args.attestation,
+                               merge_base=args.merge_base, merge_pr=args.merge_pr,
                                authorize=args.authorize)
         result = {'managed': state is not None}
         if state:

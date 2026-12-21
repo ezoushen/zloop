@@ -56,32 +56,19 @@ class SourceIdentity(unittest.TestCase):
             (root / 'scripts/new.py').write_text('pass\n')
             self.assertNotEqual(identity.snapshot(root)['digest'], before)
 
-    def test_a_deployment_lock_beside_its_target_is_not_runtime_content(self):
+    def test_an_empty_lock_beside_a_runtime_file_counts_as_content(self):
         identity = support.load_script('source_identity.py')
         with tempfile.TemporaryDirectory() as tmp:
             source, installed = Path(tmp) / 'source', Path(tmp) / 'installed'
             (source / 'runtime/resources').mkdir(parents=True)
-            (source / 'runtime/resources/attestation-providers.md').write_text('{}\n')
+            target = Path('runtime/resources') / 'notes.md'
+            (source / target).write_text('notes')
             shutil.copytree(source, installed)
-            before = identity.snapshot(installed)['digest']
-            (installed / 'runtime/resources/attestation-providers.md.lock').write_text('')
-            result = identity.compare(installed, source)
-            self.assertEqual((result['status'], result['unexpected']), ('same', []))
-            self.assertEqual(identity.snapshot(installed)['digest'], before)
-            (installed / 'runtime/resources/notes.lock').write_text('')
+            lock = target.with_suffix('.md.lock')
+            (installed / lock).write_text('')
             result = identity.compare(installed, source)
             self.assertEqual((result['status'], result['unexpected']),
-                             ('mismatch', ['runtime/resources/notes.lock']))
-            (installed / 'runtime/resources/notes.lock').unlink()
-            (installed / 'runtime/resources/.lock').write_text('')
-            result = identity.compare(installed, source)
-            self.assertEqual((result['status'], result['unexpected']),
-                             ('mismatch', ['runtime/resources/.lock']))
-            (installed / 'runtime/resources/.lock').unlink()
-            (installed / 'runtime/resources/attestation-providers.md.lock').write_text('held\n')
-            result = identity.compare(installed, source)
-            self.assertEqual((result['status'], result['unexpected']),
-                             ('mismatch', ['runtime/resources/attestation-providers.md.lock']))
+                             ('mismatch', [str(lock)]))
 
 
 if __name__ == '__main__':

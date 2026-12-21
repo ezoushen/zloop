@@ -499,7 +499,7 @@ class Gate(ServiceCase):
         self.blocked(request)
         self.assertEqual(self.fake.calls[-1], ('decision', dict(self.fields(), request=request)))
 
-    def test_lost_approval_is_recovered_once(self):
+    def test_lost_approval_cannot_be_recovered(self):
         fields = self.fields()
         self.blocked('authorization request ')
         request = self.latest()
@@ -510,14 +510,9 @@ class Gate(ServiceCase):
         self.assertEqual(self.fake.state[request], 'consumed')
         self.assertEqual(self.requests()[request]['status'], 'pending')
         original = self.card.read_bytes()
-        code, _, err = self.confirm()
-        self.assertEqual(code, 0, err)
+        self.blocked(f'{request} was already consumed (a replay)')
         self.assertEqual(self.fake.calls[-1], ('decision', dict(fields, request=request)))
-        self.assertEqual(state_files.state_fields(self.card.read_text())['confirmed-by'],
-                         f'authorized({request}:{statement}:account-only:human-presence-unproved)')
-        stored = self.requests()[request]
-        self.assertEqual((stored['status'], stored['statement']), ('consumed', statement))
-        self.card.write_bytes(original)
+        self.assertEqual(self.requests()[request]['status'], 'replayed')
         self.blocked('authorization request ')
         self.assertNotEqual(self.latest(), request)
         self.assertEqual(self.card.read_bytes(), original)

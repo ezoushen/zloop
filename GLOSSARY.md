@@ -58,7 +58,7 @@ The outcome the user wants a workstream or command to achieve.
 _Avoid_: none
 
 **Human intent**:
-A host-attested user decision for a specific pending action and scope.
+A verified user decision for a specific pending action and scope.
 _Avoid_: none
 
 **Principle**:

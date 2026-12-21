@@ -67,8 +67,8 @@ Raise conflicts because only accepted ADRs bind.
 
 ## Suite and hooks
 
-`python3 tests/run_all.py` runs every `tests/test_*.py` as per-class units with the plugin
-`.venv` and exits 1 on failure. Runs share slots (`ZLOOP_TEST_SLOTS`, `ZLOOP_TEST_SLOT_DIR`).
+Install test dependencies with `.venv/bin/python -m pip install -r tests/requirements.txt`.
+`python3 tests/run_all.py` runs all test classes and exits 1 on failure. Runs share slots (`ZLOOP_TEST_SLOTS`, `ZLOOP_TEST_SLOT_DIR`).
 The default is the minimum of eight, CPU count and any numeric cgroup v2 quota
 (`/sys/fs/cgroup/cpu.max`, rounded up). Explicit slots must be positive integers.
 Both runners accept named
@@ -94,11 +94,10 @@ provides fixtures with their own host IDs where needed.
 test count, so N machines cover the suite once. A run ends with its ten slowest units and their wall seconds.
 `run_clean.py --parity` uses the same slot budget. Python resolves only loopback hosts, and the run prints tool versions and refuses git older than 2.40.
 
-Hosted CI (`.github/workflows/ci.yml`) runs once per change: `pull_request`, and `push` only for `main`; a newer push
-cancels the older run. `fast` runs the whole-repository doc check and the workflow contract test. `suite` runs the
+Hosted CI runs on PRs and pushes to `main`. New pushes cancel older runs. `fast` runs the whole-repository doc check and the workflow contract test. `suite` runs the
 parity lane as 4 shards on `ubuntu-latest`; re-pick from the slowest units. `macos`
 runs the parity lane on the scripts that branch on `darwin` or reach `sandbox-exec`, even indirectly; `tests/test_ci_workflow.py` lists them.
-`minimum` installs dependencies and tests attestations on Python 3.9 and 3.10.
+`minimum` installs dependencies and tests the authorization transport on Python 3.9 and 3.10.
 `ci-ok` passes only when all jobs succeed.
 
 Enable the Git hooks once per clone with `git config core.hooksPath .githooks`:

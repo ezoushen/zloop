@@ -19,8 +19,6 @@ import tempfile
 
 
 CONTROL_NAME = 'autopilot-control.json'
-ATTESTED_SOURCE = re.compile(r'attested\([a-z0-9][a-z0-9_-]{0,63}:(?:confirm|phase-advance|take-over):'
-                             r'[0-9a-f]{64}:[1-9][0-9]{0,9}:[0-9a-f]{32}\)')
 AUTHORIZED_SOURCE = re.compile(r'authorized\([A-Za-z0-9][A-Za-z0-9._-]{0,127}:[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
                                r':account-only:human-presence-unproved\)')
 
@@ -31,11 +29,8 @@ def digest(data):
 
 
 def validate_confirmation_source(value):
-    """Validate the recorded direct, relayed, attested or externally authorized provenance format."""
-    if isinstance(value, str) and value.startswith('attested('):
-        if not ATTESTED_SOURCE.fullmatch(value):
-            raise ValueError('Invalid confirmed-by: expected attested(provider:scope:sha:ts:nonce)')
-    elif isinstance(value, str) and value.startswith('authorized('):
+    """Validate the recorded direct, relayed or externally authorized provenance format."""
+    if isinstance(value, str) and value.startswith('authorized('):
         if not AUTHORIZED_SOURCE.fullmatch(value):
             raise ValueError('Invalid confirmed-by: expected authorized(request:statement:account-only:'
                              'human-presence-unproved)')

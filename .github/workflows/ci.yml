@@ -28,11 +28,13 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            tests/requirements.txt
       - name: Prepare test tools
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip install -r tests/requirements.txt
       - name: Check the whole repository's agent docs
         run: .venv/bin/python .agents/skills/writing-agent-docs/check_docs.py
       - name: Check the workflow contract
@@ -54,7 +56,9 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            tests/requirements.txt
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -65,7 +69,7 @@ jobs:
       - name: Prepare test tools
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip install -r tests/requirements.txt
           npm install --global @anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }} --prefer-offline
       - name: Run this shard of the clean-shell suite
         run: .venv/bin/python tests/run_clean.py --parity --shard ${{ matrix.shard }}
@@ -82,11 +86,13 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            tests/requirements.txt
       - name: Prepare test tools
         run: |
           python -m venv .venv
-          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip install -r tests/requirements.txt
       - name: Run the scripts that need macOS
         run: .venv/bin/python tests/run_clean.py --parity tests/test_agent_pools.py tests/test_capacity.py tests/test_executors.py tests/test_herdr_start.py tests/test_run_all.py tests/test_seatbelt.py
 
@@ -106,10 +112,12 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: requirements.txt
-      - run: python -m pip install -r requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            tests/requirements.txt
+      - run: python -m pip install -r tests/requirements.txt
       - run: python -m pip check
-      - run: python tests/test_attestations.py
+      - run: python tests/test_authorizer_transport.py
 
   ci-ok:
     name: ci-ok

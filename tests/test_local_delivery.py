@@ -500,11 +500,14 @@ class LocalDelivery(GateRepo):
         self.git('remote', 'remove', 'origin')
         self.explicit_local_card()
         full = self.card.read_bytes()
-        for options in (('--confirmed-by', 'relayed(Agent)'), ('--attestation', str(self.work / 'proof.json'))):
-            with self.subTest(options=options):
-                refused = self.cli('autopilot_card', 'confirm', self.card, '--words', 'go', *options, code=1)
-                self.assertIn('delivery: local', refused)
-                self.assertEqual(self.card.read_bytes(), full)
+        refused = self.cli('autopilot_card', 'confirm', self.card, '--words', 'go', '--confirmed-by',
+                           'relayed(Agent)', code=1)
+        self.assertIn('delivery: local', refused)
+        self.assertEqual(self.card.read_bytes(), full)
+        refused = self.cli('autopilot_card', 'confirm', self.card, '--words', 'go',
+                           '--attestation=proof.json', code=2)
+        self.assertIn('unrecognized arguments: --attestation', refused)
+        self.assertEqual(self.card.read_bytes(), full)
         self.confirm()
         self.cli('publish_probe', self.card)
         confirmed = self.card.read_text()

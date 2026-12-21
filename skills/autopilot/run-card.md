@@ -91,7 +91,7 @@ A failed GitHub probe never selects it. An explicit local card must pass a local
 [PR standard's rule](../../standards/pr.md#probe-the-publish-route-first) on it.
 
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
-a local board and no PR-only restriction. `confirm` refuses a relayed, by-rule, assume, attested or externally
+a local board and no PR-only restriction. `confirm` refuses a relayed, by-rule, assume or externally
 authorized (`--authorize`) confirmation of a `delivery: local` card, and one read from the session's own record
 (`--native`) unless the T3 conversation the card names hosts that session; an unconfirmed card that names none
 takes the one hosting the session. For direct mode use `confirm --confirmed-by human`
