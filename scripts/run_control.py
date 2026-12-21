@@ -90,6 +90,15 @@ def fields(text, updates):
 
 def canonical(card):
     """Read validated canonical data without treating a diverged view as authoritative."""
+    return _canonical(card, diagnostic=False)[0]
+
+
+def diagnostic_fields(card):
+    """Recover attribution only. Invalid access must still reject every control operation."""
+    return _canonical(card, diagnostic=True)[1]
+
+
+def _canonical(card, *, diagnostic):
     state = json.loads(location(card).read_text())
     if (not isinstance(state, dict) or state.get('schema') != 1 or not isinstance(state.get('events'), list)
             or not state['events'] or not all(isinstance(event, dict) for event in state['events'])
@@ -97,12 +106,21 @@ def canonical(card):
             or type(state.get('allow_resume')) is not bool or not isinstance(state.get('run_id'), str)
             or type(state.get('created_at')) not in (int, float) or not math.isfinite(state['created_at'])):
         raise ValueError('Unreadable managed control record; reconcile it before continuing')
-    if not isinstance(state.get('card_text'), str) or state_files.state_fields(state['card_text']).get('control') != state['run_id']:
+    text = state.get('card_text')
+    if not isinstance(text, str):
+        raise ValueError('Unreadable canonical card view')
+    try:
+        fields = state_files.state_fields(text)
+    except state_files.InvalidReportAccess:
+        if not diagnostic:
+            raise
+        fields = state_files.state_fields(text, validate_authority=False)
+    if fields.get('control') != state['run_id']:
         raise ValueError('Unreadable canonical card view')
     if 'pending_view' in state and (not isinstance(state['pending_view'], str)
                                    or not re.fullmatch(r'[0-9a-f]{64}', state['pending_view'])):
         raise ValueError('Unreadable pending card projection')
-    return state
+    return state, fields
 
 
 def observed(card, *, errors='strict'):

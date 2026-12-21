@@ -107,6 +107,23 @@ class Delivery(unittest.TestCase):
                         self.assertTrue(problem)
                         self.assertIn('G1 Conflicting remote ticket criteria',result['gaps'])
 
+    def test_delivery_rechecks_conflicting_frozen_sources(self):
+        self.complete()
+        c = self.c
+        # Keep the passing report fixed so only delivery sees the changed freeze.
+        with patch.object(v, 'build', return_value=v.build(self.root,c.head)):
+            self.assertTrue(self.view('completion')['ok'])
+            self.add_passing_source(c.scope['sources'][0])
+            for reverse in (False, True):
+                c.scope['sources'].sort(key=v.canonical,reverse=reverse)
+                c.freeze()
+                self.assertIsNone(v.remote_criteria(c.scope['sources']))
+                for phase in ('publication','completion'):
+                    with self.subTest(reverse=reverse,phase=phase):
+                        result = self.view(phase)
+                        self.assertFalse(result['ok'])
+                        self.assertEqual(result['gaps'],['Conflicting remote ticket criteria'])
+
     def test_workstream_sources_can_share_a_slug(self):
         self.complete()
         self.add_passing_source(dict(self.c.source,kind='project'))

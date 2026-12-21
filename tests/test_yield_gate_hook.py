@@ -2627,6 +2627,34 @@ class AutopilotCardHold(GateRepo):
         support.run_card(stray, 'other', phase='refine', session='01a27e39')
         self.assertEqual(self.check(cwd=scratch, session='01a27e39'), [self.gap(path)])
 
+    def test_tracker_access_holds_during_interrupted_projection(self):
+        control = support.load_script('run_control.py')
+        path = self.card(phase='pr', board='https://tracker.example/project')
+        state = control.adopt(path, 'confirmed run')
+        original = state['card_text']
+        paused = control.fields(original, {'terminal': 'blocked', 'evidence': 'waiting'})
+        for terminal in ('', 'delivered'):
+            base = control.fields(original, {'terminal': terminal, 'evidence': 'PR 1' if terminal else ''})
+            for access in ('remote', 'other'):
+                text = base + f'report-access: {access}\n'
+                for previous in (None, paused, original, control.fields(paused, {'session': 'host-2'})):
+                    with self.subTest(terminal=terminal, access=access, previous=previous):
+                        record = dict(state, card_text=text)
+                        if previous is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            path.write_text(previous)
+                            record['pending_view'] = control.digest(previous)
+                        control.write_control(path, record)
+                        if access == 'other':
+                            with self.assertRaises(control.state_files.InvalidReportAccess):
+                                control.read(path)
+                        stops = [self.stop(session='host-1') for _ in range(4)]
+                        self.assertIsNone(self.stop(session='host-2'))
+                        self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 4)
+                        if access == 'other':
+                            self.assertIn('report-access', stops[-1]['reason'])
+
     def test_tracker_access_holds_every_stop_for_the_owner(self):
         control = support.load_script('run_control.py')
         for managed in (False, True):
