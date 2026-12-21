@@ -1,5 +1,8 @@
 """Resolve frozen obligations from original observations before projecting either view."""
 import argparse
+import urllib.request
+import urllib.parse
+import http.client
 import base64
 import hashlib
 from html import escape
@@ -14,6 +17,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import subprocess
 
 if __name__ == '__main__':
     sys.dont_write_bytecode = True
@@ -263,8 +267,15 @@ def authority(root, scope, state, head, attempts, rows):
         binding = read(retained(root, 'reports/review.json'))
         gate = binding['integrated']
         log = Path(gate['receipt'].removesuffix('.summary.json'))
-        if (binding['resolution']['head'] != head or gate != review_target.integrated_binding(
-                root.parent.parent, root.name, dict(head=head), log)
+        repo = root.parent.parent
+        if fm.get('workstream_branch') == 'main':
+            if subprocess.run(['git','-C',str(repo),'merge-base','--is-ancestor',head,'refs/heads/main'],
+                              capture_output=True).returncode:
+                raise ValueError('Reviewed commit is outside main')
+            current = dict(branch='main', **review_target.gate_at_commit(repo,head,log))
+        else:
+            current = review_target.integrated_binding(repo,root.name,dict(head=head),log)
+        if (binding['resolution']['head'] != head or gate != current
                 or Path(binding['report']) != root/'reports/spec-review.md'
                 or fm.get('review_diff_base') != scope['base']):
             problems.append('Conflicting integrated binding')
@@ -682,17 +693,112 @@ def run(action, root, head, expected=None):
     return 0 if read(pair[0])['verdict'] == PASS else 1
 
 
+def reviewer_link(page):
+    """Probe only the exact HTTPS URL approved by the host for this export."""
+    url = os.environ.get('ZLOOP_REVIEWER_URL', '')
+    if not url or os.environ.get('ZLOOP_REVIEWER_SHA256') != sha(page):
+        return None
+
+    class Direct(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if (parts.scheme != 'https' or not parts.hostname or parts.username is not None
+                or parts.query or parts.fragment or not re.fullmatch(r'https://[A-Za-z0-9._:/~-]+', url)):
+            return None
+        with urllib.request.build_opener(Direct).open(url, timeout=10) as response:
+            if response.geturl() == url and response.read(len(page)+1) == page:
+                return url
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    return None
+
+
+def delivery(root, head, phase, owner=False):
+    """Reconcile both gates without changing the owner's files."""
+    result = dict(ok=False, verdict=FAIL, head=head, gaps=[])
+    gaps = result['gaps']
+    try:
+        data, page = build(root, head)
+        report = read(data)
+        gaps.extend(g['id'] + ' ' + g['reason'] for g in report['gaps'])
+        if (report['slug'] != root.name or report['review_head'] != head or report['e2e_head'] != head
+                or retained(root,'reports/verification.json') != data
+                or retained(root,'reports/verification.html') != page):
+            gaps.append('Stale report or integrated binding')
+            return result
+        if report['verdict'] != PASS or phase == 'completion' and report['phase'] != phase:
+            gaps.append('Required proof missing for '+phase)
+            return result
+        binding = run_control.research(root, phase='pr')
+        identity = digest(binding) if binding['external'] else binding['sha256']
+        if (report['research_sha256'] != identity or
+                any(set(c['decision_ids']) - set(binding['decisions']) for c in report['claims'])):
+            gaps.append('Research binding changed')
+            return result
+        sources = read(retained(root,'verification-freeze.json'))['sources']
+        card = root/'autopilot.md'
+        fields = run_control.card_fields(card)
+        if fields.get('report-access') not in (None, 'local', 'remote'):
+            gaps.append('Unknown report access requirement')
+            return result
+        hosted = [rule for source in sources if source['kind'] == 'hosted'
+                  for rule in source['rules'] if rule['required'] and rule['phase'] == 'completion']
+        if not hosted and not run_control.state_files.local_probe(fields, card):
+            gaps.append('Missing required hosted inventory')
+            return result
+        native = run_control.native_dependencies(root)
+        remote = {s['ticket']:s['criteria'] for s in sources if s['kind'] == 'remote'}
+        if native is not None:
+            if not re.fullmatch(r'https?://[^/\s]+(?:/\S*)?', fields['board']):
+                gaps.append('Invalid tracker URL')
+                return result
+            snapshot = read(os.environ['ZLOOP_NATIVE_BOARD'].encode())
+            if (set(native) != set(remote) or snapshot['criteria'] != remote
+                    or set(snapshot['done']) != set(native)):
+                gaps.append('Tracker scope or completion changed')
+                return result
+        elif remote:
+            gaps.append('Missing tracker binding')
+            return result
+        link = reviewer_link(page)
+        if link and (build(root, head) != (data, page) or run_control.research(root, phase='pr') != binding
+                     or retained(root, 'reports/verification.html') != page
+                     or retained(root, 'reports/verification.json') != data):
+            gaps.append('Evidence changed during access check')
+            return result
+        result.update(sha256=sha(page), availability='reviewers' if link else 'owner only')
+        if link:
+            result['link'] = link
+        elif owner:
+            result['link'] = str(root/'reports/verification.html')
+        if not link and fields.get('report-access') == 'remote':
+            gaps.append('Reviewer access required')
+            return result
+        result.update(ok=True, verdict=PASS)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
+        gaps.append('Restore verification inputs and recheck research')
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('render', 'check'))
+    parser.add_argument('action', choices=('render', 'check', 'publication', 'completion'))
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--head', required=True)
+    parser.add_argument('--owner', action='store_true')
     parser.add_argument('--expected', type=Path)
     args = parser.parse_args()
     try:
         if not args.root.is_absolute() or (args.expected and not args.expected.is_absolute()):
             raise ValueError('absolute paths required')
-        code = run(**vars(args))
+        if args.action in ('publication', 'completion'):
+            result = delivery(args.root, args.head, args.action, args.owner)
+            print(json.dumps(result))
+            return 0 if result['ok'] else 1
+        code = run(args.action, args.root, args.head, args.expected)
     except (ValueError, OSError, TypeError, KeyError, AttributeError):
         code = 2
     if code == 2 or code and args.action == 'render':

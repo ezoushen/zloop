@@ -146,6 +146,10 @@ def recover(card, state):
     if not projects(state, text):
         raise ValueError('Run card and control record diverged; reconcile the saved transition and manual edits')
     if text != state['card_text']:
+        values = state_files.state_fields(state['card_text'])
+        if values.get('terminal') in ENDED:
+            if problem := local_delivery_problem(card, values, values['terminal'], values.get('evidence')):
+                raise ValueError(problem)
         state_files.write_atomic(Path(card), state['card_text'])
     if 'pending_view' in state:
         del state['pending_view']
@@ -290,19 +294,26 @@ def verify_handoff(card):
 
 
 def local_delivery_problem(card, values, terminal, evidence):
-    """Bind a local completion to the same branch and reviewed head the board verifies."""
+    """Recheck every delivery, including legacy projections without a route probe."""
+    if terminal == 'delivered-local' and values.get('delivery') == 'pr-only':
+        return 'PR-only delivery requires a pull request'
     if problem := state_files.local_problem(card, values, terminal):
         return problem
-    if terminal != 'delivered-local' or not state_files.local_probe(values, card):
-        return None
+    if terminal in ENDED:
+        return delivery_problem(card, evidence if terminal == 'delivered-local' else None, completion=True)
+
+
+def delivery_problem(card, evidence=None, *, completion=False):
+    args = [sys.executable, '-B', str(Path(__file__).with_name('next_tickets.py')),
+            '--repo', str(card.resolve().parents[2]), card.parent.name, '--delivery']
+    if completion:
+        args.append('--completion')
+    if evidence is not None:
+        args.append('--local-evidence=' + evidence)
     try:
-        subprocess.run([sys.executable, str(Path(__file__).with_name('next_tickets.py')),
-                        '--repo', str(card.resolve().parents[2]), card.parent.name, '--delivery',
-                        '--local-evidence=' + (evidence or '')],
-                       check=True, capture_output=True, timeout=60)
+        subprocess.run(args, check=True, capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
-        return ('local delivery verification failed, run next_tickets.py --repo <repo> <slug> --delivery '
-                '--local-evidence "<branch>: <full head SHA> delivery passed"')
+        return ('local delivery verification failed, check --local-evidence' if evidence is not None else 'delivery verification failed')
 
 
 def adopt(card, reference, allow_resume=False):
@@ -579,17 +590,17 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         provider_sessions = []
         if old == 'paused-by-user' and terminal not in ('', 'paused-by-user'):
             raise ValueError('Run is paused-by-user; a new user resume is required')
-        if terminal == 'delivered-local' and values.get('delivery') == 'pr-only':
-            raise ValueError('PR-only delivery requires a pull request')
-        if terminal in ENDED:
-            evidence = f'{source.get("reference")}: {reason}'
-            if problem := local_delivery_problem(card, values, terminal, evidence):
-                raise ValueError(problem)
         if terminal == 'merged':
+            if problem := state_files.local_problem(card, values, terminal):
+                raise ValueError(problem)
             grant = require_grant(card, state, values)
             submission = used_merge_grant(state, grant)
             pr_safety.require_merge_state(pr_safety.read_merge_state(submission), 'merged')
             state['merge_submission'] = dict(submission, outcome='merged')
+        if terminal in ENDED:
+            evidence = f'{source.get("reference")}: {reason}'
+            if problem := local_delivery_problem(card, values, terminal, evidence):
+                raise ValueError(problem)
         if terminal == '' and source.get('kind') == 'timer':
             if grant_merge:
                 raise human_intent.WaitingOnUser('an allowance wake cannot authorize a merge grant')
@@ -992,6 +1003,8 @@ def phase(card, text, expected, *, attestation=None, authorize=False):
             raise ValueError('Phase update changed fields beyond its phase')
         if target['phase'] in ('refine', 'dispatch', 'pr'):
             research(card.parent, phase=target["phase"])
+        if target['phase'] == 'pr' and (problem := delivery_problem(card)):
+            raise ValueError(problem)
         source = {'kind': 'phase'}
         if attestation is not None:
             proof = human_intent.attested(attestation, card, 'phase-advance', f'rev-{expected:04d}')

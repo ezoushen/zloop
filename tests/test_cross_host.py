@@ -102,7 +102,7 @@ class CrossHost(unittest.TestCase):
             assert cli('a', '--delivery', ok=False).returncode != 0  # No worker returned these statuses yet.
             support.collected_attempt(repo, 'a', 'review/a/1', source_report, job='diff-review', head=reviewed_head)
             support.collected_attempt(repo, 'a', 'e2e/a/1', source_report, job='e2e-gate', head=reviewed_head)
-            cli('a', '--delivery')
+            self.assertIn('verification failed',cli('a','--delivery',ok=False).stderr)
             for valid, invalid in [('review_status: clean', 'review_status: findings'),
                                    ('documentation_status: passed\n', ''),
                                    ('documentation_status: passed', 'documentation_status: findings'),

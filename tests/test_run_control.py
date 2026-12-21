@@ -98,12 +98,12 @@ class RunControl(unittest.TestCase):
         self.assertEqual(restored['events'][-1]['displaced_view'], manual)
         self.control.require_active(self.card)
 
-    def test_end_cli_refuses_local_delivery_on_pr_only_and_keeps_legacy_and_pr_delivery(self):
+    def test_end_cli_requires_proof_for_legacy_and_pr_delivery(self):
         command = [sys.executable, '-B', str(support.SCRIPTS / 'run_control.py')]
         for delivery, terminal, reason in (
                 ('pr-only', 'delivered-local', 'PR-only delivery requires a pull request'),
-                (None, 'delivered-local', ''),
-                ('pr-only', 'delivered', '')):
+                (None, 'delivered-local', 'local delivery verification failed, check --local-evidence'),
+                ('pr-only', 'delivered', 'delivery verification failed')):
             with self.subTest(delivery=delivery, terminal=terminal):
                 card = support.run_card(self.card.parent / f'{delivery}-{terminal}' / 'autopilot.md',
                                         phase='pr', **({'delivery': delivery} if delivery else {}))

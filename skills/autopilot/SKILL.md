@@ -101,16 +101,17 @@ until `--take-over`.
 
 ## Stop
 
-Record exactly one terminal state, with its evidence, in the card's State:
+Recheck both gates at publication and completion. Set `report-access: remote`
+when required. Record one terminal and evidence in State:
 
-- `delivered`: PR open, required checks pass, review and E2E evidence current for its head.
+- `delivered`: open PR, required checks pass, current review and E2E.
   Never record `delivered` while any acceptance criterion lacks passing evidence.
 - `delivered-local`: evidence and report ready when the repository has no PR host, the card chose
   `delivery: local` or the user ran directly on `main`, and the card permits local delivery.
 - `merged`: GitHub shows the exact PR merged through the [approval path](../../runtime/board/approval-path.md).
 - `waiting-on-user`: a pause-list action is needed or a PR-only card has no authorized publication path.
-- `paused-allowance`: a needed job has no eligible candidate because its providers' allowance is `critical`.
+- `paused-allowance`: a needed job lacks candidates due to `critical` allowance.
 - `paused-by-user`: the user took control with `--pause`.
 - `blocked`: no option fits the principles, or split tickets failed again.
 
-The final report, in the conversation, leads with the open assumptions, the most consequential first, then the terminal state, PR or branch, the decisive evidence with what its checks did not prove, and the user's next action.
+The final report, in the conversation, leads with the open assumptions, highest impact first, then terminal, PR or branch, proof, limits and next action.

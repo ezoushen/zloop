@@ -40,9 +40,7 @@ A workstream the user ran directly on `main` has no branch to publish. Report it
 Honor the delivery restriction on any governing run card.
 
 1. **Confirm delivery evidence**, from the main checkout, using the selected
-   [board's delivery gate](../../runtime/board/board.md). Remote issues are checked
-   directly alongside Git and reports; no local ticket mirror or scheduler call.
-   For local Markdown only, run
+   [board's delivery gate](../../runtime/board/board.md). For either board run
    `python3 "<plugin_root>/scripts/next_tickets.py" --repo "<repo>" <slug> --delivery`.
    Require implemented/integrated work and a clean review plus passed E2E for the
    current workstream head and pinned base. Read coverage, decisions and artifacts too;
@@ -53,6 +51,10 @@ Honor the delivery restriction on any governing run card.
    for follow-up attention after checking the evidence, or record an evidenced skip
    when no discretionary choice remains. Check this phase record at delivery.
    Required gates and publication permission are facts the backend cannot waive.
+   Refresh the report and repeat step 1 immediately before publishing or editing.
+   Run `verification.py publication --root "$workstream" --head "$head"` for the
+   PR summary. After checks, refresh completion proof and add `--completion` to
+   the board command before declaring delivery.
 2. **Read the whole range**, not the last commit: `git log --oneline main..feat/<slug>`
    and `git diff main...feat/<slug>`. Use the accepted brief to explain intent and
    the final diff to explain resulting behavior, and list the ADRs the workstream adds. Reuse the current review report;

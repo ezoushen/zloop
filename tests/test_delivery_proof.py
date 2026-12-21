@@ -1,0 +1,173 @@
+"""Exercise delivery against a real integrated receipt and retained observations."""
+import json
+from unittest.mock import patch
+import unittest
+
+import support
+import test_refresh_report as refresh
+import verification as v
+import run_control
+
+
+class Delivery(unittest.TestCase):
+    def setUp(self):
+        case = refresh.Refresh()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        c = self.c = case.c
+        c.integrated()
+        self.root = c.root
+        case.reports = self.reports = c.root/'reports'
+        self.card = c.root/'autopilot.md'
+        self.card.write_text('## State\nboard: https://tracker.example/project\nphase: pr\n')
+        c.source.update(kind='remote')
+        hosted = self.root/'hosted.md'
+        hosted.write_text(c.ticket.read_text().replace('loads','CI'))
+        c.scope['sources'].append(dict(c.source,kind='hosted',ticket='fx',path=hosted.name,
+            criteria=v.check_receipts.criteria(hosted)['criteria'],rules=[dict(c.rule,phase='completion')]))
+        c.freeze()
+        self.snapshot = dict(board='https://tracker.example/project', tickets={'T1':[]},
+                             criteria={'T1':c.source['criteria']}, done=['T1'])
+        env = patch.dict('os.environ', ZLOOP_NATIVE_BOARD=json.dumps(self.snapshot))
+        env.start()
+        self.addCleanup(env.stop)
+        support.research_fixture(c.root,['T1'])
+        binding = run_control.research(c.root,phase='pr')
+        c.state.update(ready=binding['decisions'],research_sha256=binding['sha256'])
+        self.case = case
+        self.render()
+
+    def render(self):
+        self.case.save()
+        self.case.approve()
+        self.assertEqual(v.run('render',self.root,self.c.head),0)
+
+    def view(self, phase='publication', owner=False):
+        return v.delivery(self.root,self.c.head,phase,owner)
+
+    def test_terminal_and_interrupted_transfer(self):
+        original = self.card.read_text()
+        for board in ('local',self.snapshot['board']):
+            self.card.write_text(original.replace(self.snapshot['board'],board))
+            for terminal in run_control.ENDED:
+                self.assertTrue(run_control.local_delivery_problem(self.card,dict(board=board),terminal,'PR'))
+        (self.reports/'verification.json').unlink()
+        self.assertFalse(self.view()['ok'])
+
+    def test_tracker_completion_rechecks_interrupted_projection(self):
+        c = self.c
+        c.state['phase'] = 'completion'
+        c.source = c.scope['sources'][1]
+        c.add_attempt('2','loaded')
+        support.research_fixture(c.root,['T1'])
+        self.render()
+        self.assertIsNone(run_control.delivery_problem(self.card,completion=True))
+        self.assertIn('PR-only',run_control.local_delivery_problem(
+            self.card,dict(delivery='pr-only'),'delivered-local','PR'))
+        original = self.card.read_text()
+        state = dict(card_text=original+'terminal: delivered\nevidence: PR\n',
+                     pending_view=run_control.digest(original))
+        self.c.log.unlink()
+        with self.assertRaisesRegex(ValueError,'delivery verification failed'):
+            run_control.recover(self.card,state)
+        self.assertEqual(self.card.read_text(),original)
+        self.assertTrue(run_control.delivery_problem(self.card))
+
+    def test_independent_review_and_e2e(self):
+        self.assertTrue(self.view()['ok'])
+        original = self.c.report.read_text()
+        for field in ('review_by','e2e_by'):
+            self.c.report.write_text(original.replace(field,'missing'))
+            self.assertFalse(self.view()['ok'])
+
+    def test_reopen_after_acceptance(self):
+        self.assertTrue(self.view()['ok'])
+        support.block_research(self.root)
+        self.render()
+        self.assertFalse(self.view()['ok'])
+
+    def test_hosted_phase(self):
+        c = self.c
+        self.assertTrue(self.view()['ok'])
+        self.assertFalse(self.view('completion')['ok'])
+        source = c.scope['sources'].pop()
+        c.freeze()
+        self.render()
+        self.assertFalse(self.view()['ok'])
+        c.scope['sources'].append(source)
+        c.freeze()
+        self.render()
+        self.assertTrue(self.view()['ok'])
+        self.assertFalse(self.view('completion')['ok'])
+        c.state['phase'] = 'completion'
+        self.case.save()
+        self.case.approve()
+        self.assertEqual(v.run('render',self.root,c.head),1)
+        self.assertFalse(self.view('completion')['ok'])
+        c.source = source
+        c.add_attempt('2','failed')
+        support.research_fixture(c.root,['T1'])
+        self.case.save()
+        self.case.approve()
+        self.assertEqual(v.run('render',self.root,c.head),1)
+        self.assertFalse(self.view('completion')['ok'])
+
+    def test_original_receipt_and_git_record(self):
+        self.assertTrue(self.view()['ok'])
+        gate = v.read((self.reports/'review.json').read_bytes())['integrated']
+        record = run_control.state_files.full_gate_records(self.root.parents[1])/(gate['run_id']+'.json')
+        saved = record.read_bytes()
+        record.unlink()
+        self.assertFalse(self.view()['ok'])
+        record.write_bytes(saved)
+        v.Path(gate['receipt']).rename(self.root/'copy')
+        self.assertFalse(self.view()['ok'])
+
+    def test_artifact_loss(self):
+        self.assertTrue(self.view()['ok'])
+        self.c.log.unlink()
+        self.assertFalse(self.view()['ok'])
+
+    def test_brief_read_only(self):
+        self.c.log.unlink()
+        def snapshot():
+            return {p:p.stat().st_mtime_ns for p in self.root.rglob('*')}
+        before = snapshot()
+        result = self.view(owner=True)
+        self.assertTrue(result['gaps'])
+        self.assertNotIn('link',result)
+        self.assertEqual(before,snapshot())
+
+    def test_authorized_link_and_private_fallback(self):
+        self.assertNotIn(str(self.root),json.dumps(self.view()))
+        self.assertIn(str(self.root),self.view(owner=True)['link'])
+        self.share()
+        self.assertEqual(self.view()['link'],self.url)
+        self.assertEqual(self.open.call_args.args[0],self.url)
+        self.body = b'other'
+        self.assertNotIn('link',self.view())
+
+    def share(self):
+        self.body = (self.reports/'verification.html').read_bytes()
+        self.url = 'https://reports.example/'+v.sha(self.body)
+        env = patch.dict('os.environ', ZLOOP_REVIEWER_URL=self.url, ZLOOP_REVIEWER_SHA256=v.sha(self.body))
+        env.start()
+        self.addCleanup(env.stop)
+        opener = patch('urllib.request.OpenerDirector.open')
+        self.open = opener.start()
+        response = self.open.return_value.__enter__.return_value
+        response.read.side_effect = lambda size:self.body
+        response.geturl.return_value = self.url
+        self.addCleanup(opener.stop)
+
+    def test_remote_mandate(self):
+        self.card.write_text(self.card.read_text()+'report-access: remote\n')
+        self.assertFalse(self.view()['ok'])
+        self.share()
+        self.assertTrue(self.view()['ok'])
+        self.body = b''
+        self.assertFalse(self.view()['ok'])
+
+
+if __name__ == '__main__':
+    unittest.main()

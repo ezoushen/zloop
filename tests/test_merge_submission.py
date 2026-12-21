@@ -116,9 +116,8 @@ class MergeSubmission(unittest.TestCase):
                     'number': 12, 'state': 'closed', 'merged': True,
                     'base': {'ref': BASE, 'repo': {'full_name': 'fixture/zloop'}}, 'head': {'sha': SHA}}
                 terminal = self.end()
-                self.assertEqual(terminal.returncode, 0, terminal.stderr)
-                self.assertEqual(json.loads(terminal.stdout)['terminal'], 'merged')
-                self.assertEqual(self.state()['merge_submission']['outcome'], 'merged')
+                self.assertEqual((terminal.returncode,terminal.stderr.strip()),(2,'delivery verification failed'))
+                self.assertEqual((self.card.read_bytes(),self.control.read_bytes()),before)
                 self.assertEqual(self.calls().count(SUBMIT.split()), 1)
                 self.github.replies[f'api --hostname github.com {PULL}'] = {
                     'number': 12, 'state': 'open', 'base': {'ref': BASE, 'repo': {'full_name': 'fixture/zloop'}},

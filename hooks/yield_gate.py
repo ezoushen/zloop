@@ -431,15 +431,15 @@ def delivery_gaps(root, path, state, local):
     """What holds a run card that records a delivered terminal state: a board neither `local` nor a tracker's URL, or
     what keeps its workstream from delivered. Another workstream's problems are not this run's to fix."""
     terminal, slug, board = state['terminal'], path.parent.name, state.get('board', '')
-    if script('autopilot_card').tracker_url(board):
-        return []
-    if board != 'local':
+    if terminal == 'delivered-local' and state.get('delivery') == 'pr-only':
+        return [f'{path}: PR-only delivery requires a pull request']
+    if board != 'local' and not script('autopilot_card').tracker_url(board):
         return [f"{path}: this session's autopilot run records `terminal: {terminal}` with no board: write `board: local` "
                 "or the tracker's URL in the card's State"]
     return delivery_gap(root, slug, f"{path}: this session's autopilot run records `terminal: {terminal}` while its "
                                     'workstream is not delivered: ', '; finish what it names, or record the terminal state '
                                                                       'that fits',
-                        local_evidence=state.get('evidence', '') if local else None)
+                        local_evidence=state.get('evidence', '') if terminal == 'delivered-local' else None)
 
 
 def delivery_gap(root, slug, lead, tail, *, local_evidence=None):
@@ -521,7 +521,7 @@ def unfinished_runs(root, session, named, *, nested=False):
         if state.get('terminal') in life.TERMINAL_STATES and (state.get('evidence') or
                                                                local and state['terminal'] in life.ENDED):
             if state['terminal'] in life.ENDED and (found := delivery_gaps(root, path, state, local)):
-                missing += [Required(gap) for gap in found] if local else found
+                missing += [Required(gap) for gap in found]
                 named.add(path.parent.name)
             continue
         missing += board_gaps(root, path, state)

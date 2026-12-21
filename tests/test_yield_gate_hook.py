@@ -1727,7 +1727,7 @@ class DeliveryHold(GateRepo):
             self.assertEqual(self.stop(pane='w1:p1', host=host, session=host, active=True)['decision'], 'block')
         self.assertIsNone(self.stop(pane='w1:p1', env={'ZLOOP_YIELD_HOOK': 'off'}))
         self.review(delivered=True)
-        self.assertEqual(self.check(pane='w1:p1'), [])
+        self.assertIn('verification failed for completion',self.check(pane='w1:p1')[0])
 
     def test_one_stop_reads_the_checkout_layout_and_the_branch_list_once(self):
         # Rule: one stop is one snapshot, as one board command is: however many of its checks ask, it reads the Git
@@ -1820,7 +1820,9 @@ class DeliveryHold(GateRepo):
         (other / '02-task.md').write_bytes(b'---\nticket: other/02\nstatus: \xff\n---\n')
         self.assertEqual(self.check(pane='w1:p1'), [self.gap()])
         self.review(delivered=True)
-        self.assertEqual(self.check(pane='w1:p1'), [])
+        gaps = self.check(pane='w1:p1')
+        self.assertIn('verification failed',gaps[0])
+        self.assertNotIn('other/',str(gaps))
         own = self.repo / '.scratch/fix/issues/02-task.md'
         own.write_text('---\nticket: fix/two\nstatus: done\nblocked_by: []\ntouches: []\ndevices: []\n---\n')
         self.assertEqual(self.check(pane='w1:p1'), [self.held(
@@ -1849,9 +1851,9 @@ class DeliveryHold(GateRepo):
         config = self.repo / '.zloop/executors.json'
         config.parent.mkdir()
         config.write_text(json.dumps(NO_CODEX_REVIEWER))
-        self.assertEqual(self.check(pane='w1:p1', env=env), [])
+        self.assertIn('verification failed',self.check(pane='w1:p1',env=env)[0])
         delivery = support.run_cli(TICKETS, '--repo', str(self.repo), 'fix', '--delivery', env=self.env(None, **env))
-        self.assertEqual(delivery.returncode, 0, delivery.stdout + delivery.stderr)
+        self.assertIn('verification failed',delivery.stderr)
 
     def test_delivery_takes_no_route_from_the_router_exit_status_not_its_wording(self):
         old = "Model 'm': No configured route from 'codex' to model runtimes ['pi'] in this environment"
@@ -1867,8 +1869,10 @@ class DeliveryHold(GateRepo):
                 delivery = subprocess.run([sys.executable, '-B', str(plugin / 'scripts/next_tickets.py'), '--repo',
                                            str(self.repo), 'fix', '--delivery'], capture_output=True, text=True,
                                           env=self.env(None))
-                self.assertEqual(delivery.returncode, 0 if counts else 1, delivery.stdout + delivery.stderr)
-                if not counts:
+                self.assertEqual(delivery.returncode, 1, delivery.stdout + delivery.stderr)
+                if counts:
+                    self.assertIn('verification failed',delivery.stderr)
+                else:
                     self.assertIn(f'review_by: local cannot be judged, the router failed: {refusal}',
                                   delivery.stdout + delivery.stderr)
                 self.assertIn('agent_models.py', (root / 'stub.log').read_text())
@@ -2954,7 +2958,10 @@ console.log(JSON.stringify(settles));
                 for terminal in ('waiting-on-user', 'blocked', 'delivered'):
                     with self.subTest(phase=phase, probe=probe, terminal=terminal):
                         support.run_card(path, phase=phase, terminal=terminal, evidence='x', board=tracker, **lines)
-                        self.assertEqual(self.check(session='host-1'), [])
+                        if terminal == 'delivered':
+                            self.assertIn('no review report',self.check(session='host-1')[0])
+                        else:
+                            self.assertEqual(self.check(session='host-1'), [])
                 with self.subTest(phase=phase, probe=probe, managed=True):
                     support.run_card(path, phase=phase, terminal='waiting-on-user', evidence='x', board=tracker, **lines)
                     control.adopt(path, 'confirmed run')
@@ -3047,7 +3054,10 @@ console.log(JSON.stringify(settles));
         self.assertEqual(self.check(session='host-1'), [self.gap(path)])
         for state in self.STATES:  # A tracker holds its own tickets; a local board's delivery is checked below.
             self.card(terminal=state, evidence='abc123', board='https://linear.app/team/project/x')
-            self.assertEqual(self.check(session='host-1'), [], state)
+            if state in ('delivered','delivered-local','merged'):
+                self.assertIn('no review report',self.check(session='host-1')[0])
+            else:
+                self.assertEqual(self.check(session='host-1'), [], state)
         self.card(confirmed='no')
         self.assertEqual(self.check(session='host-1'), [])
         self.card(session='host-2')
@@ -3090,9 +3100,10 @@ console.log(JSON.stringify(settles));
                 self.assertEqual(self.check(session='host-1'), [
                     f"{path}: this session's autopilot run records `terminal: merged` with no board: write "
                     "`board: local` or the tracker's URL in the card's State"])
-        # The other terminal states, another session's card and a tracker's board are not held to it.
-        for fields in (dict(terminal='blocked'), dict(terminal='waiting-on-user'), dict(terminal='merged', session='host-2'),
-                       dict(terminal='merged', board='https://linear.app/team/project/x')):
+        self.card(terminal='merged', board='https://linear.app/team/project/x', evidence='x', phase='pr')
+        self.assertEqual(self.check(session='host-1'), held(f'no review report at {review}'))
+        # Pauses and another session's card are outside this hold.
+        for fields in (dict(terminal='blocked'), dict(terminal='waiting-on-user'), dict(terminal='merged', session='host-2')):
             with self.subTest(fields=fields):
                 self.card(**{'evidence': 'x', 'phase': 'pr', **fields})
                 self.assertEqual(self.check(session='host-1'), [])
@@ -3117,7 +3128,7 @@ console.log(JSON.stringify(settles));
         (self.repo / '.scratch/crew.md').write_text('# Crew\n- run: builder\n')
         (self.repo / '.scratch/run/reports/dispatch.md').write_text('## Candidate ADRs\n\nNone: a fixture run.\n')
         self.card(terminal='merged', evidence='PR 1 merged', phase='pr')
-        self.assertEqual(self.check(session='host-1'), [])
+        self.assertEqual(self.check(session='host-1'), held(f'verification failed for completion at {head}'))
         # Another workstream's problem is not this session's to fix, so it holds nothing here; this
         # workstream's own does.
         other = self.repo / '.scratch/other/issues'
@@ -3125,19 +3136,19 @@ console.log(JSON.stringify(settles));
         support.ticket_file(self.repo, 'other/01', 'done', accepted=False)
         support.ticket_file(self.repo, 'other/02', 'implementing')
         support.ticket_file(self.repo, 'other/03', blocked_by='x')
-        self.assertEqual(self.check(session='host-1'), [])
+        self.assertEqual(self.check(session='host-1'), held(f'verification failed for completion at {head}'))
         # Nor is another workstream's file that cannot be read, as text or at all.
         (other / '04-task.md').write_bytes(b'---\nticket: other/04\nstatus: \xff\n---\n')
         unreadable = other / '05-task.md'
         unreadable.write_text('---\nticket: other/five\n---\n')
         unreadable.chmod(0)
         self.addCleanup(unreadable.chmod, 0o644)
-        self.assertEqual(self.check(session='host-1'), [])
+        self.assertEqual(self.check(session='host-1'), held(f'verification failed for completion at {head}'))
         # A ticket of it waiting on one in another workstream's refused file waits on a ticket the board
         # cannot judge, not on one missing, so leaving that file out makes no problem of its own.
         ours = issues / '02-task.md'
         ours.write_text(accepted.replace('run/01', 'run/02').replace('blocked_by: []', 'blocked_by: [other/03, other/04]'))
-        self.assertEqual(self.check(session='host-1'), [])
+        self.assertEqual(self.check(session='host-1'), held(f'verification failed for completion at {head}'))
         # One it waits on that no file there holds is still missing.
         ours.write_text(accepted.replace('run/01', 'run/02').replace('blocked_by: []', 'blocked_by: [other/99]'))
         self.assertEqual(self.check(session='host-1'), held('run/02: blocked_by other/99 does not exist'))
@@ -3175,7 +3186,7 @@ console.log(JSON.stringify(settles));
             ' <url> for a merged PR or successful CI run'))
         ticket.write_text(accepted)
         review.write_text(evidence.replace('workstream_branch: main', 'workstream_branch: feat/run'))
-        self.assertEqual(self.check(session='host-1'), [])
+        self.assertIn('not an existing branch', self.check(session='host-1')[0])
 
     def test_a_ticket_file_that_is_not_text_is_named_not_taken_for_no_tickets(self):
         issues = self.repo / '.scratch/run/issues'
@@ -3210,7 +3221,8 @@ console.log(JSON.stringify(settles));
         self.assertEqual(self.check(session='host-1'), [
             "could not check delivery of run: "
             "no such table: attempts"])
-        self.held_once_with_retry_advice('host-1')
+        for _ in range(4):
+            self.assertEqual(self.stop(session='host-1')['decision'],'block')
         unreadable = issues / '02-task.md'
         unreadable.write_text('---\nticket: run/02\n---\n')
         unreadable.chmod(0)
