@@ -458,7 +458,7 @@ def diagnostic_states(path):
     """Read canonical and visible State for attributing holds only, even when the projection is invalid."""
     control, files = script('run_control'), script('state_files')
     try:
-        saved = files.state_fields(control.canonical(path)['card_text'])
+        saved = control.diagnostic_fields(path)
     except (OSError, ValueError):
         saved = {}
     try:
@@ -489,10 +489,15 @@ def unfinished_runs(root, session, named, *, nested=False):
         except (OSError, ValueError) as error:
             saved, view = diagnostic_states(path)
             owned = owns_run(session, saved, path)
+            access_error = isinstance(error, control_api.state_files.InvalidReportAccess)
+            # An interrupted projection may still name a previous owner or pause.
+            if access_error and saved:
+                view = saved
             if owned or owns_run(session, view, path):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
                 local = script('state_files').local_probe(saved or view, path)
-                gap_type = Required if local or (owned and not saved.get('terminal')) else Unchecked
+                invalid_access = access_error and (saved or view).get('terminal') not in life.PAUSED
+                gap_type = Required if local or invalid_access or (owned and not saved.get('terminal')) else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))
             continue
         state = state_fields(control['card_text']) if control else life.card_state(path)

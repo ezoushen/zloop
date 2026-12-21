@@ -92,6 +92,18 @@ def criteria(path, ticket):
     return rows
 
 
+def remote_criteria(sources):
+    """Only native tickets require a single source. Workstream checks can share a slug."""
+    remote = {}
+    for source in sources:
+        if source['kind'] == 'remote':
+            ticket = source['ticket']
+            if ticket in remote:
+                return None
+            remote[ticket] = source['criteria']
+    return remote
+
+
 def inventory(root, scope):
     seen = set()
     for source in scope['sources']:
@@ -224,6 +236,8 @@ def read_workers(db):
 def authority(root, scope, state, head, attempts, rows):
     """Reconcile the proposed snapshot with records outside the report inputs."""
     problems = []
+    if remote_criteria(scope['sources']) is None:
+        problems.append('Conflicting remote ticket criteria')
     expected = {folder/'evidence.json' for _, folder, _ in attempts.values()}
     actual = {p.relative_to(root) for p in (root/'reports/evidence').rglob('evidence.json')}
     for path in actual - expected:
@@ -747,7 +761,10 @@ def delivery(root, head, phase, owner=False):
             gaps.append('Missing required hosted inventory')
             return result
         native = run_control.native_dependencies(root)
-        remote = {s['ticket']:s['criteria'] for s in sources if s['kind'] == 'remote'}
+        remote = remote_criteria(sources)
+        if remote is None:
+            gaps.append('Conflicting remote ticket criteria')
+            return result
         if native is not None:
             if not re.fullmatch(r'https?://[^/\s]+(?:/\S*)?', fields['board']):
                 gaps.append('Invalid tracker URL')

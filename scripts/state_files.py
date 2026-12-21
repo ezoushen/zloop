@@ -43,6 +43,10 @@ def validate_confirmation_source(value):
         raise ValueError('Invalid confirmed-by: expected human or relayed(agent)')
 
 
+class InvalidReportAccess(ValueError):
+    """The card cannot establish its report access requirement."""
+
+
 def state_fields(text, *, validate_authority=True):
     """Read State lines, validating authority fields unless diagnosing the rejected view."""
     heading = re.search(r'^## State[ \t]*$', text, re.M)
@@ -53,12 +57,13 @@ def state_fields(text, *, validate_authority=True):
             value = value.strip()
             if validate_authority and key in ('confirmed-by', 'delivery', 'report-access'):
                 if key in fields:
-                    raise ValueError(f'Duplicate {key} in card State')
+                    error = InvalidReportAccess if key == 'report-access' else ValueError
+                    raise error(f'Duplicate {key} in card State')
                 if key == 'confirmed-by':
                     validate_confirmation_source(value)
                 elif key == 'report-access':
                     if value not in ('local', 'remote'):
-                        raise ValueError('Invalid report-access: expected local or remote')
+                        raise InvalidReportAccess('Invalid report-access: expected local or remote')
                 elif value not in ('pr-only', 'local'):
                     raise ValueError('Invalid delivery: expected pr-only or local')
             fields.setdefault(key, '' if value.startswith('<') else value)
