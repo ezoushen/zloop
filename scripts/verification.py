@@ -130,6 +130,8 @@ def inventory(root, scope):
                 raise ValueError('code criterion requires test receipts')
             if source['kind'] in ('review', 'e2e') and rule['phase'] != 'publication':
                 raise ValueError('integrated judgment required before publication')
+            if source['kind'] in ('managed', 'inline', 'remote', 'manual') or source['path'].startswith('issues/'):
+                rule = dict(rule, required=True, phase='publication')
             yield dict(row, kind=source['kind'], path=source['path'], **rule)
 
 

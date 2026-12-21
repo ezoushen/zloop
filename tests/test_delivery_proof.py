@@ -130,6 +130,28 @@ class Delivery(unittest.TestCase):
         self.render()
         self.assertIsNone(run_control.delivery_problem(self.card,completion=True))
 
+    def test_ticket_proof_cannot_be_optional_or_deferred(self):
+        self.complete()
+        c = self.c
+        ticket = c.scope['sources'][0]
+        artifact = self.reports/'evidence/A/1'/c.head/'log'
+        self.assertTrue(self.view('completion')['ok'])
+        artifact.unlink()
+        for change, phase in [(dict(required=False), 'completion'), (dict(phase='completion'), 'publication')]:
+            with self.subTest(change=change):
+                ticket['rules'] = [dict(c.rule, **change)]
+                c.state['phase'] = phase
+                c.freeze()
+                report = v.resolve(self.root, c.scope, c.state, c.head)
+                claim = next(row for row in report['claims'] if row['ticket'] == 'T1')
+                self.assertTrue(claim['required'])
+                self.assertEqual(claim['phase'], 'publication')
+                self.assertEqual(claim['verdict'], v.FAIL)
+                self.assertIn('Missing or changed observation', [g['reason'] for g in report['gaps']])
+                self.assertEqual(report['verdict'], v.FAIL)
+                self.render(code=1)
+                self.assertFalse(self.view(phase)['ok'])
+
     def test_board_reports_missing_independent_binding(self):
         self.complete()
         (self.reports/'review.json').unlink()

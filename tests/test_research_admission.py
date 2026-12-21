@@ -24,6 +24,24 @@ class Admission(unittest.TestCase):
     def bind(self, name):
         return pack.bind(self.root, fixture.HEAD, self.board, [name])
 
+    def test_empty_or_missing_pack_blocks_cut(self):
+        path = self.root/'reports/research.json'
+        saved = path.read_bytes()
+        def cut():
+            return run_control.research(self.root, ['A'], tickets=self.board.copy(), cutting=[])
+        from unittest.mock import patch
+        with patch.object(run_control, 'research_head', return_value=fixture.HEAD):
+            self.assertTrue(cut())
+            for data in (None, b'', b'{}'):
+                with self.subTest(data=data):
+                    path.unlink(missing_ok=True)
+                    if data is not None:
+                        path.write_bytes(data)
+                    with self.assertRaisesRegex(ValueError, 'missing or stale pack'):
+                        cut()
+            path.write_bytes(saved)
+            self.assertTrue(cut())
+
     def test_transitive_and_disjoint(self):
         before = self.bind('C')
         self.case.row('Q2', kind='unknown', material=True, impact='cost', probe='check', evidence_ids=['A'])

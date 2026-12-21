@@ -21,6 +21,26 @@ Only a recorded owner grant consumed once can authorize recovery of missing evid
 
 At publication and again at completion, require current readiness for each dependent decision and proof from the accepted check or designated observer. Hosted results available only after publication gate completion. Keep reports local in `.scratch/` and link from the brief or an authorized PR. Never publish implicitly. An owner-local copy and PR digest suffice unless the mandate requires remote access.
 
-Small work must add at most one second at p95 including fresh observation and retention, with zero additional workers, model turns or owner prompts. On a miss, reduce redundant reads and measure again. Rollout waits for a pass.
+Small work must add at most one second at p95 including fresh observation and retention, with zero additional workers, model turns or owner prompts. On a miss, reduce redundant reads and measure again. The pilot passed this budget.
+
+## Default operation and rollback
+
+Both gates are on by default. Ticket admission already checks the current pack
+and delivery rebuilds the report. Neither requires a flag. Treat every ticket
+criterion as required at publication, even if its inventory says optional or
+later. Only separate obligations such as hosted CI may wait for completion.
+Optional supplementary checks still show gaps.
+
+For a recovery override, record the owner's reason, scope, probe, head, expiry
+and authorization ID in an override row in ledger.md. Match the approved
+managed event and call run_control.reserve_recovery before the probe. It
+records consumption once. Rebuild the missing evidence and rerun both checks.
+An override cannot waive proof or convert an unknown into a fact.
+
+To disable both checks for new work, pin a separate local plugin checkout to
+`96bbb17edec2be964b1acc3dea8377562ddafedf` (before ticket admission and
+delivery enforcement) and reload the host from it. This also rolls back later
+fixes. Keep active runs on their original version. Restore the current plugin
+and reload to re-enable the defaults.
 
 See the [contracts](r0/schema.md) and [implementation slices](r0/slices.md).

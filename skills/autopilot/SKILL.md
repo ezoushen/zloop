@@ -50,6 +50,7 @@ The confirmed card stands for the user's check of newly cut and split tickets.
 
 ## Run
 
+Intent and delivery gates default on. Log owner recovery reasons.
 After confirmation, ask the user nothing outside the pause list. Recheck card, ledger and research each phase and on compaction or resume.
 Record instructions received during the run in the ledger with their words and source.
 Continue the phase unless the user invokes `--pause` or the [pause list](#decide-without-asking)

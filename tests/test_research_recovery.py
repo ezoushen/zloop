@@ -114,6 +114,20 @@ class Recovery(unittest.TestCase):
             self.consume()
         self.assertFalse(control.read(self.card).get('recovery_uses'))
 
+    def test_override_binds_retained_reason(self):
+        original = self.ledger.read_text()
+        self.ledger.write_text(original.replace('lost log', 'different reason'))
+        with self.assertRaisesRegex(ValueError, 'current owner grant'):
+            self.consume()
+        self.ledger.write_text(original)
+        with patch.object(control, 'write_control'):
+            self.assertEqual(self.consume(), 'read log')
+            with self.assertRaisesRegex(ValueError, 'already reserved'):
+                self.consume()
+        rows = pack.ledger(self.ledger.read_text())
+        self.assertEqual(rows['R1']['reason'], 'lost log')
+        self.assertEqual(list(rows.values())[-1]['override_id'], 'R1')
+
     def test_verified_grant_survives_restart_once(self):
         self.issue_verified()
         with patch.object(pack, 'append', side_effect=OSError):

@@ -20,7 +20,9 @@ Pin the target revision and base. For a direct question, state the expected
 outcomes and limit conclusions to that set. For a workstream, enumerate every
 accepted criterion, including manual and remote checks, then project checks,
 effort additions, review, E2E and hosted obligations from their governing rules.
-Keep required status, evidence kinds, comparison sides and observation rule
+Require every ticket criterion at publication by default. A recovery override
+records the owner's reason and authorizes one probe only. Recheck the artifact.
+For other checks keep required status, evidence kinds, comparison sides and observation rule
 from those sources. Distinguish readiness to publish from completion. Mark
 post-publication checks pending until they apply. A subset cannot certify the
 workstream. Recheck each dependent decision against current research. A reopened

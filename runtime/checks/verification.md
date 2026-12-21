@@ -9,7 +9,8 @@ policy. Include unrun checks. Retain a fresh native snapshot before comparing.
 A standalone question has its own directory and explicit scope.
 
 Each rule records assignment, expected signal, levels, required, comparison,
-phase, decision_ids, authority and rule. Copy required status from scope.
+phase, decision_ids, authority and rule. Require all ticket criteria at publication.
+Copy required status from scope for supplementary checks.
 Freeze exact argv as command for receipts. Use extraction with exact-text
 for one trimmed text result or equal-bytes for a baseline and candidate.
 For observer authority name the designated observer in rule. Keep future
