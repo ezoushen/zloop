@@ -164,6 +164,7 @@ def evaluate(rows, mapping, items, gaps):
             judge = row['adjudication']
             require(set(ids) == set(judge['evidence_ids']) and row['source'].items() <= judge.items(),
                     f'unadjudicated {key}')
+            require(row.get('gap', ids[0]) in ids, f'unobserved gap for {key}')
         targets = [covers(items[i], row) for i in ids]
         if ids:
             require(all(targets) and set.union(*targets) == scope, f'unrelated evidence for {key}')

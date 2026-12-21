@@ -12,6 +12,24 @@ for a read-only briefing. Keep blocked choices provisional. Collect a fresh
 prototype result for a material fork. Use light only with complete local coverage,
 one or two expected tickets, no material fork and no pause action.
 
+## Adding a mechanism
+
+A decision that adds an external tool, component or service, or a custom security
+or network boundary, sets `adds` to what it adds. The script then refuses the row without:
+
+- `baseline`: what already does the job in the repository, host or network layer,
+  else the mainstream practice with its primary source. `none` needs the one-line
+  query that found nothing.
+- `gap`: the ID, among the row's evidence, of the observation showing the baseline
+  fails an accepted requirement. Without one the baseline is the choice.
+
+An internal refactor or other change that adds none of these sets no such field.
+Before adopting the row, have a second model judge it from the goal, the current
+environment and the proposed HOW alone, without the author's rationale. A premise
+about the target environment that the choice rests on needs execution evidence from
+that environment. Until then record it as a material assumption whose `probe` is the
+preflight: its dependents wait and other work continues.
+
 ## Evidence recovery
 
 

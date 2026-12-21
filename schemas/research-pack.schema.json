@@ -110,6 +110,9 @@
         "kill_if": {"type": "string", "pattern": "\\S"},
         "supersedes": {"type": "string", "pattern": "^[A-Za-z]+[0-9]+$"},
         "why_changed": {"type": "string", "pattern": "\\S"},
+        "adds": {"type": "string", "pattern": "\\S"},
+        "baseline": {"type": "string", "pattern": "^(?![Nn][Oo][Nn][Ee]\\W*$).*\\S"},
+        "gap": {"type": "string", "pattern": "\\S"},
         "adjudication": {
           "type": "object",
           "additionalProperties": false,
@@ -122,7 +125,7 @@
           }
         }
       },
-      "dependentRequired": {"supersedes": ["why_changed"], "why_changed": ["supersedes"]}
+      "dependentRequired": {"supersedes": ["why_changed"], "why_changed": ["supersedes"], "adds": ["baseline", "gap"]}
     },
     "unknown": {
       "type": "object",

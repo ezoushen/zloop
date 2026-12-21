@@ -13,6 +13,11 @@ For a foreign PR, establish direction from the issue, author discussion, code an
 project standards; PR prose describes intent, not human approval. For our own
 implementation, reuse accepted alignment and inspect for drift. Reopen a settled
 decision only for new conflicting evidence or user direction.
+Where a decision [adds a mechanism](../../runtime/interview/research.md), read the
+pack's facts, gaps and unknowns, not its interpretation, and check that the gap
+observation shows the baseline failing; do not re-rank the options. A direction
+concern still open after a second round gets no third: return it to align or the
+owner, until new evidence or an owner decision reopens it.
 When a change depends on capacity, consistency or failure recovery, use
 [system design](../system-design/SKILL.md) to compare the accepted promise with the
 evidence for the affected path. Trace a representative peak or failure to the caller's

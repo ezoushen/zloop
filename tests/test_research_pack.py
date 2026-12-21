@@ -209,6 +209,27 @@ class Pack(unittest.TestCase):
                  probe='read again', evidence_ids=['B'])
         self.refused()
 
+    def test_added_mechanism_needs_a_baseline_and_an_observed_gap(self):
+        self.observe('B', 'pulls time out through the host proxy')
+        before = self.ledger.read_bytes()
+        fence = dict(adds='registry cache behind its own network boundary')
+        for fields, reason in [(fence, 'dependentRequired'),
+                               (dict(fence, baseline='host proxy'), 'dependentRequired'),
+                               (dict(fence, gap='B'), 'dependentRequired'),
+                               (dict(fence, baseline='none', gap='B'), 'baseline violates pattern'),
+                               (dict(fence, baseline='host proxy', gap='A'), 'unobserved gap for D2')]:
+            self.choose('D2', 'B', **fields)
+            with self.assertRaisesRegex(ValueError, reason):
+                self.build()
+            self.ledger.write_bytes(before)
+        for baseline in ('host proxy, proxy.conf line 3', 'none: searched the repository and host settings for a proxy'):
+            self.choose('D2', 'B', baseline=baseline, gap='B', **fence)
+            self.assertEqual(self.build()['outcomes'][0]['state'], 'ready')
+            self.ledger.write_bytes(before)
+        # A decision that adds nothing, such as an internal refactor, owes neither field.
+        self.choose('D2', 'B')
+        self.assertEqual(self.build()['outcomes'][0]['state'], 'ready')
+
 
 if __name__ == '__main__':
     unittest.main()
