@@ -148,8 +148,7 @@ def authorized(card, action, revision, *, run, target=None, service=None):
             def save():
                 state_files.write_atomic(path, json.dumps(record, indent=2) + '\n', mode=0o600)
 
-            def record_open():
-                answer = opened(ask(service.open, fields, MAX_TTL), time.time())
+            def record_open(answer):
                 request, issued, expires, notified = answer
                 if request in requests:
                     raise human_intent.WaitingOnUser(f'authorization request {request} was already used')
@@ -157,7 +156,9 @@ def authorized(card, action, revision, *, run, target=None, service=None):
                                      'status': 'pending', 'notified': notified, 'statement': None, 'origin': None,
                                      'human_presence_proved': None, 'consumed_at': None}
                 save()
-                return request, expires
+                until = datetime.fromtimestamp(expires, timezone.utc).isoformat(timespec='seconds')
+                raise human_intent.WaitingOnUser(f'authorization request {request} for {action} on {card} waits for the '
+                                                 f"owner's decision until {until}; run the same command again once it is decided")
 
             pending = next(((request, entry) for request, entry in requests.items()
                             if entry['status'] == 'pending' and entry['fields'] == fields), None)
@@ -168,8 +169,7 @@ def authorized(card, action, revision, *, run, target=None, service=None):
                     answer = opened(ask(service.open, fields, MAX_TTL), time.time())
                     if answer[0] != request:
                         entry['status'] = 'expired'
-                        save()
-                        raise human_intent.WaitingOnUser(f'authorization request {request} was replaced; retry')
+                        record_open(answer)
                     entry.update(issued_at=answer[1], expires_at=answer[2], notified=answer[3])
                     save()
                 if time.time() < entry['expires_at']:
@@ -219,16 +219,13 @@ def authorized(card, action, revision, *, run, target=None, service=None):
                 save()
                 raise human_intent.WaitingOnUser(f'authorization request {request} expired. Run the same command '
                                                  'to open a new request')
-            request, expires = record_open()
+            record_open(opened(ask(service.open, fields, MAX_TTL), time.time()))
     except Unavailable as error:
         raise human_intent.WaitingOnUser(f'authorization service unavailable ({error}); the gate stays blocked') from None
     except authorizer_transport.Refused as error:
         raise human_intent.WaitingOnUser(f'{error}; the gate stays blocked') from None
     except (OSError, ValueError) as error:
         raise human_intent.WaitingOnUser(str(error)) from None
-    until = datetime.fromtimestamp(expires, timezone.utc).isoformat(timespec='seconds')
-    raise human_intent.WaitingOnUser(f'authorization request {request} for {action} on {card} waits for the '
-                                     f"owner's decision until {until}; run the same command again once it is decided")
 
 
 def main():

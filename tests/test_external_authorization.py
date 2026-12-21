@@ -122,6 +122,22 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertEqual(len(self.service.opened), 1)
         self.assertEqual(self.service.asked, [('00000000000000000000000000000001', expected)])
 
+    def test_notification_retry_tracks_the_replacement_request(self):
+        before = self.card.read_bytes()
+        first, second = '1'.zfill(32), '2'.zfill(32)
+        self.assert_blocked(self.confirm(), before, first)
+        record = json.loads(self.record.read_bytes())
+        record['requests'][first]['notified'] = False
+        self.record.write_text(json.dumps(record))
+        self.assert_blocked(self.confirm(), before, second)
+        self.assertEqual(self.requests()[first]['status'], 'expired')
+        self.assertEqual(self.requests()[second]['status'], 'pending')
+        self.assertEqual(self.service.asked, [])
+        self.service.answer = dict(APPROVED)
+        self.assertEqual(self.confirm()[0], 0)
+        self.assertEqual([request for request, _ in self.service.asked], [second])
+        self.assertEqual(len(self.service.opened), 2)
+
     def test_approved_decision_confirms_the_card_once(self):
         self.confirm()
         expected = self.fields()
