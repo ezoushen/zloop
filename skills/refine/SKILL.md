@@ -102,3 +102,5 @@ When the user explicitly asks for refinement after another task, such as researc
 procedure once its input is ready, if the runtime allows loading it directly. Never infer refinement
 from research alone or call an explicit-only skill through a forbidden tool. If the runtime needs a
 separate user invocation or denies the operation, keep the input and say so.
+
+Before each cut, map the planned ID in alignment and regenerate the [research pack](../../runtime/interview/research.md). Cut only ready outcomes. Update both directions on splits and recheck predecessors.

@@ -1240,6 +1240,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                          requested=dict(scope, **settings, runtime=data['runtime']), verified=False)
             if dispatch_assignment:
                 saved['dispatch_assignment'] = dispatch_assignment
+                saved['research'] = dispatch_state.read(card, dispatch_state.managed(card))['batch']['research'][attempt]
                 saved['main_checkout_baseline'] = main_checkout_baseline(saved['repo'])
                 claim = dispatch_state.matching_claim(card, attempt, dispatch_assignment, execution)
                 if claim:
@@ -1304,6 +1305,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 packet.write_bytes(f'attempt: {attempt}\n'.encode() + packet.read_bytes())
         else:
             saved = get(db, attempt)
+            if kind == 'accepted' or (data.get('acceptance') or {}).get('decision') == 'accepted':
+                dispatch_state.recheck_research(Path(state_path(db)).parent.parent/'autopilot.md', saved)
             require((saved['runtime'], saved['native_session']) not in closed_sessions(db)
                     or kind in ('ruling', 'accepted', 'declined'), 'Native conversation already closed')
             if kind == 'startup':
@@ -2349,7 +2352,9 @@ def require_closable(db, saved, acceptance):
     attempt of the conversation collected with its report settled and nothing waiting, and this one's acceptance
     settled."""
     if acceptance and acceptance.get('decision') == 'accepted':
-        run_control.require_active(Path(state_path(db)).parent.parent / 'autopilot.md')
+        card = Path(state_path(db)).parent.parent / 'autopilot.md'
+        run_control.require_active(card)
+        dispatch_state.recheck_research(card, saved)
     final_retirement(db, saved, declining(saved, acceptance))
     settle(dict(saved), acceptance)
 

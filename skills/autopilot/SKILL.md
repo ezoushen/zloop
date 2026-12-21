@@ -50,8 +50,7 @@ The confirmed card stands for the user's check of newly cut and split tickets.
 
 ## Run
 
-After confirmation, ask the user nothing outside the pause list. Re-read the card and
-ledger before each phase and after every compaction or resume.
+After confirmation, ask the user nothing outside the pause list. Recheck card, ledger and research each phase and on compaction or resume.
 Record instructions received during the run in the ledger with their words and source.
 Continue the phase unless the user invokes `--pause` or the [pause list](#decide-without-asking)
 applies. Update the card with recorded words for authorized changes to its goal or criteria.

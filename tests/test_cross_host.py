@@ -24,6 +24,8 @@ def run(*args, cwd=None, ok=True, input=None):
 
 
 def write_ticket(repo, name, status='ready', deps=(), area=None):
+    root = repo/'.scratch'/name.split('/')[0]
+    support.research_fixture(root, {name} | {name.split('/')[0]+'/'+p.name[:2] for p in (root/'issues').glob('*.md')})
     return support.ticket_file(repo, name, status, blocked_by=', '.join(deps), touches=area or name)
 
 
@@ -85,8 +87,10 @@ class CrossHost(unittest.TestCase):
             git('merge', '--no-edit', 'main')
             git('checkout', 'main')
             assert names('b') == []  # Implemented and merged is not reviewed and verified.
+            for slug in ('a','b'):
+                support.research_fixture(repo/'.scratch'/slug,[slug+'/01'])
             source_report = repo / '.scratch/a/reports/spec-review.md'
-            source_report.parent.mkdir(parents=True)
+            source_report.parent.mkdir(parents=True, exist_ok=True)
             reviewed_head = git('rev-parse', 'feat/a')
             evidence = (f'---\nreview_status: clean\ndocumentation_status: passed\nreview_head: {reviewed_head}\n'
                     f'review_base: {review_base}\nreview_diff_base: {review_base}\n'
@@ -131,7 +135,7 @@ class CrossHost(unittest.TestCase):
             git('commit', '--allow-empty', '-m', 'ticket')
             git('checkout', 'main')
             reports = repo / '.scratch/b/reports'
-            reports.mkdir()
+            reports.mkdir(exist_ok=True)
             report = reports / '01.md'
             report.write_text(f'base: {base}\n## Implemented\n- [x] done\n')
             assert cli('b', '--accept', 'b/01', ok=False).returncode != 0  # No worker returned it yet.

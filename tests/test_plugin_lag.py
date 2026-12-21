@@ -106,9 +106,11 @@ class PluginLag(unittest.TestCase):
         the copy of autopilot_card.py in `plugin`."""
         extra = {'publish-probe': 'ok 2026-11-27T09:00:00Z acme/widgets'}
         card = support.run_card(self.repo / '.scratch' / 'run' / 'autopilot.md', phase='refine', board=URL, **extra)
+        support.research_fixture(card.parent, ['X-1'])
         before = card.read_text()
         result = subprocess.run([sys.executable, '-B', str((plugin or self.plugin) / 'scripts' / 'autopilot_card.py'),
-                                 'phase', str(card), phase], capture_output=True, text=True, timeout=30)
+                                 'phase', str(card), phase], env=dict(os.environ,ZLOOP_NATIVE_BOARD=json.dumps(
+                                     dict(board=URL,tickets={'X-1':[]}))), capture_output=True, text=True, timeout=30)
         return result.returncode, result.stderr.strip(), before, card.read_text()
 
     def test_dispatch_and_pr_phases_refuse_a_lagging_dogfooded_plugin_root(self):

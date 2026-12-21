@@ -214,6 +214,35 @@ class RunControl(unittest.TestCase):
         command = [sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), action, str(card or self.card)]
         return subprocess.run(command, capture_output=True, text=True)
 
+    def test_managed_refine_requires_matching_empty_tracker(self):
+        board = 'https://tracker.example/run'
+        support.run_card(self.card, phase='align',board=board)
+        support.research_fixture(self.root, [])
+        self.control.adopt(self.card,'confirmed')
+        state = self.control.read(self.card)
+        target = self.control.fields(state['card_text'],dict(phase='refine'))
+        with mock.patch.dict(os.environ,ZLOOP_NATIVE_BOARD='{}'):
+            with self.assertRaisesRegex(ValueError,'Refresh'):
+                self.control.phase(self.card,target,state['revision'])
+            os.environ['ZLOOP_NATIVE_BOARD'] = json.dumps(dict(board=board,tickets={}))
+            result = self.control.phase(self.card,target,state['revision'])
+            self.assertEqual(result['card_text'],target)
+
+    def test_missing_projection_keeps_managed_phase_and_tracker(self):
+        from unittest.mock import patch
+        board = 'https://tracker.example/run'
+        support.run_card(self.card, phase='dispatch',board=board)
+        self.control.adopt(self.card,'confirmed')
+        self.card.unlink()
+        with self.assertRaisesRegex(ValueError,'alignment'):
+            self.control.pack_handoff(self.card)
+        with patch.dict(os.environ,ZLOOP_NATIVE_BOARD=json.dumps(dict(board=board,tickets={'X-1':[]}))):
+            self.assertEqual(self.control.native_dependencies(self.root),{'X-1':[]})
+        (self.root/'alignment.md').write_text('restored')
+        self.control.pack_handoff(self.card)
+        (self.root/'alignment.md').unlink()
+        self.assertFalse(self.control.verify_handoff(self.card)['ok'])
+
     def test_handoff_rejects_changed_bytes_or_revision(self):
         # Rule: a pack records the workstream's card, ledger, reports and tickets by exact-byte SHA-256 under the
         # revision; verification exits 1 for any changed byte (a CRLF change included), missing or extra file or
@@ -617,6 +646,7 @@ class RunControl(unittest.TestCase):
                                     'delivered', 1, 'merge')
 
     def test_phase_keeps_user_control_and_a_paused_run_cannot_advance(self):
+        support.research_fixture(self.root, [])
         state = self.control.adopt(self.card, 'confirmed run')
         text = self.card.read_text().replace('phase: align', 'phase: refine')
         self.control.phase(self.card, text, state['revision'])
@@ -627,6 +657,7 @@ class RunControl(unittest.TestCase):
             self.control.phase(self.card, text, 3)
 
     def test_retrying_phase_command_republishes_without_recording_the_phase_twice(self):
+        support.research_fixture(self.root, [])
         self.control.adopt(self.card, 'confirmed run')
         replace = os.replace
 

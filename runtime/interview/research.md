@@ -22,3 +22,12 @@ run_id, next revision and approved status). Call reserve_recovery with the row
 ID, current head, outcomes and exact probe before acting. Only a successful
 return permits that single probe. A reservation survives interruption. Reconcile
 its use row on retry and stop. Rebuild the pack before dependent work.
+
+## Reassessing a moved workstream
+
+If the Git tree and retained inputs are unchanged, run
+`python3 scripts/research_pack.py reassess --root "$workstream" --head "$head"`
+with the new full workstream commit ID. This keeps the original pack and attempt
+pinned. Admission verifies both trees and the input digest against
+`reports/research-equivalence.json`. If the tree or a premise changed, reopen
+affected decisions, gather fresh observations and render the pack again.

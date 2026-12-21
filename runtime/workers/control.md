@@ -31,7 +31,7 @@ Supervisors must leave divergent views for explicit reconciliation.
 
 To hand a workstream to another orchestrator, run `run_control.py pack <card>`. It writes
 `handoff.json` beside the card: the revision (`control:<n>` of a managed run, `card:<SHA-256 of the
-card bytes>` of a legacy card) and the SHA-256 of the exact bytes of the card, the ledger,
+card bytes>` of a legacy card) and the SHA-256 of the exact bytes of the card, the alignment brief, the ledger,
 `issues/*.md` and every file under `reports/` of any extension, such as machine state, receipts and the
 worker database with its WAL. The final filename determines whether a file is a lock, shared-memory or
 atomic-write staging file. Durable files under a directory ending in `.lock` are included

@@ -92,6 +92,8 @@ class ConversationBinding(unittest.TestCase):
         self.assertNotIn('zloop-intent:', old_confirmation.stderr)
         self.assertEqual(self.host.reads, reads)
         self.assertEqual(old.read_bytes(), before)
+        support.research_fixture(old.parent, ['X-1'])
+        self.env['ZLOOP_NATIVE_BOARD'] = json.dumps(dict(board='https://example.org/tickets',tickets={'X-1':[]}))
         phase = self.cli('autopilot_card.py', 'phase', str(old), 'dispatch')
         self.assertEqual(phase.returncode, 0, phase.stderr)
         adopted = self.cli('run_control.py', 'adopt', str(old), '--source', 'old PR-only work')

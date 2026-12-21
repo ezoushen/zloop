@@ -210,6 +210,7 @@ class PanelState(unittest.TestCase):
         # A valid one still caps what the scheduler starts.
         subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
         ticket(self.scratch / 'demo' / 'issues' / '02-b.md', 'demo/02')
+        support.research_fixture(self.scratch/'demo', ['demo/01','demo/02'])
         started = subprocess.run([sys.executable, '-B', str(support.script('next_tickets.py')), '--repo', str(self.repo),
                                   'demo'], capture_output=True, text=True, env=dict(os.environ, MAX_LIVE='1'))
         self.assertEqual([found['ticket'] for found in json.loads(started.stdout)], ['demo/01'])
@@ -267,6 +268,7 @@ class PanelState(unittest.TestCase):
         ticket(issues / '05-e.md', 'demo/05', status='implementing', worker='demo/05')
         ticket(issues / '06-f.md', 'demo/06', status='verifying', worker='inline', title='Smoke the rollout')
         ticket(issues / '07-g.md', 'demo/07', status='reviewing', worker='demo/07')
+        support.research_fixture(issues.parent,[f'demo/{i:02}' for i in range(1,8)])
         (issues / 'README.md').write_text('# Notes on these tickets\n')
         self.assertEqual([row['text'] for row in self.snapshot()['rows']], [
             'demo · dispatch', '▶ inline · demo/02 · Oracle client rollout', '▶ inline · demo/04 · WARP cadence',
@@ -318,6 +320,7 @@ class PanelState(unittest.TestCase):
         issues = self.scratch / 'demo' / 'issues'
         ticket(issues / '01-a.md', 'demo/01', status='implementing', worker='inline', touches='one')
         ticket(issues / '02-b.md', 'demo/02', touches='two')
+        support.research_fixture(self.scratch/'demo', ['demo/01','demo/02'])
         for cap, expected in (('1', []), ('2', ['demo/02'])):
             with self.subTest(cap=cap):
                 env = dict(os.environ, MAX_LIVE=cap)
@@ -335,7 +338,10 @@ class PanelState(unittest.TestCase):
         card(self.scratch / 'demo' / 'autopilot.md')
         ticket(self.scratch / 'demo' / 'issues' / '01-a.md', 'demo/01', status='done')
         ticket(self.scratch / 'demo' / 'issues' / '02-b.md', 'demo/02', status='ready')
+        support.research_fixture(self.scratch/'demo',['demo/01','demo/02'])
         self.assertEqual(['next: demo/02'], self.row_texts(self.snapshot(), 'next'))
+        support.block_research(self.scratch/'demo')
+        self.assertEqual([], self.row_texts(self.snapshot(), 'next'))
 
     def test_the_next_row_names_no_ready_ticket_in_an_area_a_live_ticket_holds(self):
         card(self.scratch / 'demo' / 'autopilot.md')
@@ -356,6 +362,7 @@ class PanelState(unittest.TestCase):
         ticket(self.scratch / 'alpha' / 'issues' / '01-a.md', 'alpha/01')
         self.assertEqual([], self.row_texts(self.snapshot(), 'next'))
         ticket(issues / '05-e.md', 'demo/05', blocked_by='demo/03')
+        support.research_fixture(issues.parent,[f'demo/{i:02}' for i in range(1,6)])
         self.assertEqual(['next: demo/05'], self.row_texts(self.snapshot(), 'next'))
         ticket(issues / '02-b.md', 'demo/02', status='done')  # A blocker parked as blocked is still not done.
         self.assertEqual(['next: demo/05'], self.row_texts(self.snapshot(), 'next'))
@@ -499,6 +506,7 @@ class PanelState(unittest.TestCase):
                          [f'not delivered: its local board has no tickets: write each with `{new}`'])
         ticket(issues / '01-a.md', 'demo/01', status='done')
         ticket(issues / '02-b.md', 'demo/02')
+        support.research_fixture(issues.parent,['demo/01','demo/02'])
         for terminal in ('delivered', 'delivered-local', 'merged'):
             with self.subTest(terminal=terminal):
                 card(workstream / 'autopilot.md', phase='pr', terminal=terminal, board='local')

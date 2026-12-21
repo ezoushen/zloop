@@ -82,9 +82,12 @@ else:
 
     def test_managed_route_is_claimed_before_herdr_starts(self):
         card = support.run_card(self.repo / '.scratch/workstream/autopilot.md', phase='dispatch', session='opencode-host')
+        support.research_fixture(card.parent, ['workstream/05'])
+        support.ticket_file(self.repo,'workstream/05')
         support.load_script('run_control.py').adopt(card, 'approved Herdr runner', allow_resume=True)
         dispatch = support.load_script('dispatch_state.py')
         packet = support.assignment_file(self.root, 'ticket', attempt='workstream/05/1')
+        packet.write_text(packet.read_text().replace('ticket: fx/01','ticket: workstream/05'))
         execution = dict(json.loads(self.route.read_text()), agent='builder', job='ticket', settings={},
                          native_dispatch=False, executor_type='herdr')
         routed = dispatch.issue_route(card, self.repo, 'workstream/05/1', packet, self.worktree, execution, [])

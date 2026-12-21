@@ -244,6 +244,7 @@ class Smoke(Fixture):
         repo = self.base / 'repo'
         support.git(self.base, 'init', '-q', '-b', 'main', str(repo))
         for name in ('alpha/01', 'beta/01'):
+            support.research_fixture(repo/'.scratch'/name.split('/')[0], [name])
             support.ticket_file(repo, name, touches=name.split('/')[0])
         return repo
 

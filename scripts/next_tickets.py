@@ -54,6 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acceptance_freeze  # noqa: E402
 import capability_probe  # noqa: E402
 import check_receipts  # noqa: E402
+import dispatch_state  # noqa: E402
 import factory_state  # noqa: E402
 import front_matter  # noqa: E402
 import run_control  # noqa: E402
@@ -84,7 +85,7 @@ TRANSITIONS = {
     "done": {"done", "verifying", "blocked"},
 }
 STATUSES = TRANSITIONS.keys()
-TICKET_KEYS = {"blocked_by", "touches", "devices", "worker"}  # A front matter holding one is a ticket's.
+
 MAX_LIVE = 8  # Tickets live at once, unless --max-live or MAX_LIVE in the environment says otherwise (main checks it).
 # Critical path first. TICKET_PRIORITY=spec-a,spec-b names the specs to drain first; default is name order.
 PRIORITY = [s for s in os.environ.get("TICKET_PRIORITY", "").split(",") if s]
@@ -114,7 +115,7 @@ def load():
             else:
                 refusal = next((f"{path}: {key} must be a bracketed list" for key in ("blocked_by", "touches", "devices")
                                 if not isinstance(fm.get(key), list)), None)
-        elif fm and set(fm) & TICKET_KEYS:
+        elif front_matter.ticket_candidate(fm):
             refusal = f"{path}: missing ticket front matter"
         if refusal:
             slug = path.parent.parent.name
@@ -602,7 +603,23 @@ def live_cap():
     raise ValueError(f'MAX_LIVE must be a positive integer, got {value!r}')
 
 
+def research_ticket(name, *, cutting=None):
+    slug = spec_of(name)
+    try:
+        return run_control.research(ISSUES/slug, [name], cutting=cutting)
+    except (OSError, ValueError) as error:
+        sys.exit(f'{name}: {error}')
+
+
 def ready(tickets, slug=None, max_live=MAX_LIVE):
+    return _ready(tickets, slug, max_live, research_ticket)
+
+
+def ungated_ready(tickets, slug=None, max_live=MAX_LIVE):
+    return _ready(tickets, slug, max_live, None)
+
+
+def _ready(tickets, slug, max_live, evaluate):
     live = [fm for fm in tickets.values() if fm["status"] in LIVE]
     busy_areas = {a for fm in live for a in fm.get("touches", [])}
     out, known = [], {}
@@ -617,6 +634,12 @@ def ready(tickets, slug=None, max_live=MAX_LIVE):
             continue
         if busy_areas & set(fm.get("touches", [])):
             continue
+        if evaluate:
+            try:
+                evaluate(name)
+            except SystemExit as error:
+                print(error, file=sys.stderr)
+                continue
         branch = ticket_branch(spec_of(name), Path(fm["path"]))
         out.append({**fm, "branch": branch, "worktree": f".worktrees/{branch.replace('/', '--', 1)}"})
         busy_areas |= set(fm.get("touches", []))
@@ -764,9 +787,9 @@ def accept(tickets, name, accept_unclaimed=None):
     fm = tickets[name]
     with state_files.locked(ROOT / fm["path"]):
         snapshot, fm = read_ticket(fm)
-    fields, exception = verify(fm, accept_unclaimed)
+    fields, matched = verify(fm, accept_unclaimed)
     if fields is not None:
-        publish_acceptance(fm, snapshot, fields, exception)
+        publish_acceptance(fm, snapshot, fields, matched)
         print(f"{name}: report and branch carry the evidence; judge the content now")
         return True
     withdrawn = {"accepted": None, "accepted_report": None} if fm.get("accepted") else {}
@@ -777,12 +800,12 @@ def accept(tickets, name, accept_unclaimed=None):
     return False
 
 
-def publish_acceptance(fm, snapshot, fields, exception=None):
+def publish_acceptance(fm, snapshot, fields, matched=None):
     """Commit acceptance against the ticket the checks used, while the managed run is active."""
     name = fm["ticket"]
     card = ISSUES / spec_of(name) / 'autopilot.md'
     state = card.parent / 'reports/workers.sqlite'
-    connection = closing(worker_lifecycle.connect(state)) if exception else nullcontext()
+    connection = closing(worker_lifecycle.connect(state)) if matched else nullcontext()
     with connection as db:
         if db is not None:
             db.execute('BEGIN IMMEDIATE')
@@ -790,15 +813,27 @@ def publish_acceptance(fm, snapshot, fields, exception=None):
             text, current = read_ticket(fm)
             if text != snapshot:
                 sys.exit(f"{name}: ticket changed during --accept; reload and retry")
-            if exception:
-                attempt, reason = exception
-                saved = worker_lifecycle.get(db, attempt)
-                if (saved['result'].get('report_sha256') != fields['accepted_report'] or saved.get('declined')
-                        or commit_of(saved['result']['head']) != fields['accepted']):
-                    sys.exit(f'{attempt}: collected report changed during --accept; reload and retry')
-                worker_lifecycle.audit_unclaimed(db, saved, reason)
-                worker_lifecycle.save(db, saved)
-                db.commit()
+            if fields.get('accepted') or fields.get('delivered_by'):
+                try:
+                    research_ticket(name)
+                    if matched:
+                        attempt, reason = matched
+                        saved = worker_lifecycle.get(db, attempt)
+                        if (saved['result'].get('report_sha256') != fields['accepted_report'] or saved.get('declined')
+                                or commit_of(saved['result']['head']) != fields['accepted']):
+                            sys.exit(f'{attempt}: collected report changed during --accept; reload and retry')
+                        dispatch_state.recheck_research(card, saved)
+                        if reason:
+                            worker_lifecycle.audit_unclaimed(db, saved, reason)
+                            worker_lifecycle.save(db, saved)
+                            db.commit()
+                except (SystemExit, ValueError) as error:
+                    if current.get('accepted') or current.get('delivered_by'):
+                        reset = dict(accepted=None, accepted_report=None, delivered_by=None)
+                        if current['status'] == 'done':
+                            reset.update(status='blocked', blocker='Restore research and reaccept')
+                        write_fields(current, reset, text)
+                    sys.exit(str(error))
             write_fields(current, fields, text)
 
 
@@ -832,10 +867,10 @@ def verify(fm, accept_unclaimed):
             problems.append(f"no commit past base on {branch}")
         elif recorded and not listed_commit_on(text, base.group(1), ref):
             problems.append(f"no listed commit under ## Implemented is past base on {branch}")
-    notes, exception = [], None
+    notes, matched = [], None
     head = commit_of(ref) if not problems else None
     if not problems:
-        problems, exception = returned_problems(slug, report, head, branch,
+        problems, matched = returned_problems(slug, report, head, branch,
             delegated=ref != branch_ref(workstream_branch(slug)), accept_unclaimed=accept_unclaimed,
             ticket=ROOT / fm['path'], base=base.group(1))
     if not problems:
@@ -848,7 +883,7 @@ def verify(fm, accept_unclaimed):
         return None, None
     for note in notes:
         print(f"{name}: {note}")
-    return {"accepted": head, "accepted_report": report_digest(report)}, exception
+    return {"accepted": head, "accepted_report": report_digest(report)}, matched
 
 
 def workstream_attempts(slug):
@@ -897,8 +932,9 @@ def returned_problems(slug, report, head, branch, delegated, accept_unclaimed, t
         if not same_head:
             saved, missing = checked[-1]
             return [f"{saved['attempt']}: {problem}" for problem in missing], None
-    if any(not worker_lifecycle.unclaimed_launch(saved) for saved in same_head):
-        return [], None
+    for saved in reversed(same_head):
+        if not worker_lifecycle.unclaimed_launch(saved):
+            return [], (saved['attempt'], None) if saved.get('dispatch_assignment') else None
     attempt = same_head[-1]['attempt']
     if accept_unclaimed:
         return [], (attempt, accept_unclaimed)
@@ -1289,6 +1325,8 @@ def new_ticket(slug, title, blocked_by, touches):
             print("--new wrote nothing: the board with this ticket fails its check; fix what it names, then run it "
                   "again", file=sys.stderr)
             sys.exit(2)
+        if not path.exists():
+            research_ticket(fields['ticket'], cutting=blocked_by)
         block = TEMPLATE.read_text().split("```markdown\n", 1)[1].rsplit("```", 1)[0]
         body = block.split("\n---\n", 1)[1].replace("<slug>", slug)
         body = re.sub(r"^# NN: .*$", lambda _: f"# {nn}: {title}", body, count=1, flags=re.M)
@@ -1323,6 +1361,8 @@ def set_field(tickets, name, assignments):
     fm = tickets[name]
     with state_files.locked(ROOT / fm["path"]):
         text, current = read_ticket(fm)
+        if fields.get('status') in LIVE | {'done'} or fields.get('worker'):
+            research_ticket(name)
         set_status_fields(current, fields)
         write_fields(current, fields, text)
     for key, value in fields.items():

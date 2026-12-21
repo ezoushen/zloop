@@ -26,7 +26,7 @@ os.environ.pop("MAX_LIVE", None)
 SCRIPT = support.script("next_tickets.py")
 nt = support.load_script("next_tickets.py", "next_tickets")
 ready, can_verify, counts, report_problems, MAX_LIVE = (
-    nt.ready, nt.can_verify, nt.counts, nt.report_problems, nt.MAX_LIVE)
+    nt.ungated_ready, nt.can_verify, nt.counts, nt.report_problems, nt.MAX_LIVE)
 
 
 def ticket(name, status, touches, devices=(), blocked=()):
@@ -266,7 +266,20 @@ class BoardCLI(unittest.TestCase):
         return support.ticket_file(self.root, name, status, blocked_by=blocked, touches=touches, devices=devices, extra=extra, skills=skills,
                                    accepted=accepted and 'accepted:' not in extra and 'delivered_by' not in extra)
 
-    def cli(self, *args, code=0, input=None):
+    def refresh_research(self, slug):
+        root = self.root/'.scratch'/slug
+        support.research_fixture(root, [front_matter.parse(p.read_text())['ticket']
+                                       for p in (root/'issues').glob('*.md')])
+
+    def cli(self, *args, code=0, input=None, research=True):
+        if research and args and not args[0].startswith('-') and (
+                '--new' in args or '--accept' in args or '--set' in args or len(args) == 1):
+            root = self.root/'.scratch'/args[0]
+            names = [fm['ticket'] for p in (root/'issues').glob('*.md') if (fm := front_matter.parse(p.read_text())) and fm.get('ticket')]
+            if '--new' in args:
+                names.append(args[0]+'/%02d' % (max([0]+[int(n[-2:]) for n in names])+1))
+            if not (root/'alignment.md').exists() or '--new' in args:
+                support.research_fixture(root, names)
         result = support.run_cli(SCRIPT, '--repo', str(self.root), *args, input=input)
         assert result.returncode == code, result.stdout + result.stderr
         return result
@@ -435,6 +448,7 @@ class BoardCLI(unittest.TestCase):
     def test_new_keeps_the_board_valid_under_parallel_calls_and_dependency_cycles(self):
         # Parallel calls each take their own number, and a dependency on another workstream that would close a cycle the
         # board's check refuses is refused.
+        support.research_fixture(self.root/'.scratch/par', [f'par/{n:02}' for n in range(1,5)])
         calls = [subprocess.Popen([sys.executable, '-B', str(SCRIPT), '--repo', str(self.root), 'par', '--new',
                                    f'task {n}'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                  for n in range(4)]
@@ -452,6 +466,7 @@ class BoardCLI(unittest.TestCase):
         pairs = (('c', 'd'), ('e', 'f'), ('g', 'h'), ('i', 'j'))  # Four races at once, so a lost one shows.
         for slug in (slug for pair in pairs for slug in pair):
             self.write_ticket(f'{slug}/01')
+            support.research_fixture(self.root/'.scratch'/slug, [f'{slug}/01', f'{slug}/02'])
         calls = [subprocess.Popen([sys.executable, '-B', str(SCRIPT), '--repo', str(self.root), mine, '--new', 'Cross',
                                    '--blocked-by', f'{theirs}/01'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                  for one, other in pairs for mine, theirs in ((one, other), (other, one))]
@@ -497,6 +512,7 @@ class BoardCLI(unittest.TestCase):
                 self.cli('fx', '--check', code=0 if ok else 1)
         # `--set` with `--counts` counts only a board that passes the check.
         self.write_ticket('fx/01', status='done', accepted=False, extra='worker:\n')
+        self.refresh_research('fx')
         refused = self.cli('fx', '--set', 'fx/01', 'worker=inline', '--counts', code=1).stderr
         self.assertIn(refusal, refused)
         # The set is written before the check refuses the count, and the refusal says so.
@@ -510,6 +526,7 @@ class BoardCLI(unittest.TestCase):
         self.assertNotIn('status done with no acceptance', tried)
         self.write_ticket('fx/02', status='done', accepted=False)
         with self.gh({merged: ('MERGED', 'c' * 40)}):
+            self.refresh_research('fx')
             self.cli('fx', '--accept', 'fx/01', '--delivered-by', merged)
             self.assertEqual(front_matter.parse(path.read_text())['delivered_by'], [merged])
             self.cli('fx', '--accept', 'fx/02', '--delivered-by', merged)
@@ -525,6 +542,7 @@ class BoardCLI(unittest.TestCase):
         self.assertEqual(fm['blocker'], 'its acceptance failed again; restore the evidence, then --accept it')
         self.cli('fx', '--check')
         lent = self.write_ticket('fx/03', status='done', devices='ios')
+        self.refresh_research('fx')
         self.cli('fx', '--set', 'fx/03', 'status=verifying')
         self.cli('fx', '--accept', 'fx/03', code=1)
         fm = front_matter.parse(lent.read_text())
@@ -602,10 +620,12 @@ class BoardCLI(unittest.TestCase):
             self.assertEqual(front_matter.parse(path.read_text())['status'], 'done')
             # A hand-written value that is no PR's URL never reaches gh.
             odd = self.write_ticket('fx/04', status='implementing', extra='worker: inline\ndelivered_by: [12]\n')
+            self.refresh_research('fx')
             self.assertIn("fx/04: 12 is not a pull request's or a CI run's URL", self.cli('fx', '--set', 'fx/04', 'status=done', code=1).stderr)
             self.assertEqual(front_matter.parse(odd.read_text())['status'], 'implementing')
             # A recorded PR proves nothing by itself: done asks gh again.
             other = self.write_ticket('fx/02', status='implementing', extra=f'worker: inline\ndelivered_by: [{three}]\n')
+            self.refresh_research('fx')
             refused = self.cli('fx', '--set', 'fx/02', 'status=done', code=1)
             self.assertIn(f'fx/02: {three} is OPEN, not merged', refused.stderr)
             self.assertEqual(front_matter.parse(other.read_text())['status'], 'implementing')
@@ -613,6 +633,7 @@ class BoardCLI(unittest.TestCase):
             # A block list of PRs is replaced whole, so an accepted ticket names only what was accepted.
             listed = self.write_ticket('fx/03', status='implementing',
                                        extra=f'worker: inline\ndelivered_by:\n  - {three}\n\n  # and\n  - {two}\n')
+            self.refresh_research('fx')
             self.cli('fx', '--accept', 'fx/03', '--delivered-by', one)
             self.assertEqual(front_matter.parse(listed.read_text())['delivered_by'], [one])
             self.cli('fx', '--set', 'fx/03', 'status=done')
@@ -652,12 +673,14 @@ class BoardCLI(unittest.TestCase):
             self.cli('fx', '--check')
             # A recorded run proves nothing by itself: done asks gh again.
             other = self.write_ticket('fx/02', status='implementing', extra=f'worker: inline\ndelivered_by: [{failed}]\n')
+            self.refresh_research('fx')
             refused = self.cli('fx', '--set', 'fx/02', 'status=done', code=1)
             self.assertIn(f'fx/02: {failed} is completed (failure), not a successful run', refused.stderr)
             self.assertEqual(front_matter.parse(other.read_text())['status'], 'implementing')
             # So it does for every one recorded, not the first alone.
             later = self.write_ticket('fx/03', status='implementing',
                                       extra=f'worker: inline\ndelivered_by: [{ok}, {failed}]\n')
+            self.refresh_research('fx')
             refused = self.cli('fx', '--set', 'fx/03', 'status=done', code=1)
             self.assertIn(f'fx/03: {failed} is completed (failure), not a successful run', refused.stderr)
             self.assertEqual(front_matter.parse(later.read_text())['status'], 'implementing')
@@ -974,6 +997,7 @@ runpy.run_path(script, run_name='__main__')
 """
         pull = 'https://github.com/o/r/pull/1'
         path = self.write_ticket('active/01', 'implementing', extra=f'delivered_by: [{pull}]\n')
+        support.research_fixture(path.parent.parent,['active/01'])
         expected = path.read_bytes().replace(b'status: implementing\n', b'status: done\n', 1)
 
         def writer(mode, status):
@@ -1038,9 +1062,8 @@ runpy.run_path(script, run_name='__main__')
         start = lambda path: front_matter.parse(path.read_text()).get('start')
         first = self.write_ticket('active/01')
         before = first.read_text()
-        refused = self.cli('active', '--set', 'active/01', 'status=implementing', code=1).stderr
-        assert refused == ('active/01: no workstream branch (feat/active) or main to record the start of implementing '
-                           'from\n'), refused
+        refused = self.cli('active', '--set', 'active/01', 'status=implementing', code=1,research=False).stderr
+        self.assertIn('No Git target', refused)
         assert first.read_text() == before
         on_main = self.commit('main head')
         self.cli('active', '--set', 'active/01', 'status=implementing')
@@ -1051,6 +1074,7 @@ runpy.run_path(script, run_name='__main__')
         self.commit('main moves on')
         for status in ('ready', 'blocked'):
             path = self.write_ticket('active/02', status, touches='docs', extra='blocker: waits\n')
+            self.refresh_research('active')
             self.cli('active', '--set', 'active/02', 'status=implementing')
             assert start(path) == workstream_head, (status, path.read_text())
         self.cli('active', '--set', 'active/02', 'status=reviewing')
@@ -1059,10 +1083,12 @@ runpy.run_path(script, run_name='__main__')
         self.cli('active', '--set', 'active/02', 'status=ready')
         self.git('switch', '-q', 'feat/active')
         self.commit('the workstream moves on')
+        self.refresh_research('active')
         self.cli('active', '--set', 'active/02', 'status=implementing')
         assert start(path) == workstream_head, path.read_text()
         for status in ('reviewing', 'fixing', 'implementing'):
             live = self.write_ticket('active/03', status, touches='tests')
+            self.refresh_research('active')
             self.cli('active', '--set', 'active/03', 'status=implementing')
             assert start(live) is None, (status, live.read_text())
 
@@ -1114,6 +1140,7 @@ runpy.run_path(script, run_name='__main__')
         assert 'no commit past base on feat/inline' in self.cli('inline', '--accept', 'inline/01', code=1).stderr
         work = self.commit('ticket work')
         self.write_report(base, 'feat/inline', [work])
+        self.refresh_research('inline')
         assert 'carry the evidence' in self.cli('inline', '--accept', 'inline/01').stdout
         self.write_report(base, returned=False)
         assert 'inline/task' in self.cli('inline', '--accept', 'inline/01', code=1).stderr
@@ -1135,6 +1162,7 @@ runpy.run_path(script, run_name='__main__')
         self.write_report(base, commits=[work], returned=False)
         report = self.root / '.scratch/inline/reports/01.md'
         support.collected_attempt(self.root, 'inline', 'inline/01/implementation-1', report, head=work)
+        self.refresh_research('inline')
         assert 'carry the evidence' in self.cli('inline', '--accept', 'inline/01').stdout
 
     def test_a_builder_commit_in_its_orchestrators_checkout_is_not_accepted(self):
@@ -1184,6 +1212,7 @@ runpy.run_path(script, run_name='__main__')
         self.cli('inline', '--set', 'inline/01', f'worker=b\u2028accepted: {work}', code=1)
         self.cli('inline', '--set', 'inline/01', 'status=done', code=1)
         self.write_report(base, 'feat/inline', [work])
+        self.refresh_research('inline')
         self.cli('inline', '--accept', 'inline/01')
         assert f'accepted: {work}' in (self.root / '.scratch/inline/issues/01-task.md').read_text()
         # An acceptance that fails again withdraws the earlier one.
@@ -1212,11 +1241,13 @@ runpy.run_path(script, run_name='__main__')
         self.write_files({'second.txt': 'delegated\n'})
         delegated = self.commit('delegated ticket work')
         self.write_report(work, commits=[delegated], number='02')
+        self.refresh_research('inline')
         self.cli('inline', '--accept', 'inline/02')
         refused = self.cli('inline', '--set', 'inline/02', 'status=done', code=1)
         assert f'inline/02: accepted {delegated} is not in feat/inline' in refused.stdout + refused.stderr, refused
         self.git('switch', '-q', 'feat/inline')
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/02', 'status=done')
 
     def accepted_ticket_branch(self, *changes):
@@ -1243,6 +1274,7 @@ runpy.run_path(script, run_name='__main__')
         self.git('rebase', '-q', 'feat/inline')
         self.git('switch', '-q', 'feat/inline')
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_ticket_rebased_cleanly_past_a_nearby_workstream_edit_is_done(self):
@@ -1256,6 +1288,7 @@ runpy.run_path(script, run_name='__main__')
         self.git('rebase', '-q', 'feat/inline')
         self.git('switch', '-q', 'feat/inline')
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_clean_rebase_lands_whatever_the_diff_attributes_and_environment(self):
@@ -1274,6 +1307,7 @@ runpy.run_path(script, run_name='__main__')
         self.git('switch', '-q', 'feat/inline')
         self.git('merge', '-q', '--ff-only', 'inline/second')
         with patch.dict(os.environ, {'GIT_DIFF_OPTS': '-u5'}):
+            self.refresh_research('inline')
             self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_rebased_ticket_that_adds_a_binary_file_is_done(self):
@@ -1285,6 +1319,7 @@ runpy.run_path(script, run_name='__main__')
         self.git('rebase', '-q', 'feat/inline')
         self.git('switch', '-q', 'feat/inline')
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_ticket_is_not_done_while_its_binary_change_is_missing(self):
@@ -1313,6 +1348,7 @@ runpy.run_path(script, run_name='__main__')
         # A ticket the workstream already contains is landed on any git; only a rebased one needs patch ids.
         self.accepted_ticket_branch(('a.txt', 'a\n'))
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         old = self.root.parent / f'{self.root.name}-oldgit'
         old.mkdir()
         real = shutil.which('git')
@@ -1327,6 +1363,7 @@ runpy.run_path(script, run_name='__main__')
             self.write_files({'b.txt': 'b\n'})
             third = self.commit('third ticket')
             self.write_report(self.git('rev-parse', 'feat/inline'), commits=[third], number='02')
+            self.refresh_research('inline')
             self.cli('inline', '--accept', 'inline/02')
             self.git('switch', '-q', 'feat/inline')
             self.write_files({'moved.txt': 'moved\n'})
@@ -1335,6 +1372,7 @@ runpy.run_path(script, run_name='__main__')
             self.git('rebase', '-q', 'feat/inline')
             self.git('switch', '-q', 'feat/inline')
             self.git('merge', '-q', '--ff-only', 'inline/third')
+            self.refresh_research('inline')
             refused = self.cli('inline', '--set', 'inline/02', 'status=done', code=1)
             self.assertIn('needs git 2.40 or newer', refused.stderr)
 
@@ -1356,6 +1394,7 @@ runpy.run_path(script, run_name='__main__')
         self.git('rebase', '-q', 'feat/inline')
         self.git('switch', '-q', 'feat/inline')
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_clean_rebase_lands_whatever_the_users_attributes_file_says(self):
@@ -1373,6 +1412,7 @@ runpy.run_path(script, run_name='__main__')
         self.git('rebase', '-q', 'feat/inline')
         self.git('switch', '-q', 'feat/inline')
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_rebased_ticket_with_a_commit_that_changes_nothing_is_done(self):
@@ -1384,6 +1424,7 @@ runpy.run_path(script, run_name='__main__')
         self.git('rebase', '-q', 'feat/inline')
         self.git('switch', '-q', 'feat/inline')
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_ticket_whose_change_the_diff_settings_hide_is_not_done_until_it_lands(self):
@@ -1401,6 +1442,7 @@ runpy.run_path(script, run_name='__main__')
         self.git('config', 'diff.ignoreSubmodules', 'all')
         self.cli('inline', '--set', 'inline/01', 'status=done', code=1)
         self.git('merge', '-q', '--ff-only', 'inline/second')
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_ticket_with_commits_missing_from_the_workstream_is_refused_naming_rebase_and_fast_forward(self):
@@ -1409,11 +1451,13 @@ runpy.run_path(script, run_name='__main__')
         self.git('config', 'color.ui', 'always')
         first, second = self.accepted_ticket_branch(('a.txt', 'a\n'), ('b.txt', 'b\n'))
         self.git('cherry-pick', first)
+        self.refresh_research('inline')
         refused = self.cli('inline', '--set', 'inline/01', 'status=done', code=1)
         assert (f'inline/01: accepted {second} is not in feat/inline; rebase the ticket branch onto feat/inline '
                 f'and fast-forward feat/inline to it, or, when that rebase resolved a conflict, --accept its resolved head, '
                 f'before status=done\n') == refused.stderr, refused
         self.git('cherry-pick', second)
+        self.refresh_research('inline')
         self.cli('inline', '--set', 'inline/01', 'status=done')
 
     def test_a_worker_result_counts_only_at_the_commit_it_names(self):
@@ -1586,6 +1630,7 @@ runpy.run_path(script, run_name='__main__')
 
     def test_accept_refuses_to_overwrite_newer_external_delivery_evidence(self):
         path = self.write_ticket('fx/01', 'implementing')
+        support.research_fixture(self.root/'.scratch/fx', ['fx/01'])
         first, second = (f'https://github.com/o/r/pull/{n}' for n in (1, 2))
         with self.gh({first: ('MERGED', 'a' * 40), second: ('MERGED', 'b' * 40)}):
             fake_gh = self.root / 'bin/gh'
@@ -1696,6 +1741,7 @@ if {first!r} in sys.argv:
         import sqlite3
         card = self.root / '.scratch/fx/autopilot.md'
         support.run_card(card, phase='dispatch', session='S1')
+        support.research_fixture(card.parent,[])
         state = card.parent / 'reports/workers.sqlite'
         row = support.attempt_row(self.root, attempt='fx/01/1', assignment='fx/01', agent='builder', sessions=['S1'])
         support.write_attempts(state, [row])
@@ -1799,10 +1845,10 @@ if {first!r} in sys.argv:
 
     def write_ledger(self, ticket='inline/01'):
         source = dict(actor='user', reference='owner-'+ticket)
-        decision = dict(kind='decision', source=source, scope=['measure'], evidence_ids=['E1'],
-                        question_id='Q1', hinge_id='H1', premise='owner tolerance', depends_on=[],
+        decision = dict(kind='decision', source=source, scope=['export'], evidence_ids=['A'],
+                        question_id='Q', hinge_id='H', premise='owner tolerance', depends_on=[],
                         reopen_if='change', kill_if='withdrawn',
-                        adjudication=dict(**source, rationale='approved', evidence_ids=['E1']))
+                        adjudication=dict(**source, rationale='approved', evidence_ids=['A']))
         choice = f'Allow {ticket} recall 80, recall tool, latency 130, latency tool, latency 80, recall_t4 80, recall 85'
         ledger = self.root / '.scratch/inline/ledger.md'
         ledger.parent.mkdir(parents=True, exist_ok=True)
@@ -1819,6 +1865,15 @@ if {first!r} in sys.argv:
         origin = dict(thread='host-1', run='test', item=source['reference'], origin='web')
         with patch.object(control.human_intent, 'human_turn', return_value=origin):
             control.authorize_allowance(card, 'U3')
+
+    def test_research_failure_withdraws_and_blocks_done(self):
+        self.measured_ticket('echo recall 100')
+        self.cli('inline','--accept','inline/01')
+        root = self.root/'.scratch/inline'
+        support.block_research(root)
+        for args in [('--set','inline/01','status=done'),('--accept','inline/01')]:
+            self.assertIn('Q99',self.cli('inline',*args,code=1).stderr)
+        self.assertNotIn('accepted:',next((root/'issues').glob('*.md')).read_text())
 
     def test_invented_owner_source(self):
         self.write_ledger()
@@ -1939,7 +1994,7 @@ if {first!r} in sys.argv:
         # Only a row id (the first cell of a ledger table row) is a citation: not a prefix, a header or a missing file.
         self.measured_ticket('echo recall 83', extra='allows: recall 80\nallows_source: U3\n')
         expected = "inline/01: allows_source {} is not a row of .scratch/inline/ledger.md\n"
-        assert self.refusal() == expected.format('U3'), self.refusal()  # no ledger file at all
+        assert self.cli('inline', '--accept', 'inline/01', code=1, research=False).stderr == expected.format('U3')
         self.write_ledger()
         self.cli('inline', '--accept', 'inline/01')
         for cited in ('U9', 'U', 'U1', 'U30', 'u3', '#', '---', 'Decision', 'A1)'):
@@ -2125,7 +2180,7 @@ if {first!r} in sys.argv:
         self.measured_ticket('echo recall 100')
         reports = self.root / '.scratch/inline/reports'
         (reports / 'evidence').write_text('a file where the evidence directory goes\n')
-        refused = self.refusal()
+        refused = self.cli('inline', '--accept', 'inline/01', code=1, research=False).stderr
         assert refused.startswith("inline/01: cannot keep the measurement evidence: "), refused
 
     def test_a_ticket_that_changes_the_paths_its_measurement_lists_is_refused_naming_them(self):
@@ -2216,6 +2271,7 @@ if {first!r} in sys.argv:
 
     def test_a_ticket_with_no_workstream_branch_or_main_to_compare_with_is_refused(self):
         self.forked_ticket(workstream=False)
+        self.refresh_research('inline')
         self.git('branch', '-m', 'main', 'trunk')
         assert self.refusal() == ("inline/01: no workstream branch (feat/inline) or main exists to compare "
                                   "inline/task with\n"), self.refusal()
@@ -2255,6 +2311,7 @@ if {first!r} in sys.argv:
         work = self.commit('ticket work')
         self.record_measurement('sh measure.sh', paths=['measure.sh'])
         self.write_report(base, 'feat/inline', [work])
+        self.refresh_research('inline')
         accepted = self.cli('inline', '--accept', 'inline/01').stdout
         assert accepted == "inline/01: report and branch carry the evidence; judge the content now\n", accepted
         self.write_files({'measure.sh': 'echo recall 100 # this ticket\n'})
@@ -2307,6 +2364,7 @@ if {first!r} in sys.argv:
         later = self.commit('later work, not listed')
         assert self.refusal() == hidden, self.refusal()
         self.write_report(base, 'feat/inline', [work, later])
+        self.refresh_research('inline')
         self.cli('inline', '--accept', 'inline/01')
 
     def write_stacked_ticket(self, number, stem, blocked='', **fields):
@@ -2349,6 +2407,7 @@ if {first!r} in sys.argv:
         # dependencies use that head and the branch listing, and one rev-list both counts the commits past base and
         # shows base an ancestor.
         self.stacked_tickets()
+        support.research_fixture(self.root/'.scratch/inline', ['inline/01','inline/02'])
         board = support.load_script('next_tickets.py', 'next_tickets_accept_reads')
         head = self.git('rev-parse', 'inline/second-change')
         with patch.object(subprocess, 'run', wraps=subprocess.run) as run, patch('builtins.print'), \
@@ -2527,6 +2586,8 @@ if {first!r} in sys.argv:
         return review, evidence
 
     def ready_names(self, slug):
+        for folder in (self.root/'.scratch').glob('*/issues'):
+            support.research_fixture(folder.parent, [folder.parent.name+'/'+p.name[:2] for p in folder.glob('*.md')])
         return [t['ticket'] for t in json.loads(self.cli(slug).stdout)]
 
     def test_delivery_names_the_whole_range_final_review_after_a_delta_recheck(self):

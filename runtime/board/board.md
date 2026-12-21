@@ -147,3 +147,24 @@ never follow-ups without a user decision: those introduced by the batch, those
 sharing a root cause with selected work, and those narrowing a user decision (see
 review workflow's review-to-coverage-completion section). The [overall-scope rules](scope.md)
 decide whether dispatch queues them for a later batch under existing authorization.
+
+Pass live ticket IDs and predecessor lists to run_control.research before cutting, claiming or accepting. For trackers refresh directly without a local ticket mirror.
+Before phase changes, planning, worker registration, submission and acceptance, export a fresh
+`ZLOOP_NATIVE_BOARD` from the tracker in that command’s environment.
+For example, `{"board":"https://tracker.example/project","tickets":{"T-1":[],"T-2":["T-1"]}}`
+binds the card URL and lists every ticket with its direct predecessors.
+Discard the snapshot after each command. Include every split and external predecessor. Recheck the affected closure at launch. Keep independent ready work moving.
+
+An empty tracker permits refine only before alignment maps the first ticket.
+For a native tool call, read the tracker again after planning. Add `observed_at`
+(Unix seconds with fractions at read time) and `attempts` (exact IDs in this
+call, e.g. `["a/1","b/1"]`) to the snapshot JSON. Run
+`python3 scripts/dispatch_state.py refresh --card "$card" --input "$snapshot"`
+immediately before invoking the tool. The hook consumes this read once under
+the card lock. It expires after 60 seconds or on replan. Refresh again for
+each retry. The host's startup environment cannot authorize a native call.
+
+For each worker registration, supply a new command-local `ZLOOP_NATIVE_BOARD`
+to `worker_lifecycle.py record`. The launch read has already been consumed.
+After all selections register, verify startup and arm the wake. Stop can then
+yield without a tracker snapshot or a new plan.
