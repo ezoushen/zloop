@@ -4,6 +4,7 @@ import json
 import unittest
 
 from lifecycle_case import WorkerLifecycleCase
+import support
 
 SOURCE = 'def load(path):\n    data = open(path).read()\n    return data\n'
 
@@ -31,7 +32,7 @@ class FindingRecord(WorkerLifecycleCase):
         self.git(self.checkout, 'commit', '-q', '-m', 'change')
         return self.git(self.checkout, 'rev-parse', 'HEAD')
 
-    def review(self, attempt, *rows, head='', code=0, text=None):
+    def review(self, attempt, *rows, head='', code=0, text=None, front=''):
         """Register, run and collect one review whose report ends with rows, or with text; the refusal when code is 2."""
         name = attempt.replace('/', '-')
         if not (self.root / f'{name}.jsonl').exists():
@@ -40,7 +41,7 @@ class FindingRecord(WorkerLifecycleCase):
                           packet=str(packet))
             self.ready(attempt)
         report = self.root / f'{name}.md'
-        report.write_text('## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n'
+        report.write_text(front + '## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n'
                           + ('\n## Findings\n' + ''.join(json.dumps(item) + '\n' for item in rows) if text is None else text))
         return self.completed(attempt, code=code, status='completed', head=self.first if head == '' else head,
                               report=str(report), evidence=['read'])
@@ -62,7 +63,11 @@ class FindingRecord(WorkerLifecycleCase):
                 self.assertIn(problem, self.review('review/1', *rows, code=2))
         for name, text, problem in (('no section', '', 'the report has no `## Findings` section'),
                                     ('prose after the rows', '\n## Findings\n' + json.dumps(row()) + '\nDone.\n',
-                                     'line 2 under `## Findings` is not a JSON object: Done.')):
+                                     'line 2 under `## Findings` is not a JSON object: Done.'),
+                                    ('a row on its fence', '\n## Findings\n```json ' + json.dumps(row()) + '\n```\n',
+                                     'line 1 under `## Findings` is not a JSON object: ```json {'),
+                                    ('rows above a second heading', '\n## Findings\n' + json.dumps(row())
+                                     + '\n\n## Findings\n', 'rows stand under an earlier `## Findings`')):
             with self.subTest(name):
                 self.assertIn(problem, self.review('review/1', text=text, code=2))
         # The same worker's corrected report is collected; another class at the same line is another finding.
@@ -108,6 +113,79 @@ class FindingRecord(WorkerLifecycleCase):
                 path.unlink()
                 self.assertEqual(self.cli('findings')['unassigned'], ['F-1'])
                 self.cli('plan', '--job', 'repair', '--replace')
+
+    def repair(self, attempt, finding):
+        """Register one repair attempt that holds finding, and collect it as repaired."""
+        reviewer = self.execution.read_text()
+        self.execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': 'builder',
+                                             'job': 'repair', 'settings': {'model': 'sonnet', 'effort': 'high'}}))
+        name = attempt.replace('/', '-')
+        packet = support.assignment_file(self.root, 'repair', attempt=attempt).rename(self.root / f'{name}.txt')
+        packet.write_text(packet.read_text().replace('findings: /fixture/findings', f'findings: {finding}'))
+        self.register(attempt, attempt.split('/')[0], session=f'native-{name}', worker=f'pane-{name}', packet=str(packet))
+        self.execution.write_text(reviewer)
+        self.assertEqual(self.cli('findings')['pending'], [finding])
+        self.ready(attempt)
+        report = self.root / f'{name}.md'
+        report.write_text('## Fixed round 1\n\nRepaired\n')
+        self.completed(attempt, status='completed', head='head-1', report=str(report), evidence=['checks'],
+                       findings={finding: 'repaired'})
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
+
+    def test_a_confirmed_row_collected_after_a_repair_makes_its_finding_outstanding_again(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row())
+        self.repair('fix/1', 'F-1')
+        again = row(cause='incomplete-repair', trace='the error path still leaks it', anchor=dict(row()['anchor'], line=3))
+        self.review('review/2', again, head=self.commit('import os\n' + SOURCE))
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-1'])
+        self.assertIn('No repair assignment holds 1 of the 1 planned repair findings (F-1)',
+                      '; '.join(self.cli('status')['yield']['missing']))
+        self.repair('fix/2', 'F-1')  # The repair that follows holds it again and settles it.
+
+    def test_one_id_names_one_finding_across_the_reports_of_a_state(self):
+        self.review('review/1', row())
+        other = {'file': 'src/load.py', 'line': 3, 'text': 'return data'}
+        taken = 'F-1: another report gives this ID to "leaked handle" at src/load.py:2'
+        for name, item in (('another class', row(**{'class': 'wrong encoding'})), ('another line', row(anchor=other))):
+            with self.subTest(f'two readers of one commit, {name}'):
+                self.assertIn(taken, self.review('security/1', item, code=2))
+        self.review('security/1', row(), row('security-F-1', **{'class': 'wrong encoding'}))
+        (self.checkout / 'src/save.py').write_text(SOURCE)
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], file='src/save.py')
+        for name, item in (('another class', row(cause='missed', anchor=dict(row()['anchor'], line=3), **{'class': 'b'})),
+                           ('another file', row(cause='missed', anchor=moved))):
+            with self.subTest(f'a later round, {name}'):
+                self.assertIn(taken, self.review('review/2', item, head=second, code=2))
+        # A repair may move the finding's code: then its old file is gone.
+        self.git(self.checkout, 'rm', '-q', 'src/load.py')
+        self.git(self.checkout, 'commit', '-q', '-m', 'move')
+        self.review('review/2', row(cause='incomplete-repair', anchor=moved), head=self.git(self.checkout, 'rev-parse', 'HEAD'))
+
+    def test_a_report_with_findings_needs_an_open_row(self):
+        findings = '---\nreview_status: findings\n---\n'
+        for name, rows, code in (('none', '', 2), ('only a closed one', json.dumps(row(disposition='fixed')) + '\n', 2),
+                                 ('an open one', json.dumps(row()) + '\n', 0)):
+            with self.subTest(name):
+                answer = self.review('review/1', text='\n## Findings\n' + rows, front=findings, code=code)
+                if code:
+                    self.assertIn('review_status is findings, but no row under `## Findings` is open', answer)
+
+    def test_a_new_place_is_not_a_closed_finding_that_the_report_still_lists(self):
+        closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it')
+        self.review('review/1', closed)
+        second = self.commit(SOURCE + SOURCE)
+        new = row('F-3', cause='missed', anchor=dict(row()['anchor'], line=5))
+        self.assertIn('F-3: this is F-2, closed in an earlier round; report it as F-2 with new evidence, or, for another '
+                      'place, list F-2 at its own', self.review('review/2', new, head=second, code=2))
+        self.review('review/2', closed, new, head=second)
+
+    def test_a_declined_review_binds_no_later_round(self):
+        self.review('review/1', row(verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it'))
+        self.record('declined', 'review/1', reason='read the wrong scope', evidence=['checked'])
+        self.review('review/2', row('F-9', cause='missed', anchor=dict(row()['anchor'], line=3)),
+                    head=self.commit('import os\n' + SOURCE))
 
 
 if __name__ == '__main__':

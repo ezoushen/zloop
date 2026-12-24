@@ -121,6 +121,8 @@ holds; read it before the first row:
 {"id": "F-1", "axis": "spec", "scope": "new in this change", "priority": "P1, alignment A3", "verdict": "CONFIRMED", "trace": "an empty list reaches max(), which raises", "disposition": "comment", "class": "empty input not handled", "anchor": {"file": "src/stats.py", "line": 12, "text": "return max(values)"}, "instances": ["src/stats.py:30"], "search": "git grep -nE 'max\\(|min\\('"}
 ```
 
+- `id`: one finding keeps its ID, class and file across rounds and reviewers. One of several reviewers of a run puts
+  its angle, and at `max` its module, before each new ID: `security-F-1`.
 - `anchor`: copy `text` from that line of the reviewed commit. For something missing or deleted, anchor the line that
   should have it or that replaced it.
 - `disposition`: `dismissed` closes a disproved or unproven candidate, `fixed` one whose repair you checked; no
@@ -132,9 +134,10 @@ holds; read it before the first row:
   scenario and affected callers, with evidence or the gap.
 - Keep in-scope design dependencies in the record and in Coverage until resolved.
 
-Collection refuses a row that breaks the schema, whose anchor is not at the reviewed commit or that repeats another's
-anchor and class. A closed finding returns only under its own ID with new evidence in `trace`. With repairs
-authorized, CONFIRMED rows with the disposition `comment` become the repair plan.
+Collection refuses a row that breaks the schema, whose anchor is not at the reviewed commit, that repeats another's
+anchor and class or whose ID another report gave to another finding, and a `review_status` of `findings` without an
+open row. A closed finding returns only under its own ID with new evidence in `trace`. With repairs authorized,
+CONFIRMED rows with the disposition `comment` become the repair plan; one collected after its repair is outstanding again.
 
 Add numbered rounds as needed; don't overwrite previous evidence. The report is
 the durable record, not the conversational word limit. A complete review with open

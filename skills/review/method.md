@@ -17,7 +17,7 @@ range or working directory does not establish the target.
 Read the whole range first and list every candidate, on either axis, before you judge any: its class, its anchor and
 the question that would settle it, in a file in your evidence directory. A doubt is a reason to list a candidate, not
 to leave it out. Then settle each with its repro, trace or disproof; one you meet while judging joins the list. Every
-listed candidate ends as a row of the [record](report.md#the-findings-record).
+listed candidate ends as a row of the [record](report.md#the-findings-record); at `low`, only the reported ones do.
 
 ## Standards
 

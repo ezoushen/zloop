@@ -1,8 +1,8 @@
 """The record a review report ends with: one JSON row per candidate under its last `## Findings` heading.
 
 read(report) returns the rows; check(rows, schema, commit, lines) refuses, naming the row, what a script cannot trust;
-follow(rows, earlier) holds a later round to the rounds before it; to_repair(rows) names those a
-repair may take.
+distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier) holds a later round to the rounds
+before it; to_repair(rows) names those a repair may take.
 """
 import json
 from pathlib import Path
@@ -38,9 +38,11 @@ def read(report):
     """The rows of a report's text, in order."""
     parts = re.split(rf'(?m)^{HEADING}[ \t]*$', report)
     require(len(parts) > 1, f'the report has no `{HEADING}` section: end it with one JSON row per candidate')
+    require(not any(line.startswith('{') for part in parts[1:-1] for line in part.splitlines()),
+            f'rows stand under an earlier `{HEADING}`: keep one such section, the last')
     rows = []
     for number, line in enumerate(parts[-1].strip().splitlines(), 1):
-        if not line.strip() or line.startswith('```'):
+        if not line.strip() or re.fullmatch(r'```\w*\s*', line):
             continue
         try:
             row = json.loads(line)
@@ -76,19 +78,37 @@ def check(rows, schema, commit, lines):
                 + (f'; line {found[0]} does' if found else ''))
 
 
+def distinct(rows, others, lines):
+    """Refuse a row whose ID another report of the state gave to another finding. `others` holds (row, whether that
+    report read the same commit) pairs. One finding keeps its class, and its place at one commit; at another commit it
+    keeps its file while `lines` still finds that file there, since a repair may move the code."""
+    for row in rows:
+        for other, same_commit in others:
+            if row['id'] != other['id']:
+                continue
+            place, first = row['anchor'], other['anchor']
+            same_place = (place['line'] == first['line'] or not same_commit) and (
+                place['file'] == first['file'] or not same_commit and lines(first['file']) is None)
+            require(row['class'] == other['class'] and same_place,
+                    f'{row["id"]}: another report gives this ID to "{other["class"]}" at {first["file"]}:{first["line"]}; '
+                    'keep that class and file if this is the same finding, else give it an ID of its own')
+
+
 def follow(rows, earlier):
     """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, and one
     that brings a closed finding back under another ID or with the trace it was closed on."""
     latest = {row['id']: row for record in earlier for row in record}
+    listed = {row['id'] for row in rows}  # Closed or not, these stand at places of their own in this report.
     for row in rows:
         name, last = row['id'], latest.get(row['id'])
         if not earlier or closed(row):
             continue
         require(row.get('cause'), f'{name}: an open finding after round 1 needs its cause')
         if last is None:
-            other = next((old['id'] for old in latest.values() if closed(old) and same_finding(row, old)), None)
+            other = next((old['id'] for old in latest.values() if closed(old) and old['id'] not in listed
+                          and same_finding(row, old)), None)
             require(other is None, f'{name}: this is {other}, closed in an earlier round; report it as {other} with '
-                                   'new evidence')
+                                   f'new evidence, or, for another place, list {other} at its own')
         elif closed(last):
             require(row['trace'] != last['trace'],
                     f'{name}: closed in an earlier round; its trace must give the new evidence')

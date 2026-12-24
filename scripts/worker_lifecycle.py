@@ -242,15 +242,30 @@ def require_settled(held, settled, started):
             'with native: its session record first')
 
 
-def finding_totals(db):
-    """Each planned finding in one bucket: as the latest collected result naming it settles it, pending while only
-    uncollected attempts hold it, or unassigned when none does; each bucket's count, and its IDs but the repaired."""
-    rows = {row['attempt']: row for row in attempts(db)}
-    found = {}
+def finding_states(db, rows):
+    """Each finding an attempt of rows holds or a review planned: as the latest registered attempt with a result settles
+    it, else pending. A review that plans it after that result undoes it: it is unassigned until a repair holds it."""
+    rows, found, settled_at, held = {row['attempt']: row for row in rows}, {}, {}, set()
+    collected = dict(db.execute("SELECT attempt, id FROM events WHERE kind = 'result'"))
     for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'register' ORDER BY id"):
         for finding in rows.get(name, {}).get('findings', []):
             settled = ((rows[name].get('result') or {}).get('findings') or {}).get(finding)
             found[finding] = settled or found.get(finding, 'pending')
+            if settled:
+                settled_at[finding] = collected[name]
+            else:
+                held.add(finding)
+    for name, row in rows.items():
+        for finding in (row.get('result') or {}).get('planned', []):
+            if collected[name] > settled_at.get(finding, 0):
+                found[finding] = 'pending' if finding in held else 'unassigned'
+    return found
+
+
+def finding_totals(db):
+    """Each planned finding in one bucket, its state or unassigned when no attempt holds it; each bucket's count, and
+    its IDs but the repaired."""
+    found = finding_states(db, attempts(db))
     buckets = {bucket: [] for bucket in (*SETTLED, 'pending', 'unassigned')}
     planned = planned_findings(db)
     for finding in planned:
@@ -438,14 +453,14 @@ def yield_gaps(db, include=None, rows=None):
 
 
 def unassigned_findings(db, included, rows, closed):
-    """The repair plan's findings no attempt holds, named once no repair attempt is unfinished: to the run's own
+    """The repair plan's findings no attempt holds or a review planned again after their repair, named once no repair attempt is unfinished: to the run's own
     check (`included` None), or to a host that registered a repair holding findings of that plan."""
     try:
         planned = planned_findings(db)
     except sqlite3.OperationalError:  # A state no lifecycle command has opened lacks the findings table, so it plans none.
         return []
-    held = {finding for row in rows for finding in row.get('findings', [])}
-    unassigned = [finding for finding in planned if finding not in held]
+    found = finding_states(db, rows)
+    unassigned = [finding for finding in planned if found.get(finding, 'unassigned') == 'unassigned']
     if not unassigned or included is not None and not any(set(saved.get('findings', [])) & set(planned)
                                                           for saved in included) or any(
             row.get('job') == 'repair' and not row.get('result')
@@ -771,13 +786,18 @@ def check_record(db, saved, data):
 
     order = [name for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
     results = [get(db, name) for name in order]
-    earlier = [finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace')) for row in results
-               if row['job'] == saved['job'] and row['result']['status'] == 'completed'
-               and row['result']['head'] != head and 'report_copy' in row['result']]
+    others = [(finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace')),
+               row['result']['head'] == head) for row in results
+              if row['job'] == saved['job'] and row['result']['status'] == 'completed'
+              and not row.get('declined') and 'report_copy' in row['result']]
     try:
         rows = finding_record.read(report.read_text(errors='replace'))
         finding_record.check(rows, agent_defs.ROOT / schema, head, lines)
-        finding_record.follow(rows, earlier)
+        finding_record.distinct(rows, [(row, same) for record, same in others for row in record], lines)
+        finding_record.follow(rows, [record for record, same in others if not same])
+        require(report_verdict(report).get('review_status') != 'findings'
+                or not all(map(finding_record.closed, rows)),
+                f'review_status is findings, but no row under `{finding_record.HEADING}` is open: give each finding its row')
         return rows
     except ValueError as error:
         raise ValueError(f'{error}; correct the record in {report} and collect again') from None
@@ -1424,7 +1444,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                                            **({'read_only_changes': change[0]} if change else {}))
                 saved['result']['report_copy'] = retain_copy(db, collected, '.md')
                 if data['status'] == 'completed' and autofix_on(db):
-                    add_findings(db, finding_record.to_repair(findings))
+                    saved['result']['planned'] = finding_record.to_repair(findings)
+                    add_findings(db, saved['result']['planned'])
                 started = submitted_at(db, attempt)
                 if started:
                     saved['result']['metrics'] = {'worker_seconds': round(time.time() - started, 3)}
