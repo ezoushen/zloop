@@ -12,6 +12,13 @@ Use the assignment's pinned `diff_base` and `head`: the change is
 Confirm both resolve and the diff is non-empty before reviewing. A tool's default
 range or working directory does not establish the target.
 
+## List, then judge
+
+Read the whole range first and list every candidate, on either axis, before you judge any: its class, its anchor and
+the question that would settle it, in a file in your evidence directory. A doubt is a reason to list a candidate, not
+to leave it out. Then settle each with its repro, trace or disproof; one you meet while judging joins the list. Every
+listed candidate ends as a row of the [record](report.md#the-findings-record).
+
 ## Standards
 
 Sources, in order of authority:
