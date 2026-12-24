@@ -72,11 +72,11 @@ over rounds 4 to 6.
 `sorted` marks the 43 of those 62 reviews that can still be read: their commits exist, and all reports but at most one
 later one match the digest taken at collection. They hold 130 of the 199 later rounds.
 
-A later finding is one first confirmed after round 1, or one confirmed still open after a repair. One that only waits
-for the owner doesn't count. A script proposed them. One reader compared them with the findings that each later report
-lists, added those the script had missed, and sorted all from their text and `git blame` of the cited line. In the data,
-`type` is `doc` for documentation and comments, else `test` or `code`. Of the 182, six stayed unclear. The other 176, by
-the read that reported them:
+A later finding is one first confirmed after round 1, or one confirmed still open after a repair, so the same finding
+can count in several rounds. One that only waits for the owner doesn't count. A script proposed them. One reader
+compared them with the findings that each later report lists, added those the script had missed, and sorted all from
+their text and `git blame` of the cited line. In the data, `type` is `doc` for documentation and comments, else `test`
+or `code`. Of the 182, six stayed unclear. The other 176 are 163 different findings. By the read that reported them:
 
 | Cause | Second full read | Third | Later | Delta passes only | All |
 |---|---|---|---|---|---|
@@ -125,6 +125,9 @@ Every review in which a third or later full read reported a finding with a clear
 | `private-31` | 5 | 1 | 0 | 0 | 0 | 1 |
 | `zloop-17` | 4 | 1 | 1 | 0 | 0 | 0 |
 | **All** | 84 | 84 | 35 | 33 | 13 | 3 |
+
+The 84 count a finding once per round in which such a read reported it, and the replay scores them the same way. They
+are 76 different findings: one that a repair left open counts again, as R7 of `zloop-19` does in rounds 3 to 7.
 
 Under decision 1, 62 of the 84 rounds become delta passes. To save a quarter of the tokens, a delta may then cost at
 most about two thirds of the full read it replaces.

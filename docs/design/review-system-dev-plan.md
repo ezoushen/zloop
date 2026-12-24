@@ -24,8 +24,6 @@ what changed since the last round and what that affects. A *class* is one mistak
 
 ## The plan
 
-Phases 0 and 1 measure, 2 and 3 cut rounds and repeated reading, and 4 to 6 widen what a review catches.
-
 A prompt says what good work is; a script checks only that something exists and matches. No rule is written in both.
 
 ### 0. Count rounds, keep every report
@@ -41,47 +39,49 @@ match. It should keep a copy, as it does at startup (`:1314`). *New:* the commit
 
 Two parts, tested apart:
 
-- **The record.** The report ends with one JSON row per candidate: ID, class, verdict, anchor (file, line, quoted text),
-  other instances, the search that finds them, and evidence. The script refuses an anchor missing at that commit, and
-  two rows that share anchor and class. A closed finding returns only under its own ID with new evidence. Confirmed rows
-  become the repair plan. Every later phase uses the record, so it must pass its test before phase 2.
-- **List, then judge.** The reviewer lists every candidate before judging any. If this finds fewer defects, it is
-  dropped and the record stays.
+- **The record.** The report ends with one JSON row per candidate. Each keeps the findings table's columns (ID, axis,
+  scope evidence, priority/source, verdict, trace, disposition) and adds class, anchor (file, line, quoted text), other
+  instances, the search that finds them and, after round 1, cause (the baseline's four, new evidence, changed scope or
+  unknown). The script refuses an anchor missing at that commit, and two rows that share anchor and class. A closed
+  finding returns only under its own ID with new evidence. Confirmed rows become the repair plan. Later phases use the
+  record, so it must pass its test before phase 2.
+- **List, then judge.** The reviewer lists every candidate before judging any. If this fails its test, only the record
+  stays.
 
 *Lives in* `agent_defs.load`, `return_check` and the `findings` store; `method.md` owns "list, then judge". *New:* a
-schema, and the job field that names it. `returns` can only require a heading (`agent_defs.py:149`). *Replaces* the
-findings table and cause note (`report.md:79-90`), the cause label (`layers.md:70`) and the count of unproven candidates
-(`jobs/diff-review.md:86`).
+schema and the job field that names it, as `returns` can only require a heading (`agent_defs.py:149`). *Replaces* the
+findings table (`report.md:79-81`), both cause notes (`:89-90`, `layers.md:70-72`) and the count of unproven candidates
+(`jobs/diff-review.md:86`). The column rules (`report.md:82-88`) stay.
 
 ### 2. Close the whole class
 
 The reviewer reports one finding per class with every instance. The builder settles them all and repeats the search.
 Before returning, it applies both built-in kinds to its own change. Of the 61 defects that past repairs introduced, 33
-were in documentation or comments, yet its core skills lack the comment kind (`agents/builder.md:5`).
+were in documentation or comments.
 
-*Lives in* `method.md`, `jobs/repair.md` and `require_settled` (`worker_lifecycle.py:222`). *New: nothing.*
+*Lives in* `method.md`, `jobs/repair.md`, `agents/builder.md`, whose core skills gain the comment kind (`:5`), and
+`require_settled` (`worker_lifecycle.py:222`). *New: nothing.*
 
 ### 3. Two full reads, then deltas
 
 Second full reads found 28 of the 31 plain misses, third ones the other 3, and the 50 later ones whose reports survive
-none. Today's rule (`repair.md:58`) was never measured: the gate refused delta passes, and `e2b19a52` changed the text
-to match. Once this phase's replay passes (decision 1), the gate accepts a chain of passes:
+none. Today's rule (`repair.md:58`, `report.md:9`) was never measured: the gate refused delta passes, so `e2b19a52`
+added it. Once this phase's replay passes (decision 1), the gate accepts a chain of passes:
 
 1. The passes' commit ranges join end to end, from the merge base to the branch head. A moved merge base starts a new
    chain.
-2. A later pass or a recorded decision closes every confirmed finding.
+2. A later pass's disposition or a recorded decision closes every confirmed finding.
 3. If the first pass confirmed anything, another session does a full read after the repairs. It also checks the repairs,
    so an ordinary review still takes two rounds.
 
-From the fourth round, phase 1's record also needs the common cause and the new approach (decision 2). A report without
-them goes back for correction.
+From the fourth round, phase 1's record also needs the common cause and the new approach (decision 2).
 
 *Lives in* `structural_problems` and `review_by_problems`, using stored fields (`worker_lifecycle.py:459`). `levels.md`
-owns the number of full reads. *New:* the cause and approach, in phase 1's schema.
+owns the number of full reads. *New:* the common cause and approach, in phase 1's schema.
 
-Repeated full reads should fall from 184 to about 62, one per multi-round review. That is expected, not a test. Whether
-it costs less is open: past delta passes took a median of 14.8 minutes against 4.7 for repeated full reads, and two
-rounds of them missed a regression.
+Repeated full reads should fall from 184 to about 62, one per multi-round review. That is expected, not a test. It may
+not cost less: past delta passes took a median of 14.8 minutes against 4.7 for repeated full reads, and two rounds of
+them missed a regression.
 
 ### 4. Kinds say when they apply
 
@@ -108,22 +108,21 @@ project's settings name such areas, it lists those the change touches. If not, t
 area (`levels.md:34`):
 
 - *Input:* the area's diff, the directory tree around it, and `risk.md`, an internal rules file (not a skill) of
-  possible reasons, such as "a mistake here loses stored data". A question holds 16,000 characters, enough for 319 of
-  432 past areas. A larger one sends its file list and the changed lines that fit.
-- *Output:* one of those reasons or `ordinary` per area, saved in `review.json`. The backend only picks from given
-  options (`decisions.py:138`).
+  possible reasons, such as "can lose stored data". Diff and tree share the question's `state`, at most 16,000
+  characters (`decisions.py:97`). The diff alone fits for 319 of 432 past areas. A larger area sends its file list and
+  the changed lines that fit.
+- *Output:* one of those reasons or `ordinary` per area, saved in `review.json`.
 - *Used for:* the kind answers and round 1's readers. If any area is listed, a second family reads too, so its findings
   join the first repairs.
 - *On failure* (backend off, slow, undecided or invalid): no retry. The area is saved as "not judged" with the cause,
   never as `ordinary`, and doesn't count as listed. With no area listed, the review starts as it does today.
-- *Lives in* the review start, as one `review-triage` checkpoint per area and commit (`decisions.py:472`). The
-  assignment ID is `<review>/risk/<area>/<commit>`, because an ID holds one checkpoint per family
-  (`journal_store.py:151`).
-- *New:* `risk.md`, `high_risk` on a project's `jobs.diff-review` entry (which already names the allowed models),
-  `family` on a model definition (`schemas/executors.schema.json`), and the list as a diff-review input that
-  registration requires (`worker_lifecycle.py:1185`).
-- *Also changes:* `review-triage` is defined as running after a review layer. `runtime/decisions/phases.md:29` and
-  `coverage.md:17` must name this use too.
+- *Lives in* the review start, as one `review-triage` checkpoint per area and commit (`decisions.py:472`), with
+  assignment ID `<review>/risk/<area>/<commit>`: an ID holds one per family (`journal_store.py:151`).
+- *New:* `risk.md`, `high_risk` on a project's `jobs.diff-review` entry, `family` on a model definition
+  (`schemas/executors.schema.json`), and the list as a diff-review input that registration requires
+  (`worker_lifecycle.py:1185`).
+- *Also changes:* `review-triage` is defined as running after a review layer. `runtime/decisions/phases.md:29`, `:81`
+  and `coverage.md:17` must name this use too.
 
 The second full read also goes to another family (`agent_models.py:1094`), which adds no pass. At `xhigh` and `max` the
 sweep changes family. With one family configured, another session reads and the report says so.
@@ -146,9 +145,9 @@ the owner, opens a kind, or a check if a script can catch it. *New: nothing.*
 Settled by the owner on 2026-12-24. The baseline says where they depart from the research.
 
 1. **One full read in round 1 and one after the repairs, then only the changes.** Today's rule stays until phase 3's
-   replay shows that this finds no fewer defects. The bar is the 84 findings that third or later full reads reported, in
-   [eleven reviews](review-system-baseline.md#the-eleven-reviews). Delta passes must catch the 68 about repairs, phase 2
-   the 13 of a known class, and the second full read the 3 plain misses.
+   replay shows that this finds no fewer defects. The bar is the 84 findings that third or later full reads reported in
+   [eleven reviews](review-system-baseline.md#the-eleven-reviews), counted per round and ID. Delta passes must catch the
+   68 about repairs, phase 2 the 13 of a known class, and the second full read the 3 plain misses.
 2. **Round four doesn't block delivery.** The reviewer first writes the earlier rounds' common cause, then changes
    approach instead of repeating a request. An open confirmed finding still blocks.
 3. **In every round, the reviewer answers for each kind on the list whether the change touches its risk.** No script
@@ -168,7 +167,7 @@ Fix the pass rule first. Run each side three times, score blind and take the ave
 | 1: record | Review the five known-defect changes with and without it | A script reads every row and finds every anchor. No fewer defects |
 | 1: list, then judge | The same, with the record on both sides | No fewer defects, at most 10% more tokens |
 | 2 | Read the first commit of `zloop-27`. Redo the ten repairs that broke docs | The report lists 80% of its class's later cases. The builder catches six of the twelve defects before returning |
-| 3 | Replay the eleven reviews commit by commit under both rules, both with phases 1 and 2: about 500 passes | **The new rule finds no fewer of the 84 defects.** Its passes use at least 25% fewer tokens in total, as the host reports them |
+| 3 | Replay the eleven reviews commit by commit under both rules, both with phases 1 and 2: about 500 passes | **The new rule finds no fewer of the 84, per round and ID.** Its passes use at least 25% fewer tokens in total, as the host reports them |
 | 4 | The known-defect changes, the 15 quiet ones, and the next five changes once the kinds are frozen | At least 22 of 27 found, none wrong on quiet ones, and no fewer than today on the five |
 | 5 | The risk list on phase 4's changes. The known-defect changes read twice by one family, and once each by two | The list names two thirds of the defects' areas and is empty on half the quiet changes. The mixed pair finds more |
 | 6 | When five classes have escaped, seed each again in a fresh change, with and without its new kind or check | At least four are caught, and fewer without. Before that, the phase is unproven |
