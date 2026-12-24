@@ -165,7 +165,7 @@ class FindingRecord(WorkerLifecycleCase):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
         self.review('review/1', row(instances=['src/load.py:3']))
         self.hold('fix/1', 'F-1')
-        self.settle('fix/1', 'F-1', 'src/load.py:3 needs a wider change', value='open')
+        self.settle('fix/1', 'F-1', 'One place needs a wider change', value='open')
         self.assertEqual(self.cli('findings')['open'], ['F-1'])
 
     def test_a_confirmed_row_collected_after_a_repair_makes_its_finding_outstanding_again(self):
