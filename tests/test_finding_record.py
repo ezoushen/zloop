@@ -161,6 +161,19 @@ class FindingRecord(WorkerLifecycleCase):
         self.settle('fix/1', 'F-1', '- `src/load.py:3`: closed.\n- `src/save.py:14`: closed.')
         self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
 
+    def test_a_heading_quoted_in_a_fence_starts_no_section_of_a_fixed_round(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        closed = '- `src/load.py:3`: closed.'
+        for number, (name, fixed) in enumerate((
+                ('another section, quoted before the instances', f'```markdown\n## Return\n```\n\n{closed}'),
+                ('a fixed round, quoted after them', f'{closed}\n\n~~~~\n~~~\n## Fixed round 2\n~~~~\n')), 1):
+            with self.subTest(name):
+                finding = f'F-{number}'
+                self.review(f'review/{number}', row(id=finding, instances=['src/load.py:3'], **{'class': name}))
+                self.hold(f'fix/{number}', finding)
+                self.settle(f'fix/{number}', finding, fixed)
+                self.assertEqual(self.cli('findings')['counts']['repaired'], number)
+
     def test_a_finding_left_open_owes_no_instance(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
         self.review('review/1', row(instances=['src/load.py:3']))

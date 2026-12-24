@@ -719,18 +719,8 @@ def unsettled(saved):
 def return_check(saved, report, now):
     """What a completed result owes its job and agent: the job's report sections, and an untouched
     worktree for an agent that writes nothing (`now` is its observed_state)."""
-    lines, fenced = [], None
-    for line in report.read_text(errors='replace').splitlines():
-        fence = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
-        if fenced is None and fence and not (fence.group(1)[0] == '`' and '`' in fence.group(2)):
-            fenced = fence.group(1)
-        elif fenced is not None:
-            # Only a bare run of the same character, at least as long, closes a fence.
-            if fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced) \
-                    and not fence.group(2).strip():
-                fenced = None
-        else:
-            lines.append(line.rstrip())
+    text = report.read_text(errors='replace')
+    lines = [line.rstrip() for line, outside in finding_record.outside_fences(text) if outside]
     # A heading names the section exactly, or continues it after a space, as in `## Fixed round 2`.
     missing = [heading for heading in DEFINITIONS['jobs'][saved['job']]['returns']
                if not any(line == heading or line.startswith(heading + ' ') for line in lines)]
