@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zloop review finding: one row of a review report's record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "axis", "scope", "priority", "verdict", "trace", "disposition", "class", "anchor", "instances", "search"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[^\\s,]+$", "description": "Stable across rounds."},
+    "axis": {"type": "string", "pattern": "\\S", "description": "The axis or type the finding belongs to."},
+    "scope": {"type": "string", "pattern": "\\S", "description": "Why it is in scope: the changed line or its traced effect."},
+    "priority": {"type": "string", "pattern": "\\S", "description": "The priority and the source that sets it."},
+    "verdict": {"enum": ["CONFIRMED", "FALSE-POSITIVE", "UNVERIFIED"]},
+    "trace": {"type": "string", "pattern": "\\S", "description": "The deciding repro or trace, the disproof, or the missing evidence."},
+    "disposition": {"enum": ["comment", "question", "fixed", "follow-up", "blocked", "dismissed"]},
+    "class": {"type": "string", "pattern": "\\S", "description": "The mistake, in words that fit every case of it."},
+    "anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "line", "text"],
+      "properties": {
+        "file": {"type": "string", "pattern": "\\S", "description": "Path from the repository root."},
+        "line": {"type": "integer", "minimum": 1},
+        "text": {"type": "string", "pattern": "\\S", "description": "Quoted from that line of the reviewed commit."}
+      }
+    },
+    "instances": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "\\S:[1-9][0-9]*$"},
+      "description": "The other places with the same mistake, each file:line."
+    },
+    "search": {"type": "string", "pattern": "\\S", "description": "The search that finds the instances."},
+    "cause": {
+      "enum": ["introduced", "incomplete-repair", "same-class", "missed", "new-evidence", "changed-scope", "unknown"],
+      "description": "Why an open row was not settled in an earlier round."
+    }
+  }
+}

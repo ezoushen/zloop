@@ -2,6 +2,7 @@
 """Routed decisions, acceptance and quality signals recorded through the lifecycle."""
 
 import json
+from pathlib import Path
 import sys
 import unittest
 
@@ -154,7 +155,7 @@ class Outcomes(WorkerLifecycleCase):
         for field, invalid, allowed in (('review_status', 'passed', 'clean, findings, incomplete'),
                                         ('documentation_status', 'clean', 'passed, findings, incomplete')):
             with self.subTest(field=field):
-                report.write_text(f'---\n{field}: {invalid}\n---\n## Coverage\n## Review round 1\n')
+                report.write_text(f'---\n{field}: {invalid}\n---\n## Coverage\n## Review round 1\n## Findings\n')
                 request = self.collect_request(head, report, 'ticket-1/1')
                 error = self.cli('collect', '--attempt', 'ticket-1/1', '--input', request, code=2)
                 self.assertIn(f'{field}: {invalid}', error)
@@ -164,14 +165,14 @@ class Outcomes(WorkerLifecycleCase):
         for field, listed, allowed in (('review_status', 'clean', 'clean, findings, incomplete'),
                                        ('documentation_status', 'passed', 'passed, findings, incomplete')):
             with self.subTest(field=field, shape='list'):
-                report.write_text(f'---\n{field}: [{listed}]\n---\n## Coverage\n## Review round 1\n')
+                report.write_text(f'---\n{field}: [{listed}]\n---\n## Coverage\n## Review round 1\n## Findings\n')
                 request = self.collect_request(head, report, 'ticket-1/1')
                 error = self.cli('collect', '--attempt', 'ticket-1/1', '--input', request, code=2)
                 self.assertIn(f"{field}: ['{listed}']", error)
                 self.assertIn(f'allowed: {allowed}', error)
                 self.assertNotIn('result', self.cli('status')['attempts'][0])
         report.write_text('---\nreview_status: clean\ndocumentation_status: passed\n---\n'
-                          '## Coverage\n## Review round 1\n')
+                          '## Coverage\n## Review round 1\n## Findings\n')
         self.cli('collect', '--attempt', 'ticket-1/1',
                  '--input', self.collect_request(head, report, 'ticket-1/1'))
         self.assertEqual(self.cli('status')['attempts'][0]['result']['verdict'],
@@ -214,6 +215,15 @@ class Outcomes(WorkerLifecycleCase):
         self.assertIn('declined', error)
         self.assertNotIn('accepted', self.cli('status')['attempts'][0])
         self.record('declined', reason='report changed', evidence=['gate: retained report integrity'])
+
+    def test_a_report_edited_after_collection_keeps_its_collected_bytes(self):
+        # The digest alone shows that a report changed, not what the worker returned.
+        report = self.settled()
+        collected = report.read_bytes()
+        report.write_text('rewritten')
+        copy = Path(self.cli('status')['attempts'][0]['result']['report_copy'])
+        self.assertEqual(copy.read_bytes(), collected)
+        self.assertEqual(copy.stat().st_mode & 0o777, 0o600)
 
     def test_an_attempt_whose_report_changed_after_collection_closes_only_declined(self):
         # An attempt whose report changed after it returned can never be accepted, and it must still be closable, as

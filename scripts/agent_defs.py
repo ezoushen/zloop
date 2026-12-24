@@ -63,7 +63,7 @@ def load(root=ROOT):
         fields, _ = frontmatter(path)
         fields = fields or {}
         jobs.setdefault(path.stem, {key: fields.get(key) for key in
-                                    ('name', 'agent', 'inputs', 'returns', 'independent_of', 'acceptance')})
+                                    ('name', 'agent', 'inputs', 'returns', 'record', 'independent_of', 'acceptance')})
         jobs[path.stem]['path'] = jobs[path.stem].get('path', str(path))
     return {'agents': agents, 'jobs': jobs}
 
@@ -151,6 +151,8 @@ def job_problems(path, agents, job_names):
     for other in fields.get('independent_of') or []:
         if other not in job_names:
             problems.append(f'{name}: independent_of names unknown job {other}')
+    if fields.get('record') is not None and not (path.parents[3] / str(fields['record'])).is_file():
+        problems.append(f'{name}: record names no file: {fields["record"]}')
     if not isinstance(fields.get('acceptance'), bool):
         problems.append(f'{name}: acceptance must be true or false')
     if tuple(headings(body)) != JOB_SECTIONS:
@@ -200,7 +202,7 @@ def main():
             parser.error(f'Unknown job {args.job!r}')
         agent = definitions['agents'][job['agent']]
         print(json.dumps(dict(job_file=job['path'], agent=agent,
-                              inputs=[*COMMON_INPUTS, *job['inputs']], returns=job['returns'],
+                              inputs=[*COMMON_INPUTS, *job['inputs']], returns=job['returns'], record=job['record'],
                               independent_of=job['independent_of'], acceptance=job['acceptance']), indent=2))
         return 0
     found = problems()

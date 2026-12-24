@@ -5,7 +5,7 @@
 Collect the actual assignment with `result`: `status` (`completed`, `blocked`,
 `failed` or `cancelled`), checked `head`, an existing absolute retained `report`,
 and verification `evidence`. A wait receipt is not an assignment result. The helper retains
-the report digest and requires the checked revision at `gate --stage accept
+the report digest and, as `report_copy`, the report's bytes, and requires the checked revision at `gate --stage accept
 --revision ...`; a missing or changed report fails that gate. Keep collected reports
 immutable; snapshot a canonical report before its next authorized append. Later
 attempts retain their own report snapshots. Other evidence links and live runtime
@@ -151,6 +151,7 @@ reconciliation. Retain the actual failing variant/output behind a negative-contr
 separately from acceptance: counts, attempt/acceptance denominators, incident
 categories and check links. Bounds use original completion time, so a late defect
 stays in its completion cohort; unknown dates are reported and excluded from a
-bounded cohort. Attributions are not a complete defect census: absent signals are
+bounded cohort. `reviews` counts the state files with a completed `diff-review` and their rounds, one per distinct
+commit read; importing a state adds the commit to rows that lack it. Attributions are not a complete defect census: absent signals are
 unknown, never a verified zero-defect result. The cost-aware shadow record includes
 this history without changing its acceptance-based utility or the selected route.

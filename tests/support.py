@@ -396,6 +396,7 @@ def lifecycle_setup(state, env, action, *args):
 def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed'):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
     lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded."""
+    from unittest.mock import patch
     import agent_defs
     state = Path(repo) / '.scratch' / slug / 'reports' / 'workers.sqlite'
     state.parent.mkdir(parents=True, exist_ok=True)
@@ -420,7 +421,9 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
     record('submitted', evidence=['native.jsonl:2:accepted prompt'])
     user_message(native, 'claude', f'assignment: {attempt.rpartition("/")[0] or attempt}  attempt: {attempt}')
     assistant_turn(native, 'claude')
-    result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'])
+    # The report's findings record is not this fixture's subject: its commit may not even exist.
+    with patch('worker_lifecycle.check_record', return_value=[]):
+        result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'])
     # Collection acknowledges the result receipt; a record that left it would be a yield gap of its own.
     lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
     return state

@@ -296,6 +296,7 @@
     "runtime/workers/**/*.md"
    ],
    "code": [
+    "scripts/finding_record.py",
     "scripts/native_wait.py",
     "scripts/t3_send.py",
     "scripts/worker_lifecycle.py",

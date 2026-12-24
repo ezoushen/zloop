@@ -90,7 +90,7 @@ class Definitions(unittest.TestCase):
         self.assertEqual(loaded['agents']['checker']['core_skills'], ['skills/craft/SKILL.md', 'host-skills:diagnose'])
         self.assertEqual(loaded['jobs']['inspect'], {
             'name': 'inspect', 'agent': 'checker', 'inputs': ['worktree', 'head', 'report'],
-            'returns': ['## Coverage'], 'independent_of': [], 'acceptance': False,
+            'returns': ['## Coverage'], 'record': None, 'independent_of': [], 'acceptance': False,
             'path': str(self.root / 'skills/craft/jobs/inspect.md')})
 
     def test_list_fields_written_as_block_lists_load_like_bracketed_ones(self):
@@ -109,6 +109,13 @@ class Definitions(unittest.TestCase):
         self.edit('skills/craft/jobs/inspect.md', 'returns: ["## Coverage"]', 'returns: ["## Coverage, limitations"]')
         self.assertEqual(self.problems(), [])
         self.assertEqual(agent_defs.load(self.root)['jobs']['inspect']['returns'], ['## Coverage, limitations'])
+
+    def test_a_job_names_an_existing_schema_for_its_record(self):
+        self.edit('skills/craft/jobs/inspect.md', 'acceptance: false', 'acceptance: false\nrecord: schemas/row.schema.json')
+        self.assertProblem('record names no file: schemas/row.schema.json')
+        self.write('schemas/row.schema.json', '{}')
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(agent_defs.load(self.root)['jobs']['inspect']['record'], 'schemas/row.schema.json')
 
     def test_an_agent_holds_only_its_three_sections(self):
         self.edit('agents/checker.md', '## Core skills', '## Diff boundary\n\nOnly the changed range.\n\n## Core skills')

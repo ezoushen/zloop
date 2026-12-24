@@ -41,7 +41,8 @@ class OutcomeLedger(unittest.TestCase):
         path.write_text(json.dumps(dict(kind=kind, attempt=attempt, **fields)))
         return self.run_script(LIFECYCLE, 'record', '--state', str(self.state), '--input', str(path))
 
-    def attempt(self, attempt, job='ticket', candidate='sonnet', status='completed', decision=None, **closure):
+    def attempt(self, attempt, job='ticket', candidate='sonnet', status='completed', decision=None, head='head-1',
+                **closure):
         """Register, run and collect one attempt; close it with the given fields when any are given."""
         execution = self.root / f'{attempt.replace("/", "-")}.execution.json'
         agent = {'ticket': 'builder', 'diff-review': 'reviewer'}[job]
@@ -59,10 +60,10 @@ class OutcomeLedger(unittest.TestCase):
         self.record('startup', attempt, native=str(native))
         self.record('submitted', attempt, evidence=['native.jsonl:2'])
         report = self.root / f'{attempt.replace("/", "-")}.md'
-        report.write_text(f'## Implemented\n\nReport for {attempt}\n')
+        report.write_text(f'## Implemented\n\nReport for {attempt}\n\n## Findings\n')
         user_message(native, 'claude', f'assignment: {attempt.split("/")[0]}  attempt: {attempt}')
         assistant_turn(native, 'claude')
-        self.record('result', attempt, status=status, head='head-1', report=str(report), native=str(native),
+        self.record('result', attempt, status=status, head=head, report=str(report), native=str(native),
                     evidence=['checks.log'])
         for receipt in self.run_script(LIFECYCLE, 'status', '--state', str(self.state))['pending']:
             self.run_script(LIFECYCLE, 'ack', '--state', str(self.state), '--event-id', str(receipt['id']))
@@ -184,6 +185,31 @@ class OutcomeLedger(unittest.TestCase):
         os.environ['XDG_STATE_HOME'] = str(self.root / 'third-state')
         self.run_script(OUTCOMES, 'import', str(self.state), str(journal))
         self.assertEqual(self.summary(), expected)
+
+    def test_the_quality_report_counts_reviews_and_rounds_by_reviewed_commit(self):
+        # A review is one state; a round is one commit a completed diff-review read, however many passes read it. A
+        # blocked review and another job read no commit to its end.
+        for attempt, head, fields in (('r1/1', 'head-1', {}), ('r1/2', 'head-1', {}), ('r1/3', 'head-2', {}),
+                                      ('r1/4', 'head-3', {'status': 'blocked'}),
+                                      ('t1/1', 'head-4', {'job': 'ticket'})):
+            self.attempt(attempt, head=head, **{'job': 'diff-review', 'candidate': 'opus', **fields})
+        first, self.state = self.state, self.root / 'other.sqlite'
+        for number in range(1, 5):
+            self.attempt(f'r2/{number}', job='diff-review', candidate='opus', head=f'head-{number}')
+        expected = {'reviews': 2, 'rounds': 6, 'two_or_more_rounds': 2, 'four_or_more_rounds': 1}
+        self.assertEqual(self.run_script(OUTCOMES, 'summary', '--quality')['reviews'], expected)
+        # Rows written before they named a commit count nowhere, until an import reads it from the states.
+        with sqlite3.connect(Path(os.environ['XDG_STATE_HOME']) / 'zloop/outcomes.sqlite') as db:
+            for key, data in list(db.execute('SELECT key, data FROM outcomes')):
+                row = json.loads(data)
+                self.assertTrue(row.pop('head').startswith('head-'))
+                db.execute('UPDATE outcomes SET data = ? WHERE key = ?', (json.dumps(row), key))
+        report = self.run_script(OUTCOMES, 'summary', '--quality')
+        self.assertEqual(report['reviews'], dict.fromkeys(expected, 0))
+        self.assertEqual(report['coverage']['reviews_without_commit'], 7)
+        self.run_script(OUTCOMES, 'import', str(first), str(self.state))
+        report = self.run_script(OUTCOMES, 'summary', '--quality')
+        self.assertEqual((report['reviews'], report['coverage']['reviews_without_commit']), (expected, 0))
 
     def test_rows_from_before_agents_and_jobs_are_not_counted(self):
         self.attempt('t1/1', acceptance={'decision': 'accepted', 'commit': 'm-1', 'evidence': ['git log m-1']})

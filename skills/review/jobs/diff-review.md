@@ -3,6 +3,7 @@ name: diff-review
 agent: reviewer
 inputs: ["worktree", "report", "base", "diff_base", "head", "changed files", "scope sources", "priority sources", "effort level", "angle"]
 returns: ["## Coverage", "## Review round"]
+record: schemas/finding.schema.json
 independent_of: []
 acceptance: false
 ---
@@ -83,10 +84,8 @@ the worktree) with [misleading-comments](../../../standards/kinds/misleading-com
 its Signal lists the candidates, which you retain as evidence, and a finding carries
 its Proof.
 
-Report only proven violations of these test/comment rules as findings. Drop
-unproven candidates from findings, recording the dropped count and reason;
-retain UNVERIFIED evidence gaps separately without treating them as confirmed
-violations or a passed check. Request unavailable proof through the orchestrator.
+Only proven violations of these test/comment rules are CONFIRMED. Keep UNVERIFIED
+evidence gaps apart from confirmed violations and passed checks. Request unavailable proof through the orchestrator.
 
 A stale, false, contradictory, materially incomplete or broken documented contract
 is a hard blocker, never a cosmetic nit or deferred follow-up when caused by this
@@ -155,7 +154,8 @@ accepted exception retains its finding ID, evidence and decision source, never a
 FALSE-POSITIVE label. Low priority does not waive the documentation gate.
 Assign priority only from the scope brief's sources; label absent/conflicting
 standards provisional and request alignment through the orchestrator. Preserve
-both axes and finding provenance. Match the report template, with your verdict in its
+both axes and finding provenance. Match the [report template](../report.md) and end with its
+[findings record](../report.md#the-findings-record), with your verdict in its
 front matter (`review_status`, `documentation_status`, `review_head`, `review_diff_base`):
 the delivery gate takes them from your report. Don't suppress valid in-scope findings to fit
 the summary. Return coverage completion/gaps, prioritized

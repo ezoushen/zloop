@@ -44,7 +44,7 @@ class Jobs(WorkerLifecycleCase):
                     worker='pane-' + session, native_session=session, owned=True, packet=str(self.packet(attempt)))
         self.ready(attempt)
         report = self.root / 'review.md'
-        report.write_text('## Coverage\n\n## Review round 1\n')
+        report.write_text('## Coverage\n\n## Review round 1\n\n## Findings\n')
         return report
 
     def test_an_untracked_file_a_read_only_agent_edits_is_a_change(self):
@@ -202,7 +202,7 @@ sys.exit(process.returncode)
         self.register('review-1/1', 'review-1')
         self.ready('review-1/1')
         report = self.root / 'review.md'
-        report.write_text('## Coverage\n\n## Review round 1\n')
+        report.write_text('## Coverage\n\n## Review round 1\n\n## Findings\n')
         self.completed('review-1/1', status='completed', head='head-1', report=str(report),
                     evidence=['review.md'])
         self.acknowledge()
@@ -360,7 +360,7 @@ sys.exit(process.returncode)
         self.register('review-1/1', 'review-1')
         self.ready('review-1/1')
         report = self.root / 'review.md'
-        report.write_text('## Coverage\n\n## Review round 1\n')
+        report.write_text('## Coverage\n\n## Review round 1\n\n## Findings\n')
         error = self.cli('collect', '--attempt', 'review-1/1', '--input', self.collect_request('head-1', report), code=2)
         self.assertIn('Collection requires an unchanged worktree for a read-only agent (not a readable Git checkout '
                       'at registration; read-only work cannot be verified); record the result with its gap', error)
@@ -486,7 +486,7 @@ sys.exit(process.returncode)
         self.register('review-1/1', 'review-1')
         self.ready('review-1/1')
         report = self.root / 'review.md'
-        report.write_text('## Coverage\n\n## Review round 1\n')
+        report.write_text('## Coverage\n\n## Review round 1\n\n## Findings\n')
         self.completed('review-1/1', status='completed', head='head-1', report=str(report), evidence=['r'])
         gate = self.cli('gate', '--attempt', 'review-1/1', '--stage', 'accept', '--revision', 'head-1', code=1)
         self.assertEqual(gate['missing'], ['unchanged worktree for a read-only agent (not a readable Git checkout '
