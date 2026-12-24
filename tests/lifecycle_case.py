@@ -70,9 +70,9 @@ class WorkerLifecycleCase(unittest.TestCase):
         """The register event's fields, as register records them."""
         if 'packet' not in fields:
             fields['packet'] = str(self.packet(attempt))
-        return dict(assignment=assignment, repo=str(self.root), worktree=str(self.root), head='head-1',
-                    execution=str(self.execution), runtime=runtime, worker=worker, native_session=session,
-                    owned=owned, **fields)
+        return dict(dict(assignment=assignment, repo=str(self.root), worktree=str(self.root), head='head-1',
+                         execution=str(self.execution), runtime=runtime, worker=worker, native_session=session,
+                         owned=owned), **fields)
 
     def register(self, attempt='ticket-1/1', *args, code=0, **fields):
         return self.record('register', attempt, code=code, **self.registration(attempt, *args, **fields))
@@ -147,7 +147,7 @@ class WorkerLifecycleCase(unittest.TestCase):
     def collect(self, attempt='ticket-1/1', report=None):
         if report is None:
             report = self.root / (attempt.replace('/', '-') + '.md')
-            report.write_text('## Implemented\n\nVerified assignment report at head-1\n')
+            report.write_text('## Implemented\n\nVerified assignment report at head-1\n\n## Findings\n')
         self.completed(attempt, status='completed', head='head-1', report=str(report),
                     evidence=['checks.log@head-1'])
         return report

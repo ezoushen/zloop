@@ -312,13 +312,14 @@ class Retirement(WorkerLifecycleCase):
 
     def test_report_must_survive_retirement_and_gate_checks_closed_worker(self):
         report = self.settled()
+        collected = report.read_text()
         report.unlink()
         self.cli('gate', '--attempt', 'ticket-1/1', '--stage', 'accept', '--revision', 'head-1', code=1)
         self.record('closed', code=2, evidence=['native pane closure confirmed'])
         report.write_text('Different report content\n')
         self.cli('gate', '--attempt', 'ticket-1/1', '--stage', 'accept', '--revision', 'head-1', code=1)
         self.record('closed', code=2, evidence=['native pane closure confirmed'])
-        report.write_text('## Implemented\n\nVerified assignment report at head-1\n')
+        report.write_text(collected)
         self.record('closed', evidence=['native pane closure confirmed'], acceptance={'decision': 'deferred', 'reason': 'acceptance checks pending'})
         self.cli('gate', '--attempt', 'ticket-1/1', '--stage', 'work', code=1)
 

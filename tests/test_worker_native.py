@@ -387,7 +387,7 @@ class NativeProof(WorkerLifecycleCase):
         self.execution.write_text(json.dumps({'host': 'pi', 'target_runtime': 'claude', 'native_dispatch': True,
             'agent': 'reviewer', 'job': 'diff-review', 'settings': {'model': 'sonnet', 'effort': 'high'}}))
         report = self.root / 'spec-review.md'
-        report.write_text('review_status: clean\n## Coverage\n## Review round 1\n')
+        report.write_text('review_status: clean\n## Coverage\n## Review round 1\n## Findings\n')
         self.register('review/two-tickets/1', assignment='review/two-tickets', session='native-review/two-tickets/1')
         error = self.record('startup', 'review/two-tickets/1', code=2,
                             observed={'runtime': 'claude', 'model': 'sonnet', 'effort': 'high'},

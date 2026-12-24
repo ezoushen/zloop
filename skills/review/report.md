@@ -76,19 +76,6 @@ Consolidated findings/decisions and the lower coverage they unblock or block.
 Complete findings from the Standards axis.
 ### Spec
 Complete findings from the Spec axis, or the missing-spec limitation.
-### Findings
-| ID | Axis/type | Scope evidence | Priority/source | Verdict | Repro/trace | Disposition |
-|---|---|---|---|---|---|---|
-Verdict: CONFIRMED, FALSE-POSITIVE (disproved), or UNVERIFIED.
-Disposition: comment, question, fixed, follow-up, or blocked; no evidence by vote.
-An accepted exception names its deciding source and retains a CONFIRMED verdict.
-Identify mandatory blockers separately from repair priority.
-For blockers: exact violated contract/standard and source. For proposed changes:
-effect on the intended successful scenario and affected callers, evidence or gap.
-Keep in-scope design dependencies here and in Coverage until resolved.
-For later findings, record cause when known: missed coverage, repair-introduced,
-new evidence, or scope/base change; otherwise unknown.
-
 ## Follow-ups
 | ID | Location | Evidence, concern and impact | Why outside scope | Decision needed | Status |
 |---|---|---|---|---|---|
@@ -119,7 +106,35 @@ required restart. Distinguish execution, resource queueing and user-paused time.
 For each unfinished gate: next action and responsible job, or concrete blocker.
 Read-only review may leave this not-run; autofix completes verification or records
 failed/incomplete status with concrete blockers. Never invent a passing run.
+
+## Findings
+The report's last section: only the record's rows, by the rules below.
 ```
+
+## The findings record
+
+The report ends with `## Findings` and one JSON object per candidate, each on its own line, dismissed and unproven
+candidates included (at `low`, the reported ones), with nothing after them. The [schema](../../schemas/finding.schema.json) says what each field
+holds; read it before the first row:
+
+```json
+{"id": "F-1", "axis": "spec", "scope": "new in this change", "priority": "P1, alignment A3", "verdict": "CONFIRMED", "trace": "an empty list reaches max(), which raises", "disposition": "comment", "class": "empty input not handled", "anchor": {"file": "src/stats.py", "line": 12, "text": "return max(values)"}, "instances": ["src/stats.py:30"], "search": "git grep -nE 'max\\(|min\\('"}
+```
+
+- `anchor`: copy `text` from that line of the reviewed commit. For something missing or deleted, anchor the line that
+  should have it or that replaced it.
+- `disposition`: `dismissed` closes a disproved or unproven candidate, `fixed` one whose repair you checked; no
+  evidence by vote. An accepted exception is `dismissed`, names its deciding source in `trace` and keeps CONFIRMED.
+- `cause`, for each open row after round 1: `introduced` by a repair or merge, left by an `incomplete-repair`,
+  `same-class` as an earlier finding, plainly `missed`, `new-evidence`, `changed-scope` or `unknown`.
+- Identify mandatory blockers separately from repair priority: for a blocker, `priority` names the exact violated
+  contract or standard and its source. For a proposed change, `trace` gives its effect on the intended successful
+  scenario and affected callers, with evidence or the gap.
+- Keep in-scope design dependencies in the record and in Coverage until resolved.
+
+Collection refuses a row that breaks the schema, whose anchor is not at the reviewed commit or that repeats another's
+anchor and class. A closed finding returns only under its own ID with new evidence in `trace`. With repairs
+authorized, CONFIRMED rows with the disposition `comment` become the repair plan.
 
 Add numbered rounds as needed; don't overwrite previous evidence. The report is
 the durable record, not the conversational word limit. A complete review with open

@@ -60,7 +60,7 @@ class OutcomeLedger(unittest.TestCase):
         self.record('startup', attempt, native=str(native))
         self.record('submitted', attempt, evidence=['native.jsonl:2'])
         report = self.root / f'{attempt.replace("/", "-")}.md'
-        report.write_text(f'## Implemented\n\nReport for {attempt}\n')
+        report.write_text(f'## Implemented\n\nReport for {attempt}\n\n## Findings\n')
         user_message(native, 'claude', f'assignment: {attempt.split("/")[0]}  attempt: {attempt}')
         assistant_turn(native, 'claude')
         self.record('result', attempt, status=status, head=head, report=str(report), native=str(native),

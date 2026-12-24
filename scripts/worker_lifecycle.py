@@ -28,6 +28,7 @@ import check_receipts  # noqa: E402
 from capacity import process_stamp  # noqa: E402
 import decisions  # noqa: E402
 import dispatch_state  # noqa: E402
+import finding_record  # noqa: E402
 import front_matter  # noqa: E402
 import journal_store  # noqa: E402
 import native_settings  # noqa: E402
@@ -181,8 +182,12 @@ def plan_findings(db, job, findings, replace=False):
     with db:
         if replace:
             db.execute('DELETE FROM findings')
-        db.executemany('INSERT OR IGNORE INTO findings VALUES (?)', [(finding,) for finding in findings])
+        add_findings(db, findings)
     return {'job': job, 'findings': planned_findings(db)}
+
+
+def add_findings(db, findings):
+    db.executemany('INSERT OR IGNORE INTO findings VALUES (?)', [(finding,) for finding in findings])
 
 
 def planned_findings(db):
@@ -599,11 +604,12 @@ def retain_copy(db, content, suffix):
 
 
 def autofix_on(db):
-    """Whether repairs are authorized for the workstream whose state this is: the review report's own `autofix` once it
-    records one, else the orchestrator binding's, written at dispatch start; both sit beside the state."""
+    """Whether repairs are authorized for the workstream or standalone review whose state this is: the review report's
+    own `autofix` once it records one, else the orchestrator binding's, written at dispatch start; both sit beside the
+    state."""
     state = Path(state_path(db))
-    report = state.with_name('spec-review.md')
-    recorded = (front_matter.parse(report.read_text()) or {}).get('autofix') if report.is_file() else None
+    report = next(filter(Path.is_file, map(state.with_name, ('spec-review.md', 'review.md'))), None)
+    recorded = (front_matter.parse(report.read_text()) or {}).get('autofix') if report else None
     if recorded in ('true', 'false'):
         return recorded == 'true'
     try:
@@ -749,6 +755,32 @@ def require_unchanged_main_checkout(saved):
     if baseline:
         require(baseline['status'] == main_checkout_status(baseline['path']),
                 f"Main checkout Git status changed since registration: {baseline['path']}; reconcile it before collection")
+
+
+def check_record(db, saved, data):
+    """The rows of the record a result's report ends with, refused unless sound at the reviewed commit and against the
+    state's earlier rounds; none for a job that names no record schema."""
+    schema, report = DEFINITIONS['jobs'][saved['job']]['record'], Path(data.get('report') or '')
+    if not schema or not report.is_file():
+        return []
+    head = data.get('head')
+
+    def lines(file):
+        shown = subprocess.run(['git', '-C', saved['worktree'], 'cat-file', 'blob', f'{head}:{file}'], capture_output=True)
+        return None if shown.returncode else shown.stdout.decode(errors='replace').split('\n')
+
+    order = [name for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
+    results = [get(db, name) for name in order]
+    earlier = [finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace')) for row in results
+               if row['job'] == saved['job'] and row['result']['status'] == 'completed'
+               and row['result']['head'] != head and 'report_copy' in row['result']]
+    try:
+        rows = finding_record.read(report.read_text(errors='replace'))
+        finding_record.check(rows, agent_defs.ROOT / schema, head, lines)
+        finding_record.follow(rows, earlier)
+        return rows
+    except ValueError as error:
+        raise ValueError(f'{error}; correct the record in {report} and collect again') from None
 
 
 def read_only_change(saved, now):
@@ -1068,6 +1100,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             reply = next((m.get('text') for m in reversed(messages) if m.get('role') == 'assistant'), None)
             require(text(reply), f'T3 thread {thread} answered no reply; let the worker answer, then collect again')
             data.setdefault('evidence', []).append(f't3 thread show --json {thread}: {status}; reply: {reply[:120]}')
+    if kind == 'result' and data.get('status') == 'completed' and text(data.get('head')):
+        findings = check_record(db, get(db, attempt), data)
     if kind == 'startup':
         require('observed' not in data and 'evidence' not in data,
                 'record startup takes native: the absolute worker session record, not observed or evidence')
@@ -1389,6 +1423,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                     saved['result'].update({'missing_returns': missing} if missing else {},
                                            **({'read_only_changes': change[0]} if change else {}))
                 saved['result']['report_copy'] = retain_copy(db, collected, '.md')
+                if data['status'] == 'completed' and autofix_on(db):
+                    add_findings(db, finding_record.to_repair(findings))
                 started = submitted_at(db, attempt)
                 if started:
                     saved['result']['metrics'] = {'worker_seconds': round(time.time() - started, 3)}

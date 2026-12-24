@@ -420,6 +420,9 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
     record('submitted', evidence=['native.jsonl:2:accepted prompt'])
     user_message(native, 'claude', f'assignment: {attempt.rpartition("/")[0] or attempt}  attempt: {attempt}')
     assistant_turn(native, 'claude')
+    if agent_defs.load()['jobs'][job]['record'] and '## Findings' not in Path(report).read_text():
+        with open(report, 'a') as stream:
+            stream.write('\n## Findings\n')
     result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'])
     # Collection acknowledges the result receipt; a record that left it would be a yield gap of its own.
     lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
