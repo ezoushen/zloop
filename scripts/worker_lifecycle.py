@@ -588,6 +588,16 @@ def state_path(db):
     return str(Path(db.execute('PRAGMA database_list').fetchone()[2]).resolve())
 
 
+def retain_copy(db, content, suffix):
+    """Write bytes to a new private file in the state's own directory; its path."""
+    directory = Path(state_path(db) + '.native')
+    directory.mkdir(mode=0o700, exist_ok=True)
+    path = directory / (uuid.uuid4().hex + suffix)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
+        stream.write(content)
+    return str(path)
+
+
 def autofix_on(db):
     """Whether repairs are authorized for the workstream whose state this is: the review report's own `autofix` once it
     records one, else the orchestrator binding's, written at dispatch start; both sit beside the state."""
@@ -1311,13 +1321,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                     or kind in ('ruling', 'accepted', 'declined'), 'Native conversation already closed')
             if kind == 'startup':
                 observed = observation['observed']
-                directory = Path(state_path(db) + '.native')
-                directory.mkdir(mode=0o700, exist_ok=True)
-                snapshot = directory / (uuid.uuid4().hex + '.json')
-                with os.fdopen(os.open(snapshot, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
-                    json.dump(observation, stream, indent=2)
-                    stream.write('\n')
-                data = dict(data, observed=observed, evidence=[str(snapshot)], native_observation=observation)
+                snapshot = retain_copy(db, (json.dumps(observation, indent=2) + '\n').encode(), '.json')
+                data = dict(data, observed=observed, evidence=[snapshot], native_observation=observation)
                 aliases = data.get('model_alias_evidence', [])
                 require(isinstance(aliases, list) and all(text(x) for x in aliases), 'Invalid alias evidence')
                 require(not aliases or text(observed.get('model')) and text(saved['requested'].get('model')),
@@ -1361,7 +1366,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 require(not saved.get('result'), 'Result already collected; use a new attempt for further work')
                 if saved.get('findings'):
                     require_settled(saved['findings'], data.get('findings'), saved.get('startup_evidence'))
-                saved['result'] = dict(data, report_sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+                collected = report.read_bytes()
+                saved['result'] = dict(data, report_sha256=hashlib.sha256(collected).hexdigest())
                 if data['status'] == 'completed':
                     if not saved.get('check_receipts'):
                         assign_test_claims(saved, Path(state_path(db)).parent.parent / 'autopilot.md')
@@ -1382,6 +1388,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                         raise ValueError(refusal(change))
                     saved['result'].update({'missing_returns': missing} if missing else {},
                                            **({'read_only_changes': change[0]} if change else {}))
+                saved['result']['report_copy'] = retain_copy(db, collected, '.md')
                 started = submitted_at(db, attempt)
                 if started:
                     saved['result']['metrics'] = {'worker_seconds': round(time.time() - started, 3)}
