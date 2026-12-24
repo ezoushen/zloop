@@ -15,7 +15,7 @@ Design only, 2026-12-24. The [baseline](review-system-baseline.md) holds every c
 zloop has most of the [research](review-system-baseline.md#sources)'s advice as prose, but no script-readable record of
 each finding, so nothing enforces or measures it. The plan adds no object or store, only six fields (one each on ledger
 rows, jobs, kinds, project settings, models and `review.json`), one job input, one schema, one rules file and four
-kinds. The owner settled [four questions](#decisions); a small one is open.
+kinds. The owner settled [five questions](#decisions).
 
 ## Terms
 
@@ -155,9 +155,8 @@ Settled by the owner on 2026-12-24. The baseline says where they depart from the
    picks kinds from the diff. Reviews that asked found 22 of 27 known defects, against 13 with today's text.
 4. **Project settings decide the high-risk areas and the second family. Without them, the decision backend, not the
    round-1 reviewer, lists the risks before each review.**
-
-**Open for the owner: does `low` keep its single pass?** `levels.md:10` allows it one, and phases 3 to 5 can each add
-one. The decisions name no exception, so the plan makes none.
+5. **`low` gets no exemption.** It follows the new rules like every other level. `levels.md:10` allows it one pass
+   today, and phases 3 to 5 can each add one.
 
 ## Proving each phase
 
