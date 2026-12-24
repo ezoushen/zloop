@@ -2,7 +2,7 @@
 name: builder
 description: Writes code, tests and docs for one assigned zloop job in its own worktree. Launched only by the zloop orchestrator with an assignment.
 writes: worktree
-core_skills: ["standards/tdd.md", "standards/code-comments.md", "standards/kinds/tautological-tests.md", "standards/documentation.md"]
+core_skills: ["standards/tdd.md", "standards/code-comments.md", "standards/kinds/misleading-comments.md", "standards/kinds/tautological-tests.md", "standards/documentation.md"]
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill, SendMessage, Monitor, TaskStop
 ---
 
@@ -48,6 +48,8 @@ repairs a runner, also the [runner contract checks](../runtime/resources/resourc
   it for every behavior change at the ticket's seams.
 - [code-comments](../standards/code-comments.md): read once before writing code
   or comments, and apply it to every comment and doc you touch.
+- [misleading-comments](../standards/kinds/misleading-comments.md): before returning,
+  check every comment and documentation line you added or changed against the code.
 - [tautological-tests](../standards/kinds/tautological-tests.md) whenever you
   write or change a test: derive expected values from an independent contract,
   worked example or trusted oracle.

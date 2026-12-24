@@ -2,7 +2,8 @@
 
 read(report) returns the rows; check(rows, schema, commit, lines) refuses, naming the row, what a script cannot trust;
 distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier) holds a later round to the rounds
-before it; to_repair(rows) names those a repair may take.
+before it; to_repair(rows) names those a repair may take; left_out(row, report) names the instances a repair's report
+leaves out.
 """
 import json
 from pathlib import Path
@@ -20,6 +21,13 @@ def closed(row):
 
 def to_repair(rows):
     return [row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and row['disposition'] == 'comment']
+
+
+def left_out(row, report):
+    """The row's instances that the last fixed round of a repair's report doesn't name, each as the row writes it."""
+    *_, last = ['', *re.split(r'(?m)^## Fixed round\b', report)[1:]]
+    named = re.split(r'(?m)^## ', last)[0]
+    return [place for place in row['instances'] if not re.search(rf'(?<![\w./-]){re.escape(place)}(?!\d)', named)]
 
 
 def same_finding(row, other):

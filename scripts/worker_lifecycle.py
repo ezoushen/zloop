@@ -224,9 +224,10 @@ REGISTERED = ('assignment', 'attempt', 'execution', 'head', 'herdr', 'journal', 
 SETTLED = ('repaired', 'open', 'runtime-bug')  # What a repair attempt's result says of each finding it holds.
 
 
-def require_settled(held, settled, started):
+def require_settled(held, settled, started, rows, report):
     """Refuse a result that does not give each finding its attempt holds, and only those, one of SETTLED: only open
-    when nothing shows its worker `started`."""
+    when nothing shows its worker `started`, and repaired only when its report names each instance of the finding's
+    latest row in `rows`."""
     settled = settled if isinstance(settled, dict) else {}
     missing = [finding for finding in held if finding not in settled]
     problems = [f'missing {", ".join(missing)}'] if missing else []
@@ -240,6 +241,11 @@ def require_settled(held, settled, started):
     require(started or not claimed, 'This attempt has no recorded startup, so nothing shows a worker had the findings '
             f'it holds: settle each as open, not {", ".join(claimed)}; or, if its worker started, record `startup` '
             'with native: its session record first')
+    left = [f"{finding} is repaired, but the report's last `## Fixed round` leaves out {', '.join(places)}"
+            for finding, value in settled.items() if value == 'repaired' and finding in rows
+            and (places := finding_record.left_out(rows[finding], report))]
+    require(not left, '; '.join(left) + ": name each instance as the finding's row does, with what closed it, or settle "
+                      'the finding as open')
 
 
 def finding_states(db, rows):
@@ -772,6 +778,16 @@ def require_unchanged_main_checkout(saved):
                 f"Main checkout Git status changed since registration: {baseline['path']}; reconcile it before collection")
 
 
+def collected_records(db):
+    """The job, the reviewed commit and the rows of each collected report that ends with a record, in collection order;
+    a declined attempt's is left out."""
+    rows = [get(db, name) for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
+    return [(row['job'], row['result']['head'],
+             finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace'))) for row in rows
+            if DEFINITIONS['jobs'].get(row['job'], {}).get('record') and row['result']['status'] == 'completed'
+            and not row.get('declined') and 'report_copy' in row['result']]
+
+
 def check_record(db, saved, data):
     """The rows of the record a result's report ends with, refused unless sound at the reviewed commit and against the
     state's earlier rounds; none for a job that names no record schema."""
@@ -784,12 +800,7 @@ def check_record(db, saved, data):
         shown = subprocess.run(['git', '-C', saved['worktree'], 'cat-file', 'blob', f'{head}:{file}'], capture_output=True)
         return None if shown.returncode else shown.stdout.decode(errors='replace').split('\n')
 
-    order = [name for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
-    results = [get(db, name) for name in order]
-    others = [(finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace')),
-               row['result']['head'] == head) for row in results
-              if row['job'] == saved['job'] and row['result']['status'] == 'completed'
-              and not row.get('declined') and 'report_copy' in row['result']]
+    others = [(record, commit == head) for job, commit, record in collected_records(db) if job == saved['job']]
     try:
         rows = finding_record.read(report.read_text(errors='replace'))
         finding_record.check(rows, agent_defs.ROOT / schema, head, lines)
@@ -1418,9 +1429,11 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                             'Under --autofix the readiness verifier starts with the first builders: launch and register '
                             'its readiness attempt, then record this result again (dispatch Setup)')
                 require(not saved.get('result'), 'Result already collected; use a new attempt for further work')
-                if saved.get('findings'):
-                    require_settled(saved['findings'], data.get('findings'), saved.get('startup_evidence'))
                 collected = report.read_bytes()
+                if saved.get('findings'):
+                    require_settled(saved['findings'], data.get('findings'), saved.get('startup_evidence'),
+                                    {row['id']: row for *_, record in collected_records(db) for row in record},
+                                    collected.decode(errors='replace'))
                 saved['result'] = dict(data, report_sha256=hashlib.sha256(collected).hexdigest())
                 if data['status'] == 'completed':
                     if not saved.get('check_receipts'):
