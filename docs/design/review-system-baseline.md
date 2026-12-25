@@ -175,6 +175,17 @@ The list for the first zloop change came from a reviewer that already used a kin
 Two of the eight quiet changes with a yes were then reviewed in full (`read_in_full`). They gave no wrong finding and
 used 5% more tokens.
 
+## Phase 2 result
+
+Measured 2026-12-25 for PR #69, three runs a side, scored blind:
+
+| Half | Bar | New text | Earlier text |
+|---|---|---|---|
+| Builder: defects caught, of 12 | 6 | 9.0 | 6.67 |
+| Reviewer: later cases listed, of 13 | 10.4 | 1 to 2 per run | 1 to 3 per run |
+
+The reviewer half showed no gain. On 2026-12-25 the owner dropped its text, "Close the class" in `method.md`.
+
 ## Sources
 
 Neither source is public, so there is no link. These are the points the plan weighs.
