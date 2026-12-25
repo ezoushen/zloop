@@ -106,7 +106,8 @@ def summary(agent=None, job=None):
 
 def quality_report(agent=None, job=None, since=None, until=None):
     """Quality counts by completion cohort, with attribution-only coverage kept explicit. A review is one state file
-    with a completed diff-review; its rounds are the distinct commits those attempts read."""
+    with a completed diff-review; its rounds are the distinct commits those attempts read. `tokens` sums the
+    `measured_attempts` alone; it and `owner_defects`, the defects that escaped to the user, are None until observed."""
     if any(value is not None and not math.isfinite(value) for value in (since, until)) or (
             since is not None and until is not None and since >= until):
         raise ValueError('Quality cohort needs finite bounds with since before until')
@@ -124,7 +125,8 @@ def quality_report(agent=None, job=None, since=None, until=None):
             continue
         counts = agents.setdefault(row['agent'], {}).setdefault(row['job'], {}).setdefault(row['candidate'],
             dict(successes=0, failures=0, pending=0, attempts=0, accepted_attempts=0,
-                 attributed_attempts=0, **{name: 0 for name in METRICS.values()}))
+                 attributed_attempts=0, measured_attempts=0, tokens=None,
+                 **dict({name: 0 for name in METRICS.values()}, owner_defects=None)))
         counts[{'success': 'successes', 'failure': 'failures', 'pending': 'pending'}[verdict(row)]] += 1
         if row['job'] == 'diff-review' and row.get('status') == 'succeeded':
             if row.get('head'):
@@ -135,7 +137,11 @@ def quality_report(agent=None, job=None, since=None, until=None):
         counts['accepted_attempts'] += bool(row.get('accepted'))
         counts['attributed_attempts'] += any(key in row for key in METRICS.values())
         for key in METRICS.values():
-            counts[key] += row.get(key, 0)
+            if key in row:
+                counts[key] = (counts[key] or 0) + row[key]
+        if row.get('tokens'):
+            counts['measured_attempts'] += 1
+            counts['tokens'] = {kind: (counts['tokens'] or {}).get(kind, 0) + used for kind, used in row['tokens'].items()}
         for signal in row.get('feedback', []):
             category, incident = signal.get('failure_class'), signal.get('incident_id')
             if not category or not incident:
@@ -184,7 +190,8 @@ def attempt_row(db, saved, source):
                 accepted=bool(saved.get('accepted')),
                 declined=bool(saved.get('declined')),
                 completed_at=json.loads(collected[0]).get('recorded_at') if collected else None,
-                feedback=feedback, **counts)
+                feedback=feedback, **({'tokens': saved['result']['tokens']} if saved['result'].get('tokens') else {}),
+                **counts)
 
 
 def state_rows(path):

@@ -36,6 +36,7 @@ import outcomes  # noqa: E402
 import run_control  # noqa: E402
 import source_identity  # noqa: E402
 from state_files import state_fields  # noqa: E402
+import workstream_spend  # noqa: E402
 
 DEFINITIONS = agent_defs.load()
 TAB_RECIPE = 'start the worker in a tab of its own with the Herdr guide\'s start command, then register it'
@@ -995,6 +996,20 @@ def submitted_at(db, attempt):
     return min(times) if times else None
 
 
+def result_tokens(db, saved, native):
+    """The tokens the attempt's worker used, by kind, from its session log while that exists: `native`, or the log its
+    startup recorded. An earlier attempt's share of the same session ends where that attempt was collected. None when
+    unknown."""
+    native = native or (saved.get('startup_evidence') or {}).get('native')
+    if not text(native):
+        return None
+    earlier = [row['attempt'] for row in attempts(db) if row.get('result') and row['attempt'] != saved['attempt']
+               and (row['runtime'], row['native_session']) == (saved['runtime'], saved['native_session'])]
+    collected = [json.loads(payload)['recorded_at'] for attempt in earlier for (payload,) in db.execute(
+        "SELECT payload FROM events WHERE attempt = ? AND kind = 'result'", (attempt,))]
+    return workstream_spend.session_tokens(native, saved['runtime'], max(collected, default=None))
+
+
 def assigned_list(assignment, name):
     """The items an assignment's `name` input lists, None unless it is exactly one line of its own before
     `ticket context:` holding a one-line bracketed list. The ticket context may quote an issue, and nothing in it
@@ -1167,6 +1182,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         require(packet, 'Completion requires the assignment packet; send the worker its packet, which starts with '
                 f'`assignment: {target["assignment"]}  attempt: {attempt}`, then collect with native: {native}')
         require(reply, f'Completion requires the packet reply; let the worker answer it, then collect with native: {native}')
+    # The worker's log is read before the write lock is taken too.
+    tokens = result_tokens(db, get(db, attempt), data.get('native')) if kind == 'result' else None
     # Herdr is asked before the write lock is taken too, so a Herdr that does not answer holds no lock. The
     # execution is read once, here, so the attempt keeps the route that decided whether to ask.
     placed = execution = None
@@ -1443,6 +1460,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                     saved['result'].update({'missing_returns': missing} if missing else {},
                                            **({'read_only_changes': change[0]} if change else {}))
                 saved['result']['report_copy'] = retain_copy(db, collected, '.md')
+                if tokens:
+                    saved['result']['tokens'] = tokens
                 if data['status'] == 'completed' and autofix_on(db):
                     saved['result']['planned'] = finding_record.to_repair(findings)
                     add_findings(db, saved['result']['planned'])

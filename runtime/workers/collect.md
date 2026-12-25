@@ -153,5 +153,7 @@ categories and check links. Bounds use original completion time, so a late defec
 stays in its completion cohort; unknown dates are reported and excluded from a
 bounded cohort. `reviews` counts the state files with a completed `diff-review` and their rounds, one per distinct
 commit read; importing a state adds the commit to rows that lack it. Attributions are not a complete defect census: absent signals are
-unknown, never a verified zero-defect result. The cost-aware shadow record includes
+unknown, never a verified zero-defect result. `tokens` sums, by kind, what the
+`measured_attempts` used, read from each worker's log when its result is recorded; it and `owner_defects`, the defects
+that escaped to the user, are `null` until one is observed. The cost-aware shadow record includes
 this history without changing its acceptance-based utility or the selected route.

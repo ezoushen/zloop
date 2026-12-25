@@ -384,6 +384,23 @@ READERS = {  # A Claude session's own Agent-tool children are part of that worke
     'pi': (pi_responses, ('*/*_{s}.jsonl',))}
 
 
+def session_tokens(path, runtime, since=None):
+    """The tokens by kind that a worker's own session log records, its Agent-tool children included, after `since` (a UTC
+    epoch, or None for the whole session); None when the log holds no usage there or cannot be read whole."""
+    if runtime not in READERS:
+        return None
+    path, unreadable = Path(path), []
+    try:
+        responses = READERS[runtime][0]([path, *sorted(path.with_suffix('').glob('subagents/*.jsonl'))], unreadable)
+        used = [response for response in responses
+                if since is None or timestamp(response['time']).timestamp() > since]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if unreadable or not used:
+        return None
+    return {kind: count for kind, count in total(used).items() if kind != 'responses'}
+
+
 def host_reader(path):
     with path.open(encoding='utf-8', errors='replace') as stream:
         try:
