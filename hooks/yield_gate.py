@@ -38,7 +38,9 @@ is held while its gaps stand. Managed admission gaps and owned active runs, mana
 state recorded with evidence or a wake do not expire; a handwritten terminal cannot end an active canonical run. A local probe also keeps delivery holds from expiring,
 including when Git cannot identify the checkout but the session owns a local run there. Other legacy gaps hold up to three times in a row
 for an identical set (a count per checkout and session in the zloop state directory); then the gate says it gave up.
-An `Unchecked` gap holds one stop with retry advice, as do reminders when nothing else stands.
+A check that could not run on what this session answers for (its workers, reviews, deliveries and runs, or every check
+when the checkout's records name it) does not expire either. Any other failed check holds one stop, as do reminders when
+nothing else stands: Herdr not answering, or a failure no record ties to the session. Both come with retry advice.
 If the count cannot be stored, pending gaps keep blocking until storage is writable again. `claude` and `codex` speak their shared Stop
 hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
@@ -84,6 +86,10 @@ class Unchecked(Reminder):
 
 class Required(str):
     """A non-expiring hold: managed admission, local delivery, or an owned run with no recorded end."""
+
+
+class Unverified(Unchecked, Required):
+    """A check that could not run on what this session answers for: held until it runs, since what it hides may hold."""
 
 
 def lifecycle():
@@ -165,13 +171,16 @@ def nested_checkouts(cwd):
         try:
             if not (path / '.git').exists():
                 return False
-            common = git_common_dir(path)
             worktree = path.resolve()
-        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        except OSError:
             return False
+        if worktree not in roots:
+            roots.append(worktree)
+        try:
+            common = git_common_dir(path)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            common = None  # Its cards are files, read without Git.
         if common is not None:
-            if worktree not in roots:
-                roots.append(worktree)
             # Separate metadata can live inside an unrelated repository.
             candidate = common.parent
             try:
@@ -195,6 +204,8 @@ def gaps(cwd, session=None, held_roots=None):
     if root is None:
         if local_run_root(cwd, session):
             return [], [Required('cannot verify the Git checkout for local delivery')]
+        if answers_for(checkout_files(cwd), session):
+            raise RuntimeError(f'Git finds no repository at {cwd}, whose records name this session')
         named = set()
         cards = []
         for nested in nested_checkouts(cwd):
@@ -214,7 +225,7 @@ def gaps(cwd, session=None, held_roots=None):
         # Sessions share the folder: a worker holds only the session that registered it, by host session before pane.
         bound = binding_state(state, pane, session)
         if isinstance(run, Exception):
-            missing += [Unchecked(f'{state}: cannot be read ({run}); fix or remove it')] if unreadable_holds(
+            missing += [Unverified(f'{state}: cannot be read ({run}); fix or remove it')] if unreadable_holds(
                 state, pane, session, bound) else []
             continue
         saved_attempts, malformed, _ = run
@@ -229,7 +240,7 @@ def gaps(cwd, session=None, held_roots=None):
                 missing.append(Required(message) if isinstance(gap, module.UnclaimedLaunch) else message)
         except Exception as error:
             if any(orchestrated(saved) for saved in saved_attempts) or unreadable_holds(state, pane, session, bound):
-                missing.append(Unchecked(f'{state}: cannot be read ({error}); fix or remove it'))
+                missing.append(Unverified(f'{state}: cannot be read ({error}); fix or remove it'))
         finally:
             db.close()
     # Every session answers for its own launches; a worker (its launch set ZLOOP_WORKER) not for its siblings.
@@ -279,7 +290,7 @@ def reaped(cwd, session=None):
             finally:
                 db.close()
         except Exception as error:  # A check that cannot run is a named gap, never a pass; gaps() names an unreadable state.
-            missing += [Unchecked(f'could not check settled workers in {state}: {error!r}')] if mine else []
+            missing += [Unverified(f'could not check settled workers in {state}: {error!r}')] if mine else []
             continue
         missing += [f"{state}: {row['attempt']}: not closed at stop: {row['reason']}; settle it, then run "
                     f'`python3 {ROOT}/scripts/worker_lifecycle.py reap --state {state}`' for row in found['refused']]
@@ -323,7 +334,7 @@ def unreviewed(root, pane, session):
                           else 'submit' if live else 'route')
                 missing.append(f"{report}: {'; '.join(problems)}; next: `{binding['next_commands'][action]}`")
         except Exception as error:
-            missing.append(Unchecked(f'{path}: could not check review: {error}; rerun review_target.py for this target'))
+            missing.append(Unverified(f'{path}: could not check review: {error}; rerun review_target.py for this target'))
     return missing
 
 
@@ -338,14 +349,18 @@ def names(text, pane, session):
     return any(value and re.search(rf'(?<![\w:.-]){re.escape(value)}(?![\w:.-])', text) for value in (pane, session))
 
 
+def named_in(path, pane, session):
+    """Whether a file's bytes hold this pane or host session; False when it cannot be read."""
+    try:
+        return names(path.read_bytes().decode(errors='replace'), pane, session)
+    except OSError:
+        return False
+
+
 def unreadable_holds(state, pane, session, bound):
     """Whether a run state that cannot be read is named to this session: it hides its owners' gaps, so it is named to
     the session bound to its workstream and each pane or host session its bytes still record, and to no one else."""
-    try:
-        raw = state.read_bytes().decode(errors='replace')
-    except OSError:
-        raw = ''
-    return bool(bound) or names(raw, pane, session)
+    return bool(bound) or named_in(state, pane, session)
 
 
 def read_state(state):
@@ -450,7 +465,7 @@ def delivery_gap(root, slug, lead, tail, *, local_evidence=None):
         board = pointed(root)
         problems = board.undelivered(slug, local_evidence=local_evidence)
     except Exception as error:
-        return [Unchecked(f"could not check delivery of {slug}: {error}")]
+        return [Unverified(f"could not check delivery of {slug}: {error}")]
     return [f"{lead}{'; '.join(problems)}{tail}"] if problems else []
 
 
@@ -497,7 +512,10 @@ def unfinished_runs(root, session, named, *, nested=False):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
                 local = script('state_files').local_probe(saved or view, path)
                 invalid_access = access_error and (saved or view).get('terminal') not in life.PAUSED
-                gap_type = Required if local or invalid_access or (owned and not saved.get('terminal')) else Unchecked
+                # Without a control record the card alone can say only that its user paused it, not that it was delivered.
+                ended = saved.get('terminal') if saved else view.get('terminal') in life.PAUSED
+                live = (owned or not saved) and not ended
+                gap_type = Required if local or invalid_access else Unverified if live else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))
             continue
         state = state_fields(control['card_text']) if control else life.card_state(path)
@@ -648,7 +666,7 @@ def undelivered(root, pane, session, named):
                                f'--repo {root} {slug} --delivery` passes, or record `blocker: <reason>` in '
                                f'{path.with_name("spec-review.md")}')
         except Exception as error:
-            missing.append(Unchecked(f'could not check delivery of {slug}: {error}'))
+            missing.append(Unverified(f'could not check delivery of {slug}: {error}'))
     return missing
 
 
@@ -879,8 +897,9 @@ def counter_lock(path):
 def count_hold(cwd, session, missing, held_roots=()):
     """Record one more stop of this session with these gaps: (whether to hold it, the notice that the gate gave up or
     None, said once). Required gaps, including local delivery holds on legacy cards, do not expire.
-    Other identical gaps hold up to MAX_HOLDS consecutive stops, one when every gap is a check that could
-    not run or a reminder; a changed or cleared set starts the count again."""
+    Neither does a check that could not run on what the session answers for. Other identical gaps hold up to MAX_HOLDS
+    consecutive stops, one when every gap is another failed check or a reminder; a changed or cleared set starts the
+    count again."""
     if any(isinstance(gap, Required) for gap in missing):
         return True, None
     try:
@@ -986,6 +1005,35 @@ def local_run_root(cwd, session, known=None):
     return None
 
 
+def checkout_files(cwd):
+    """The checkout holding cwd and, for a linked worktree, the main checkout its `.git` file points into, found without
+    Git; none outside a checkout."""
+    cwd = Path(cwd).resolve()
+    root = next((at for at in (cwd, *cwd.parents) if (at / '.git').exists()), None)
+    if root is None:
+        return []
+    if (root / '.git').is_file():
+        metadata = (root / (root / '.git').read_text().removeprefix('gitdir:').strip()).resolve()
+        if metadata.parent.name == 'worktrees' and metadata.parents[1].name == '.git':
+            return [root, metadata.parents[2]]
+    return [root]
+
+
+def answers_for(roots, session):
+    """Whether the zloop records of these checkouts name this session, read without Git: any run card it owns decides,
+    unless its user paused it; else a binding, worker state or logged launch that names it."""
+    pane, life, control = os.environ.get('HERDR_PANE_ID'), lifecycle(), script('run_control')
+    owned = [saved or view for root in roots for path in control.cards(root) for saved, view in [diagnostic_states(path)]
+             if owns_run(session, saved or view, path)]
+    if owned:
+        return any(state.get('terminal') not in life.PAUSED for state in owned)
+    reviews = ('.scratch/*/reports', '.scratch/reviews/*')
+    return any(named_in(path, pane, session) for root in roots
+               for pattern in (LAUNCHES, *(f'{folder}/{name}' for folder in reviews
+                                           for name in ('workers.sqlite*', script('state_files').BINDING, 'review.json')))
+               for path in root.glob(pattern))
+
+
 def stop_gaps(cwd, session, closing=True):
     """Worker gaps, own gaps including failed closures, and nested checkouts contributing gaps."""
     held_roots = []
@@ -993,7 +1041,11 @@ def stop_gaps(cwd, session, closing=True):
     try:
         workers, own = gaps(cwd, session, held_roots)
     except Exception as error:
-        gap_type = Required if local_run_root(cwd, session) else Unchecked
+        try:
+            roots = checkout_files(cwd) or [root for nested in nested_checkouts(cwd) for root in checkout_files(nested)]
+            gap_type = Unverified if local_run_root(cwd, session) or answers_for(roots, session) else Unchecked
+        except Exception:  # The gate's own scripts fail, for every session alike: nothing ties that to this one.
+            gap_type = Unchecked
         workers, own = [gap_type(f'could not check workers: {error}')], []
     return workers, own + closed, held_roots
 

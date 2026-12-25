@@ -95,7 +95,8 @@ send you back while the same gaps stand, up to three stops in a row, then let th
 If the gate cannot store the count, pending gaps keep blocking. Restore write access or
 set `XDG_STATE_HOME` to a writable absolute directory. A managed admission gap or an owned autopilot run without a terminal state recorded with evidence or a wake, managed or legacy, holds every stop (`hooks/yield_gate.py`). `ZLOOP_YIELD_HOOK=off` disables the hooks. The stop hooks name what holds the session
 (a worker, a Herdr launch no attempt accounts for, an uncollected tab, an unfinished
-autofix delivery or autopilot card) and the remedy; a check that cannot run is named, never passed. A retained
+autofix delivery or autopilot card) and the remedy. A check that cannot run on what the session answers for holds every
+stop until it runs; any other failed check, such as Herdr not answering, holds one. A retained
 worker nothing follows is a reminder: alone, it holds one stop.
 
 Read every completed wait's retained log and inspect the native worker and report. When

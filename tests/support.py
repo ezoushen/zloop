@@ -1,5 +1,5 @@
 """Shared test helpers: plugin paths, script loading and machine-state isolation."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import importlib.util
 import io
 import json
@@ -196,6 +196,52 @@ def isolated_env(root, **values):
     root = Path(root)
     return dict(os.environ, XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
                 CODEX_HOME=str(root / 'codex'), **values)
+
+
+@contextmanager
+def fault(kind, target):
+    """Break one thing a check reads and put it back on exit. The kinds, by the way a check lets go of what it guards:
+
+    exception     the first bytes of the file `target` fit no format, so its reader raises; the rest stays legible
+    early-return  the path `target` is gone, so a check that takes absence for "nothing to do" returns before judging
+    root          every `git` found in the PATH directory `target` fails, so no check learns where the checkout is
+    entry         as `exception`, for one of several entries that carry the same fact"""
+    target = Path(target)
+    if kind in ('exception', 'entry'):
+        whole = target.read_bytes()
+        target.write_bytes(b'\xff\xfe' + whole[2:])
+        undo = lambda: target.write_bytes(whole)
+    elif kind == 'early-return':
+        aside = target.with_name(target.name + '.aside')
+        target.rename(aside)
+        undo = lambda: aside.rename(target)
+    elif kind == 'root':
+        broken = target / 'git'
+        if broken.exists():
+            raise ValueError(f'{broken} is in use')
+        broken.write_text('#!/bin/sh\necho "fatal: unable to read index" >&2\nexit 128\n')
+        broken.chmod(0o700)
+        undo = broken.unlink
+    else:
+        raise ValueError(f'unknown fault: {kind}')
+    try:
+        yield
+    finally:
+        undo()
+
+
+def assert_fails_closed(case, kind, targets, stop, stops=5):
+    """With `fault` of `kind` on any one of `targets`, every one of `stops` consecutive stops is held, more than an
+    expiring gap gets; without it a stop passes, so the hold comes from the fault. `stop()` gives a stop's decision or
+    None. An `entry` fault needs two targets or more, each broken alone beside its healthy siblings."""
+    case.assertTrue(len(targets) > (kind == 'entry'), 'an entry fault compares entries')
+    held = lambda: (stop() or {}).get('decision') == 'block'
+    verdicts = {}
+    for target in targets:
+        case.assertFalse(held(), f'held with nothing broken, before {target}')
+        with fault(kind, target):
+            verdicts[Path(target).name] = [held() for _ in range(stops)]
+    case.assertEqual(verdicts, dict.fromkeys(verdicts, [True] * stops), f'{kind} fault let a stop through')
 
 
 def stub_router_plugin(root, exit_status, refusal=''):

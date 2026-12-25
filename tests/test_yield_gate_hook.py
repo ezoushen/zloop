@@ -294,10 +294,10 @@ class ReviewHold(GateRepo):
         self.assertEqual(len(gaps), 1)
         self.assertIn('review_by: none names no collected worker attempt', gaps[0])
 
-    def test_a_review_that_could_not_be_checked_holds_once_with_the_retry_advice(self):
+    def test_a_review_that_could_not_be_checked_holds_every_stop_with_the_retry_advice(self):
         self.report.unlink()
         self.assertIn('could not check review', self.check(session='host-1')[0])
-        self.held_once_with_retry_advice('host-1')
+        self.held_every_stop_with_retry_advice('host-1')
 
     def test_review_bindings_hold_only_their_session_else_their_pane(self):
         self.assertEqual(self.check(session='host-2'), [])
@@ -1410,11 +1410,11 @@ console.log('null');
         self.state.write_bytes(b'not a database ' + b'"orchestrator": "w1:p1"')
         self.assertRegex(self.check(session='host-1')[0], 'cannot be read')
 
-    def test_a_state_that_cannot_be_read_holds_once_with_the_retry_advice(self):
+    def test_a_state_that_cannot_be_read_holds_every_stop_with_the_retry_advice(self):
         self.live_attempt('ticket-1/1', 'w1:p1', 'host-1')
         self.state.write_bytes(b'not a database')
         self.state.with_name('orchestrator.json').write_text(json.dumps({'pane': None, 'sessions': ['host-1']}))
-        self.held_once_with_retry_advice('host-1')
+        self.held_every_stop_with_retry_advice('host-1')
 
     def test_a_launch_is_cleared_by_its_hosts_registration_under_an_inherited_outer_session(self):
         # Rule: the attempt counts every host session its registrar exported, for launches as for its gaps.
@@ -2058,12 +2058,19 @@ class DeliveryHold(GateRepo):
         self.ticket('02', 'done')
         self.assertEqual(self.check(pane='w1:p1'), [self.gap()])
 
-    def test_an_autofix_report_that_cannot_be_read_holds_once_with_retry_advice(self):
+    def test_a_delivery_that_cannot_be_judged_holds_the_orchestrator_at_every_stop(self):
+        # Rule: the board loads and the report reads, so only the judgment of the delivery fails.
+        self.bind(autofix=True, CLAUDE_CODE_SESSION_ID='host-1')
+        with support.fault('exception', self.report.with_name('dispatch.md')):
+            self.assertRegex(' '.join(self.check(session='host-1')), r'^could not check delivery of fix: \S+ codec')
+            self.held_every_stop_with_retry_advice('host-1')
+
+    def test_an_autofix_report_that_cannot_be_read_holds_every_stop_with_retry_advice(self):
         self.bind(autofix=True, CLAUDE_CODE_SESSION_ID='host-1')
         self.report.write_bytes(b'\xff\xfe')
         self.assertEqual(self.check(session='host-1'), [
             "could not check delivery of fix: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"])
-        self.held_once_with_retry_advice('host-1')
+        self.held_every_stop_with_retry_advice('host-1')
 
     def test_a_refused_ticket_holds_the_orchestrator_with_the_delivery_fix_step(self):
         self.bind(pane='w1:p1')
@@ -2092,6 +2099,112 @@ console.log(JSON.stringify([[await settle(ctx), await settle(ctx), await settle(
             self.assertEqual(decision['entries'][0]['content'], f'Stopping now leaves these gaps:\n- {self.gap()}\n')
         self.assertFalse(decisions[3]['continue'])
         self.assertIsNone(other)
+
+
+class FailedChecks(GateRepo):
+    """A check of the gate that fails on what this session answers for holds every stop until it runs; one that fails
+    on nothing of the session's holds one."""
+    SESSION = 'collected-attempt-host'
+
+    def collected(self):
+        """A run whose one worker this session registered and collected, which leaves nothing to hold."""
+        report = self.repo / '.scratch/reviewer.md'
+        report.write_text('## Implemented\n')
+        return support.collected_attempt(self.repo, 'collected', 'ticket-1/1', report)
+
+    def worktree(self):
+        """A linked worktree of the repository, where the session works; its Git metadata is .git/worktrees/away."""
+        support.git(self.repo, 'commit', '-q', '--allow-empty', '-m', 'start')
+        away = Path(self.tmp.name).resolve() / 'away'
+        support.git(self.repo, 'worktree', 'add', '-q', '--detach', str(away))
+        return away
+
+    def test_an_unreadable_state_of_this_sessions_workers_holds_every_stop_on_every_host(self):
+        state = self.collected()
+        for host in ('claude', 'codex'):
+            with self.subTest(host=host):
+                support.assert_fails_closed(self, 'exception', [state], lambda: self.stop(session=self.SESSION, host=host))
+        with support.fault('exception', state):
+            self.assertIsNone(self.stop(session='host-9', pane=None))
+
+    def test_a_state_whose_receipts_cannot_be_read_holds_every_stop(self):
+        # Rule: its attempts read well, so only the check of their receipts fails. The orchestrator bound to the run
+        # registered none of them, so nothing but that check holds it.
+        state = self.collected()
+        state.with_name('orchestrator.json').write_text(json.dumps({'pane': None, 'sessions': ['host-1']}))
+        with sqlite3.connect(state) as db:
+            db.execute("UPDATE events SET payload = '{', acknowledged = 0 WHERE kind = 'result'")
+        db.close()
+        [gap] = self.check(session='host-1')
+        self.assertIn(f'{state}: cannot be read (', gap)
+        self.held_every_stop_with_retry_advice('host-1')
+
+    def test_a_worktree_whose_git_metadata_is_gone_does_not_count_as_no_repository(self):
+        # Rule: Git answers "not a git repository" there too, but the .git file still names the main checkout, whose
+        # records name this session.
+        away = self.worktree()
+        self.collected()
+        metadata = self.repo / '.git/worktrees/away'
+        support.assert_fails_closed(self, 'early-return', [metadata], lambda: self.stop(cwd=away, session=self.SESSION))
+        with support.fault('early-return', metadata):
+            self.assertIsNone(self.stop(cwd=away, session='host-9', pane=None))
+
+    def test_a_failing_git_holds_every_stop_of_a_session_its_main_checkout_names(self):
+        # Rule: the records are found from the worktree without Git; a session they do not name is held once.
+        away = self.worktree()
+        self.collected()
+        other = self.repo / '.scratch/another/reports/workers.sqlite'
+        other.parent.mkdir(parents=True)
+        other.touch(mode=0)
+        support.assert_fails_closed(self, 'root', [self.bin], lambda: self.stop(cwd=away, session=self.SESSION))
+        with support.fault('root', self.bin):
+            self.assertEqual([(self.stop(cwd=away, session='host-9', pane=None) or {}).get('decision') for _ in range(2)],
+                             ['block', None])
+
+    def waiting_card(self):
+        """A live run of session host-1 that may yield, since its worker's running wait will wake the host."""
+        self.lifecycle('register', 'workstream/01/1', assignment='workstream/01', repo=str(self.repo),
+                       worktree=str(self.repo), head='head-1', execution=str(self.execution), runtime='claude',
+                       worker='pane-1', native_session='native-1', owned=True,
+                       packet=str(support.assignment_file(self.execution.parent, 'ticket')))
+        self.lifecycle('startup', 'workstream/01/1', native=str(self.native('workstream/01/1')))
+        self.lifecycle('submitted', 'workstream/01/1', evidence=['native.jsonl:2:accepted prompt'])
+        self.start_wait('workstream/01/1')
+        return support.run_card(self.repo / '.scratch/workstream/autopilot.md', 'workstream', phase='refine')
+
+    def test_a_legacy_card_that_cannot_be_read_holds_every_stop(self):
+        support.assert_fails_closed(self, 'exception', [self.waiting_card()], lambda: self.stop(session='host-1'))
+
+    def test_a_managed_run_is_held_whichever_of_its_card_and_control_record_cannot_be_read(self):
+        # Rule: each says who owns the run and that it has not ended, so losing either one holds alike.
+        card, control = self.waiting_card(), support.load_script('run_control.py')
+        control.adopt(card, 'confirmed run')
+        support.assert_fails_closed(self, 'entry', [card, control.location(card)], lambda: self.stop(session='host-1'))
+
+    def test_a_card_its_user_paused_is_not_held_by_a_failed_check(self):
+        # Rule: the user took control, so neither a card nor a Git that cannot be read holds the session past one stop.
+        card = support.run_card(self.repo / '.scratch/run/autopilot.md', 'run', phase='refine',
+                                terminal='paused-by-user', evidence='the user paused')
+        for managed in (False, True):
+            if managed:
+                support.load_script('run_control.py').adopt(card, 'confirmed run')
+            for kind, target in (('exception', card), ('root', self.bin)):
+                with self.subTest(managed=managed, kind=kind), support.fault(kind, target):
+                    self.assertEqual([(self.stop(session='host-1') or {}).get('decision') for _ in range(2)],
+                                     ['block', None])
+                self.assertIsNone(self.stop(session='host-1'))
+
+    def test_a_nested_checkout_git_cannot_read_still_answers_for_its_card(self):
+        # Rule: a scratch directory's checkout is searched for this session's card even when Git fails there.
+        scratch = Path(self.tmp.name).resolve() / 'scratch'
+        nested = scratch / '.scratch/project'
+        nested.mkdir(parents=True)
+        support.git(nested, 'init', '-q')
+        support.run_card(nested / '.scratch/run/autopilot.md', 'run', phase='refine')
+        healthy = self.check(cwd=scratch, session='host-1')
+        self.assertEqual(len(healthy), 1)
+        with support.fault('early-return', nested / '.git/HEAD'):
+            self.assertEqual(self.check(cwd=scratch, session='host-1'), healthy)
 
 
 class HerdrWorkers(GateRepo):
@@ -2235,10 +2348,8 @@ class StaleTabs(HerdrWorkers):
         self.assertEqual((second.get('decision'), 'gave up holding the stop after 1 hold' in second.get('systemMessage', '')),
                          (None, True))
         self.assertIsNone(self.stop(pane='w1:p1', active=True))
-        db = sqlite3.connect(self.state)
-        db.execute('INSERT INTO attempts VALUES (?, ?)', ('bad/1', json.dumps({'attempt': 'bad/1', 'orchestrator': 'w1:p1'})))
-        db.commit()
-        db.close()
+        (self.repo / '.worktrees').mkdir()
+        self.launch('herdr agent start builder-9 --kind codex --pane w1:p9')
         self.assertEqual([(self.stop(pane='w1:p1', active=True) or {}).get('decision') for _ in range(4)],
                          ['block', 'block', 'block', None])
 
@@ -2465,7 +2576,7 @@ class StopReap(HerdrWorkers):
         self.assertIn('closed', self.attempt('ticket-2/1'))
         self.assertEqual([gap], self.stop_command()['missing'])
 
-    def test_a_state_reap_cannot_read_through_holds_once_with_retry_advice(self):
+    def test_a_state_reap_cannot_read_through_holds_every_stop_with_retry_advice(self):
         self.register()
         self.collect()
         self.serve(tabs=self.GONE)
@@ -2477,7 +2588,7 @@ class StopReap(HerdrWorkers):
         self.assertIn(f"- could not check settled workers in {self.state}: IndexError('list index out of range')\n",
                       reason)
         self.assertIn('retry the stop', reason)
-        self.assertNotIn('decision', self.stop(active=True) or {})
+        self.assertEqual([self.stop(active=True)['decision'] for _ in range(4)], ['block'] * 4)
 
     def test_one_stop_reaps_every_state_inside_one_budget(self):
         # One deadline covers every run state, so several states on a hung Herdr stay within the 20 s hook timeout;
