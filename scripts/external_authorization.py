@@ -14,9 +14,16 @@ same fields. An unavailable service, a timeout or an unreadable answer changes n
 same request. Any other refused call (HTTP 401, `invalid_arguments`, `card_too_long`, `unknown_request` at `open`) and
 a scope outside the service's field rules also change nothing; the latter sends nothing. `authorizer_transport.py`
 carries the calls.
+
+The owner can also answer in their own words: any message they sent, relayed by any bot or tool. The relay gives its
+`messageId`, `replyTo` (empty for none) and exact `text`, and the gate itself asks the service whether the owner's
+account sent it. It must be newer than the request, which stays open to a message after the approval card expires, name
+the run when another run of the repository was waiting too, and not have authorized anything before. The receipt proves
+the account, not a person's presence or what the words mean: the agent judges the words, and the record keeps them.
 """
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -36,6 +43,8 @@ REQUEST = re.compile(r'[0-9a-f]{32}')
 STATEMENT = re.compile(r'[0-9a-f]{64}')
 TARGET_KEY = re.compile(r'[A-Za-z0-9_-]{1,64}')
 STOP = ('expired', 'revoked', 'invalidated')
+WAITING = ('pending', 'expired', 'void', 'rejected')  # Statuses a relayed message can still answer.
+MESSAGE_ID = re.compile(r'[a-zA-Z0-9_-]{1,192}')
 REFUSE = {'consumed': 'replayed', 'mismatch': 'mismatch', 'rejected': 'rejected'}  # Decision: recorded status.
 Unavailable = authorizer_transport.Unavailable
 
@@ -129,10 +138,85 @@ def scope(fields):
                                          'and the gate stays blocked')
 
 
-def authorized(card, action, revision, *, run, target=None, service=None):
-    """Return the consumed approval for this exact scope, or raise WaitingOnUser naming the pending request."""
-    if action not in ('confirm', 'phase-advance', 'take-over'):
-        raise human_intent.WaitingOnUser('external authorization is disabled for this action')
+def read_message(path):
+    """The relayed message in the JSON file at `path`: exactly `messageId`, `replyTo` and `text`."""
+    try:
+        message = json.loads(Path(path).read_bytes(), object_pairs_hook=human_intent.unique_object)
+        if (set(message) == {'messageId', 'replyTo', 'text'} and all(isinstance(value, str) for value in message.values())
+                and MESSAGE_ID.fullmatch(message['messageId']) and message['text'].strip()
+                and (not message['replyTo'] or MESSAGE_ID.fullmatch(message['replyTo']))):
+            return message
+    except (OSError, ValueError, TypeError, RecursionError):
+        pass
+    raise human_intent.WaitingOnUser(f'{path} must be a JSON object of exactly the relayed message\'s messageId, replyTo '
+                                     '(empty for none) and text')
+
+
+def sent_at(message, service, now):
+    """When the owner's account sent `message`, by the service's own receipt."""
+    try:
+        receipt = ask(service.observe, message)
+    except authorizer_transport.Refused as error:
+        reason = {'DENIED': 'there is no receipt that the owner\'s account sent exactly this message',
+                  'invalid_arguments': 'the authorization service does not give zloop\'s role the verify_observation '
+                                       'tool; its operator adds it'}.get(error.code)
+        if reason is None:
+            raise
+        raise human_intent.WaitingOnUser(f'message {message["messageId"]}: {reason}') from None
+    created, expires = receipt.get('created'), receipt.get('expires')
+    if (receipt.get('observed') is not True or receipt.get('origin') != ORIGIN
+            or any(receipt.get(key) != message[key] for key in ('messageId', 'replyTo'))
+            or type(created) is not int or type(expires) is not int or not created <= now < expires):
+        raise Unavailable('malformed receipt')
+    return created
+
+
+def still_asked(path, entry):
+    """Whether the card beside the request record `path` is unchanged since `entry` asked; an unreadable one counts."""
+    card, control = path.with_name('autopilot.md'), path.with_name(state_files.CONTROL_NAME)
+    try:
+        revision = (f"rev-{json.loads(control.read_bytes())['revision']:04d}" if control.exists()
+                    else state_files.digest(card.read_bytes()))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return entry['fields']['revision'] == revision
+
+
+def answer_with(message, card, fields, record, service, now):
+    """The request in `record` that the owner's relayed `message` answers, consumed; the caller saves the record."""
+    asked = [entry for entry in record['requests'].values() if entry['fields'] == fields and entry['status'] in WAITING]
+    if not asked:
+        raise human_intent.WaitingOnUser('no request is waiting for this exact action and card revision; run the same '
+                                         'command with --authorize first, and relay a message the owner sends after it')
+    request, entry = next((request, entry) for request, entry in record['requests'].items() if entry is asked[-1])
+    if any(other['status'] in WAITING and other['fields'] != fields and other['issued_at'] > entry['issued_at']
+           for other in record['requests'].values()):
+        raise human_intent.WaitingOnUser('a later request on this card is the one that waits; ask for this action again')
+    created = sent_at(message, service, now)
+    if created <= min(other['issued_at'] for other in asked):
+        raise human_intent.WaitingOnUser(f'message {message["messageId"]} was sent before this action was asked for')
+    statement = hashlib.sha256(message['messageId'].encode()).hexdigest()
+    records = {path: read_requests(path) for path in card.parents[1].glob('*/authorizations.json')}
+    if any(other['statement'] == statement for each in records.values() for other in each['requests'].values()):
+        raise human_intent.WaitingOnUser(f'message {message["messageId"]} already authorized another action')
+    name = card.parent.name
+    others = sorted({path.parent.name for path, each in records.items() if path != record_path(card)
+                     for other in each['requests'].values() if other['issued_at'] < created
+                     and (other['status'] == 'consumed' and other['consumed_at'] > created
+                          or other['status'] in WAITING and still_asked(path, other))})
+    if others and not re.search(rf'(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])', message['text']):
+        raise human_intent.WaitingOnUser(f'{", ".join(others)} was waiting too when message {message["messageId"]} was '
+                                         f'sent, so the message must name the run it means: {name}')
+    entry.update(status='consumed', statement=statement, origin=ORIGIN, human_presence_proved=False,
+                 consumed_at=int(now), message=message)
+    return {'request': request, 'statement': statement, 'origin': ORIGIN, 'human_presence_proved': False}
+
+
+def authorized(card, action, revision, *, run, target=None, message=None, service=None):
+    """Return the consumed approval for this exact scope, or raise WaitingOnUser naming the pending request. `message`
+    is the owner's relayed message that answers it, as `read_message` returns it."""
     card = Path(card).resolve()
     if isinstance(target, dict):
         target = {key: value for key, value in target.items() if value is not None} or None
@@ -159,6 +243,13 @@ def authorized(card, action, revision, *, run, target=None, service=None):
                 until = datetime.fromtimestamp(expires, timezone.utc).isoformat(timespec='seconds')
                 raise human_intent.WaitingOnUser(f'authorization request {request} for {action} on {card} waits for the '
                                                  f"owner's decision until {until}; run the same command again once it is decided")
+
+            if message is not None:
+                # One lock for the repository, so two runs cannot spend one message.
+                with state_files.locked(card.parents[1] / 'authorizations.json'):
+                    proof = answer_with(message, card, fields, record, service, time.time())
+                    save()
+                    return proof
 
             pending = next(((request, entry) for request, entry in requests.items()
                             if entry['status'] == 'pending' and entry['fields'] == fields), None)

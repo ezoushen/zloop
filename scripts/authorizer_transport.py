@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Call the authorization service's `open` and `decision` tools by MCP over streamable HTTP.
+"""Call the authorization service's `open`, `decision` and `verify_observation` tools by MCP over streamable HTTP.
 
 `authorizer_transport.py config --check` validates the client configuration and prints its `url`, `token_file` and
 `ca`, never the token; it exits 0 for a valid configuration and 1 otherwise.
@@ -11,13 +11,15 @@ that is a regular file, not a symbolic link, owned by the user or root and writa
 without it the system trust store checks the certificate. Each call is one stateless MCP session: `initialize`,
 `notifications/initialized`, then `tools/call`, each a JSON `POST` with the bearer token, a `Host` equal to the URL's
 authority, the `MCP-Protocol-Version` header of `PROTOCOL_VERSION` and no `Origin`, with no proxy and no redirect; an
-`initialize` result naming another protocol version is unavailable. `open` gets 15 s and `decision` 20 s in all.
+`initialize` result naming another protocol version is unavailable. `open` gets 15 s and the others 20 s in all.
 
 A timeout, connection or TLS failure, a 5xx or other unexpected status, a JSON-RPC error, a malformed result and the
 tool errors `unavailable` and `denied` raise Unavailable: retry the same call. HTTP 401 and the tool errors
-`invalid_arguments`, `unknown_request` and `card_too_long` raise Refused with that code.
+`invalid_arguments`, `unknown_request`, `card_too_long` and `DENIED` (no receipt for that message) raise Refused with
+that code.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -36,7 +38,7 @@ PROTOCOL_VERSION = '2025-06-18'
 TOKEN = re.compile(r'[0-9a-f]{64}\n?')
 RESPONSE_LIMIT = 1024 * 1024
 RETRY = ('unavailable', 'denied')
-REFUSE = ('invalid_arguments', 'unknown_request', 'card_too_long')
+REFUSE = ('invalid_arguments', 'unknown_request', 'card_too_long', 'DENIED')
 
 
 class Unavailable(Exception):
@@ -193,13 +195,19 @@ def call(tool, arguments, timeout):
 
 
 class Service:
-    """The service's two tools for the zloop role."""
+    """The service's tools for the zloop role."""
 
     def open(self, fields, ttl):
         return call('open', dict(fields, ttl=ttl), OPEN_TIMEOUT)
 
     def decision(self, request, fields):
         return call('decision', dict(fields, request=request), DECISION_TIMEOUT)
+
+    def observe(self, message):
+        """The receipt that the owner's account sent exactly this text under this ID and parent."""
+        return call('verify_observation', {
+            'messageId': message['messageId'], 'replyTo': message['replyTo'],
+            'textSha256': hashlib.sha256(message['text'].encode()).hexdigest()}, DECISION_TIMEOUT)
 
 
 def main():

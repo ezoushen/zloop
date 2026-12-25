@@ -32,7 +32,8 @@ proposed HOW alone, without the author's rationale.
 
 
 For a missing pack the caller records a reasoned override in the ledger.
-Use run_control.authorize_recovery with the bound native record. The owner types
+Use run_control.authorize_recovery with the bound native record, or `authorize=True` and then `message=<file>` for a
+[relayed decision](../workers/control.md). The owner types
 `recover-evidence` and the canonical grant (override fields except id, plus
 run_id, next revision and approved status). Call reserve_recovery with the row
 ID, current head, outcomes and exact probe before acting. Only a successful

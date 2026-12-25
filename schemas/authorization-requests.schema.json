@@ -26,7 +26,7 @@
           "additionalProperties": false,
           "required": ["action", "zloop_run", "card", "revision", "target"],
           "properties": {
-            "action": {"enum": ["confirm", "phase-advance", "take-over"]},
+            "action": {"type": "string", "minLength": 1},
             "zloop_run": {"type": "string", "minLength": 1},
             "card": {"type": "string", "minLength": 1},
             "revision": {"type": "string", "minLength": 1},
@@ -41,7 +41,18 @@
         "statement": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/identifier"}]},
         "origin": {"enum": [null, "account-only"]},
         "human_presence_proved": {"enum": [null, false]},
-        "consumed_at": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/time"}]}
+        "consumed_at": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/time"}]},
+        "message": {
+          "description": "The owner's relayed message that answered the request.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["messageId", "replyTo", "text"],
+          "properties": {
+            "messageId": {"type": "string", "minLength": 1},
+            "replyTo": {"type": "string"},
+            "text": {"type": "string", "minLength": 1}
+          }
+        }
       },
       "if": {"properties": {"status": {"const": "consumed"}}},
       "then": {

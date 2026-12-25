@@ -271,30 +271,6 @@ print(json.dumps(reply))
         self.assertEqual(card.read_text(), draft)
         self.assertFalse(self.calls.exists())
 
-    def test_existing_relayed_grant_cannot_submit_or_record_a_merge(self):
-        self.replies[f'api --hostname github.com {BRANCH}'] = {
-            'name': BASE, 'protected': True, 'protection': {'enabled': True,
-                'required_status_checks': {'enforcement_level': 'everyone', 'contexts': ['docs']}}}
-        card = support.run_card(self.root / 'autopilot.md', phase='pr',
-                                **{'confirmed-by': 'human', 'intent-thread': 'host-1'})
-        self.grant(card)
-        record = card.with_name('autopilot-control.json')
-        state = json.loads(record.read_text())
-        state['card_text'] = state['card_text'].replace('confirmed-by: human', 'confirmed-by: relayed(Grok Bot)')
-        card.write_text(state['card_text'])
-        record.write_text(json.dumps(state))
-        before = (card.read_bytes(), record.read_bytes())
-        self.calls.write_text('')
-        merge_args = ('merge', str(card), '--merge-pr', '12', '--head', SHA, '--method', 'squash', '--expect', '2')
-        for args in (merge_args, ('end', str(card), '--source', 'delivery proof', '--terminal', 'merged',
-                                  '--reason', 'merged', '--expect', '2', '--request-id', 'merged')):
-            with self.subTest(command=args[0]):
-                result = self.run_cli('run_control.py', *args)
-                self.assertEqual((result.returncode, result.stderr.strip()),
-                                 (2, 'waiting-on-user: relayed confirmation cannot authorize auto-merge'))
-                self.assertEqual((card.read_bytes(), record.read_bytes()), before)
-                self.assertEqual(self.calls.read_text(), '')
-
     def test_managed_exact_grant_refuses_another_pr_or_origin(self):
         self.replies[f'api --hostname github.com {BRANCH}'] = {
             'name': BASE, 'protected': True, 'protection': {'enabled': True,
@@ -451,29 +427,20 @@ print(json.dumps(reply))
                     self.assertEqual((card.read_bytes(), record.read_bytes()), before)
         self.assertFalse(self.calls.exists())
 
-    def test_managed_takeover_does_not_upgrade_relayed_authority_to_a_merge_grant(self):
+    def test_the_owners_own_grant_counts_on_a_card_a_relay_confirmed(self):
+        # The relay's word grants nothing; the command the owner typed is its own proof.
         self.replies[f'api --hostname github.com {BRANCH}'] = {
             'name': BASE, 'protected': True, 'protection': {'enabled': True,
                 'required_status_checks': {'enforcement_level': 'everyone', 'contexts': ['docs']}}}
         card = support.run_card(self.root / 'autopilot.md', phase='pr', **{'confirmed-by': 'relayed(Grok Bot)'})
         adopted = self.run_cli('run_control.py', 'adopt', str(card), '--source', 'relayed confirmation')
         self.assertEqual(adopted.returncode, 0, adopted.stderr)
-        record = card.with_name('autopilot-control.json')
-        before = (card.read_bytes(), record.read_bytes())
-        native = self.root / 'native.jsonl'
-        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        native.write_text('\n'.join(map(json.dumps, [
-            {'type': 'session_meta', 'payload': {'id': 'host-1'}},
-            {'type': 'response_item', 'timestamp': stamp, 'payload': {
-                'role': 'user', 'content': 'autopilot --take-over --auto-merge'}},
-        ])))
-        result = self.run_cli('run_control.py', 'resume', str(card), '--native', str(native), '--runtime', 'codex',
-                              '--expect', '1', '--request-id', 'resume', '--reason', 'user decision',
-                              '--merge-pr', '12')
-        self.assertEqual((result.returncode, result.stderr.strip()),
-                         (2, 'waiting-on-user: relayed confirmation cannot authorize auto-merge'))
-        self.assertEqual((card.read_bytes(), record.read_bytes()), before)
-        self.assertFalse(self.calls.exists())
+        merge = ('run_control.py', 'merge', str(card), '--merge-pr', '12', '--head', SHA, '--method', 'squash',
+                 '--expect', '1')
+        self.assertIn('new merge grant', self.run_cli(*merge).stderr)
+        granted = self.approve_resume(card)
+        self.assertEqual(granted.returncode, 0, granted.stderr)
+        self.assertIn('auto-merge: yes\n', card.read_text())
 
     def test_local_delivery_cannot_request_a_github_merge_grant(self):
         card = support.run_card(self.root / '.scratch/local/autopilot.md', phase='pr', delivery='local',

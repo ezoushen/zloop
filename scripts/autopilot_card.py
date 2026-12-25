@@ -14,10 +14,10 @@ A phase of dispatch or pr needs the tickets of the board the card names on `boar
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
 A confirmation records its human, relayed, externally authorized or by-rule source and the words on `confirmed:`.
-Direct and assume cards default to `by rule`. Local delivery requires a verified human response, so direct
-runs use `--confirmed-by human` for that route; a card that chooses `delivery: local` refuses any other confirmation
-source, and a confirmation from the session's own record unless the T3 conversation the card names hosts that
-session, and keeps its bytes. An assume card confirmed by rule is refused words without
+Direct and assume cards default to `by rule`. Local delivery requires the owner's own response: typed, so direct runs
+use `--confirmed-by human` for that route, or proven with `--authorize`, where `--message` gives the relayed message that
+answers. A card that chooses `delivery: local` refuses any other confirmation source, and a confirmation from the
+session's own record unless the T3 conversation the card names hosts that session, and keeps its bytes. An assume card confirmed by rule is refused words without
 `--assume`, and a direct card words with it; an assume card is written `delivery: pr-only` and takes no merge grant. `session:` records routing IDs for the panel and stop hold.
 `intent-thread:` records the T3 conversation for later human decisions. A direct card whose local board holds more
 than two tickets is refused its dispatch: it takes the full path, and a `mode: full` card still confirmed `by rule` is
@@ -356,7 +356,7 @@ def typed_take_over(text):
     return '--take-over' in (run_control.take_over_flags(text.strip()) or ())
 
 
-def advance(card, value, *, authorize=False):
+def advance(card, value, *, authorize=False, message=None):
     with state_files.locked(card):
         managed = run_control.read(card)
         if managed is None:
@@ -364,11 +364,11 @@ def advance(card, value, *, authorize=False):
             proposed = phase(card, original, value)
             if authorize:
                 external_authorization.authorized(card, 'phase-advance', state_files.digest(view),
-                                                  run=card.parent.name, target=value)
+                                                  run=card.parent.name, target=value, message=message)
             state_files.write_atomic(card, proposed)
             return
         proposed = phase(card, managed['card_text'], value)
-    run_control.phase(card, proposed, managed['revision'], authorize=authorize)
+    run_control.phase(card, proposed, managed['revision'], authorize=authorize, message=message)
 
 
 def main():
@@ -381,6 +381,8 @@ def main():
     provenance.add_argument('--confirmed-by', help='confirm: human or relayed(agent)')
     provenance.add_argument('--authorize', action='store_true',
                             help="wait on the external authorization service's decision for this action")
+    parser.add_argument('--message', type=Path, help="the owner's relayed message that answers the request --authorize "
+                        'opened: a JSON file of its messageId, replyTo and text')
     parser.add_argument('--native', type=Path,
                         help="this session's own conversation record, the proof where it holds no T3 credential")
     parser.add_argument('--runtime', choices=RUNTIMES, help='the host that wrote --native')
@@ -401,17 +403,18 @@ def main():
         return
     if args.card is None:
         parser.error(f'{args.command} takes the run card')
+    if args.message and args.confirmed_by is not None:
+        parser.error('--message is its own proof: leave --confirmed-by out')
+    args.authorize = args.authorize or args.message is not None
     if args.authorize:
         args.card = args.card.resolve()
     today = datetime.date.today().isoformat()
     try:
-        merging = args.auto_merge or args.merge_pr is not None or args.merge_base is not None
-        if args.authorize and merging:
-            raise human_intent.WaitingOnUser('external authorization cannot authorize merge')
+        message = external_authorization.read_message(args.message) if args.message else None
         if args.command == 'phase':
             if not args.phase:
                 parser.error(f'phase takes one of {", ".join(PHASES)}')
-            advance(args.card, args.phase, authorize=args.authorize)
+            advance(args.card, args.phase, authorize=args.authorize, message=message)
             return
         with state_files.locked(args.card):
             if run_control.read(args.card):
@@ -423,7 +426,7 @@ def main():
                 state_files.validate_confirmation_source(source)
             if args.confirmed_by and args.confirmed_by.startswith('authorized('):
                 raise human_intent.WaitingOnUser('externally authorized confirmation requires --authorize')
-            relayed = source is not None and source.startswith('relayed(')
+            relayed = not args.authorize and source is not None and source.startswith('relayed(')
             if args.auto_merge or args.merge_pr is not None or args.merge_base is not None:
                 if relayed:
                     raise human_intent.WaitingOnUser('relayed confirmation cannot authorize auto-merge')
@@ -444,27 +447,26 @@ def main():
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
             if args.command == 'confirm':
                 by_rule = values.get('mode') in BY_RULE and source is None and not args.authorize
-                if values.get('delivery') == 'local' and (by_rule or relayed or values.get('mode') == 'assume'
-                                                          or args.authorize):
-                    sys.exit('delivery: local needs a native human confirmation; relayed, by-rule, assume '
-                             'and externally authorized confirmations deliver pr-only')
+                if values.get('delivery') == 'local' and (by_rule or relayed or values.get('mode') == 'assume'):
+                    sys.exit("delivery: local needs the owner's own confirmation, typed or proven with --authorize; "
+                             'by-rule and assume confirmations and an unproven relay deliver pr-only')
                 initial = re.match(r'no\b|$', values.get('confirmed', ''), re.I)
                 candidate_thread = bound_thread or (thread if initial else None)
-                proposed = confirm(args.card, original, args.words, sessions, today,
+                # A proven message is quoted as sent; the approval card approves on one reply, `核准`.
+                words = message['text'] if message else args.words or ('核准' if args.authorize else None)
+                proposed = confirm(args.card, original, words, sessions, today,
                                    source if by_rule or relayed else 'human')
                 if not args.authorize and (by_rule or relayed) and not sessions:
                     sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): confirm from the '
                              'shell of the host session that runs this autopilot')
-                if relayed or values.get('mode') == 'assume' or args.authorize:
+                if relayed or values.get('mode') == 'assume':
                     proposed = run_control.fields(proposed, {'delivery': 'pr-only'})
                 if args.authorize:
                     proof = external_authorization.authorized(args.card, 'confirm', state_files.digest(view),
-                                                              run=args.card.parent.name)
+                                                              run=args.card.parent.name, message=message)
                     proposed = run_control.fields(proposed, {'confirmed-by': external_authorization.source(proof)})
+                    item, challenge, hosted = external_authorization.source(proof), proof['statement'], True
                 elif not (relayed or by_rule):
-                    old_source = values.get('confirmed-by', '')
-                    if old_source.startswith('relayed('):
-                        raise human_intent.WaitingOnUser('the relayed mandate stays PR-only')
                     words = ' '.join(args.words.split())
                     if human_intent.t3_credential():
                         proof = human_intent.verify(args.card, original, 'confirmation', words, candidate_thread,
@@ -482,10 +484,11 @@ def main():
                             lambda native, runtime, sessions, changed:
                             run_control.typed_words(native, runtime, sessions, words, changed))
                         item, challenge = 'native:' + proof['key'], proof['key']
+                if not (relayed or by_rule):
                     proposed = run_control.fields(proposed, {'confirmation-item': item})
-                    if (hosted and candidate_thread and values.get('board') == 'local'
+                    if (hosted and (candidate_thread or args.authorize) and values.get('board') == 'local'
                             and values.get('delivery', '') in ('', 'local') and values.get('mode') in ('full', 'direct')):
-                        decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread})
+                        decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread or ''})
                         receipt = {'binding': state_files.confirmation_binding(args.card, decision),
                                    'challenge': challenge}
                         state_files.write_atomic(args.card.with_name('local-confirmation.json'),
@@ -499,7 +502,7 @@ def main():
                 target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
                 if args.authorize:
                     proof = external_authorization.authorized(args.card, 'take-over', state_files.digest(view),
-                                                              run=args.card.parent.name, target=target)
+                                                              run=args.card.parent.name, target=target, message=message)
                     item = external_authorization.source(proof)
                 elif human_intent.t3_credential():
                     item = human_intent.human_turn(bound_thread, typed_take_over, args.card.stat().st_mtime)['item']

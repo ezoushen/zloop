@@ -16,7 +16,8 @@ active session and `autopilot_card.py phase <card> <phase>` for transitions.
 Record the original words and their source in the ledger. For full cards the
 [human intent gate](../../runtime/workers/control.md#verify-human-intent) verifies
 and records direct human confirmation. Run its intent probe before the full path's interview: with no
-proof, tell the user before asking anything, and ask for the confirmation only in the form it prints. A named relay uses
+proof, tell the user before asking anything, and ask for the confirmation only in the form it prints. A message of the
+user's that a relay brings is proven with `--authorize`, then `--message`, and counts as theirs. A relay without that proof uses
 `--confirmed-by 'relayed(Agent Name)'` and records [PR-only delivery](../../runtime/board/approval-path.md#automated-merge).
 
 Size the work under [autopilot](SKILL.md). A direct run still writes `alignment.md`
@@ -91,8 +92,8 @@ A failed GitHub probe never selects it. An explicit local card must pass a local
 [PR standard's rule](../../standards/pr.md#probe-the-publish-route-first) on it.
 
 An `ok <UTC time> local` result requires a full or direct card with `confirmed-by: human`,
-a local board and no PR-only restriction. `confirm` refuses a relayed, by-rule, assume or externally
-authorized (`--authorize`) confirmation of a `delivery: local` card, and one read from the session's own record
+a local board and no PR-only restriction; the user's proven relayed message counts as that human. `confirm` refuses an
+unproven relay's, by-rule or assume confirmation of a `delivery: local` card, and one read from the session's own record
 (`--native`) unless the T3 conversation the card names hosts that session; an unconfirmed card that names none
 takes the one hosting the session. For direct mode use `confirm --confirmed-by human`
 with the user's words. For these cards, a human confirmation saves
@@ -114,7 +115,7 @@ On a card not adopted under managed control, the stop hook holds the session the
 names on a `confirmed:` value `confirm` could not have written and, while the run has no
 terminal state, on `dispatch` or `pr` without a passing publish probe.
 
-The user's typed `--auto-merge` is the merge grant: record it with the
+The user's typed `--auto-merge`, or their proven relayed message, is the merge grant: record it with the
 [managed take-over](../../runtime/workers/control.md#take-over-a-managed-run).
 
 On transfer verify alignment against the [handoff](../../runtime/workers/control.md), restore missing originals and refresh the board before resuming. A recovery probe grants no phase advance.

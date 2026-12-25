@@ -4,18 +4,19 @@ import unittest
 from unittest.mock import patch
 
 from test_authorization_gate import AuthorizationGate
+from test_relayed_message import RelayedMessage
 import external_authorization
 
 
-def check(case, old, new, expected='0 != 2'):
-    source = inspect.getsource(external_authorization.authorized)
+def check(case, old, new, expected='0 != 2', gate='authorized', suite=AuthorizationGate):
+    source = inspect.getsource(getattr(external_authorization, gate))
     if source.count(old) != 1:
         raise AssertionError(f'expected one mutation site for {old!r}')
     namespace = {}
     exec(source.replace(old, new), vars(external_authorization), namespace)
-    with patch.object(external_authorization, 'authorized', namespace['authorized']):
-        result = AuthorizationGate('test_' + case).run()
-    if result.errors or len(result.failures) != 1 or expected not in result.failures[0][1]:
+    with patch.object(external_authorization, gate, namespace[gate]):
+        result = suite('test_' + case).run()
+    if result.errors or not result.failures or expected not in result.failures[0][1]:
         raise AssertionError(f'{case} did not catch the mutation: {result.errors or result.failures}')
     print(f'killed: {case} ({old} -> {new})')
 
@@ -36,3 +37,16 @@ if __name__ == '__main__':
     check('bot_message', "answer.get('origin') != ORIGIN", 'False')
     check('approval_advances_once', "if any(other['statement'] == statement for other in requests.values()):",
           'if False:')
+    for case, old, new, gate in (
+            ('a_message_the_owner_did_not_send_is_refused', "receipt.get('origin') != ORIGIN", 'False', 'sent_at'),
+            ('a_message_the_owner_did_not_send_is_refused', 'not created <= now < expires', 'False', 'sent_at'),
+            ('a_message_counts_only_after_the_request_it_answers', 'if created <= min(', 'if created < 0 * min(',
+             'answer_with'),
+            ('one_message_authorizes_one_action', "if any(other['statement'] == statement", 'if any(False',
+             'answer_with'),
+            ('a_message_names_its_run_when_another_was_waiting', 'if others and', 'if False and', 'answer_with'),
+            ('a_message_names_its_run_when_another_was_waiting', "other['consumed_at'] > created", 'False',
+             'answer_with'),
+            ('only_the_cards_latest_request_is_open', "other['issued_at'] > entry['issued_at']", 'False',
+             'answer_with')):
+        check(case, old, new, gate=gate, suite=RelayedMessage)

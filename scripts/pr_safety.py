@@ -111,16 +111,9 @@ def required_checks(repo, base):
 
 
 def require_merge_authority(values):
-    """Refuse GitHub auto-merge when the delivery mode or confirmation forbids it."""
+    """Refuse GitHub auto-merge when the run's delivery or mode forbids it; the grant carries its own proof."""
     if values.get('delivery') == 'local':
         raise WaitingOnUser('delivery: local cannot authorize auto-merge')
-    confirmed_by = values.get('confirmed-by')
-    if confirmed_by is not None:
-        state_files.validate_confirmation_source(confirmed_by)
-        if confirmed_by.startswith('authorized('):
-            raise WaitingOnUser('externally authorized confirmation cannot authorize auto-merge')
-        if confirmed_by != 'human':
-            raise WaitingOnUser('relayed confirmation cannot authorize auto-merge')
     if values.get('mode') == 'assume':
         raise WaitingOnUser('an assume run delivers its PR for the user to merge: auto-merge takes a full run the user '
                             'confirmed')

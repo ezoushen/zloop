@@ -89,8 +89,8 @@ option fits the principles and criteria, or when its split tickets also fail twi
 <!-- rule-ref: ask.reserved-decisions -->
 The pause list is never decided: each grant-only
 [reserved decision](../../runtime/ask/reserved.md), with merging without `--auto-merge` and a missing
-approval under the [approval path](../../runtime/board/approval-path.md) among them. A relayed mandate reserves expansion of its goal, scope, criteria
-or grants for direct human confirmation. End `waiting-on-user`, leave the native prompt pending and
+approval under the [approval path](../../runtime/board/approval-path.md) among them. An unproven relay's mandate reserves expansion of its goal, scope, criteria
+or grants for the user's own word. End `waiting-on-user`, leave the native prompt pending and
 record what is needed and the resume command on the card.
 
 ## While paused

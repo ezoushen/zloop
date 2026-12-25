@@ -1,4 +1,5 @@
 ---
+status: superseded by ADR-0030
 supersedes: ADR-0027
 ---
 # A person's typed take-over proves it in T3; elsewhere the session's own record proves human intent

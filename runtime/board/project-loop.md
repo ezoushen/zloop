@@ -75,7 +75,8 @@ that entry's `paths`) and excusing only its own metric, such as `allows: recall 
 `allows_source: <row id>`, such as `U3`, cites a row of `.scratch/<slug>/ledger.md`. The row must
 record the user's decision. Use a managed card bound to the owner's T3 thread.
 The owner types the exact choice, for example `Allow demo/01 recall 80, latency tool`,
-in a new web or mobile turn. Use that turn's item ID as the user source reference
+in a new web or mobile turn, or sends a yes to it that a relay brings: then call the command with
+`authorize=True` first and `message=<file>` after ([managed run control](../workers/control.md)). Use that turn's item ID, or the message ID, as the user source reference
 and in the adjudication. During that same turn, run this from the plugin root
 with the absolute path to the card and the decision ID.
 

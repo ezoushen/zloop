@@ -39,7 +39,7 @@ The replay checks the original attempt, finding and result bytes after E2.
 The retained JSON contains both findings and the input digests by name. A host without T3
 turn provenance still needs its own evidence. This replay does not certify
 those hosts. Full-card confirmation retains the separate challenge in
-[ADR 0028](../../adr/0028-a-persons-typed-take-over-proves-it-in-t3.md).
+[ADR 0030](../../adr/0030-the-owners-message-counts-whoever-relays-it.md).
 
 ## Tracer
 

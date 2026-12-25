@@ -228,7 +228,7 @@ class HumanIntent(unittest.TestCase):
         self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
         self.assertIn('delivery: pr-only\n', card.read_text())
         self.adopt(card)
-        self.assert_waiting(self.resume(card, 1, 'relayed', '--merge-pr', 12), 'relayed')
+        self.assert_waiting(self.merge(card, 1), 'new merge grant')
         self.assertEqual(self.merge_calls(), [])
         legacy = self.root / 'legacy.md'
         legacy.write_text(card.read_text().replace('confirmed-by: relayed(Grok Bot)', 'confirmed-by: human')

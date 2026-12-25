@@ -58,11 +58,8 @@ Raise conflicts because only accepted ADRs bind.
 - The user is reached only for context or authority an agent lacks. A reserved decision is assumable or grant-only, and
   `autopilot --assume` records assumptions instead of asking and delivers only a PR, with no merge grant
   ([ADR 0025](adr/0025-the-user-is-reached-for-context-or-authority.md)).
-- The `--auto-merge` a user types with the autopilot command is the merge grant: zloop reads it from the bound host's
-  conversation record, checks T3's origin where T3 can say, and merges through GitHub with the reviewed head pinned
-  ([ADR 0026](adr/0026-the-typed-auto-merge-flag-is-the-merge-grant.md)).
-- A typed take-over proves intent in T3, a session's record elsewhere
-  ([ADR 0028](adr/0028-a-persons-typed-take-over-proves-it-in-t3.md)).
+- The owner's own message authorizes any gate, whoever relays it, once the gate has checked that their account sent it;
+  what they type in T3 or the session counts too ([ADR 0030](adr/0030-the-owners-message-counts-whoever-relays-it.md)).
 - Require evidence for direction and delivery ([ADR 0029](adr/0029-bind-decisions-and-delivery-to-evidence.md)).
 
 ## Suite and hooks

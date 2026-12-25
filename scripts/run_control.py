@@ -405,7 +405,20 @@ def user_messages(path, runtime, sessions):
     the reference that locates it, stripped text and time. The record is one of a session among `sessions`; a
     sub-agent's rows and another session's are left out, and so is a row the host flags as not typed by the user,
     such as a hook's feedback, a task notification or a compaction summary: only Claude's record flags them. A row
-    of another role is skipped unread."""
+    of another role is skipped unread. Neither is the message an agent launched this session's T3 thread with: T3 does
+    not mark it, but gives such a thread an ID that starts with `mcp:`."""
+    launched = os.environ.get('T3CODE_THREAD_ID', '').startswith('mcp:')
+    oldest = None
+    for row in recorded_messages(path, runtime, sessions):
+        if oldest:
+            yield oldest
+        oldest = row
+    if oldest and not (launched and oldest['session'] in {os.environ.get(variable) for variable in SESSION_VARIABLES}):
+        yield oldest
+
+
+def recorded_messages(path, runtime, sessions):
+    """`user_messages` by the record alone."""
     path = Path(path).resolve()
     raw = path.read_text()
     document = json.loads(raw) if runtime in ('opencode', 't3') else None
@@ -564,7 +577,7 @@ def typed_take_over(card, state, source, ended, grant_merge):
 
 
 def transition(card, terminal, source, reason, expected, request_id, updates=None, *, merge_base=None, merge_pr=None,
-               authorize=False):
+               authorize=False, message=None):
     """Commit a transition at the expected revision. Native requests are idempotent; external
     authorizations are single-use."""
     if terminal not in ('', *TERMINAL_STATES) or not reason.strip() or not request_id:
@@ -574,8 +587,6 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
     grant_merge = not terminal and (merge_base is not None or merge_pr is not None)
     if authorize:
         card = card.resolve()
-        if grant_merge:
-            raise human_intent.WaitingOnUser('external authorization cannot authorize merge')
         if terminal or source.get('kind') != 'authorized':
             raise ValueError('external authorization can only authorize take-over here')
     if grant_merge:
@@ -636,8 +647,12 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                                    if (session := os.environ.get(variable)) and session not in bound
                                                    and re.fullmatch(r'[\w.-]+', session)))
             if authorize:
-                proof = external_authorization.authorized(card, 'take-over', f'rev-{expected:04d}', run=state['run_id'])
-                source = dict(kind='authorized', reference=external_authorization.source(proof))
+                if target is not None:
+                    pr_safety.verify_target(target)  # Before the owner's decision is spent on it.
+                proof = external_authorization.authorized(
+                    card, 'take-over', f'rev-{expected:04d}', run=state['run_id'], message=message,
+                    target=dict(target, merge=True) if target else None)
+                source = dict(kind='authorized', reference=external_authorization.source(proof), card=str(card))
                 recover(card, state)
             else:
                 proof = typed_take_over(card, state, source, bool(old), grant_merge)
@@ -678,6 +693,18 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         return state
 
 
+def owner_decision(card, state, action, words, *, authorize=False, message=None):
+    """The owner's decision on `words`: their typed T3 turn, or with `authorize` or `message` one that
+    `external_authorization` proves for `action`."""
+    if not authorize and message is None:
+        return owner_turn(card, state, words)
+    message = external_authorization.read_message(message) if message is not None else None
+    proof = external_authorization.authorized(card, action, f"rev-{state['revision']:04d}", run=state['run_id'],
+                                              target=digest(words), message=message)
+    return dict(kind='authorized', key=proof['statement'], proof=external_authorization.source(proof),
+                reference=message['messageId'] if message else proof['request'])
+
+
 def owner_turn(card, state, words):
     thread = state_files.state_fields(state['card_text']).get('intent-thread')
     origin = human_intent.human_turn(thread, lambda text: text.strip() == words,
@@ -690,7 +717,8 @@ def owner_turn(card, state, words):
     return dict(kind='user', origin=origin, key=key, reference=origin['item'])
 
 
-def authorize_allowance(card, identity):
+def authorize_allowance(card, identity, **proven):
+    """Record the owner's allowance; `proven` is `owner_decision`'s `authorize` or `message`."""
     import research_pack
     path = card.parent/'ledger.md'
     with state_files.locked(card), state_files.locked(path):
@@ -698,7 +726,7 @@ def authorize_allowance(card, identity):
         row = research_pack.ledger(path.read_text())[identity]
         if not state or row['kind'] != 'decision' or row['source']['actor'] != 'user':
             raise ValueError('Need a managed owner decision')
-        proof = owner_turn(card, state, row['choice'])
+        proof = owner_decision(card, state, 'allowance', row['choice'], **proven)
         if proof['reference'] != row['source']['reference']:
             raise ValueError('Wrong allowance source')
         state['revision'] += 1
@@ -716,6 +744,9 @@ def approved_allowance(card, row):
     for event in state['events']:
         source = event.get('source', {})
         origin = source.get('origin')
+        if (event.get('allowance') == row and source.get('kind') == 'authorized'
+                and source.get('reference') == row['source']['reference']):
+            return True
         if (event.get('allowance') == row and isinstance(origin, dict) and thread
                 and origin.get('thread') == thread and origin.get('origin') in human_intent.ORIGINS
                 and origin.get('item') == row['source']['reference'] and source.get('kind') == 'user'
@@ -724,8 +755,8 @@ def approved_allowance(card, row):
     return False
 
 
-def authorize_recovery(card, identity, native, runtime):
-    """Record only the bound owner's exact recovery command."""
+def authorize_recovery(card, identity, native=None, runtime=None, **proven):
+    """Record only the owner's exact recovery command, or their decision on it proven as `owner_decision` takes it."""
     import research_pack as pack
 
     with state_files.locked(card), state_files.locked(card.parent / 'ledger.md'):
@@ -736,8 +767,9 @@ def authorize_recovery(card, identity, native, runtime):
         grant = dict(row, run_id=state['run_id'], revision=state['revision']+1, status='approved')
         grant.pop('id')
         words = 'recover-evidence ' + pack.canonical(grant).decode()
-        typed_words(native, runtime, sessions(state['card_text']), words, user_boundary(state, 'resume'))
-        proof = owner_turn(card, state, words)
+        if not proven:
+            typed_words(native, runtime, sessions(state['card_text']), words, user_boundary(state, 'resume'))
+        proof = owner_decision(card, state, 'recover-evidence', words, **proven)
         state['revision'] += 1
         state['events'].append(dict(id=row['authorization_id'], source=proof, at=time.time(), recovery=grant))
         write_control(card, state)
@@ -872,9 +904,10 @@ def reserve_recovery(card, identity, head, scope, probe):
                 pack.append(path, use, locked=True)
             raise ValueError('Recovery already reserved')
         events = [event.get('recovery') for event in state['events'] if event.get('id') == auth
-                  and event.get('source', {}).get('kind') == 'user' and event['source'].get('key')
-                  and event['source'].get('origin', {}).get('origin') in human_intent.ORIGINS
-                  and event['source']['origin'].get('item')]
+                  and event.get('source', {}).get('key')
+                  and (event['source'].get('kind') == 'authorized' or event['source'].get('kind') == 'user'
+                       and event['source'].get('origin', {}).get('origin') in human_intent.ORIGINS
+                       and event['source']['origin'].get('item'))]
         expected = dict(row, run_id=state['run_id'], revision=state['revision'], status='approved')
         expected.pop('id')
         expiry = datetime.datetime.fromisoformat(row['expires_at'].replace('Z','+00:00'))
@@ -903,9 +936,10 @@ def require_grant(card, state, values):
     event = next((event for event in state['events'] if event['id'] == grant.get('authorization')), {})
     source = event.get('source', {})
     checked = source.get('merge_target')
-    if (source.get('kind') != 'user' or source.get('command') != 'resume' or not source.get('key')
-            or source.get('card') != str(Path(card).resolve())
-            or '--auto-merge' not in source.get('flags', ()) or not isinstance(checked, dict)
+    typed = (source.get('kind') == 'user' and source.get('command') == 'resume' and source.get('key')
+             and '--auto-merge' in source.get('flags', ()))
+    if (not (typed or source.get('kind') == 'authorized') or source.get('card') != str(Path(card).resolve())
+            or not isinstance(checked, dict)
             or grant != dict(checked, authorization=event['id'])):
         raise human_intent.WaitingOnUser('obtain a new merge grant for this managed run: the user types '
                                          '`autopilot --take-over --auto-merge`')
@@ -995,7 +1029,7 @@ def timer_source(queue, event_id):
                 wake={'event_id': event_id, 'request': {k: v for k, v in wake['request'].items() if k != 'config'}})
 
 
-def phase(card, text, expected, *, authorize=False):
+def phase(card, text, expected, *, authorize=False, message=None):
     """Record a validated phase view without changing grants or user control."""
     card = Path(card)
     with state_files.locked(card):
@@ -1015,7 +1049,7 @@ def phase(card, text, expected, *, authorize=False):
         source = {'kind': 'phase'}
         if authorize:
             proof = external_authorization.authorized(card, 'phase-advance', f'rev-{expected:04d}',
-                                                      run=state['run_id'], target=target['phase'])
+                                                      run=state['run_id'], target=target['phase'], message=message)
             source['reference'] = external_authorization.source(proof)
         recover(card, state)
         if text == previous:
@@ -1077,6 +1111,8 @@ def main():
     parser.add_argument('--event-id')
     parser.add_argument('--authorize', action='store_true',
                         help="resume: wait on the external authorization service's decision")
+    parser.add_argument('--message', type=Path, help="resume: the owner's relayed message that answers the request "
+                        '--authorize opened, a JSON file of its messageId, replyTo and text')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')
     target.add_argument('--merge-pr', type=int, help='open PR for an auto-merge request')
@@ -1084,12 +1120,11 @@ def main():
     parser.add_argument('--method', choices=pr_safety.MERGE_METHODS)
     parser.add_argument('--expect-view', help='reviewed SHA-256 of a diverged view; restore-view only')
     args = parser.parse_args()
+    args.authorize = args.authorize or args.message is not None
     try:
         if args.authorize:
-            if args.command == 'merge' or args.merge_base is not None or args.merge_pr is not None:
-                raise human_intent.WaitingOnUser('external authorization cannot authorize merge')
             if args.command != 'resume' or args.native or args.runtime or args.wake:
-                parser.error('--authorize is only supported by resume without --native, --runtime or --wake')
+                parser.error('--authorize and --message are only supported by resume without --native, --runtime or --wake')
             args.card = args.card.resolve()
         if args.command == 'merge':
             print(merge(args.card, args.expect, args.merge_pr, args.head, args.method), end='')
@@ -1128,7 +1163,8 @@ def main():
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
             state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
                                merge_base=args.merge_base, merge_pr=args.merge_pr,
-                               authorize=args.authorize)
+                               authorize=args.authorize,
+                               message=external_authorization.read_message(args.message) if args.message else None)
         result = {'managed': state is not None}
         if state:
             result.update({key: state[key] for key in ('run_id', 'revision', 'allow_resume')})

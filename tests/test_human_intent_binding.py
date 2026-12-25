@@ -122,10 +122,6 @@ class ConversationBinding(unittest.TestCase):
             adopted = self.cli('run_control.py', 'adopt', str(setup), '--source', 'PR-only setup')
             self.assertEqual(adopted.returncode, 0, adopted.stderr)
             retry = (*resume[:2], str(setup), *resume[3:])
-            if flags:
-                refused = self.cli(*retry, '--merge-pr', '12')
-                self.assertEqual(refused.returncode, 2, refused.stderr)
-                self.assertIn('relayed confirmation cannot authorize auto-merge', refused.stderr)
             self.host.readback(self.host.item(self.TAKE_OVER, item=f'take-over-{mode}'))
             taken = self.cli(*retry)
             self.assertEqual(taken.returncode, 0, taken.stderr)

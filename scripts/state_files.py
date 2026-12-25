@@ -110,10 +110,12 @@ def confirmation_binding(card, fields):
 def local_eligible(card, fields):
     """Recheck the verified decision without requiring the original T3 turn to still be active."""
     confirmed = fields.get('confirmed', '')
-    if (not fields.get('confirmation-item') or not fields.get('intent-thread')
+    source = fields.get('confirmed-by', '')
+    proven = bool(AUTHORIZED_SOURCE.fullmatch(source))  # The owner's decision, whichever conversation carried it.
+    if (not fields.get('confirmation-item') or not (proven or source == 'human' and fields.get('intent-thread'))
             or not re.fullmatch(r'\d{4}-\d\d-\d\d "\S+(?: \S+)*"', confirmed)
             or fields.get('mode') not in ('full', 'direct') or fields.get('board') != 'local'
-            or fields.get('delivery', '') not in ('', 'local') or fields.get('confirmed-by') != 'human'):
+            or fields.get('delivery', '') not in ('', 'local')):
         return False
     try:
         datetime.date.fromisoformat(confirmed[:10])

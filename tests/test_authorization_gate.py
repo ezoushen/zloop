@@ -81,7 +81,7 @@ class AuthorizationGate(unittest.TestCase):
         self.assertEqual(self.service.asked, [(self.request, self.fields)])
         fields = state_files.state_fields(self.gate.card.read_text())
         self.assertTrue(fields['confirmed'].endswith(f' "{fixtures.WORDS}"'))
-        self.assertEqual(fields['delivery'], 'pr-only')
+        self.assertNotIn('delivery', fields)
         self.assertEqual(self.gate.requests()[self.request]['status'], 'consumed')
 
         # Restore the exact card revision so only the replay checks can prevent reuse.

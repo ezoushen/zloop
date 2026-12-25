@@ -148,7 +148,7 @@ class ExternalAuthorization(unittest.TestCase):
         values = state_files.state_fields(self.card.read_text())
         self.assertEqual(values['confirmed-by'], 'authorized(00000000000000000000000000000001:0000000000000000000000000000000000000000000000000000000000000001:account-only:human-presence-unproved)')
         self.assertTrue(values['confirmed'].endswith(f' "{WORDS}"'))
-        self.assertEqual(values['delivery'], 'pr-only')
+        self.assertNotIn('delivery', values)
         stored = self.requests()['00000000000000000000000000000001']
         self.assertEqual((stored['status'], stored['statement']), ('consumed', '0000000000000000000000000000000000000000000000000000000000000001'))
         self.assertEqual(stored['origin'], 'account-only')
@@ -404,7 +404,7 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)['last_event']['actor'], 'authorized')
         source = run_control.read(self.card)['events'][-1]['source']
-        self.assertEqual(source, {'kind': 'authorized',
+        self.assertEqual(source, {'kind': 'authorized', 'card': str(self.card),
                                   'reference': 'authorized(00000000000000000000000000000002:0000000000000000000000000000000000000000000000000000000000000004:account-only:human-presence-unproved)'})
         self.assertNotIn('origin', source)
         self.assertEqual(state_files.state_fields(self.card.read_text())['terminal'], '')
@@ -422,16 +422,6 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertEqual(run_control.read(self.card)['events'][-1]['source']['reference'],
                          'authorized(00000000000000000000000000000002:0000000000000000000000000000000000000000000000000000000000000005:account-only:human-presence-unproved)')
 
-    def test_authorization_cannot_merge(self):
-        revision = self.end(self.adopt())
-        opened = len(self.service.opened)
-        before = self.card.read_bytes()
-        self.assert_blocked(self.run_cli(run_control, 'resume', self.card, '--expect', revision, '--request-id', 'r',
-                                         '--reason', 'continue', '--authorize', '--merge-base', 'main'),
-                            before, 'external authorization cannot authorize merge')
-        self.assert_blocked(self.run_cli(autopilot_card, 'take-over', self.card, '--authorize', '--auto-merge'),
-                            before, 'external authorization cannot authorize merge')
-        self.assertEqual(len(self.service.opened), opened)
 
 
 if __name__ == '__main__':

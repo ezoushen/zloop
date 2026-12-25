@@ -1,3 +1,6 @@
+---
+status: superseded by ADR-0030
+---
 # The typed `--auto-merge` flag is the merge grant
 
 The `--auto-merge` a user types with the autopilot command is the grant to merge that run's pull request; nothing further is asked of them. zloop reads the command from the bound host's own conversation record. Where T3 can say who sent a message, it also requires that a person sent it from the T3 app. It merges through GitHub's own call with the reviewed head pinned, once GitHub reports the pull request `clean`. We chose this because the earlier proof, a code the user pasted into T3 and zloop read back with T3's credential, could be given only in Pi sessions: on Claude and Codex the flag never led to a merge, and a grant nobody can give protects nothing the user wants protected.
