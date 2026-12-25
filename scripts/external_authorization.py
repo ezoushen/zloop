@@ -46,6 +46,8 @@ STATEMENT = re.compile(r'[0-9a-f]{64}')
 TARGET_KEY = re.compile(r'[A-Za-z0-9_-]{1,64}')
 STOP = ('expired', 'revoked', 'invalidated')
 WAITING = ('pending', 'expired', 'void', 'rejected')  # Statuses a relayed message can still answer.
+BY_MESSAGE = ('any message the owner sent after the request opened also answers it, even once the card expires: read it, and '
+              'if it says yes pass it as --message <file> in place of --authorize')
 MESSAGE_ID = re.compile(r'[a-zA-Z0-9_-]{1,192}')
 REFUSE = {'consumed': 'replayed', 'mismatch': 'mismatch', 'rejected': 'rejected'}  # Decision: recorded status.
 Unavailable = authorizer_transport.Unavailable
@@ -264,7 +266,8 @@ def authorized(card, action, revision, *, run, target=None, message=None, servic
                 save()
                 until = datetime.fromtimestamp(expires, timezone.utc).isoformat(timespec='seconds')
                 raise human_intent.WaitingOnUser(f'authorization request {request} for {action} on {card} waits for the '
-                                                 f"owner's decision until {until}; run the same command again once it is decided")
+                                                 f"owner's decision until {until}; run the same command again once it is decided; "
+                                                 f'{BY_MESSAGE}')
 
             if message is not None:
                 proof = answer_with(message, card, fields, record, service, time.time())
@@ -297,12 +300,13 @@ def authorized(card, action, revision, *, run, target=None, message=None, servic
                             'for the same fields') from None
                     kind, statement = decided(answer, request)
                     if kind == 'pending':
-                        raise human_intent.WaitingOnUser(f'authorization request {request} is still pending')
+                        raise human_intent.WaitingOnUser(f'authorization request {request} is still pending; {BY_MESSAGE}')
                     if kind in STOP:
                         entry['status'] = kind
                         save()
                         raise human_intent.WaitingOnUser(f'authorization request {request} was {kind}; the gate is '
-                                                         'blocked; run the same command to open a new request')
+                                                         'blocked; run the same command to open a new request'
+                                                         + (f'; {BY_MESSAGE}' if kind == 'expired' else ''))
                     if kind in REFUSE:
                         entry['status'] = REFUSE[kind]
                         save()
@@ -329,7 +333,7 @@ def authorized(card, action, revision, *, run, target=None, message=None, servic
                 entry['status'] = 'expired'
                 save()
                 raise human_intent.WaitingOnUser(f'authorization request {request} expired. Run the same command '
-                                                 'to open a new request')
+                                                 f'to open a new request; {BY_MESSAGE}')
             record_open(opened(ask(service.open, fields, MAX_TTL), time.time()))
     except Unavailable as error:
         raise human_intent.WaitingOnUser(f'authorization service unavailable ({error}); the gate stays blocked') from None

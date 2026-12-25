@@ -133,6 +133,27 @@ class RelayedMessage(fixtures.ExternalAuthorization):
         code, _, err = self.run_cli(*confirm, '--message', self.relay())
         self.assertEqual(code, 0, err)
 
+    def test_every_wait_says_the_owners_own_message_also_answers(self):
+        # The service ties an approval to the card's first direct reply. When the owner answered another post of the same
+        # text, the card stays pending until it expires, so the wait itself must name the way that still takes the reply.
+        confirm = (autopilot_card, 'confirm', self.card)
+        before = self.card.read_bytes()
+        reply = None
+        for wait in ('waits for the owner', 'is still pending', 'expired'):
+            with self.subTest(wait=wait):
+                code, _, err = self.run_cli(*confirm, '--authorize')
+                self.assertEqual(code, 2)
+                self.assertIn(wait, err)
+                self.assertIn('--message <file>', err)
+            self.clock += 60 if reply is None else external_authorization.MAX_TTL
+            reply = reply or self.relay('核准', reply='second-post-of-the-card')
+        self.assertEqual(self.card.read_bytes(), before)
+        self.ask(*confirm, '--authorize')
+        self.service.answer = {'decision': 'expired'}
+        self.assert_blocked(self.run_cli(*confirm, '--authorize'), before, '--message <file>')
+        code, _, err = self.run_cli(*confirm, '--message', reply)
+        self.assertEqual(code, 0, err)
+
     def test_one_message_authorizes_one_action(self):
         self.ask(autopilot_card, 'confirm', self.card, '--authorize')
         self.assertEqual(self.run_cli(autopilot_card, 'confirm', self.card, '--message', self.relay())[0], 0)
