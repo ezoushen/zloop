@@ -881,7 +881,7 @@ class NativeWorkingDirectory(WorkerLifecycleCase):
 
     def collect_request(self, head, attempt):
         report = self.root / 'review.md'
-        report.write_text('## Coverage\n\n## Review round 1\n')
+        report.write_text('## Coverage\n\n## Review round 1\n\n## Findings\n')
         return super().collect_request(head, report, attempt)
 
     def test_a_read_only_pi_child_working_in_another_checkout_is_held_to_both(self):

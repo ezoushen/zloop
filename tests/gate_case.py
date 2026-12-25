@@ -143,6 +143,14 @@ else:
         self.assertNotIn('Register each launched worker', reason)
         self.assertNotIn('decision', self.stop(session=session, active=True) or {})
 
+    def held_every_stop_with_retry_advice(self, session):
+        """Rule: a check that could not run on the session's own work holds every stop and says to retry."""
+        for _ in range(5):
+            decision = self.stop(session=session, active=True) or {}
+            self.assertEqual(decision.get('decision'), 'block')
+            self.assertIn('retry the stop', decision['reason'])
+            self.assertNotIn('Register each launched worker', decision['reason'])
+
     def check(self, cwd=None, pane='w1:p1', session=None, env=None):
         """The gaps `yield_gate.py check <cwd> [session]` reports: what `stop` names, without counting the stop."""
         result = support.run_cli(HOOK, 'check', str(cwd or self.repo), *filter(None, [session]),

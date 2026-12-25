@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the machine-wide outcome ledger through the lifecycle and outcomes CLIs."""
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -41,28 +42,52 @@ class OutcomeLedger(unittest.TestCase):
         path.write_text(json.dumps(dict(kind=kind, attempt=attempt, **fields)))
         return self.run_script(LIFECYCLE, 'record', '--state', str(self.state), '--input', str(path))
 
-    def attempt(self, attempt, job='ticket', candidate='sonnet', status='completed', decision=None, **closure):
-        """Register, run and collect one attempt; close it with the given fields when any are given."""
+    def attempt(self, attempt, job='ticket', candidate='sonnet', status='completed', decision=None, head='head-1',
+                usage=(), session=None, damaged=False, probe=(), **closure):
+        """Register, run and collect one attempt; close it with the given fields when any are given. Its worker's log
+        records each `usage` as one response, or carries on the log of `session`, an earlier attempt's number. With
+        `probe`, responses from before its assignment, the assignment is sent through `submit`."""
         execution = self.root / f'{attempt.replace("/", "-")}.execution.json'
         agent = {'ticket': 'builder', 'diff-review': 'reviewer'}[job]
         execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': agent, 'job': job, 'candidate': candidate,
                                          'settings': {'model': candidate, 'effort': 'high'},
                                          **({'selection_source': 'decision-model', 'decision_model': decision}
                                             if decision else {})}))
-        number = len(list(self.root.glob('*.execution.json')))
+        number = session or len(list(self.root.glob('*.execution.json')))
         self.record('register', attempt, assignment=attempt.split('/')[0], repo=str(self.root),
                     worktree=str(self.root), head='head-1', execution=str(execution), runtime='claude',
                     worker=f'pane-{number}', native_session=f'native-{number}', owned=True,
                     packet=str(support.assignment_file(self.root, job, attempt=attempt)))
-        native = session_record(self.root / f'native-{number}.jsonl', 'claude', f'native-{number}',
-                                self.root, model=candidate)
-        self.record('startup', attempt, native=str(native))
-        self.record('submitted', attempt, evidence=['native.jsonl:2'])
+        native = self.root / f'native-{number}.jsonl'
+        if not session:
+            session_record(native, 'claude', f'native-{number}', self.root, model=candidate)
+
+        def respond(responses, kind):
+            for count, response in enumerate(responses):
+                with native.open('a') as log:
+                    log.write(json.dumps({'type': 'assistant', 'sessionId': f'native-{number}', 'cwd': str(self.root),
+                                          'timestamp': datetime.now(timezone.utc).isoformat(), 'perTurnEffort': 'high',
+                                          'message': {'id': f'{attempt}-{kind}-{count}', 'role': 'assistant',
+                                                      'model': candidate, 'content': [], 'usage': response}}) + '\n')
+
+        respond(probe, 'probe')
+        if probe:
+            request = self.root / 'submit.json'
+            request.write_text(json.dumps({'native': str(native), 'timeout': 5, 'argv': [sys.executable, '-c', 'pass']}))
+            self.run_script(LIFECYCLE, 'submit', '--state', str(self.state), '--attempt', attempt, '--input', str(request))
+            self.record('reconciled', attempt, evidence=['submit receipt'])
+        else:
+            self.record('startup', attempt, native=str(native))
+            self.record('submitted', attempt, evidence=['native.jsonl:2'])
         report = self.root / f'{attempt.replace("/", "-")}.md'
-        report.write_text(f'## Implemented\n\nReport for {attempt}\n')
+        report.write_text(f'## Implemented\n\nReport for {attempt}\n\n## Findings\n')
         user_message(native, 'claude', f'assignment: {attempt.split("/")[0]}  attempt: {attempt}')
         assistant_turn(native, 'claude')
-        self.record('result', attempt, status=status, head='head-1', report=str(report), native=str(native),
+        respond(usage, 'work')
+        if damaged:
+            with native.open('a') as log:
+                log.write('{"type": "assistant", "message": {"usage"\n')
+        self.record('result', attempt, status=status, head=head, report=str(report), native=str(native),
                     evidence=['checks.log'])
         for receipt in self.run_script(LIFECYCLE, 'status', '--state', str(self.state))['pending']:
             self.run_script(LIFECYCLE, 'ack', '--state', str(self.state), '--event-id', str(receipt['id']))
@@ -184,6 +209,78 @@ class OutcomeLedger(unittest.TestCase):
         os.environ['XDG_STATE_HOME'] = str(self.root / 'third-state')
         self.run_script(OUTCOMES, 'import', str(self.state), str(journal))
         self.assertEqual(self.summary(), expected)
+
+    def test_the_quality_report_counts_reviews_and_rounds_by_reviewed_commit(self):
+        # A review is one state; a round is one commit a completed diff-review read, however many passes read it. A
+        # blocked review and another job read no commit to its end.
+        for attempt, head, fields in (('r1/1', 'head-1', {}), ('r1/2', 'head-1', {}), ('r1/3', 'head-2', {}),
+                                      ('r1/4', 'head-3', {'status': 'blocked'}),
+                                      ('t1/1', 'head-4', {'job': 'ticket'})):
+            self.attempt(attempt, head=head, **{'job': 'diff-review', 'candidate': 'opus', **fields})
+        first, self.state = self.state, self.root / 'other.sqlite'
+        for number in range(1, 5):
+            self.attempt(f'r2/{number}', job='diff-review', candidate='opus', head=f'head-{number}')
+        expected = {'reviews': 2, 'rounds': 6, 'two_or_more_rounds': 2, 'four_or_more_rounds': 1}
+        self.assertEqual(self.run_script(OUTCOMES, 'summary', '--quality')['reviews'], expected)
+        # Rows written before they named a commit count nowhere, until an import reads it from the states.
+        with sqlite3.connect(Path(os.environ['XDG_STATE_HOME']) / 'zloop/outcomes.sqlite') as db:
+            for key, data in list(db.execute('SELECT key, data FROM outcomes')):
+                row = json.loads(data)
+                self.assertTrue(row.pop('head').startswith('head-'))
+                db.execute('UPDATE outcomes SET data = ? WHERE key = ?', (json.dumps(row), key))
+        report = self.run_script(OUTCOMES, 'summary', '--quality')
+        self.assertEqual(report['reviews'], dict.fromkeys(expected, 0))
+        self.assertEqual(report['coverage']['reviews_without_commit'], 7)
+        self.run_script(OUTCOMES, 'import', str(first), str(self.state))
+        report = self.run_script(OUTCOMES, 'summary', '--quality')
+        self.assertEqual((report['reviews'], report['coverage']['reviews_without_commit']), (expected, 0))
+
+    def reviewer(self):
+        report = self.run_script(OUTCOMES, 'summary', '--quality')
+        return report['agents']['reviewer']['diff-review']['opus']
+
+    def test_the_quality_report_keeps_each_reviews_tokens_after_its_log_is_gone(self):
+        # Rule: what a review used is read when it is collected; a later import still has it without the log. A session
+        # that carries on counts for each attempt only what it used since the attempt before it was collected.
+        first = {'input_tokens': 10, 'cache_creation_input_tokens': 200, 'cache_read_input_tokens': 3000, 'output_tokens': 40}
+        self.attempt('r1/1', job='diff-review', candidate='opus', usage=[first, first])
+        self.record('retain', 'r1/1', next_use='the next round', reason='same change', evidence=['review.md'])
+        self.assertEqual(self.reviewer()['tokens'], {'input': 20, 'cache_write': 400, 'cache_read': 6000, 'output': 80})
+        self.attempt('r1/2', job='diff-review', candidate='opus', session=1, head='head-2',
+                     usage=[{'input_tokens': 1, 'output_tokens': 2}])
+        total = {'input': 21, 'cache_write': 400, 'cache_read': 6000, 'output': 82}
+        self.assertEqual((self.reviewer()['tokens'], self.reviewer()['measured_attempts']), (total, 2))
+        (self.root / 'native-1.jsonl').unlink()
+        os.environ['XDG_STATE_HOME'] = str(self.root / 'other-state')
+        self.run_script(OUTCOMES, 'import', str(self.state))
+        self.assertEqual((self.reviewer()['tokens'], self.reviewer()['measured_attempts']), (total, 2))
+
+    def test_what_a_worker_used_before_its_assignment_was_sent_is_not_the_attempts(self):
+        # Rule: a session's startup probe, or work it did for another run, is not what the submitted assignment cost.
+        self.attempt('r1/1', job='diff-review', candidate='opus', probe=[{'input_tokens': 1000, 'output_tokens': 1000}],
+                     usage=[{'input_tokens': 5, 'output_tokens': 7}])
+        self.assertEqual(self.reviewer()['tokens'], {'input': 5, 'cache_write': 0, 'cache_read': 0, 'output': 7})
+
+    def test_tokens_and_escapes_nobody_observed_are_unknown_not_zero(self):
+        # Rule: a log without usage, and a state or row from before tokens were kept, report null; so do escapes until
+        # an owner-defect is attributed. An unmeasured attempt beside a measured one leaves the total, counted apart.
+        self.attempt('r1/1', job='diff-review', candidate='opus')
+        self.assertEqual(self.run_script(OUTCOMES, 'import', str(self.state)), {'imported': 0, 'already': 1})
+        seen = self.reviewer()
+        self.assertEqual([seen[key] for key in ('attempts', 'tokens', 'measured_attempts', 'owner_defects')],
+                         [1, None, 0, None])
+        self.attempt('r2/1', job='diff-review', candidate='opus', usage=[{'input_tokens': 5, 'output_tokens': 7}])
+        self.run_script(LIFECYCLE, 'attribute', '--state', str(self.state), '--attempt', 'r2/1', '--kind', 'owner-defect',
+                        '--count', '2', '--evidence', 'user report')
+        seen = self.reviewer()
+        self.assertEqual([seen[key] for key in ('attempts', 'tokens', 'measured_attempts', 'owner_defects')],
+                         [2, {'input': 5, 'cache_write': 0, 'cache_read': 0, 'output': 7}, 1, 2])
+
+    def test_a_log_that_cannot_be_read_whole_leaves_the_tokens_unknown(self):
+        # Rule: a damaged line may hold usage, so a count without it would be too low.
+        self.attempt('r1/1', job='diff-review', candidate='opus', usage=[{'input_tokens': 5, 'output_tokens': 7}],
+                     status='failed', damaged=True)
+        self.assertEqual((self.reviewer()['tokens'], self.reviewer()['measured_attempts']), (None, 0))
 
     def test_rows_from_before_agents_and_jobs_are_not_counted(self):
         self.attempt('t1/1', acceptance={'decision': 'accepted', 'commit': 'm-1', 'evidence': ['git log m-1']})

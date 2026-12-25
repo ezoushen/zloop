@@ -28,6 +28,7 @@ import check_receipts  # noqa: E402
 from capacity import process_stamp  # noqa: E402
 import decisions  # noqa: E402
 import dispatch_state  # noqa: E402
+import finding_record  # noqa: E402
 import front_matter  # noqa: E402
 import journal_store  # noqa: E402
 import native_settings  # noqa: E402
@@ -35,6 +36,7 @@ import outcomes  # noqa: E402
 import run_control  # noqa: E402
 import source_identity  # noqa: E402
 from state_files import state_fields  # noqa: E402
+import workstream_spend  # noqa: E402
 
 DEFINITIONS = agent_defs.load()
 TAB_RECIPE = 'start the worker in a tab of its own with the Herdr guide\'s start command, then register it'
@@ -181,8 +183,12 @@ def plan_findings(db, job, findings, replace=False):
     with db:
         if replace:
             db.execute('DELETE FROM findings')
-        db.executemany('INSERT OR IGNORE INTO findings VALUES (?)', [(finding,) for finding in findings])
+        add_findings(db, findings)
     return {'job': job, 'findings': planned_findings(db)}
+
+
+def add_findings(db, findings):
+    db.executemany('INSERT OR IGNORE INTO findings VALUES (?)', [(finding,) for finding in findings])
 
 
 def planned_findings(db):
@@ -237,15 +243,30 @@ def require_settled(held, settled, started):
             'with native: its session record first')
 
 
-def finding_totals(db):
-    """Each planned finding in one bucket: as the latest collected result naming it settles it, pending while only
-    uncollected attempts hold it, or unassigned when none does; each bucket's count, and its IDs but the repaired."""
-    rows = {row['attempt']: row for row in attempts(db)}
-    found = {}
+def finding_states(db, rows):
+    """Each finding an attempt of rows holds or a review planned: as the latest registered attempt with a result settles
+    it, else pending. A review that plans it after that result undoes it: it is unassigned until a repair holds it."""
+    rows, found, settled_at, held = {row['attempt']: row for row in rows}, {}, {}, set()
+    collected = dict(db.execute("SELECT attempt, id FROM events WHERE kind = 'result'"))
     for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'register' ORDER BY id"):
         for finding in rows.get(name, {}).get('findings', []):
             settled = ((rows[name].get('result') or {}).get('findings') or {}).get(finding)
             found[finding] = settled or found.get(finding, 'pending')
+            if settled:
+                settled_at[finding] = collected[name]
+            else:
+                held.add(finding)
+    for name, row in rows.items():
+        for finding in (row.get('result') or {}).get('planned', []):
+            if collected[name] > settled_at.get(finding, 0):
+                found[finding] = 'pending' if finding in held else 'unassigned'
+    return found
+
+
+def finding_totals(db):
+    """Each planned finding in one bucket, its state or unassigned when no attempt holds it; each bucket's count, and
+    its IDs but the repaired."""
+    found = finding_states(db, attempts(db))
     buckets = {bucket: [] for bucket in (*SETTLED, 'pending', 'unassigned')}
     planned = planned_findings(db)
     for finding in planned:
@@ -433,14 +454,14 @@ def yield_gaps(db, include=None, rows=None):
 
 
 def unassigned_findings(db, included, rows, closed):
-    """The repair plan's findings no attempt holds, named once no repair attempt is unfinished: to the run's own
+    """The repair plan's findings no attempt holds or a review planned again after their repair, named once no repair attempt is unfinished: to the run's own
     check (`included` None), or to a host that registered a repair holding findings of that plan."""
     try:
         planned = planned_findings(db)
     except sqlite3.OperationalError:  # A state no lifecycle command has opened lacks the findings table, so it plans none.
         return []
-    held = {finding for row in rows for finding in row.get('findings', [])}
-    unassigned = [finding for finding in planned if finding not in held]
+    found = finding_states(db, rows)
+    unassigned = [finding for finding in planned if found.get(finding, 'unassigned') == 'unassigned']
     if not unassigned or included is not None and not any(set(saved.get('findings', [])) & set(planned)
                                                           for saved in included) or any(
             row.get('job') == 'repair' and not row.get('result')
@@ -588,12 +609,23 @@ def state_path(db):
     return str(Path(db.execute('PRAGMA database_list').fetchone()[2]).resolve())
 
 
+def retain_copy(db, content, suffix):
+    """Write bytes to a new private file in the state's own directory; its path."""
+    directory = Path(state_path(db) + '.native')
+    directory.mkdir(mode=0o700, exist_ok=True)
+    path = directory / (uuid.uuid4().hex + suffix)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
+        stream.write(content)
+    return str(path)
+
+
 def autofix_on(db):
-    """Whether repairs are authorized for the workstream whose state this is: the review report's own `autofix` once it
-    records one, else the orchestrator binding's, written at dispatch start; both sit beside the state."""
+    """Whether repairs are authorized for the workstream or standalone review whose state this is: the review report's
+    own `autofix` once it records one, else the orchestrator binding's, written at dispatch start; both sit beside the
+    state."""
     state = Path(state_path(db))
-    report = state.with_name('spec-review.md')
-    recorded = (front_matter.parse(report.read_text()) or {}).get('autofix') if report.is_file() else None
+    report = next(filter(Path.is_file, map(state.with_name, ('spec-review.md', 'review.md'))), None)
+    recorded = (front_matter.parse(report.read_text()) or {}).get('autofix') if report else None
     if recorded in ('true', 'false'):
         return recorded == 'true'
     try:
@@ -739,6 +771,37 @@ def require_unchanged_main_checkout(saved):
     if baseline:
         require(baseline['status'] == main_checkout_status(baseline['path']),
                 f"Main checkout Git status changed since registration: {baseline['path']}; reconcile it before collection")
+
+
+def check_record(db, saved, data):
+    """The rows of the record a result's report ends with, refused unless sound at the reviewed commit and against the
+    state's earlier rounds; none for a job that names no record schema."""
+    schema, report = DEFINITIONS['jobs'][saved['job']]['record'], Path(data.get('report') or '')
+    if not schema or not report.is_file():
+        return []
+    head = data.get('head')
+
+    def lines(file):
+        shown = subprocess.run(['git', '-C', saved['worktree'], 'cat-file', 'blob', f'{head}:{file}'], capture_output=True)
+        return None if shown.returncode else shown.stdout.decode(errors='replace').split('\n')
+
+    order = [name for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
+    results = [get(db, name) for name in order]
+    others = [(finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace')),
+               row['result']['head'] == head) for row in results
+              if row['job'] == saved['job'] and row['result']['status'] == 'completed'
+              and not row.get('declined') and 'report_copy' in row['result']]
+    try:
+        rows = finding_record.read(report.read_text(errors='replace'))
+        finding_record.check(rows, agent_defs.ROOT / schema, head, lines)
+        finding_record.distinct(rows, [(row, same) for record, same in others for row in record], lines)
+        finding_record.follow(rows, [record for record, same in others if not same])
+        require(report_verdict(report).get('review_status') != 'findings'
+                or not all(map(finding_record.closed, rows)),
+                f'review_status is findings, but no row under `{finding_record.HEADING}` is open: give each finding its row')
+        return rows
+    except ValueError as error:
+        raise ValueError(f'{error}; correct the record in {report} and collect again') from None
 
 
 def read_only_change(saved, now):
@@ -933,6 +996,21 @@ def submitted_at(db, attempt):
     return min(times) if times else None
 
 
+def result_tokens(db, saved, native):
+    """The tokens the attempt's worker used, by kind, from its session log while that exists: `native`, or the log its
+    startup recorded. They count from when `submit` sent the assignment, and from when an earlier attempt of the same
+    session was collected; a native child, which starts with its assignment, counts from its start. None when unknown."""
+    native = native or (saved.get('startup_evidence') or {}).get('native')
+    if not text(native):
+        return None
+    earlier = [row['attempt'] for row in attempts(db) if row.get('result') and row['attempt'] != saved['attempt']
+               and (row['runtime'], row['native_session']) == (saved['runtime'], saved['native_session'])]
+    collected = [json.loads(payload)['recorded_at'] for attempt in earlier for (payload,) in db.execute(
+        "SELECT payload FROM events WHERE attempt = ? AND kind = 'result'", (attempt,))]
+    sent = [saved['submission_requested']['requested_at']] if saved.get('submission_requested') else []
+    return workstream_spend.session_tokens(native, saved['runtime'], max(collected + sent, default=None))
+
+
 def assigned_list(assignment, name):
     """The items an assignment's `name` input lists, None unless it is exactly one line of its own before
     `ticket context:` holding a one-line bracketed list. The ticket context may quote an issue, and nothing in it
@@ -1058,6 +1136,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             reply = next((m.get('text') for m in reversed(messages) if m.get('role') == 'assistant'), None)
             require(text(reply), f'T3 thread {thread} answered no reply; let the worker answer, then collect again')
             data.setdefault('evidence', []).append(f't3 thread show --json {thread}: {status}; reply: {reply[:120]}')
+    if kind == 'result' and data.get('status') == 'completed' and text(data.get('head')):
+        findings = check_record(db, get(db, attempt), data)
     if kind == 'startup':
         require('observed' not in data and 'evidence' not in data,
                 'record startup takes native: the absolute worker session record, not observed or evidence')
@@ -1103,6 +1183,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         require(packet, 'Completion requires the assignment packet; send the worker its packet, which starts with '
                 f'`assignment: {target["assignment"]}  attempt: {attempt}`, then collect with native: {native}')
         require(reply, f'Completion requires the packet reply; let the worker answer it, then collect with native: {native}')
+    # The worker's log is read before the write lock is taken too.
+    tokens = result_tokens(db, get(db, attempt), data.get('native')) if kind == 'result' else None
     # Herdr is asked before the write lock is taken too, so a Herdr that does not answer holds no lock. The
     # execution is read once, here, so the attempt keeps the route that decided whether to ask.
     placed = execution = None
@@ -1311,13 +1393,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                     or kind in ('ruling', 'accepted', 'declined'), 'Native conversation already closed')
             if kind == 'startup':
                 observed = observation['observed']
-                directory = Path(state_path(db) + '.native')
-                directory.mkdir(mode=0o700, exist_ok=True)
-                snapshot = directory / (uuid.uuid4().hex + '.json')
-                with os.fdopen(os.open(snapshot, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
-                    json.dump(observation, stream, indent=2)
-                    stream.write('\n')
-                data = dict(data, observed=observed, evidence=[str(snapshot)], native_observation=observation)
+                snapshot = retain_copy(db, (json.dumps(observation, indent=2) + '\n').encode(), '.json')
+                data = dict(data, observed=observed, evidence=[snapshot], native_observation=observation)
                 aliases = data.get('model_alias_evidence', [])
                 require(isinstance(aliases, list) and all(text(x) for x in aliases), 'Invalid alias evidence')
                 require(not aliases or text(observed.get('model')) and text(saved['requested'].get('model')),
@@ -1361,7 +1438,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 require(not saved.get('result'), 'Result already collected; use a new attempt for further work')
                 if saved.get('findings'):
                     require_settled(saved['findings'], data.get('findings'), saved.get('startup_evidence'))
-                saved['result'] = dict(data, report_sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+                collected = report.read_bytes()
+                saved['result'] = dict(data, report_sha256=hashlib.sha256(collected).hexdigest())
                 if data['status'] == 'completed':
                     if not saved.get('check_receipts'):
                         assign_test_claims(saved, Path(state_path(db)).parent.parent / 'autopilot.md')
@@ -1382,6 +1460,12 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                         raise ValueError(refusal(change))
                     saved['result'].update({'missing_returns': missing} if missing else {},
                                            **({'read_only_changes': change[0]} if change else {}))
+                saved['result']['report_copy'] = retain_copy(db, collected, '.md')
+                if tokens:
+                    saved['result']['tokens'] = tokens
+                if data['status'] == 'completed' and autofix_on(db):
+                    saved['result']['planned'] = finding_record.to_repair(findings)
+                    add_findings(db, saved['result']['planned'])
                 started = submitted_at(db, attempt)
                 if started:
                     saved['result']['metrics'] = {'worker_seconds': round(time.time() - started, 3)}
