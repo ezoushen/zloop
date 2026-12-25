@@ -19,19 +19,6 @@ the question that would settle it, in a file in your evidence directory. A doubt
 to leave it out. Then settle each with its repro, trace or disproof; one you meet while judging joins the list. Every
 listed candidate ends as a row of the [record](report.md#the-findings-record); at `low`, only the reported ones do.
 
-## Close the class
-
-One mistake in several places is one finding, not one finding per place or per round. When you confirm a candidate:
-
-1. Name its class as the rule it breaks, in words that fit every case, not as what is wrong with one line.
-2. Find every other case before you go on. A text search finds only the cases written alike, so also list what must keep
-   that rule in the change and in the code it affects (each entry point, path, state and failure exit), and try to break
-   the rule at each one. Judge every case like any candidate.
-3. Report them in one row: the clearest case as the anchor, every other as an instance, and as the search what finds them
-   again. Give each case its own failing path in the axis section, so that a repair can close it.
-
-A case that only a later round names is one this step missed.
-
 ## Standards
 
 Sources, in order of authority:
