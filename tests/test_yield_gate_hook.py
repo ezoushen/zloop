@@ -2161,14 +2161,18 @@ class FailedChecks(GateRepo):
             self.assertEqual([(self.stop(cwd=away, session='host-9', pane=None) or {}).get('decision') for _ in range(2)],
                              ['block', None])
 
-    def waiting_card(self):
-        """A live run of session host-1 that may yield, since its worker's running wait will wake the host."""
+    def live_worker(self):
+        """A submitted worker of session host-1 in the run `workstream`."""
         self.lifecycle('register', 'workstream/01/1', assignment='workstream/01', repo=str(self.repo),
                        worktree=str(self.repo), head='head-1', execution=str(self.execution), runtime='claude',
                        worker='pane-1', native_session='native-1', owned=True,
                        packet=str(support.assignment_file(self.execution.parent, 'ticket')))
         self.lifecycle('startup', 'workstream/01/1', native=str(self.native('workstream/01/1')))
         self.lifecycle('submitted', 'workstream/01/1', evidence=['native.jsonl:2:accepted prompt'])
+
+    def waiting_card(self):
+        """A live run of session host-1 that may yield, since its worker's running wait will wake the host."""
+        self.live_worker()
         self.start_wait('workstream/01/1')
         return support.run_card(self.repo / '.scratch/workstream/autopilot.md', 'workstream', phase='refine')
 
@@ -2193,6 +2197,28 @@ class FailedChecks(GateRepo):
                     self.assertEqual([(self.stop(session='host-1') or {}).get('decision') for _ in range(2)],
                                      ['block', None])
                 self.assertIsNone(self.stop(session='host-1'))
+
+    def test_a_live_card_alone_holds_every_stop_while_git_fails(self):
+        # Rule: before its first worker is registered, the card is the only record that names the session.
+        support.run_card(self.repo / '.scratch/run/autopilot.md', 'run', phase='refine')
+        with support.fault('root', self.bin):
+            self.held_every_stop_with_retry_advice('host-1')
+
+    def test_a_paused_run_answers_for_itself_and_not_for_the_sessions_other_work(self):
+        # Rule: the pause covers the paused run's own records, and the launch log, which names no run. A worker the
+        # session registered in another run is still its work, which a failing Git leaves unchecked.
+        pause = dict(phase='refine', terminal='paused-by-user', evidence='the user paused')
+        self.live_worker()
+        self.start_wait('workstream/01/1')
+        support.run_card(self.repo / '.scratch/workstream/autopilot.md', 'workstream', **pause)
+        launches = self.repo / '.scratch/herdr-launches.jsonl'
+        launches.write_text('{"orchestrator": {"session": "host-1"}}\n')
+        with support.fault('root', self.bin):
+            self.assertEqual([(self.stop(session='host-1') or {}).get('decision') for _ in range(2)], ['block', None])
+        launches.unlink()
+        (self.repo / '.scratch/workstream/autopilot.md').unlink()
+        support.run_card(self.repo / '.scratch/other/autopilot.md', 'other', **pause)
+        support.assert_fails_closed(self, 'root', [self.bin], lambda: self.stop(session='host-1'))
 
     def test_a_nested_checkout_git_cannot_read_still_answers_for_its_card(self):
         # Rule: a scratch directory's checkout is searched for this session's card even when Git fails there.

@@ -43,9 +43,10 @@ class OutcomeLedger(unittest.TestCase):
         return self.run_script(LIFECYCLE, 'record', '--state', str(self.state), '--input', str(path))
 
     def attempt(self, attempt, job='ticket', candidate='sonnet', status='completed', decision=None, head='head-1',
-                usage=(), session=None, damaged=False, **closure):
+                usage=(), session=None, damaged=False, probe=(), **closure):
         """Register, run and collect one attempt; close it with the given fields when any are given. Its worker's log
-        records each `usage` as one response, or carries on the log of `session`, an earlier attempt's number."""
+        records each `usage` as one response, or carries on the log of `session`, an earlier attempt's number. With
+        `probe`, responses from before its assignment, the assignment is sent through `submit`."""
         execution = self.root / f'{attempt.replace("/", "-")}.execution.json'
         agent = {'ticket': 'builder', 'diff-review': 'reviewer'}[job]
         execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': agent, 'job': job, 'candidate': candidate,
@@ -60,18 +61,29 @@ class OutcomeLedger(unittest.TestCase):
         native = self.root / f'native-{number}.jsonl'
         if not session:
             session_record(native, 'claude', f'native-{number}', self.root, model=candidate)
-        self.record('startup', attempt, native=str(native))
-        self.record('submitted', attempt, evidence=['native.jsonl:2'])
+
+        def respond(responses, kind):
+            for count, response in enumerate(responses):
+                with native.open('a') as log:
+                    log.write(json.dumps({'type': 'assistant', 'sessionId': f'native-{number}', 'cwd': str(self.root),
+                                          'timestamp': datetime.now(timezone.utc).isoformat(), 'perTurnEffort': 'high',
+                                          'message': {'id': f'{attempt}-{kind}-{count}', 'role': 'assistant',
+                                                      'model': candidate, 'content': [], 'usage': response}}) + '\n')
+
+        respond(probe, 'probe')
+        if probe:
+            request = self.root / 'submit.json'
+            request.write_text(json.dumps({'native': str(native), 'timeout': 5, 'argv': [sys.executable, '-c', 'pass']}))
+            self.run_script(LIFECYCLE, 'submit', '--state', str(self.state), '--attempt', attempt, '--input', str(request))
+            self.record('reconciled', attempt, evidence=['submit receipt'])
+        else:
+            self.record('startup', attempt, native=str(native))
+            self.record('submitted', attempt, evidence=['native.jsonl:2'])
         report = self.root / f'{attempt.replace("/", "-")}.md'
         report.write_text(f'## Implemented\n\nReport for {attempt}\n\n## Findings\n')
         user_message(native, 'claude', f'assignment: {attempt.split("/")[0]}  attempt: {attempt}')
         assistant_turn(native, 'claude')
-        for count, response in enumerate(usage):
-            with native.open('a') as log:
-                log.write(json.dumps({'type': 'assistant', 'sessionId': f'native-{number}', 'cwd': str(self.root),
-                                      'timestamp': datetime.now(timezone.utc).isoformat(), 'perTurnEffort': 'high',
-                                      'message': {'id': f'{attempt}-{count}', 'role': 'assistant', 'model': candidate,
-                                                  'content': [], 'usage': response}}) + '\n')
+        respond(usage, 'work')
         if damaged:
             with native.open('a') as log:
                 log.write('{"type": "assistant", "message": {"usage"\n')
@@ -242,6 +254,12 @@ class OutcomeLedger(unittest.TestCase):
         os.environ['XDG_STATE_HOME'] = str(self.root / 'other-state')
         self.run_script(OUTCOMES, 'import', str(self.state))
         self.assertEqual((self.reviewer()['tokens'], self.reviewer()['measured_attempts']), (total, 2))
+
+    def test_what_a_worker_used_before_its_assignment_was_sent_is_not_the_attempts(self):
+        # Rule: a session's startup probe, or work it did for another run, is not what the submitted assignment cost.
+        self.attempt('r1/1', job='diff-review', candidate='opus', probe=[{'input_tokens': 1000, 'output_tokens': 1000}],
+                     usage=[{'input_tokens': 5, 'output_tokens': 7}])
+        self.assertEqual(self.reviewer()['tokens'], {'input': 5, 'cache_write': 0, 'cache_read': 0, 'output': 7})
 
     def test_tokens_and_escapes_nobody_observed_are_unknown_not_zero(self):
         # Rule: a log without usage, and a state or row from before tokens were kept, report null; so do escapes until

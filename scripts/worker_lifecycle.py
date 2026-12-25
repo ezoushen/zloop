@@ -998,8 +998,8 @@ def submitted_at(db, attempt):
 
 def result_tokens(db, saved, native):
     """The tokens the attempt's worker used, by kind, from its session log while that exists: `native`, or the log its
-    startup recorded. An earlier attempt's share of the same session ends where that attempt was collected. None when
-    unknown."""
+    startup recorded. They count from when `submit` sent the assignment, and from when an earlier attempt of the same
+    session was collected; a native child, which starts with its assignment, counts from its start. None when unknown."""
     native = native or (saved.get('startup_evidence') or {}).get('native')
     if not text(native):
         return None
@@ -1007,7 +1007,8 @@ def result_tokens(db, saved, native):
                and (row['runtime'], row['native_session']) == (saved['runtime'], saved['native_session'])]
     collected = [json.loads(payload)['recorded_at'] for attempt in earlier for (payload,) in db.execute(
         "SELECT payload FROM events WHERE attempt = ? AND kind = 'result'", (attempt,))]
-    return workstream_spend.session_tokens(native, saved['runtime'], max(collected, default=None))
+    sent = [saved['submission_requested']['requested_at']] if saved.get('submission_requested') else []
+    return workstream_spend.session_tokens(native, saved['runtime'], max(collected + sent, default=None))
 
 
 def assigned_list(assignment, name):

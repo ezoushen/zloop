@@ -1020,18 +1020,19 @@ def checkout_files(cwd):
 
 
 def answers_for(roots, session):
-    """Whether the zloop records of these checkouts name this session, read without Git: any run card it owns decides,
-    unless its user paused it; else a binding, worker state or logged launch that names it."""
+    """Whether the zloop records of these checkouts name this session, read without Git: a run card it owns, or a binding,
+    worker state or logged launch that names it. A run its user paused does not count, nor does the launch log then,
+    which does not say which run a launch was for."""
     pane, life, control = os.environ.get('HERDR_PANE_ID'), lifecycle(), script('run_control')
-    owned = [saved or view for root in roots for path in control.cards(root) for saved, view in [diagnostic_states(path)]
-             if owns_run(session, saved or view, path)]
-    if owned:
-        return any(state.get('terminal') not in life.PAUSED for state in owned)
+    owned = {path.parent: saved or view for root in roots for path in control.cards(root)
+             for saved, view in [diagnostic_states(path)] if owns_run(session, saved or view, path)}
+    if any(state.get('terminal') not in life.PAUSED for state in owned.values()):
+        return True
     reviews = ('.scratch/*/reports', '.scratch/reviews/*')
     return any(named_in(path, pane, session) for root in roots
-               for pattern in (LAUNCHES, *(f'{folder}/{name}' for folder in reviews
+               for pattern in (*(() if owned else (LAUNCHES,)), *(f'{folder}/{name}' for folder in reviews
                                            for name in ('workers.sqlite*', script('state_files').BINDING, 'review.json')))
-               for path in root.glob(pattern))
+               for path in root.glob(pattern) if not owned.keys() & set(path.parents))
 
 
 def stop_gaps(cwd, session, closing=True):
@@ -1044,7 +1045,7 @@ def stop_gaps(cwd, session, closing=True):
         try:
             roots = checkout_files(cwd) or [root for nested in nested_checkouts(cwd) for root in checkout_files(nested)]
             gap_type = Unverified if local_run_root(cwd, session) or answers_for(roots, session) else Unchecked
-        except Exception:  # The gate's own scripts fail, for every session alike: nothing ties that to this one.
+        except Exception:  # The gate's own scripts or the .git file cannot be read: nothing ties that to this session.
             gap_type = Unchecked
         workers, own = [gap_type(f'could not check workers: {error}')], []
     return workers, own + closed, held_roots
