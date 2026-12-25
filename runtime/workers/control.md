@@ -97,13 +97,13 @@ records one request for the exact action, run, card, revision and target, sends 
   words yourself: only a yes to this action counts. Save the three as a JSON file and repeat the command with
   `--message <file>` in place of `--authorize`. The gate itself asks the authorization service whether the owner's account
   sent that text. The message must be newer than the request, name the run's slug when another run was waiting too, and
-  not have authorized anything before; the card must be unchanged. A relay without these three proves nothing: ask for them.
+  not have authorized anything before; the card must be unchanged. A relay without all three proves nothing: ask.
 - **The approval card.** Repeat the same command. It passes once on `approved`; `pending` keeps waiting, and any other
   decision is refused or stops, so the next run asks again.
 
 The card records `authorized(<request>:<statement>:account-only:human-presence-unproved)`: the proof is of the account, not
-of a person's presence. `external_authorization.py requests <card> --check` prints the requests and the words. When the
-service is unreachable or refuses the call nothing changes. `authorizer_transport.py` describes its configuration, which
+of a person's presence. `external_authorization.py requests <card> --check` prints the requests and the words. An unreachable
+service or a refused call changes nothing. `authorizer_transport.py` describes its configuration, which
 lives outside the repository; `config --check` validates it, and `--message` needs the service to give zloop's role
 `verify_observation`.
 
@@ -139,7 +139,8 @@ binds, from that host's native record. The command follows the run's last user d
 and, for an ended run, the decision that ended it. A command changes one run once.
 Where the session holds T3's credential, the script also requires that a person started
 the current turn of the bound T3 conversation from the T3 app with that command. Elsewhere
-the native record is the proof; the message an agent launched a T3 thread with does not count there.
+the native record is the proof; the message an agent launched a T3 thread with does not count there, and it
+grants no merge on a `relayed(...)` card.
 A session the card does not bind cannot take the run over: the user types the command in one it binds.
 
 `--auto-merge` typed with the command is the merge grant, for this run's own workstream

@@ -111,7 +111,7 @@ def required_checks(repo, base):
 
 
 def require_merge_authority(values):
-    """Refuse GitHub auto-merge when the run's delivery or mode forbids it; the grant carries its own proof."""
+    """Refuse GitHub auto-merge when the run's delivery or mode forbids it, whoever granted it."""
     if values.get('delivery') == 'local':
         raise WaitingOnUser('delivery: local cannot authorize auto-merge')
     if values.get('mode') == 'assume':

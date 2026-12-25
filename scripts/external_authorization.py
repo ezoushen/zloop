@@ -18,13 +18,14 @@ carries the calls.
 The owner can also answer in their own words: any message they sent, relayed by any bot or tool. The relay gives its
 `messageId`, `replyTo` (empty for none) and exact `text`, and the gate itself asks the service whether the owner's
 account sent it. It must be newer than the request, which stays open to a message after the approval card expires, name
-the run when another run of the repository was waiting too, and not have authorized anything before. The receipt proves
+the run when another run of the checkout was waiting too, and not have authorized anything before on this machine. The receipt proves
 the account, not a person's presence or what the words mean: the agent judges the words, and the record keeps them.
 """
 import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -171,11 +172,23 @@ def sent_at(message, service, now):
     return created
 
 
-def still_asked(path, entry):
-    """Whether the card beside the request record `path` is unchanged since `entry` asked; an unreadable one counts."""
+def spent_folder():
+    """Where this account keeps one file per message already used, whichever checkout or repository used it."""
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state').expanduser()
+    if not state.is_absolute():
+        raise ValueError('XDG_STATE_HOME must be an absolute directory')
+    return state / 'zloop' / 'spent-messages'
+
+
+def waited(path, entry, sent):
+    """Whether the unanswered `entry` of the request record `path` was still waiting at `sent`: its card is as it was
+    when asked, or changed only later. An unreadable card counts as waiting."""
     card, control = path.with_name('autopilot.md'), path.with_name(state_files.CONTROL_NAME)
     try:
-        revision = (f"rev-{json.loads(control.read_bytes())['revision']:04d}" if control.exists()
+        current = control if control.exists() else card
+        if current.stat().st_mtime >= sent:
+            return True
+        revision = (f"rev-{json.loads(control.read_bytes())['revision']:04d}" if current == control
                     else state_files.digest(card.read_bytes()))
     except FileNotFoundError:
         return False
@@ -199,16 +212,21 @@ def answer_with(message, card, fields, record, service, now):
         raise human_intent.WaitingOnUser(f'message {message["messageId"]} was sent before this action was asked for')
     statement = hashlib.sha256(message['messageId'].encode()).hexdigest()
     records = {path: read_requests(path) for path in card.parents[1].glob('*/authorizations.json')}
-    if any(other['statement'] == statement for each in records.values() for other in each['requests'].values()):
-        raise human_intent.WaitingOnUser(f'message {message["messageId"]} already authorized another action')
     name = card.parent.name
     others = sorted({path.parent.name for path, each in records.items() if path != record_path(card)
                      for other in each['requests'].values() if other['issued_at'] < created
                      and (other['status'] == 'consumed' and other['consumed_at'] > created
-                          or other['status'] in WAITING and still_asked(path, other))})
+                          or other['status'] in WAITING and waited(path, other, created))})
     if others and not re.search(rf'(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])', message['text']):
         raise human_intent.WaitingOnUser(f'{", ".join(others)} was waiting too when message {message["messageId"]} was '
                                          f'sent, so the message must name the run it means: {name}')
+    spent = spent_folder()
+    spent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        with open(spent / statement, 'x') as marker:  # Exclusive creation: of two runs at once, one gets the message.
+            marker.write(f'{request} {card}\n')
+    except FileExistsError:
+        raise human_intent.WaitingOnUser(f'message {message["messageId"]} already authorized another action') from None
     entry.update(status='consumed', statement=statement, origin=ORIGIN, human_presence_proved=False,
                  consumed_at=int(now), message=message)
     return {'request': request, 'statement': statement, 'origin': ORIGIN, 'human_presence_proved': False}
@@ -245,11 +263,9 @@ def authorized(card, action, revision, *, run, target=None, message=None, servic
                                                  f"owner's decision until {until}; run the same command again once it is decided")
 
             if message is not None:
-                # One lock for the repository, so two runs cannot spend one message.
-                with state_files.locked(card.parents[1] / 'authorizations.json'):
-                    proof = answer_with(message, card, fields, record, service, time.time())
-                    save()
-                    return proof
+                proof = answer_with(message, card, fields, record, service, time.time())
+                save()
+                return proof
 
             pending = next(((request, entry) for request, entry in requests.items()
                             if entry['status'] == 'pending' and entry['fields'] == fields), None)

@@ -54,6 +54,9 @@ class RelayedMessage(fixtures.ExternalAuthorization):
             answer = open_request(fields, ttl)
             return dict(answer, issued_at=self.clock, expires_at=self.clock + ttl)
         self.service.open = opened
+        spent = patch.object(external_authorization, 'spent_folder', return_value=self.root / 'spent')
+        spent.start()
+        self.addCleanup(spent.stop)
 
     def relay(self, text=GRANT, message='m1', reply='', sent=None, receipt=True):
         """The file a relay's message leaves for the gate; `receipt` when the owner's account really sent it."""
@@ -138,16 +141,18 @@ class RelayedMessage(fixtures.ExternalAuthorization):
         before = self.card.read_bytes()
         self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--message',
                                          self.root / 'm1.json'), before, 'already')
-        # Another run of the repository cannot spend it again.
-        first, self.card = self.card, self.other_run()
+
+    def test_another_checkout_cannot_spend_the_message_again(self):
+        self.ask(autopilot_card, 'confirm', self.card, '--authorize')
+        self.assertEqual(self.run_cli(autopilot_card, 'confirm', self.card, '--message', self.relay())[0], 0)
+        self.card = self.other_run('checkout/.scratch')
         self.ask(autopilot_card, 'confirm', self.card, '--authorize')
         self.service.receipts = {key: self.clock for key in self.service.receipts}
         self.assert_blocked(self.run_cli(autopilot_card, 'confirm', self.card, '--message', self.root / 'm1.json'),
                             self.card.read_bytes(), 'already')
-        self.card = first
 
-    def other_run(self):
-        card = self.root / '.scratch' / 'other-run' / 'autopilot.md'
+    def other_run(self, folder='.scratch'):
+        card = self.root / folder / 'other-run' / 'autopilot.md'
         support.research_fixture(card.parent, [])
         return support.run_card(card, mode='full', phase='align', confirmed='no',
                                 **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
@@ -167,6 +172,21 @@ class RelayedMessage(fixtures.ExternalAuthorization):
         # The first run has since moved on, but it was waiting when this message was sent.
         self.card = second
         self.assert_blocked(self.run_cli(*confirm, '--message', unnamed), before, 'other-run')
+
+    def test_a_run_that_changed_after_the_message_was_still_waiting_when_it_was_sent(self):
+        first, self.card = self.card, self.other_run()
+        self.ask(autopilot_card, 'confirm', self.card, '--authorize')
+        other, self.card = self.card, first
+        self.ask(autopilot_card, 'confirm', self.card, '--authorize')
+        message = self.relay()
+        other.write_text(other.read_text() + '\n')
+        confirm = (autopilot_card, 'confirm', self.card, '--message', message)
+        os.utime(other, (self.clock + 5, self.clock + 5))
+        self.assert_blocked(self.run_cli(*confirm), self.card.read_bytes(), 'other-run')
+        # One that had already moved on before the message was not waiting.
+        os.utime(other, (self.clock - 5, self.clock - 5))
+        code, _, err = self.run_cli(*confirm)
+        self.assertEqual(code, 0, err)
 
     def test_only_the_cards_latest_request_is_open(self):
         self.ask(autopilot_card, 'phase', self.card, 'refine', '--authorize')
@@ -201,6 +221,19 @@ class RelayedMessage(fixtures.ExternalAuthorization):
         self.assertEqual(values['auto-merge'], 'yes')
         self.assertEqual(run_control.require_grant(self.card, state, values), dict(target, authorization='merge'))
 
+    def test_a_relayed_message_grants_the_merge_of_a_card_a_relay_confirmed(self):
+        self.card.write_text(run_control.fields(self.card.read_text(), {
+            'confirmed': '2026-01-01 "go"', 'delivery': 'pr-only', 'confirmed-by': 'relayed(Bot)'}))
+        self.assertEqual(self.run_cli(run_control, 'adopt', self.card, '--source', 'fixture')[0], 0)
+        target = {'repo': 'a/b', 'base': 'main', 'pr': 12}
+        resume = (run_control, 'resume', self.card, '--expect', 1, '--request-id', 'merge', '--reason', 'grant',
+                  '--merge-pr', '12')
+        with (patch.object(pr_safety, 'requested_target', return_value=target),
+              patch.object(pr_safety, 'verify_target', return_value=(target, ['docs']))):
+            self.ask(*resume, '--authorize')
+            code, _, err = self.run_cli(*resume, '--message', self.relay())
+        self.assertEqual(code, 0, err)
+
     def test_a_target_github_refuses_leaves_the_message_unspent(self):
         revision = self.managed()
         target = {'repo': 'a/b', 'base': 'main', 'pr': 12}
@@ -215,17 +248,44 @@ class RelayedMessage(fixtures.ExternalAuthorization):
             verified.side_effect = None
             self.assertEqual(self.run_cli(*resume, '--message', message)[0], 0)
 
-    def test_a_relayed_message_grants_an_allowance_and_a_recovery(self):
+    def owner_row(self, kind, choice, **fields):
+        source = {'actor': 'user', 'reference': 'relayed chat message'}
+        row = {'kind': kind, 'source': source, 'scope': ['export'], 'evidence_ids': [], **fields}
+        self.card.with_name('ledger.md').write_text(
+            '# ledger\n\n| # | Decision | Hinge | Rejected |\n|---|---|---|---|\n'
+            f'| U3 (user) | {choice} | {json.dumps(row)} | none |\n')
+        import research_pack
+        return research_pack.ledger(self.card.with_name('ledger.md').read_text())['U3']
+
+    def granted(self, authorize, message):
+        """Ask through `authorize`, then answer with the relayed message; both as the docs say to call it."""
+        with patch.object(external_authorization, 'client', return_value=self.service):
+            with self.assertRaisesRegex(ValueError, 'waits for the owner'):
+                authorize(self.card, 'U3', authorize=True)
+            self.clock += 60
+            authorize(self.card, 'U3', message=self.relay(message=message))
+
+    def test_a_relayed_message_grants_an_allowance(self):
         self.managed()
-        state = run_control.read(self.card)
-        for action in ('allowance', 'recover-evidence'):
-            with self.subTest(action=action), patch.object(external_authorization, 'client', return_value=self.service):
-                words = f'Allow {action}'
-                with self.assertRaisesRegex(ValueError, 'waits for the owner'):
-                    run_control.owner_decision(self.card, state, action, words, authorize=True)
-                self.clock += 60
-                proof = run_control.owner_decision(self.card, state, action, words, message=self.relay(message=action))
-                self.assertEqual((proof['kind'], proof['reference']), ('authorized', action))
+        row = self.owner_row('decision', 'Allow x/01 recall 80', question_id='Q', hinge_id='H', premise='p',
+                             depends_on=[], reopen_if='r', kill_if='k', evidence_ids=['A'],
+                             adjudication={'actor': 'user', 'reference': 'relayed chat message', 'rationale': 'yes',
+                                           'evidence_ids': ['A']})
+        self.assertFalse(run_control.approved_allowance(self.card, row))
+        self.granted(run_control.authorize_allowance, 'allow')
+        self.assertTrue(run_control.approved_allowance(self.card, row))
+        self.assertFalse(run_control.approved_allowance(self.card, dict(row, choice='Allow x/01 recall 10')))
+        self.assertEqual(run_control.read(self.card)['events'][-1]['source']['reference'], 'allow')
+
+    def test_a_relayed_message_grants_one_recovery(self):
+        self.managed()
+        self.owner_row('override', 'Recover', gate='research', action='recover-evidence', probe='read log',
+                       head='a' * 40, authorization_id='grant', reason='lost log', expires_at='2099-01-01T00:00:00Z')
+        self.granted(run_control.authorize_recovery, 'recover')
+        with patch.object(run_control, 'research_head', return_value='a' * 40):
+            self.assertEqual(run_control.reserve_recovery(self.card, 'U3', 'a' * 40, ['export'], 'read log'), 'read log')
+            with self.assertRaisesRegex(ValueError, 'already reserved'):
+                run_control.reserve_recovery(self.card, 'U3', 'a' * 40, ['export'], 'read log')
 
     def test_a_service_role_without_the_tool_says_so(self):
         confirm = (autopilot_card, 'confirm', self.card)

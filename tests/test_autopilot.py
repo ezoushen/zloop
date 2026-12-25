@@ -177,7 +177,7 @@ class Flags(unittest.TestCase):
         self.assertIn('A command changes one run once', control)
         self.assertIn('the command that started it carries the flag', control)
         self.assertIn('a person started the current turn of the bound T3 conversation', control)
-        self.assertIn('a message relayed into the session as a prompt counts as the user', control)
+        self.assertIn('the message an agent launched a T3 thread with does not count there', control)
         self.assertIn('makes one merge call to GitHub with the reviewed SHA', control)
 
     def test_take_over_reuses_the_session_and_asks_only_what_is_unsettled(self):

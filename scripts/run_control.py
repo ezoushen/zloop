@@ -641,6 +641,11 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             target = None
             if grant_merge:
                 pr_safety.require_merge_authority(values)
+                if (not authorize and values.get('confirmed-by', '').startswith('relayed(')
+                        and not human_intent.t3_credential()):
+                    raise human_intent.WaitingOnUser(
+                        "a relay confirmed this card, and this session's record cannot tell the user's words from the "
+                        "relay's: ask for the merge with --authorize, then pass the user's own message as --message")
                 target = pr_safety.requested_target(merge_base, merge_pr, workstream_branch(card.parent))
             bound = sessions(state['card_text'])
             provider_sessions = list(dict.fromkeys(session for variable in SESSION_VARIABLES
@@ -648,7 +653,7 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                                    and re.fullmatch(r'[\w.-]+', session)))
             if authorize:
                 if target is not None:
-                    pr_safety.verify_target(target)  # Before the owner's decision is spent on it.
+                    target = pr_safety.verify_target(target)[0]  # Before the owner's decision is spent on it.
                 proof = external_authorization.authorized(
                     card, 'take-over', f'rev-{expected:04d}', run=state['run_id'], message=message,
                     target=dict(target, merge=True) if target else None)
@@ -660,7 +665,7 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                                  lambda text: take_over_flags(text.strip()) == proof['flags'])
                 source = dict(proof, origin=origin or 'unverified', card=str(card.resolve()))
             if target is not None:
-                grant, _ = pr_safety.verify_target(target)
+                grant = target if authorize else pr_safety.verify_target(target)[0]
                 source['merge_target'] = grant
                 state['merge_grant'] = dict(grant, authorization=request_id)
         elif terminal == 'paused-by-user':
@@ -727,7 +732,7 @@ def authorize_allowance(card, identity, **proven):
         if not state or row['kind'] != 'decision' or row['source']['actor'] != 'user':
             raise ValueError('Need a managed owner decision')
         proof = owner_decision(card, state, 'allowance', row['choice'], **proven)
-        if proof['reference'] != row['source']['reference']:
+        if proof['kind'] == 'user' and proof['reference'] != row['source']['reference']:
             raise ValueError('Wrong allowance source')
         state['revision'] += 1
         state['events'].append(dict(id=identity, allowance=row, source=proof, at=time.time()))
@@ -744,8 +749,7 @@ def approved_allowance(card, row):
     for event in state['events']:
         source = event.get('source', {})
         origin = source.get('origin')
-        if (event.get('allowance') == row and source.get('kind') == 'authorized'
-                and source.get('reference') == row['source']['reference']):
+        if (event.get('allowance') == row and source.get('kind') == 'authorized' and source.get('key')):
             return True
         if (event.get('allowance') == row and isinstance(origin, dict) and thread
                 and origin.get('thread') == thread and origin.get('origin') in human_intent.ORIGINS
@@ -1047,7 +1051,7 @@ def phase(card, text, expected, *, authorize=False, message=None):
         if target['phase'] == 'pr' and (problem := delivery_problem(card)):
             raise ValueError(problem)
         source = {'kind': 'phase'}
-        if authorize:
+        if authorize and text != previous:
             proof = external_authorization.authorized(card, 'phase-advance', f'rev-{expected:04d}',
                                                       run=state['run_id'], target=target['phase'], message=message)
             source['reference'] = external_authorization.source(proof)
