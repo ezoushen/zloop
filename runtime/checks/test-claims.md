@@ -12,8 +12,9 @@ passing claim and exits 0. A wrapper must report the actual test outcome and
 preserve its exit status. Errors, skips and mentions in diagnostic text do not
 count as results. Declare the test's repo-relative path on a `Test file:` line
 under that criterion. Use a directory named `test`, `tests`, `__tests__`,
-`spec` or `specs`, or a filename with a `test_` prefix or a stem ending in
-`_test`, `.test` or `.spec`. A fully qualified Python unittest ID can use
+`spec` or `specs` or ending in `Tests`, a Gradle test source set directly under
+`src` (`iosTest`, `testDebug`), or a filename with a `test_` prefix or a stem
+ending in `_test`, `.test` or `.spec`. A fully qualified Python unittest ID can use
 `--format unittest` with verbose output and omit the path when the ID
 identifies the test module.
 

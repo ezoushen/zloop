@@ -528,6 +528,13 @@ class ManagedDispatch(DispatchFixture, unittest.TestCase):
         changed = self.commit_in(worktree, 'weaken existing test', {'tests/test_value.py': 'def test_old(): pass\n'})
         self.assertEqual(self.freeze_verdict(changed), (1, ['tests/test_value.py changed since dispatch']))
 
+    def test_a_swift_test_filter_is_not_a_test_path(self):
+        _, _, base = self.frozen_ticket(
+            '      Verify (code): `swift test --filter ValueTests/ValueTests && pytest tests/test_value.py`\n')
+        check = self.dispatch.frozen(self.card, 'a/1')['checks'][0]
+        self.assertEqual([test['path'] for test in check['tests']], ['tests/test_value.py'])
+        self.assertEqual(self.freeze_verdict(base), (0, []))
+
     def test_plan_refuses_blank_code_verification_without_writing_a_freeze(self):
         self.frozen_ticket('      Verify (agent): Observe the first result.\n'
                            '- [ ] The second result is verified.\n'
@@ -1300,7 +1307,7 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
 
     def write_marker_test(self, item, test_file):
         script = Path(item['worktree']) / test_file
-        script.parent.mkdir()
+        script.parent.mkdir(parents=True)
         script.write_text('IFS= read -r actual < product.py || exit 2\n'
                           'if [ "$actual" = "value = 2" ]; then\n'
                           '  printf "PASS: %s\\n" "$1"\n'
@@ -1323,8 +1330,13 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         request['evidence'] += [red, green]
         self.assert_claim_refused(item, ticket, request, f'{claim}: red and green must run the same test')
 
+    def test_managed_acceptance_accepts_a_claimed_test_in_a_kotlin_source_set(self):
+        self.assert_marker_test_accepted('app/src/androidInstrumentedTest/kotlin/ValueTest.kt')
+
     def test_managed_acceptance_accepts_exact_markers_from_a_shell_test(self):
-        test_file = 'tests/value-check.sh'
+        self.assert_marker_test_accepted('tests/value-check.sh')
+
+    def assert_marker_test_accepted(self, test_file):
         ticket, item, claim, base = self.claimed_ticket(claim='shell::value matches expected result',
                                                         test_file=test_file)
         self.write_marker_test(item, test_file)
@@ -1384,6 +1396,28 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
         ticket, item, _, _ = self.claimed_ticket(test_file='product.py')
         self.assert_claim_refused(item, ticket, self.completion(item),
                                   'code criterion 1: declare one repo-relative Test file in a test location')
+
+    def test_a_test_file_is_declared_by_its_toolchains_folder_or_file_name(self):
+        ticket = self.repo / 'ticket.md'
+        receipts = support.load_script('check_receipts.py')
+
+        def recognized(path):
+            ticket.write_text('## Acceptance criteria\n- [ ] The product exposes its value.\n'
+                              f'      Verify (code): Run it.\n      Test claim: value\n      Test file: {path}\n')
+            return receipts.criteria(ticket)['test_files'] == {'value': path}
+
+        for path in ('tests/value.sh', 'pkg/value_test.go', 'web/value.spec.ts',
+                     'app/src/test/java/ValueTest.java', 'app/src/androidTest/java/ValueTest.kt',
+                     'lib/src/commonTest/kotlin/Colours.kt', 'src/iosSimulatorArm64Test/kotlin/ValueTest.kt',
+                     'app/src/testPaid/java/ValueTest.kt', 'app/src/androidTestDebug/java/ValueTest.kt',
+                     'Tests/ValueTests/Helper.swift', 'ios/App UI Tests/Login.swift', 'Value.Tests/ValueFacts.cs'):
+            with self.subTest(recognized=path):
+                self.assertTrue(recognized(path))
+        for path in ('app/src/main/java/CheckoutScreenWithABTest.kt', 'app/src/main/java/hitTest/Region.kt',
+                     'src/ABTest/Variant.ts', 'src/latest/value.ts', 'src/testing/value.ts', 'src/contest/value.ts',
+                     'app/src/iosTest', 'app/src/../src/iosTest/ValueTest.kt'):
+            with self.subTest(refused=path):
+                self.assertFalse(recognized(path))
 
     def test_managed_acceptance_refuses_a_red_from_another_attempt_identity(self):
         ticket, item, claim, _ = self.claimed_ticket()
