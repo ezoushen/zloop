@@ -19,13 +19,19 @@ def valid_claim(value):
     return bool(value and value.isprintable() and value == value.strip())
 
 
+# A Gradle test source set such as `iosTest` or `testDebug`, directly under `src`. Deeper, `hitTest` is product code.
+SOURCE_SET = re.compile(r'(?:test|[a-z]\w*Test)(?:[A-Z]\w*)?')
+
+
 def valid_test_file(value):
     """A declared exception is one normalized, repo-relative conventional test file."""
     path = PurePosixPath(value)
     if (not valid_claim(value) or path.is_absolute() or path.as_posix() != value
             or '..' in path.parts or '\\' in value):
         return False
-    return (any(part in ('test', 'tests', '__tests__', 'spec', 'specs') for part in path.parts[:-1])
+    folders = path.parts[:-1]
+    return (any(part in ('test', 'tests', '__tests__', 'spec', 'specs') or part.endswith('Tests') for part in folders)
+            or any(parent == 'src' and SOURCE_SET.fullmatch(part) for parent, part in zip(folders, folders[1:]))
             or path.name.startswith('test_') or path.stem.endswith(('_test', '.test', '.spec')))
 
 
@@ -160,6 +166,9 @@ def test_operands(step):
         if selection and (selection[1] == 'k' or runner == 'pytest'):
             if not selection[2]:
                 next(words, None)
+            continue
+        if options and word == '--filter':
+            next(words, None)
             continue
         if options and runner == 'unittest' and word in (
                 '-s', '-p', '-t', '--start-directory', '--pattern', '--top-level-directory'):
