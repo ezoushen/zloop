@@ -427,9 +427,16 @@ print(json.dumps(reply))
                     self.assertEqual((card.read_bytes(), record.read_bytes()), before)
         self.assertFalse(self.calls.exists())
 
-    def test_a_relayed_card_takes_no_merge_grant_from_a_record_that_cannot_say_who_wrote_it(self):
-        # The relay that confirmed the card also wrote the command that started the run.
-        card = support.run_card(self.root / 'autopilot.md', phase='pr', **{'confirmed-by': 'relayed(Grok Bot)'})
+    def test_a_card_a_relay_brought_takes_no_merge_grant_from_a_record_that_cannot_say_who_wrote_it(self):
+        for name, source in (('relayed', 'relayed(Grok Bot)'),
+                             ('proven', f'authorized({"1" * 32}:{"2" * 64}:account-only:human-presence-unproved)')):
+            with self.subTest(source=name):
+                self.refuse_the_records_grant(self.root / name / 'autopilot.md', source)
+        self.assertFalse(self.calls.exists())
+
+    def refuse_the_records_grant(self, path, source):
+        # The relay that brought the confirmation may also have wrote the command that started the run.
+        card = support.run_card(path, phase='pr', **{'confirmed-by': source})
         record = card.with_name('autopilot-control.json')
         started = self.typed('/zloop:autopilot fix the login bug --auto-merge').read_text()
         self.assertEqual(self.run_cli('run_control.py', 'adopt', str(card), '--source', 'relayed').returncode, 0)
@@ -442,7 +449,6 @@ print(json.dumps(reply))
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertIn('--authorize', result.stderr)
             self.assertEqual((card.read_bytes(), record.read_bytes()), before)
-        self.assertFalse(self.calls.exists())
 
     def test_local_delivery_cannot_request_a_github_merge_grant(self):
         card = support.run_card(self.root / '.scratch/local/autopilot.md', phase='pr', delivery='local',

@@ -14,9 +14,9 @@ A message the owner sent authorizes any gate, local delivery and the merge grant
 
 ## Consequences
 
-The gate records the waiting action, card revision and target before it asks. A message counts only when it is newer than that, the card has not changed, it names its run if another run of the checkout was waiting when it was sent, and it has not authorized anything before on the machine. The words themselves are not checked by a script: the agent judges that they mean yes, and the record keeps them.
+The gate records the waiting action, card revision and target before it asks. A message counts only when it is newer than that, the card has not changed, it names its run if another run of the checkout was or may have been waiting when it was sent, and it has not authorized anything before in the checkout or, by the account's state folder, on the machine. The words themselves are not checked by a script: the agent judges that they mean yes, and the record keeps them.
 
-The check proves the account, not that a person was at the keyboard. A `relayed(...)` card without it is only the relay's claim: it delivers PR-only, and where only a conversation record speaks for the owner it takes no merge grant from one, since the relay writes there too. By-rule and assume runs still take no grant from their own confirmation.
+The check proves the account, not that a person was at the keyboard. A `relayed(...)` card without it is only the relay's claim: it delivers PR-only. A card whose confirmation a relay brought, proven or not, takes no merge grant from a conversation record alone, since the relay writes there too: that grant needs T3's own answer or a proven message. By-rule and assume runs still take no grant from their own confirmation.
 
 A merge stays limited to the run's own workstream branch, its reviewed head, the granted base and what GitHub's rules pass, and an allowance wake grants none. A typed command takes a managed run over only from a session its card binds. A typed proof must be newer than the card's last change. A record proves a local delivery's confirmation only in a session hosted by the T3 conversation the card names.
 

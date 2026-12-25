@@ -188,6 +188,20 @@ class RelayedMessage(fixtures.ExternalAuthorization):
         code, _, err = self.run_cli(*confirm)
         self.assertEqual(code, 0, err)
 
+    def test_a_message_stays_spent_when_the_state_folder_moves(self):
+        self.ask(autopilot_card, 'confirm', self.card, '--authorize')
+        self.assertEqual(self.run_cli(autopilot_card, 'confirm', self.card, '--message', self.relay())[0], 0)
+        self.ask(autopilot_card, 'phase', self.card, 'refine', '--authorize')
+        self.service.receipts = {key: self.clock for key in self.service.receipts}
+        with patch.object(external_authorization, 'spent_folder', return_value=self.root / 'moved'):
+            self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--message',
+                                             self.root / 'm1.json'), self.card.read_bytes(), 'already')
+
+    def test_a_phase_the_card_is_already_in_asks_for_nothing(self):
+        before = self.card.read_bytes()
+        self.assertEqual(self.run_cli(autopilot_card, 'phase', self.card, 'align', '--authorize')[0], 0)
+        self.assertEqual((self.card.read_bytes(), self.service.opened), (before, []))
+
     def test_only_the_cards_latest_request_is_open(self):
         self.ask(autopilot_card, 'phase', self.card, 'refine', '--authorize')
         self.ask(autopilot_card, 'confirm', self.card, '--authorize')
@@ -273,6 +287,7 @@ class RelayedMessage(fixtures.ExternalAuthorization):
                                            'evidence_ids': ['A']})
         self.assertFalse(run_control.approved_allowance(self.card, row))
         self.granted(run_control.authorize_allowance, 'allow')
+        self.assertEqual(self.service.opened[-1][0]['target']['choice'], 'Allow x/01 recall 80')
         self.assertTrue(run_control.approved_allowance(self.card, row))
         self.assertFalse(run_control.approved_allowance(self.card, dict(row, choice='Allow x/01 recall 10')))
         self.assertEqual(run_control.read(self.card)['events'][-1]['source']['reference'], 'allow')

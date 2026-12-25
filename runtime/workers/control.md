@@ -140,7 +140,7 @@ and, for an ended run, the decision that ended it. A command changes one run onc
 Where the session holds T3's credential, the script also requires that a person started
 the current turn of the bound T3 conversation from the T3 app with that command. Elsewhere
 the native record is the proof; the message an agent launched a T3 thread with does not count there, and it
-grants no merge on a `relayed(...)` card.
+grants no merge on a card a relay confirmed.
 A session the card does not bind cannot take the run over: the user types the command in one it binds.
 
 `--auto-merge` typed with the command is the merge grant, for this run's own workstream

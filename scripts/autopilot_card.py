@@ -362,6 +362,8 @@ def advance(card, value, *, authorize=False, message=None):
         if managed is None:
             original, view = read_view(card, authorize)
             proposed = phase(card, original, value)
+            if authorize and proposed == original:
+                return  # Nothing to decide, so nothing is asked or spent.
             if authorize:
                 external_authorization.authorized(card, 'phase-advance', state_files.digest(view),
                                                   run=card.parent.name, target=value, message=message)

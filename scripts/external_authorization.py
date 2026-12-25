@@ -18,7 +18,8 @@ carries the calls.
 The owner can also answer in their own words: any message they sent, relayed by any bot or tool. The relay gives its
 `messageId`, `replyTo` (empty for none) and exact `text`, and the gate itself asks the service whether the owner's
 account sent it. It must be newer than the request, which stays open to a message after the approval card expires, name
-the run when another run of the checkout was waiting too, and not have authorized anything before on this machine. The receipt proves
+the run when another run of the checkout was or may have been waiting too, and not have authorized anything before, by
+the requests of this checkout and the account's state folder. The receipt proves
 the account, not a person's presence or what the words mean: the agent judges the words, and the record keeps them.
 """
 import argparse
@@ -182,7 +183,7 @@ def spent_folder():
 
 def waited(path, entry, sent):
     """Whether the unanswered `entry` of the request record `path` was still waiting at `sent`: its card is as it was
-    when asked, or changed only later. An unreadable card counts as waiting."""
+    when asked, or changed later, when it may have moved on before too. An unreadable card counts as waiting."""
     card, control = path.with_name('autopilot.md'), path.with_name(state_files.CONTROL_NAME)
     try:
         current = control if control.exists() else card
@@ -220,13 +221,16 @@ def answer_with(message, card, fields, record, service, now):
     if others and not re.search(rf'(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])', message['text']):
         raise human_intent.WaitingOnUser(f'{", ".join(others)} was waiting too when message {message["messageId"]} was '
                                          f'sent, so the message must name the run it means: {name}')
+    already = human_intent.WaitingOnUser(f'message {message["messageId"]} already authorized another action')
+    if any(other['statement'] == statement for each in records.values() for other in each['requests'].values()):
+        raise already
     spent = spent_folder()
     spent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         with open(spent / statement, 'x') as marker:  # Exclusive creation: of two runs at once, one gets the message.
             marker.write(f'{request} {card}\n')
     except FileExistsError:
-        raise human_intent.WaitingOnUser(f'message {message["messageId"]} already authorized another action') from None
+        raise already from None
     entry.update(status='consumed', statement=statement, origin=ORIGIN, human_presence_proved=False,
                  consumed_at=int(now), message=message)
     return {'request': request, 'statement': statement, 'origin': ORIGIN, 'human_presence_proved': False}

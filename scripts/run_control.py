@@ -641,10 +641,10 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             target = None
             if grant_merge:
                 pr_safety.require_merge_authority(values)
-                if (not authorize and values.get('confirmed-by', '').startswith('relayed(')
+                if (not authorize and values.get('confirmed-by', '').startswith(('relayed(', 'authorized('))
                         and not human_intent.t3_credential()):
                     raise human_intent.WaitingOnUser(
-                        "a relay confirmed this card, and this session's record cannot tell the user's words from the "
+                        "a relay brought this card's confirmation, and this session's record cannot tell the user's words from the "
                         "relay's: ask for the merge with --authorize, then pass the user's own message as --message")
                 target = pr_safety.requested_target(merge_base, merge_pr, workstream_branch(card.parent))
             bound = sessions(state['card_text'])
@@ -698,14 +698,14 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         return state
 
 
-def owner_decision(card, state, action, words, *, authorize=False, message=None):
+def owner_decision(card, state, action, words, shown, *, authorize=False, message=None):
     """The owner's decision on `words`: their typed T3 turn, or with `authorize` or `message` one that
-    `external_authorization` proves for `action`."""
+    `external_authorization` proves for `action`. `shown` is what the approval card says it decides."""
     if not authorize and message is None:
         return owner_turn(card, state, words)
     message = external_authorization.read_message(message) if message is not None else None
     proof = external_authorization.authorized(card, action, f"rev-{state['revision']:04d}", run=state['run_id'],
-                                              target=digest(words), message=message)
+                                              target={'choice': shown[:80], 'sha256': digest(words)}, message=message)
     return dict(kind='authorized', key=proof['statement'], proof=external_authorization.source(proof),
                 reference=message['messageId'] if message else proof['request'])
 
@@ -731,7 +731,7 @@ def authorize_allowance(card, identity, **proven):
         row = research_pack.ledger(path.read_text())[identity]
         if not state or row['kind'] != 'decision' or row['source']['actor'] != 'user':
             raise ValueError('Need a managed owner decision')
-        proof = owner_decision(card, state, 'allowance', row['choice'], **proven)
+        proof = owner_decision(card, state, 'allowance', row['choice'], row['choice'], **proven)
         if proof['kind'] == 'user' and proof['reference'] != row['source']['reference']:
             raise ValueError('Wrong allowance source')
         state['revision'] += 1
@@ -773,7 +773,7 @@ def authorize_recovery(card, identity, native=None, runtime=None, **proven):
         words = 'recover-evidence ' + pack.canonical(grant).decode()
         if not proven:
             typed_words(native, runtime, sessions(state['card_text']), words, user_boundary(state, 'resume'))
-        proof = owner_decision(card, state, 'recover-evidence', words, **proven)
+        proof = owner_decision(card, state, 'recover-evidence', words, row['probe'], **proven)
         state['revision'] += 1
         state['events'].append(dict(id=row['authorization_id'], source=proof, at=time.time(), recovery=grant))
         write_control(card, state)
