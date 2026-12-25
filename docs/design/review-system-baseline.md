@@ -195,8 +195,9 @@ Neither source is public, so there is no link. These are the points the plan wei
   - A second, independent model family adds most: coverage rose from 47% to 72%. Use it on high-risk changes only. The
     plan does, and also gives it the second full read.
   - List the candidates first, then judge them: 10.85 points more exact matches on Go code. This is phase 1.
-  - Drop a candidate only on a concrete counter-argument, which zloop does today. Report a class once, with every case,
-    which is phase 2. Never report a closed finding again, which is phase 1.
+  - Drop a candidate only on a concrete counter-argument, which zloop does today. Report a class once, with every case:
+    phase 2 tried this, and [the text was dropped](#phase-2-result). Never report a closed finding again, which is
+    phase 1.
   - Let signals in the diff pick two or three kinds of defect. The plan departs from this: the reviewer answers for
     every kind (decision 3).
   - Stop after three rounds, then review only changes. The plan reviews only changes after the second full read
