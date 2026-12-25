@@ -69,7 +69,7 @@ Commit scoped repairs on the assigned local branch. Append finding IDs, commits,
 commands/results and any unresolved boundaries under `## Fixed round N` in the
 existing report, saying of each assigned finding whether it is repaired, open at a
 reported boundary or a suspected runtime bug. Under each, name every instance as its row does (`file:line`), with what
-closed it, and give the repeated search with its result; collection refuses a repaired finding that leaves an instance
-out. Add what you checked under both kinds and what that corrected. Never replace the initial evidence or clear the follow-up list.
+closed it, outside any code fence, and give the repeated search with its output in a fence; collection refuses a
+repaired finding that leaves an instance out, and reads no fenced line as naming one. Add what you checked under both kinds and what that corrected. Never replace the initial evidence or clear the follow-up list.
 Return the new head and evidence; only a reviewer closes findings, after checking
 the repair. No publication or remote comment submission.

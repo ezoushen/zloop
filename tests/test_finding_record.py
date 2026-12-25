@@ -155,6 +155,8 @@ class FindingRecord(WorkerLifecycleCase):
                 ('another file that ends alike', 'src/load.py:3 and old/src/save.py:14 close it', 'src/save.py:14'),
                 ('named only in an earlier round', 'src/load.py:3, src/save.py:14\n\n## Fixed round 2\n\nRepaired',
                  'src/load.py:3, src/save.py:14'),
+                ('named only in pasted search output',
+                 'src/load.py:3 closes it\n\n```\n$ git grep -n "open("\nsrc/save.py:14:    open(path)\n```', 'src/save.py:14'),
                 ('named only in a later section', 'src/load.py:3\n\n## Follow-ups\n\nsrc/save.py:14', 'src/save.py:14')):
             with self.subTest(name):
                 self.assertIn(left + missing + ':', self.settle('fix/1', 'F-1', fixed, code=2))

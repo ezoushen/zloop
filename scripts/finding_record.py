@@ -41,13 +41,14 @@ def outside_fences(report):
 
 
 def left_out(row, report):
-    """The row's instances that the last fixed round of a repair's report doesn't name, each as the row writes it."""
+    """The row's instances that the last fixed round of a repair's report doesn't name outside code fences, each as the
+    row writes it."""
     last, within = [], False
     for line, outside in outside_fences(report):
         if outside and line.startswith('## '):
             within = bool(re.match(r'## Fixed round\b', line))
             last = [] if within else last
-        if within:
+        if within and outside:
             last.append(line)
     named = '\n'.join(last)
     return [place for place in row['instances'] if not re.search(rf'(?<![\w./-]){re.escape(place)}(?!\d)', named)]
