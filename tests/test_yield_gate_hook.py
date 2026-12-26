@@ -1701,9 +1701,9 @@ class DeliveryHold(GateRepo):
         self.report.write_text('---\n' + ''.join(f'{key}: {value}\n' for key, value in recorded.items()
                                                  if value is not None) + '---\n')
         # The reviewer and the E2E worker returned this report, as collected attempts.
-        for key, job in (('review_by', 'diff-review'), ('e2e_by', 'e2e-gate')):
+        for key, job, at in (('review_by', 'diff-review', head), ('e2e_by', 'e2e-gate', recorded['e2e_head'])):
             if str(recorded.get(key)).startswith(('review/fix/', 'e2e/fix/')):
-                support.collected_attempt(self.repo, 'fix', recorded[key], self.report, job=job, head=head)
+                support.collected_attempt(self.repo, 'fix', recorded[key], self.report, job=job, head=at)
 
     def gap(self):
         return (f'fix: delivery incomplete under autofix: e2e_status: not-run (needs passed); e2e_by: none names no '
