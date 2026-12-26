@@ -77,7 +77,8 @@ Honor the delivery restriction on any governing run card.
    [worktree retirement checks](../../runtime/resources/retire-worktree.md), then
    delete `feat/<slug>` and its recorded ticket branches only after downstream
    dependencies no longer need them. Retain useful timing/retrospective evidence
-   in the existing reports or journals.
+   in the existing reports or journals, then
+   [reduce the scratch folder](../housekeeping/SKILL.md#reduce-a-finished-scratch-folder).
 
 ## Description
 

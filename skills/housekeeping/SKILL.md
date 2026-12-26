@@ -33,8 +33,8 @@ edits and disposable test outputs once they are no longer needed. Retain regress
 tests, fixtures, intentional generated deliverables and project-required outputs.
 Preserve reports and the logs/screenshots they cite, unresolved failure evidence,
 follow-ups and interruption/resume state. `.scratch/` is often working evidence,
-not a directory to empty. Remove experimental edits surgically without restoring
-over someone else's changes.
+not a directory to empty; [reduce a finished folder](#reduce-a-finished-scratch-folder)
+instead. Remove experimental edits surgically without restoring over someone else's changes.
 Apply [evidence retention](../../runtime/checks/evidence.md) to deletion by
 size/type and outside worktrees too; verify proof and downstream references before
 removing recordings or traces. Derived summaries may have narrower audit value.
@@ -46,6 +46,28 @@ clean/reset, erase shared caches, or change ignore rules merely to hide residue.
 Branch/worktree retirement remains with the existing lifecycle owner; in
 zloop, dispatch and PR own it. This skill does not grant publication or
 branch deletion permission or override native tool restrictions.
+
+## Reduce a finished scratch folder
+
+Once the work a `.scratch/` folder served is finished, keep its collected numbers and final
+reports and remove the raw data. It is finished when:
+
+- its change, or the PR it reviewed, has merged or closed and any workstream branch is
+  deleted: until then delivery checks read `reports/evidence/` again;
+- its standalone question is answered and nothing planned rests on the answer; or
+- the user says so, the only way for work done directly on `main`.
+
+1. **Collect.** Write `reports/summary.md`: each result that so far stands only in raw data,
+   with the command and commit that produced it, and what you are about to remove. This states
+   the loss of reanalysis that evidence retention asks to be explicit. Leave the other
+   reports as they are; their digests are recorded.
+2. **Keep** the reports, the brief, ledger, tickets and run card, decision journals with
+   their images, and the state scripts read, such as `workers.sqlite` with its `.native`
+   folder, `review.json` and `measurements.json`. Keep raw data that an open follow-up, an
+   unresolved failure or unfinished work elsewhere still cites, and name it in the summary.
+3. **Remove** the rest: `reports/evidence/`, logs, transcripts, recordings, traces, host
+   databases, virtual environments, caches and copies of source trees. A finished report's
+   citation does not keep raw data: that link goes dead, and the summary says so.
 
 ## Retire a worktree
 

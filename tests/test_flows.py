@@ -26,7 +26,7 @@ HOLDS = {
     'skills/dispatch/SKILL.md': ('# dispatch',),
     'skills/dispatch/iteration.md': ('## One iteration',),
     'skills/dispatch/handoff.md': ('## Review handoff',),
-    'skills/housekeeping/SKILL.md': ('## Remove disposable residue',),
+    'skills/housekeeping/SKILL.md': ('## Remove disposable residue', '## Reduce a finished scratch folder'),
     'skills/pr/SKILL.md': ('## Repository approval path',),
     'skills/review/SKILL.md': ('# Shared review procedure',),
     'skills/review/walkthrough.md': ('## Continue into review when requested',),
