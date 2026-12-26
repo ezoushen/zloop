@@ -25,7 +25,6 @@ class RepairFindings(WorkerLifecycleCase):
                              code=code)
 
     def test_a_repair_attempt_names_planned_findings_no_other_assignment_holds(self):
-        self.repair('autofix/1', '/fixture/findings')  # With no findings planned, a repair names them as it likes.
         # What an attempt holds is read from its packet alone, and what became of it from the lifecycle's own records:
         # a register event that supplies them would fake totals, or a closure Herdr never confirmed.
         for supplied in ({'findings': ['P05-001']}, {'result': {'status': 'blocked', 'findings': {'P05-001': 'open'}}},
@@ -45,8 +44,8 @@ class RepairFindings(WorkerLifecycleCase):
         plan = f'python3 {SCRIPT} plan --state {shlex.quote(str(self.state.resolve()))} --job repair --finding <ID>'
         self.assertEqual(refused.strip(), "The repair packet's findings: names what the repair plan does not hold: "
                          'the, CONFIRMED, candidates, in, listed and 12 more; list the IDs of the planned findings '
-                         'this assignment repairs, separated by commas or spaces, after planning a confirmed one '
-                         f'with `{plan}`')
+                         'this assignment repairs, separated by commas or spaces, after planning one confirmed '
+                         f'and cleared for repair with `{plan}`')
         self.assertEqual(self.repair('r1/1', ', ', code=2).strip(), "The repair packet's findings: names no finding; "
                          'list the IDs of the planned findings this assignment repairs, separated by commas or spaces')
         self.repair('r1/1', 'P01-001, P01-002')
@@ -58,8 +57,21 @@ class RepairFindings(WorkerLifecycleCase):
         # A later attempt of the same assignment names its findings again.
         self.repair('r1/2', 'P01-002')
         held = {row['attempt']: row.get('findings') for row in self.cli('status')['attempts']}
-        self.assertEqual(held, {'autofix/1': None, 'r1/1': ['P01-001', 'P01-002'], 'r2/1': ['P05-001'],
-                                'r1/2': ['P01-002']})
+        self.assertEqual(held, {'r1/1': ['P01-001', 'P01-002'], 'r2/1': ['P05-001'], 'r1/2': ['P01-002']})
+
+    def test_a_repair_is_refused_while_no_finding_is_planned(self):
+        # A repair takes findings confirmed before it: a worker sent to find what it then repairs is refused.
+        plan = f'python3 {SCRIPT} plan --state {shlex.quote(str(self.state.resolve()))} --job repair --finding <ID>'
+        refusal = ('The repair plan holds no finding. A repair takes findings confirmed before it starts and establishes '
+                   f'none itself: plan each one confirmed and cleared for repair with `{plan}`')
+        for findings in ('none are given. Establish them first, number them C-01, C-02, then repair them', 'C-01'):
+            with self.subTest(findings=findings):
+                self.assertEqual(self.repair('code/1', findings, code=2).strip(), refusal)
+        self.cli('plan', '--job', 'repair', '--finding', 'C-01')
+        self.repair('code/1', 'C-01')
+        # A plan emptied on the user's decision authorizes no further repair, not even of a finding it once held.
+        self.cli('plan', '--job', 'repair', '--replace')
+        self.assertEqual(self.repair('code/2', 'C-01', code=2).strip(), refusal)
 
     def settle(self, attempt, code=0, status='completed', **fields):
         """Record attempt's result with its report and evidence, plus fields."""

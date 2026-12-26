@@ -53,6 +53,9 @@ class WorkstreamSpend(unittest.TestCase):
         execution.write_text(json.dumps({'host': runtime, 'native_dispatch': runtime != 'codex',
             'agent': 'builder', 'job': job, 'launch': {'verify': scope},
             'settings': {'model': 'fixture/m' if runtime in ('pi', 'opencode') else 'm', 'effort': 'high'}}))
+        finding = '/fixture/findings'  # What support.assignment_file names in a repair's findings: line.
+        if job == 'repair':
+            self.lifecycle('plan', '--job', 'repair', '--finding', finding)
         self.record('register', attempt, assignment=assignment, repo=str(self.root), worktree=str(self.root),
                     head='head-1', execution=str(execution), runtime=runtime, worker=f'pane-{session}',
                     native_session=session, owned=True,
@@ -65,7 +68,8 @@ class WorkstreamSpend(unittest.TestCase):
         report.write_text('## Implemented\n\n## Fixed round 1\n\nreport\n')
         user_message(native, runtime, f'assignment: {assignment}  attempt: {attempt}')
         assistant_turn(native, runtime)
-        self.record('result', attempt, status=status, head='head-1', report=str(report), native=str(native), evidence=list(evidence))
+        self.record('result', attempt, status=status, head='head-1', report=str(report), native=str(native), evidence=list(evidence),
+                    **({'findings': {finding: 'repaired'}} if job == 'repair' else {}))
         if accepted:
             self.record('accepted', attempt, commit='merge-1', evidence=['git log merge-1'])
 
