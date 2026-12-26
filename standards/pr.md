@@ -94,7 +94,7 @@ description.
 - Private or local links and paths: `.scratch/…`, `/Users/…`, claude.ai artifacts.
   Inline the essential numbers instead.
 - A limitations paragraph that waives required verification. That returns to
-  `review --autofix`.
+  `review --autofix`. An autopilot run's `## Not proven yet` waives nothing and stays.
 
 ## Diagrams
 

@@ -137,7 +137,7 @@ class StopCondition(unittest.TestCase):
     def test_missing_proof_never_holds_back_the_pr_and_waits_for_the_user_only_where_the_user_must_settle_it(self):
         text = prose(SKILL)
         self.assertIn('Missing proof is listed in the PR, never a question or a reason to hold it back', text)
-        self.assertIn('A criterion only the user can settle ends the run `waiting-on-user` with the PR open', text)
+        self.assertIn('A criterion only the user can settle, or no reviewer can judge, ends the run `waiting-on-user` with the PR open', text)
 
     def test_a_pause_list_action_ends_the_run_waiting_on_the_user_instead_of_being_decided(self):
         text = prose(SKILL)

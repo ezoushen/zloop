@@ -65,7 +65,10 @@ def unlisted(body, path):
     import next_tickets
     next_tickets.ROOT, next_tickets.ISSUES = root.parent.parent, root.parent
     heading = next_tickets.run_criteria.UNPROVEN
-    left = len(next_tickets.unproven_criteria(root.name))
+    try:
+        left = len(next_tickets.unproven_criteria(root.name))
+    except (OSError, ValueError) as error:
+        return [str(error)]
     section = re.search(rf'(?ms)^{heading}[ \t]*$(.*?)(?=^## |\Z)', body)
     listed = len(re.findall(r'(?m)^[-*] ', section[1])) if section else 0
     return [] if listed >= left else [

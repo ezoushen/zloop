@@ -154,9 +154,8 @@ accepted exception retains its finding ID, evidence and decision source, never a
 FALSE-POSITIVE label. Low priority does not waive the documentation gate.
 Assign priority only from the scope brief's sources; label absent/conflicting
 standards provisional and request alignment through the orchestrator. Preserve
-both axes and finding provenance. Match the [report template](../report.md): for an autopilot run, judge its
-acceptance criteria in the [criteria record](../report.md#the-criteria-record), at `xhigh` and `max` as the Spec
-angle or, for what it left, the `sweep`. End with the
+both axes and finding provenance. Match the [report template](../report.md): for an autopilot run, the angle `all` or
+`sweep` judges its acceptance criteria in the [criteria record](../report.md#the-criteria-record). End with the
 [findings record](../report.md#the-findings-record), with your verdict in its
 front matter (`review_status`, `documentation_status`, `review_head`, `review_diff_base`):
 the delivery gate takes them from your report. Don't suppress valid in-scope findings to fit

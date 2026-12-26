@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import support
 import front_matter
+import run_criteria
 
 os.environ.pop("TICKET_PRIORITY", None)
 os.environ.pop("MAX_LIVE", None)
@@ -2590,8 +2591,9 @@ if {first!r} in sys.argv:
             support.research_fixture(folder.parent, [folder.parent.name+'/'+p.name[:2] for p in folder.glob('*.md')])
         return [t['ticket'] for t in json.loads(self.cli(slug).stdout)]
 
-    def judged_delivery(self, *rows, card=None, extra=''):
-        """fx, delivered at a head whose reviewer judged the run's three criteria as `rows` say; that head."""
+    def judged_delivery(self, *rows, checks=('ci-ok',)):
+        """fx, delivered at a head whose reviewer judged the run's three criteria as `rows` say and where the PR's `checks`
+        are saved as passed; that head."""
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('checkout', '-b', 'feat/fx')
@@ -2599,18 +2601,21 @@ if {first!r} in sys.argv:
         card = self.root / '.scratch/fx/autopilot.md'
         support.run_card(card, 'fx', criteria=['Given a file, then its title shows.', 'Given an edit, then it is kept.',
                                                'Given the PR, then CI passes.'])
+        run_criteria.save(card)
         review, evidence = self.deliver('fx', 'feat/fx', start, head, workers=False)
         self.judge('review/fx/1', head, *rows, report=evidence)
         support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=head)
+        if checks is not None:
+            run_criteria.record_checks(card.parent, 'https://github.com/o/r/pull/7', head, list(checks))
         return head
 
-    def judge(self, attempt, head, *rows, report='', job='diff-review'):
+    def judge(self, attempt, head, *rows, report='', job='diff-review', declined=False):
         """A collected worker whose report judges criteria: (number, result, evidence or note)."""
         path = self.root / f".scratch/fx/reports/{attempt.replace('/', '-')}.md"
         path.write_text(report + '\n## Criteria\n' + ''.join(json.dumps(dict(
             criterion=number, result=result, **({'evidence': [said]} if result == 'proven' else {'note': said}))) + '\n'
             for number, result, said in rows))
-        support.collected_attempt(self.root, 'fx', attempt, path, job=job, head=head)
+        support.collected_attempt(self.root, 'fx', attempt, path, job=job, head=head, declined=declined)
 
     def test_a_pull_request_opens_with_what_is_unproven_and_the_run_ends_when_nothing_is(self):
         # Rule: missing proof never stops the PR, which lists it; `delivered` waits until a reviewer or verifier has
@@ -2630,6 +2635,9 @@ if {first!r} in sys.argv:
         self.cli('fx', '--delivery', '--completion', code=1)  # Proof at another commit is not proof of this one.
         self.judge('e2e/fx/2', head, (2, 'proven', 'issues/01-task.md'), job='e2e-gate')
         self.assertNotIn('Not proven yet', self.cli('fx', '--delivery', '--completion').stdout)
+        # Declining a worker's report leaves what it said of the criteria: only a later judgment replaces it.
+        self.judge('e2e/fx/3', head, (2, 'unproven', 'the log ends early'), job='e2e-gate', declined=True)
+        self.assertIn('the log ends early', self.cli('fx', '--delivery', '--completion', code=1).stderr)
 
     def test_a_criterion_the_owner_withdrew_ends_with_the_run_and_one_nobody_judged_does_not(self):
         self.judged_delivery((1, 'proven', 'issues/01-task.md'), (2, 'dropped', 'ledger U4'),
@@ -2641,36 +2649,57 @@ if {first!r} in sys.argv:
         self.assertIn('criterion 4 is not proven: Given a late wish, then it works. (no reviewer or verifier judged it at ',
                       self.cli('fx', '--delivery', '--completion', code=1).stderr)
 
-    def test_a_criterion_for_the_prs_checks_is_proven_by_their_saved_pass_at_the_reviewed_commit(self):
-        head = self.judged_delivery((1, 'proven', 'issues/01-task.md'), (2, 'proven', 'issues/01-task.md'), (3, 'ci', ''))
+    def test_a_run_ends_only_with_the_prs_checks_saved_as_passed_at_the_reviewed_commit(self):
+        # Rule: `delivered` means the PR's checks passed; that also proves a criterion only they can prove.
+        head = self.judged_delivery((1, 'proven', 'issues/01-task.md'), (2, 'proven', 'issues/01-task.md'), (3, 'ci', ''),
+                                    checks=None)
         waits = "Given the PR, then CI passes. (waits for the pull request's checks)"
         self.assertIn(f'## Not proven yet\n\n- {waits}\n', self.cli('fx', '--delivery').stdout)
-        waiting = f'criterion 3 is not proven: {waits}; once they pass, run next_tickets.py --repo '
+        waiting = f"fx: criterion 3 is not proven: {waits}\nfx: no saved pass of the pull request's checks at {head}: once "
         self.assertIn(waiting, self.cli('fx', '--delivery', '--completion', code=1).stderr)
         url = 'https://github.com/o/r/pull/7'
         for pull, reason in [((head, [('ci-ok', 'pending')], []), 'ci-ok is pending'),
                              ((head, [('ci-ok', 'pass'), ('lint', 'fail')], []), 'lint is fail'),
                              (('0' * 40, [('ci-ok', 'pass')], []), f'is at {"0" * 40}, not the reviewed {head}'),
                              ((head, None, [('unit', 'fail')]), 'unit is fail'),
-                             ((head, None, None), 'has no checks')]:
+                             ((head, None, None, 5), 'reports no checks yet')]:
             with self.subTest(reason=reason), self.checks_stub(url, *pull):
                 self.assertIn(reason, self.cli('fx', '--checks-passed', url, code=1).stderr)
                 self.assertIn(waiting, self.cli('fx', '--delivery', '--completion', code=1).stderr)
+        # A repository without checks, or a change none of them runs for, has nothing to wait for and proves nothing.
+        for pull in ((head, None, None), (head, [('ci-ok', 'skipping')], [])):
+            with self.subTest(pull=pull), self.checks_stub(url, *pull):
+                self.cli('fx', '--checks-passed', url)
+                self.assertEqual(self.cli('fx', '--delivery', '--completion', code=1).stderr,
+                                 'fx: criterion 3 is not proven: Given the PR, then CI passes. (no check of the pull '
+                                 'request ran: have a reviewer or verifier judge it)\n')
         # An optional check may fail; without required ones every check counts.
         with self.checks_stub(url, head, [('ci-ok', 'pass'), ('docs', 'skipping')], [('optional', 'fail')]):
             self.cli('fx', '--checks-passed', url)
         self.cli('fx', '--delivery', '--completion')
+        saved = self.root / '.scratch/fx/reports/checks.json'
+        saved.write_text(saved.read_text().replace(head, '0' * 40))  # A pass at an earlier commit settles nothing here.
+        self.assertIn(waiting, self.cli('fx', '--delivery', '--completion', code=1).stderr)
 
-    def checks_stub(self, url, head, required, every):
-        """A `gh` on PATH for one PR at `head`, answering its required checks and all its checks, None for none."""
+    def test_criteria_of_a_card_a_script_cannot_read_are_refused_by_name(self):
+        self.write_ticket('fx/01', 'done')
+        card = self.root / '.scratch/fx/autopilot.md'
+        support.run_card(card, 'fx', criteria=['Given a file, then its title shows.'])
+        card.write_text(card.read_text().replace('Verify (agent): read it', ''))
+        self.assertRegex(self.cli('fx', '--criteria', code=1).stderr, r'^fx: \S+ criterion 1: no `Verify')
+
+    def checks_stub(self, url, head, required, every, seconds=3600):
+        """A `gh` on PATH for one PR at `head`, last changed `seconds` ago, answering its required checks and all its
+        checks, None for none."""
         def answer(rows):
             return None if rows is None else json.dumps([{'name': name, 'bucket': bucket} for name, bucket in rows])
+        changed = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - seconds))
         bin_dir = self.root / 'bin'
         bin_dir.mkdir(exist_ok=True)
         stub = bin_dir / 'gh'
         stub.write_text(f'#!{sys.executable}\nimport sys\nargs = sys.argv[1:]\n'
-                        f'if args == ["pr", "view", {url!r}, "--json", "headRefOid"]:\n'
-                        f'    print({json.dumps({"headRefOid": head})!r})\n    sys.exit()\n'
+                        f'if args == ["pr", "view", {url!r}, "--json", "headRefOid,updatedAt"]:\n'
+                        f'    print({json.dumps({"headRefOid": head, "updatedAt": changed})!r})\n    sys.exit()\n'
                         f'assert args[:3] == ["pr", "checks", {url!r}] and args[-2:] == ["--json", "name,bucket"], args\n'
                         f'said = {answer(required)!r} if "--required" in args else {answer(every)!r}\n'
                         'sys.exit("no " + "required " * ("--required" in args) + "checks reported on the branch") '

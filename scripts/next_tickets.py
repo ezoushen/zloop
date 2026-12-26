@@ -35,6 +35,7 @@ branch merged into main and the target workstream branch. --check detects missin
 edges and cycles between tickets or workstreams. One orchestrator per checkout.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import math
@@ -91,6 +92,7 @@ MAX_LIVE = 8  # Tickets live at once, unless --max-live or MAX_LIVE in the envir
 # Critical path first. TICKET_PRIORITY=spec-a,spec-b names the specs to drain first; default is name order.
 PRIORITY = [s for s in os.environ.get("TICKET_PRIORITY", "").split(",") if s]
 MEASURE_TIMEOUT = 600  # seconds a measurement command may run unless its entry sets timeout_seconds
+NO_CHECKS_AFTER = 120
 
 
 # What makes the board invalid, and the workstreams it bears on; a refused file also names the tickets it may hold.
@@ -357,14 +359,18 @@ def merged(sha):
 
 def delivery_problems(slug, *, local_evidence=None, phase='completion'):
     """What keeps the workstream from its phase, read from this machine alone. A pull request (`publication`) needs the
-    structural checks; a run that ends delivered (`completion`) also needs every criterion of its card settled."""
+    structural checks; a run that ends delivered (`completion`) also needs every criterion of its card settled and, unless
+    it ends locally, its pull request's checks saved as passed."""
     problems = structural_problems(slug, local_evidence=local_evidence)
     if problems or phase == 'publication':
         return problems
-    passed = f'; once they pass, run next_tickets.py --repo {ROOT} {slug} --checks-passed <PR URL>'
+    root, head = ISSUES / slug, (review_front_matter(slug) or {}).get('review_head')
     try:
-        return [f"criterion {number} is not proven: {title} ({why}){passed if why == run_criteria.WAITS else ''}"
-                for number, title, why in unproven_criteria(slug)]
+        problems = [f'criterion {number} is not proven: {title} ({why})' for number, title, why in unproven_criteria(slug)]
+        if local_evidence is None and (root / run_control.CARD_NAME).is_file() and run_criteria.checks(root, head) is None:
+            problems.append(f"no saved pass of the pull request's checks at {head}: once they pass, run "
+                            f'next_tickets.py --repo {ROOT} {slug} --checks-passed <PR URL>')
+        return problems
     except (OSError, ValueError) as error:
         return [str(error)]
 
@@ -378,8 +384,9 @@ def unproven_criteria(slug):
 
 
 def checks_passed(slug, url):
-    """Save that the PR's required checks passed at the reviewed commit, or every check where none is required; exits
-    naming what has not passed."""
+    """Save which of the PR's required checks passed at the reviewed commit, or of all its checks where none is required;
+    exits naming one that is failing or pending. GitHub reports no checks for a moment after a push, as it always does
+    where none runs, so no checks count only once the PR has been still for NO_CHECKS_AFTER seconds."""
     head = (review_front_matter(slug) or {}).get('review_head')
 
     def ask(*args):
@@ -390,15 +397,18 @@ def checks_passed(slug, url):
             sys.exit(f'gh cannot read {url}: {result.stderr.strip()}')
         return json.loads(result.stdout)
 
-    at = ask('view', url, '--json', 'headRefOid')['headRefOid']
-    if at != head:
-        sys.exit(f'{url} is at {at}, not the reviewed {head}')
+    pull = ask('view', url, '--json', 'headRefOid,updatedAt')
+    if pull['headRefOid'] != head:
+        sys.exit(f"{url} is at {pull['headRefOid']}, not the reviewed {head}")
     checks = ask('checks', url, '--required', '--json', 'name,bucket') or ask('checks', url, '--json', 'name,bucket')
-    if not checks:
-        sys.exit(f'{url} has no checks: have a reviewer or verifier judge the criterion instead')
-    if left := [f"{check['name']} is {check['bucket']}" for check in checks if check['bucket'] not in ('pass', 'skipping')]:
+    changed = datetime.datetime.fromisoformat(pull['updatedAt'].replace('Z', '+00:00')).timestamp()
+    if not checks and time.time() - changed < NO_CHECKS_AFTER:
+        sys.exit(f'{url} reports no checks yet: run this again {NO_CHECKS_AFTER} seconds after its last change')
+    if left := [f"{check['name']} is {check['bucket']}" for check in checks or ()
+                if check['bucket'] not in ('pass', 'skipping')]:
         sys.exit(f"{url}: {', '.join(left)}")
-    run_criteria.record_checks(ISSUES / slug, url, head, [check['name'] for check in checks])
+    run_criteria.record_checks(ISSUES / slug, url, head,
+                               [check['name'] for check in checks or () if check['bucket'] == 'pass'])
 
 
 def structural_problems(slug, *, local_evidence=None):
@@ -1613,11 +1623,11 @@ def run(argv):
     actions.add_argument("--board", action="store_true")
     actions.add_argument("--accept", metavar="TICKET")
     actions.add_argument("--can-verify", metavar="TICKET")
-    parser.add_argument('--completion', action='store_true', help='include hosted results at delivery')
+    parser.add_argument('--completion', action='store_true', help="with --delivery: also require every criterion settled and the PR's checks passed")
     parser.add_argument("--local-evidence", help="bind --delivery to this local terminal's branch, SHA and result")
     actions.add_argument("--delivery", action="store_true", help="require done tickets and current review/E2E evidence")
     actions.add_argument("--criteria", action="store_true", help="print the run's numbered criteria and what is still missing for each")
-    actions.add_argument("--checks-passed", metavar="PR_URL", help="save that the PR's required checks passed at the reviewed commit")
+    actions.add_argument("--checks-passed", metavar="PR_URL", help="save which of the PR's checks passed at the reviewed commit; refuses one failing or pending")
     actions.add_argument("--set", nargs="+", metavar=("TICKET", "ASSIGNMENT"))
     actions.add_argument("--blockers", action="store_true", help="print the workstream's failing-gate evidence")
     actions.add_argument("--factory", action="store_true", help="print every workstream's phase, owner, blockers and live workers")
@@ -1686,8 +1696,12 @@ def run(argv):
         checks_passed(args.slug, args.checks_passed)
         return
     if args.criteria:
-        left = {number: why for number, _, why in unproven_criteria(args.slug)}
-        for number, text in enumerate(run_criteria.required(ISSUES / args.slug), 1):
+        try:
+            left = {number: why for number, _, why in unproven_criteria(args.slug)}
+            listed = run_criteria.required(ISSUES / args.slug)
+        except (OSError, ValueError) as error:
+            sys.exit(f'{args.slug}: {error}')
+        for number, text in enumerate(listed, 1):
             print(f"{number}. {run_criteria.title(text)} | Verify ({text.partition(' Verify (')[2]} | "
                   + (f'not proven: {left[number]}' if number in left else 'settled'))
         return

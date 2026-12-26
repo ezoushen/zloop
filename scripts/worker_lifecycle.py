@@ -808,23 +808,29 @@ def check_record(db, saved, data):
 
 
 def check_criteria(db, saved, data):
-    """What a reviewer's or verifier's report says of the run's criteria; None for other jobs and where building saved
-    none. A clean review of the whole range leaves no criterion that nobody judged at its commit."""
+    """What a reviewer's or verifier's report says of the run's criteria; None for other jobs, outside a run, and for a
+    report that judges none where building saved none. A clean review of the whole range leaves no criterion that nobody
+    judged at its commit."""
     root, report = Path(state_path(db)).parent.parent, Path(data.get('report') or '')
-    if saved['job'] not in run_criteria.JUDGES or not run_criteria.saved(root) or not report.is_file():
+    card = root / run_control.CARD_NAME
+    if saved['job'] not in run_criteria.JUDGES or not report.is_file() or not card.is_file():
         return None
+    said = report.read_text(errors='replace')
     try:
-        judged = run_criteria.resolve(report.read_text(errors='replace'), root, saved['worktree'])
+        if not run_criteria.saved(root) and not run_criteria.rows(said):
+            return None
+        run_criteria.save(card)
+        judged = run_criteria.resolve(said, root, saved['worktree'])
         angle = agent_defs.input_value(DEFINITIONS['jobs'][saved['job']],
                                        Path(saved.get('packet') or '').read_text(errors='replace'), 'angle') or ''
-        if report_verdict(report).get('review_status') == 'clean' and re.match(r'(all|sweep)\b', angle):
+        if report_verdict(report).get('review_status') == 'clean' and re.match(r'\W*(all|sweep)\b', angle, re.I):
             known = {**run_criteria.standing(attempts(db), data['head']), **judged}
             left = [f'{number} ({run_criteria.title(text)})'
                     for number, text in enumerate(run_criteria.required(root), 1) if text not in known]
             require(not left, f'a clean review judges every criterion of the run, and no row under '
                               f'`{run_criteria.HEADING}` judges criterion {", ".join(left)}')
     except (OSError, ValueError) as error:
-        raise ValueError(f'{error}; correct the criteria rows in {report} and collect again') from None
+        raise ValueError(f'{error}; correct that and collect {report} again') from None
     return dict(at=time.time_ns(), judged=judged)
 
 

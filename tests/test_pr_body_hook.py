@@ -80,6 +80,12 @@ class PrBodyHook(unittest.TestCase):
         self.body(GOOD + '\n## Not proven yet\n\n- y waits for the checks\n- w\n', path)
         self.assertIsNone(self.run_hook(f'gh pr create --title "fix: x y z" --body-file {path}'))
         self.assertEqual(support.run_cli(support.script('lint_pr_body.py'), str(self.cwd / path)).returncode, 0)
+        # A card nobody can count is named, and the other rules still apply.
+        card = workstream / 'autopilot.md'
+        card.write_text(card.read_text().replace('Verify (agent)', 'Verify (robot)'))
+        self.body(GOOD + '\nSee .scratch/x/report.md\n', path)
+        for reason in ("unknown observer 'robot'", 'private path'):
+            self.assert_denied(f'gh pr create --title "fix: x y z" --body-file {path}', reason)
 
     def test_relative_body_file_resolves_against_the_hook_cwd(self):
         self.body(GOOD + '\nSee .scratch/x/report.md\n', 'bad.md')

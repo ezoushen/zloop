@@ -105,7 +105,7 @@ Record one terminal and evidence in State:
 
 - `delivered`: open PR, required checks pass, current review and E2E, every acceptance criterion proven.
   Missing proof is listed in the PR, never a question or a reason to hold it back. A criterion only the
-  user can settle ends the run `waiting-on-user` with the PR open.
+  user can settle, or no reviewer can judge, ends the run `waiting-on-user` with the PR open.
 - `delivered-local`: evidence and report ready when the repository has no PR host, the card chose
   `delivery: local` or the user ran directly on `main`, and the card permits local delivery.
 - `merged`: GitHub shows the exact PR merged through the [approval path](../../runtime/board/approval-path.md).

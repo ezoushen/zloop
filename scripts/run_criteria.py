@@ -1,11 +1,12 @@
 """What an autopilot run must prove, and what its reviewers and verifiers say of it.
 
-save(card) keeps the card's `## Acceptance criteria` in `reports/criteria.json` when building starts; required(root)
-returns the saved criteria, then those the card gained since, so an edit can add one but never remove one. A criterion's
-number is its place in that list. A review or E2E report judges criteria in JSON rows under `## Criteria`: rows(report)
-reads them and resolve(...) refuses what a script cannot trust, giving each its criterion's text, which later edits
-leave alone. standing(attempts, head) is what the attempts at one commit say, where the last collected wins, and
-unproven(root, attempts, head) names what that leaves unsettled.
+save(card) keeps the card's `## Acceptance criteria` in `reports/criteria.json` when building starts, and adds what the
+card gained since whenever a judgment is collected; required(root) returns the saved criteria, then those not saved yet,
+so an edit can add one but never remove a saved one. A criterion's number is its place in that list. A review or E2E
+report judges criteria in JSON rows under `## Criteria`: rows(report) reads them and resolve(...) refuses what a script
+cannot trust, giving each its criterion's text, which later edits leave alone. standing(attempts, head) is what the
+attempts at one commit say, where the last collected wins, and unproven(root, attempts, head) names what that leaves
+unsettled.
 """
 import json
 from pathlib import Path
@@ -20,6 +21,7 @@ OBSERVERS = ('code', 'agent', 'user')
 # `ci`: only the pull request's checks can prove it. `dropped`: the owner withdrew it.
 RESULTS = ('proven', 'unproven', 'ci', 'dropped')
 WAITS = "waits for the pull request's checks"
+UNCHECKED = 'no check of the pull request ran: have a reviewer or verifier judge it'
 JUDGES = ('diff-review', 'e2e-gate')  # Jobs whose worker did not write what it judges.
 
 
@@ -57,12 +59,12 @@ def saved(root):
 
 
 def save(card):
-    """Keep the card's criteria unless an earlier start of the build did."""
-    found = read(card)
+    """Keep the card's criteria, adding any it gained since an earlier save."""
+    texts = required(card.parent)
     path = card.parent / 'reports/criteria.json'
-    if not path.exists():
+    if texts != saved(card.parent):
         path.parent.mkdir(exist_ok=True)
-        state_files.write_atomic(path, json.dumps(found, indent=1, ensure_ascii=False) + '\n')
+        state_files.write_atomic(path, json.dumps(texts, indent=1, ensure_ascii=False) + '\n')
 
 
 def required(root):
@@ -117,36 +119,39 @@ def resolve(report, root, worktree):
 
 
 def standing(attempts, head):
-    """Each criterion's judgment by the reviewers and verifiers collected at commit `head`; the last wins."""
+    """Each criterion's judgment by the reviewers and verifiers collected at commit `head`; the last wins. A declined
+    report still counts: else declining one that says `unproven` would bring back an older `proven`."""
     collected = [saved['result']['criteria'] for saved in attempts
-                 if saved.get('job') in JUDGES and not saved.get('declined') and saved.get('result', {}).get('criteria')
-                 and saved['result']['status'] == 'completed' and saved['result']['head'] == head]
+                 if saved.get('job') in JUDGES and saved.get('result', {}).get('criteria')
+                 and saved['result']['head'] == head]
     return {text: judgment for record in sorted(collected, key=lambda record: record['at'])
             for text, judgment in record['judged'].items()}
 
 
 def record_checks(root, url, head, names):
-    """Save that the checks `names` of the pull request at `url` passed at commit `head`."""
+    """Save that no check of the pull request at `url` is failing or pending at commit `head` and that `names` passed."""
     record = dict(url=url, head=head, checks=names)
     state_files.write_atomic(root / 'reports/checks.json', json.dumps(record, indent=1) + '\n')
 
 
-def checked(root, head):
+def checks(root, head):
+    """The names record_checks saved for commit `head`; None when it saved nothing there."""
     path = root / 'reports/checks.json'
-    return path.is_file() and json.loads(path.read_text())['head'] == head
+    record = json.loads(path.read_text()) if path.is_file() else None
+    return record['checks'] if record and record['head'] == head else None
 
 
 def unproven(root, attempts, head):
     """Each criterion that nothing settles at commit `head`, as (number, title, why)."""
-    judged, left = standing(attempts, head), []
+    judged, passed, left = standing(attempts, head), checks(root, head), []
     for number, text in enumerate(required(root), 1):
         found = judged.get(text, {'result': None})
         if found['result'] is None:
             why = f'no reviewer or verifier judged it at {head}'
         elif found['result'] == 'unproven':
             why = found['note']
-        elif found['result'] == 'ci' and not checked(root, head):
-            why = WAITS
+        elif found['result'] == 'ci' and not passed:
+            why = WAITS if passed is None else UNCHECKED
         else:
             continue
         left.append((number, title(text), why))

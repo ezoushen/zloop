@@ -87,6 +87,8 @@ needs a reason. Set `e2e_head` to the validated head and `e2e_by` to the attempt
 e2e-gate worker the run_check logs of any check you ran yourself, and retain original execution
 heads for reused checks. Any unresolved failed check makes the aggregate `failed`;
 otherwise missing evidence/access or unresolved requirements make it `incomplete`.
+For an autopilot run, `next_tickets.py --repo <repo> <slug> --criteria` then names each criterion still unproven: have
+a reviewer judge one whose evidence now exists.
 Keep every per-check failure and gap visible. Neither status certifies verification.
 Recheck the target/base and local repair head before finishing; any movement or
 new tracked edits reopens affected review and verification. For a zloop

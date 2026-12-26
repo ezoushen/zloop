@@ -2,6 +2,7 @@
 """A run's criteria: saved when building starts, judged by its reviewers and verifiers, and proven before it ends."""
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ import unittest
 from lifecycle_case import WorkerLifecycleCase
 import support
 import run_criteria
+import worker_lifecycle
 
 LOADS = 'Given a file, when it opens, then its title shows.\n      Verify (code): `run the title test`'
 SAVES = 'Given an edit, when it is saved, then a restart keeps it.\n      Verify (agent): restart and read it'
@@ -133,6 +135,7 @@ class Judged(WorkerLifecycleCase):
         self.assertIn('no row under `## Criteria` judges criterion 2 (Given an edit, when it is saved, then a restart '
                       'keeps it.)', self.report('review/1', good, code=2))
         self.assertIn('judges criterion 2', self.report('review/sweep', good, angle='sweep', code=2))
+        self.assertIn('judges criterion 2', self.report('review/All', good, angle='`All`', code=2))
         # A review that is not clean comes back anyway; so does one that covers a single angle of the range.
         self.report('review/1', good, status='incomplete')
         self.report('review/2', good, angle='security')
@@ -140,14 +143,38 @@ class Judged(WorkerLifecycleCase):
         self.report('review/3', judged(2, 'unproven', note='needs the restart run'))
         self.assertIn('judges criterion 1', self.report('review/4', judged(2, 'ci'), head='head-2', code=2))
 
+    def said(self, attempt):
+        """What collection stored of an attempt's judgments: (criterion, result)."""
+        with sqlite3.connect(self.state) as db:
+            result = worker_lifecycle.get(db, attempt)['result'].get('criteria')
+        db.close()
+        return result and [(run_criteria.title(text), judgment['result']) for text, judgment in result['judged'].items()]
+
     def test_a_run_whose_criteria_were_never_saved_still_collects_its_review(self):
         # A run that was building before criteria were saved may hold some a script cannot read.
+        card, good = self.run / 'autopilot.md', card_text(LOADS)
         (self.run / 'reports/criteria.json').unlink()
-        (self.run / 'autopilot.md').write_text(card_text('Given no check, then nobody knows.'))
+        card.write_text(card_text('Given no check, then nobody knows.'))
         self.report('review/1')
+        self.assertIsNone(self.said('review/1'))
+        # A report that judges them is kept, or refused by the card's own fault.
+        rows = [judged(1, evidence=['reports/title.log'])]
+        self.assertRegex(self.report('review/2', *rows, code=2), r'autopilot\.md criterion 1: no `Verify \(code')
+        card.write_text(good)
+        self.report('review/2', *rows)
+        self.assertEqual(self.said('review/2'), [('Given a file, when it opens, then its title shows.', 'proven')])
+
+    def test_a_criterion_a_review_was_collected_with_stays_owed(self):
+        card = self.run / 'autopilot.md'
+        first = card.read_text()
+        card.write_text(card_text(LOADS, SAVES, 'Given a late wish, then it works.\n      Verify (agent): try it'))
+        self.report('review/1', status='incomplete')
+        card.write_text(first)
+        self.assertEqual(len(run_criteria.required(self.run)), 3)
 
     def test_a_verifier_judges_the_criteria_it_checked(self):
         self.report('e2e/1', judged(2, evidence=['reports/title.log']), job='e2e-gate')
+        self.assertEqual(self.said('e2e/1'), [('Given an edit, when it is saved, then a restart keeps it.', 'proven')])
 
     def test_a_review_outside_an_autopilot_run_has_no_criteria_to_judge(self):
         for name in ('autopilot.md', 'reports/criteria.json'):

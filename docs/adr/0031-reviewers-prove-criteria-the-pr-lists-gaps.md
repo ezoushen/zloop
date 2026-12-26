@@ -3,7 +3,7 @@ supersedes: ADR-0029
 ---
 # Reviewers prove criteria, the PR lists gaps
 
-An autopilot run's acceptance criteria are saved when building starts. A reviewer or verifier who did not write the change says, in a row per criterion, whether evidence it opened proves it. Missing proof never holds back the pull request, whose text lists it; `delivered`, and a merge granted before the pull request existed, need every criterion proven. We chose this because the proof package of [ADR 0029](0029-bind-decisions-and-delivery-to-evidence.md) had to be assembled by hand before execution and was first checked at the pull request: in its first five days none of 40 ended runs had one that passed, and finished runs stopped to ask the user to waive it.
+An autopilot run's acceptance criteria are saved when building starts. A reviewer or verifier who did not write the change says, in a row per criterion, whether evidence it opened proves it. Missing proof never holds back the pull request, whose text lists it; `delivered`, and a merge granted before the pull request existed, need every criterion proven and the pull request's checks passed. We chose this because the proof package of [ADR 0029](0029-bind-decisions-and-delivery-to-evidence.md) had to be assembled by hand before execution and was first checked at the pull request: in its first five days none of 40 ended runs had one that passed, and finished runs stopped to ask the user to waive it.
 
 ## Considered Options
 
@@ -15,6 +15,6 @@ An autopilot run's acceptance criteria are saved when building starts. A reviewe
 
 Scripts check only what a script can: that a criterion saved at the start is still judged, that a named evidence file exists, and that E2E was confirmed by a worker who did not write the change. Whether the evidence shows the outcome is the reviewer's judgment, so a careless reviewer can still pass a criterion. Where no reviewer can be launched, the orchestrator's own check logs count for E2E and no criterion is proven.
 
-A criterion only the pull request's checks can prove waits for them. The script reads their result from GitHub once and saves it, so the stop hook, which rechecks every ended run, stays offline. A run whose user merged the pull request owes no further proof: the user had the list.
+A criterion only the pull request's checks can prove waits for them. The script reads their result from GitHub once and saves it, so the stop hook, which rechecks every ended run, stays offline. A run that ends `merged` owes no further proof: its user had the list, or granted the merge beforehand and every criterion was proven.
 
 ADR 0029's research rule stands unchanged. A Research Pack comes before direction or a cut is committed. An open material question blocks the work that depends on it. Entering the `pr` phase needs current readiness. Missing evidence is recovered only under a recorded owner grant used once.

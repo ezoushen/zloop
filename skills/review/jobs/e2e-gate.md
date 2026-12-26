@@ -69,6 +69,6 @@ evidence remains incomplete; a return is not a pass. Acceptance requires verifie
 passing evidence and artifacts for every applicable step, or an authorized documented
 omission. Record your verdict as `e2e_status` and `e2e_head` in the report's front matter
 before returning: the delivery gate takes the status from it. For an autopilot run, judge each acceptance
-criterion your checks settle, either way, in the [criteria record](../report.md#the-criteria-record), and leave out
-one they cover only in part. Return per-check outcome/reuse,
+criterion your checks settle, either way, in the [criteria record](../report.md#the-criteria-record). One the review
+left `unproven` is `proven` once your checks show what its note says is missing; leave out one they cover only in part. Return per-check outcome/reuse,
 validated head or snapshot, remaining gaps and job state; the orchestrator owns the next recovery action.

@@ -3129,8 +3129,9 @@ console.log(JSON.stringify(settles));
         # tracker's board as on a local one, without asking the tracker.
         self.card(terminal='merged', evidence='PR 1 merged', phase='pr')
         self.assertEqual(self.check(session='host-1'), [])
-        missing_proof = held(f'criterion 1 is not proven: Given x, then y. (no reviewer or verifier judged it at {head})',
-                             'delivered')
+        missing_proof = held(f'criterion 1 is not proven: Given x, then y. (no reviewer or verifier judged it at {head}); '
+                             f"no saved pass of the pull request's checks at {head}: once they pass, run next_tickets.py "
+                             f'--repo {self.repo} run --checks-passed <PR URL>', 'delivered')
         for board in ('https://linear.app/team/project/x', 'local'):
             self.card(terminal='delivered', evidence='PR 1', phase='pr', board=board)
             self.assertEqual(self.check(session='host-1'), missing_proof)

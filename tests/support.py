@@ -394,7 +394,7 @@ def lifecycle_setup(state, env, action, *args):
     return json.loads(output.getvalue())
 
 
-def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed'):
+def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
     lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded."""
     from unittest.mock import patch
@@ -427,4 +427,6 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
         result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'])
     # Collection acknowledges the result receipt; a record that left it would be a yield gap of its own.
     lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
+    if declined:
+        record('declined', reason='the orchestrator disagrees', evidence=['checks.log'])
     return state
