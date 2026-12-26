@@ -157,10 +157,10 @@ class RelayedMessage(fixtures.ExternalAuthorization):
     def test_one_message_authorizes_one_action(self):
         self.ask(autopilot_card, 'confirm', self.card, '--authorize')
         self.assertEqual(self.run_cli(autopilot_card, 'confirm', self.card, '--message', self.relay())[0], 0)
-        self.ask(autopilot_card, 'phase', self.card, 'refine', '--authorize')
+        self.ask(autopilot_card, 'take-over', self.card, '--authorize')
         self.service.receipts = {key: self.clock for key in self.service.receipts}
         before = self.card.read_bytes()
-        self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--message',
+        self.assert_blocked(self.run_cli(autopilot_card, 'take-over', self.card, '--message',
                                          self.root / 'm1.json'), before, 'already')
 
     def test_another_checkout_cannot_spend_the_message_again(self):
@@ -212,21 +212,16 @@ class RelayedMessage(fixtures.ExternalAuthorization):
     def test_a_message_stays_spent_when_the_state_folder_moves(self):
         self.ask(autopilot_card, 'confirm', self.card, '--authorize')
         self.assertEqual(self.run_cli(autopilot_card, 'confirm', self.card, '--message', self.relay())[0], 0)
-        self.ask(autopilot_card, 'phase', self.card, 'refine', '--authorize')
+        self.ask(autopilot_card, 'take-over', self.card, '--authorize')
         self.service.receipts = {key: self.clock for key in self.service.receipts}
         with patch.object(external_authorization, 'spent_folder', return_value=self.root / 'moved'):
-            self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--message',
+            self.assert_blocked(self.run_cli(autopilot_card, 'take-over', self.card, '--message',
                                              self.root / 'm1.json'), self.card.read_bytes(), 'already')
 
-    def test_a_phase_the_card_is_already_in_asks_for_nothing(self):
-        before = self.card.read_bytes()
-        self.assertEqual(self.run_cli(autopilot_card, 'phase', self.card, 'align', '--authorize')[0], 0)
-        self.assertEqual((self.card.read_bytes(), self.service.opened), (before, []))
-
     def test_only_the_cards_latest_request_is_open(self):
-        self.ask(autopilot_card, 'phase', self.card, 'refine', '--authorize')
+        self.ask(autopilot_card, 'take-over', self.card, '--authorize')
         self.ask(autopilot_card, 'confirm', self.card, '--authorize')
-        self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--message', self.relay()),
+        self.assert_blocked(self.run_cli(autopilot_card, 'take-over', self.card, '--message', self.relay()),
                             self.card.read_bytes(), 'later request')
 
     def managed(self):

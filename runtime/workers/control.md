@@ -89,7 +89,7 @@ last changed. A card that names sessions or a T3 conversation is decided only fr
 any other, confirm a fresh run card.
 
 **Relayed.** A message the owner sent counts at every gate, local delivery and the merge grant included, whichever bot
-or tool brings it here. Add `--authorize` to `autopilot_card.py confirm|phase|take-over` or `run_control.py resume`: it
+or tool brings it here. Add `--authorize` to `autopilot_card.py confirm|take-over` or `run_control.py resume`: it
 records one request for the exact action, run, card, revision and target, sends the owner an approval card and ends
 `waiting-on-user`. Then ask the owner. Their answer is either of:
 

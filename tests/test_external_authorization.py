@@ -16,6 +16,7 @@ from unittest.mock import patch
 import support
 import autopilot_card
 import external_authorization
+import pr_safety
 import run_control
 import state_files
 
@@ -74,7 +75,7 @@ class ExternalAuthorization(unittest.TestCase):
     def run_cli(self, module, *args):
         """Run a script's entry point in this process with the fake service as its client."""
         out, err = io.StringIO(), io.StringIO()
-        env = {key: os.environ[key] for key in ('PATH', 'HOME') if key in os.environ}
+        env = {key: os.environ[key] for key in ('PATH', 'HOME', 'XDG_CONFIG_HOME') if key in os.environ}
         with (patch.object(sys, 'argv', [module.__file__, *map(str, args)]), redirect_stdout(out), redirect_stderr(err),
               patch.object(external_authorization, 'client', return_value=self.service),
               patch.dict(os.environ, env, clear=True)):
@@ -158,9 +159,9 @@ class ExternalAuthorization(unittest.TestCase):
         self.confirm()
         self.service.answer = dict(APPROVED)
         before = self.card.read_bytes()
-        self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize'), before,
+        self.assert_blocked(self.run_cli(autopilot_card, 'take-over', self.card, '--authorize'), before,
                             'authorization request 00000000000000000000000000000002')
-        self.assertEqual(self.service.opened[-1][0], self.fields('phase-advance', target='refine'))
+        self.assertEqual(self.service.opened[-1][0], self.fields('take-over'))
         self.assertEqual(self.requests()['00000000000000000000000000000001']['status'], 'pending')
         self.assertEqual(self.service.asked, [])
 
@@ -360,12 +361,7 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertEqual(broken.returncode, 1, broken.stdout)
         self.assertIn('invalid authorization request record', broken.stderr)
 
-    def test_unmanaged_phase_and_take_over_through_authorization(self):
-        self.service.answer = dict(APPROVED)
-        self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize')
-        code, _, err = self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize')
-        self.assertEqual(code, 0, err)
-        self.assertEqual(state_files.state_fields(self.card.read_text())['phase'], 'refine')
+    def test_unmanaged_take_over_through_authorization(self):
         self.service.answer = dict(APPROVED, statement='0000000000000000000000000000000000000000000000000000000000000002')
         args = ('take-over', self.card, '--authorize', '--dispatch-effort', 'high')
         self.run_cli(autopilot_card, *args)
@@ -374,7 +370,7 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertEqual(code, 0, err)
         values = state_files.state_fields(self.card.read_text())
         self.assertEqual(values['dispatch-effort'], 'high')
-        self.assertEqual(values['take-over-item'], 'authorized(00000000000000000000000000000002:0000000000000000000000000000000000000000000000000000000000000002:account-only:human-presence-unproved)')
+        self.assertEqual(values['take-over-item'], 'authorized(00000000000000000000000000000001:0000000000000000000000000000000000000000000000000000000000000002:account-only:human-presence-unproved)')
 
     def adopt(self):
         self.service.answer = dict(APPROVED, statement='0000000000000000000000000000000000000000000000000000000000000003')
@@ -409,19 +405,70 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertNotIn('origin', source)
         self.assertEqual(state_files.state_fields(self.card.read_text())['terminal'], '')
 
-    def test_managed_phase_through_authorization(self):
-        revision = self.adopt()
-        self.service.answer = dict(APPROVED, statement='0000000000000000000000000000000000000000000000000000000000000005')
-        before = self.card.read_bytes()
-        self.assert_blocked(self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize'), before,
-                            'authorization request 00000000000000000000000000000002')
-        self.assertEqual(self.service.opened[-1][0]['revision'], f'rev-{revision:04d}')
-        code, _, err = self.run_cli(autopilot_card, 'phase', self.card, 'refine', '--authorize')
-        self.assertEqual(code, 0, err)
-        self.assertEqual(state_files.state_fields(self.card.read_text())['phase'], 'refine')
-        self.assertEqual(run_control.read(self.card)['events'][-1]['source']['reference'],
-                         'authorized(00000000000000000000000000000002:0000000000000000000000000000000000000000000000000000000000000005:account-only:human-presence-unproved)')
+    def buildable(self):
+        """Give the card what each phase checks besides authority: a ticket, its research, a publish probe."""
+        support.research_fixture(self.card.parent, ['authorized-run/01'])
+        support.ticket_file(self.root, 'authorized-run/01', touches='')
+        self.card.write_text(run_control.fields(self.card.read_text(), {'delivery': 'pr-only', 'publish-probe': 'ok'}))
 
+    def assert_phases_advance(self):
+        """Every phase in turn, with no flag, message, session or service answer behind it."""
+        opened = len(self.service.opened)
+        self.service.failure = AssertionError('a phase advance asked the authorization service')
+        with patch.object(run_control, 'delivery_problem', return_value=None):
+            for value in ('refine', 'dispatch', 'pr'):
+                code, _, err = self.run_cli(autopilot_card, 'phase', self.card, value)
+                self.assertEqual((code, err), (0, ''))
+                self.assertEqual(state_files.state_fields(self.card.read_text())['phase'], value)
+        self.assertEqual(len(self.service.opened), opened)
+
+    def test_a_managed_run_moves_through_its_phases_without_the_owner(self):
+        self.buildable()
+        self.adopt()
+        self.assert_phases_advance()
+        moves = [event for event in run_control.read(self.card)['events'] if event.get('phase')]
+        self.assertEqual([(event['phase'], event['source']) for event in moves],
+                         [(value, {'kind': 'phase'}) for value in ('refine', 'dispatch', 'pr')])
+
+    def test_an_unmanaged_run_moves_through_its_phases_without_the_owner(self):
+        self.buildable()
+        self.service.answer = dict(APPROVED)
+        self.confirm()
+        self.assertEqual(self.confirm()[0], 0)
+        self.assert_phases_advance()
+
+    def test_a_phase_advance_cannot_ask_the_owner(self):
+        before = self.card.read_bytes()
+        for flags in (['--authorize'], ['--message', self.root / 'message.json']):
+            with self.subTest(flags=flags):
+                code, _, err = self.run_cli(autopilot_card, 'phase', self.card, 'refine', *flags)
+                self.assertEqual(code, 2)
+                self.assertIn('a phase needs no authorization', err)
+        self.assertEqual((self.card.read_bytes(), self.service.opened), (before, []))
+
+    def test_confirm_take_over_and_merge_still_refuse_without_proof(self):
+        before = self.card.read_bytes()
+        self.assert_blocked(self.run_cli(autopilot_card, 'confirm', self.card, '--words', WORDS), before, 'confirmation')
+        self.assert_blocked(self.run_cli(autopilot_card, 'take-over', self.card), before, 'take-over')
+        self.buildable()
+        self.card.write_text(run_control.fields(self.card.read_text(), {'confirmed': '2026-01-01 by rule "go"'}))
+        before = self.card.read_bytes()
+        code, _, err = self.run_cli(autopilot_card, 'phase', self.card, 'dispatch')
+        self.assertEqual(code, 1)
+        self.assertIn('was confirmed by rule, not by the user', err)
+        self.assertEqual((self.card.read_bytes(), self.service.opened), (before, []))
+        revision, opened = self.adopt(), len(self.service.opened)
+        before = self.card.read_bytes()
+        target = {'repo': 'a/b', 'base': 'main', 'pr': 12}
+        for merge in ([], ['--merge-pr', '12']):
+            with (self.subTest(merge=merge), patch.object(pr_safety, 'requested_target', return_value=target),
+                  patch.object(pr_safety, 'verify_target', return_value=(target, []))):
+                code, _, err = self.run_cli(run_control, 'resume', self.card, '--expect', revision, '--request-id',
+                                            'resume', '--reason', 'continue', *merge)
+                self.assertEqual(code, 2, err)
+        state = run_control.read(self.card)
+        self.assertEqual((self.card.read_bytes(), state['revision'], state.get('merge_grant')), (before, revision, None))
+        self.assertEqual(len(self.service.opened), opened)
 
 
 if __name__ == '__main__':

@@ -10,6 +10,7 @@ import unittest
 
 from lifecycle_case import WorkerLifecycleCase
 import support
+import run_control
 import run_criteria
 import worker_lifecycle
 
@@ -80,11 +81,12 @@ class Saved(unittest.TestCase):
 
     def test_building_that_was_not_allowed_to_start_saves_no_criteria(self):
         self.card.write_text(card_text(LOADS))
-        refused = support.run_cli(support.script('autopilot_card.py'), 'phase', str(self.card), 'dispatch', '--authorize')
+        run_control.adopt(self.card, 'fixture')
+        run_control.transition(self.card, 'blocked', {'kind': 'host', 'reference': 'fixture'}, 'waiting', 1, 'stop')
+        refused = support.run_cli(support.script('autopilot_card.py'), 'phase', str(self.card), 'dispatch')
         self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('Run is blocked', refused.stderr)
         self.assertFalse(self.saved.exists())
-        self.dispatch(SAVES)
-        self.assertEqual(len(self.listed()), 1)
 
 
 def judged(number, result='proven', **fields):

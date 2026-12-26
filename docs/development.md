@@ -60,6 +60,8 @@ Raise conflicts because only accepted ADRs bind.
   ([ADR 0025](adr/0025-the-user-is-reached-for-context-or-authority.md)).
 - The owner's own message authorizes any gate, whoever relays it, once the gate has checked that their account sent it;
   what they type in T3 or the session counts too ([ADR 0030](adr/0030-the-owners-message-counts-whoever-relays-it.md)).
+- Moving a run to its next phase never asks the owner
+  ([ADR 0032](adr/0032-moving-a-phase-carries-no-authority.md)).
 - Reviewers prove criteria, the PR lists gaps ([ADR 0031](adr/0031-reviewers-prove-criteria-the-pr-lists-gaps.md)).
 
 ## Suite and hooks
@@ -84,8 +86,8 @@ Leave the full suite to pre-push. CI remains authoritative.
 and a minimal PATH that keeps the caller's `git`, `claude` and `node` directories, in
 caller order, ahead of the system paths. When macOS selects `/usr/bin/git`, the runner prepends a private directory
 containing only a `git` symlink to the binary from `xcrun -f git`. For individually executed tests,
-`tests/support.py` supplies temporary zloop state, configuration and Codex home and
-provides fixtures with their own host IDs where needed.
+`tests/support.py` sets an empty configuration folder on import, so no gate under test reaches the user's
+authorization service, and provides temporary zloop state, Codex home and fixtures with their own host IDs where needed.
 
 `--shard K/N` (in `run_all.py` and `run_clean.py`) runs the K-th of N disjoint parts of the scheduled units, balanced by
 test count, so N machines cover the suite once. A run ends with its ten slowest units and their wall seconds.

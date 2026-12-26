@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 from pathlib import Path
 import sys
+import tempfile
 from native_records import assistant_turn, session_record, user_message
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +19,10 @@ HOOKS = ROOT / 'hooks'
 # The word the glossary retires for the host. Besides the glossary, only this file and tests/test_glossary.py spell it,
 # so the repository-wide check can refuse it everywhere else.
 RETIRED_HOST_WORD = 'harness'
+# A test file run on its own inherits the user's environment. An empty configuration for it and every process it starts
+# keeps a gate under test from reaching the user's authorization service.
+CONFIG = tempfile.TemporaryDirectory(prefix='zloop-config-')
+os.environ['XDG_CONFIG_HOME'] = CONFIG.name
 # Scripts import their siblings by module name, as they do when run from scripts/.
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))

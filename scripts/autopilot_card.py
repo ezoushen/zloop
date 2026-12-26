@@ -10,6 +10,8 @@ last change. Elsewhere the proof is the session's own conversation record, passe
 <host>`: the user's message equal to the words, or their typed `autopilot --take-over`, newer than the card's last
 change.
 
+A phase needs no one's approval, so it takes neither `--authorize` nor `--message`.
+
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
@@ -362,22 +364,15 @@ def typed_take_over(text):
     return '--take-over' in (run_control.take_over_flags(text.strip()) or ())
 
 
-def advance(card, value, *, authorize=False, message=None):
+def advance(card, value):
     with state_files.locked(card):
         managed = run_control.read(card)
         if managed is None:
-            original, view = read_view(card, authorize)
-            proposed = phase(card, original, value)
-            if authorize and proposed == original:
-                return  # Nothing to decide, so nothing is asked or spent.
-            if authorize:
-                external_authorization.authorized(card, 'phase-advance', state_files.digest(view),
-                                                  run=card.parent.name, target=value, message=message)
-            state_files.write_atomic(card, proposed)
+            state_files.write_atomic(card, phase(card, card.read_text(), value))
         else:
             proposed = phase(card, managed['card_text'], value)
     if managed is not None:
-        run_control.phase(card, proposed, managed['revision'], authorize=authorize, message=message)
+        run_control.phase(card, proposed, managed['revision'])
     if value in ('dispatch', 'pr'):
         run_criteria.save(card)
 
@@ -418,6 +413,8 @@ def main():
         parser.error('--message is its own proof: leave --confirmed-by out')
     args.authorize = args.authorize or args.message is not None
     if args.authorize:
+        if args.command == 'phase':
+            parser.error('a phase needs no authorization: leave --authorize and --message out')
         args.card = args.card.resolve()
     today = datetime.date.today().isoformat()
     try:
@@ -425,7 +422,7 @@ def main():
         if args.command == 'phase':
             if not args.phase:
                 parser.error(f'phase takes one of {", ".join(PHASES)}')
-            advance(args.card, args.phase, authorize=args.authorize, message=message)
+            advance(args.card, args.phase)
             return
         with state_files.locked(args.card):
             if run_control.read(args.card):

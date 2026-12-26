@@ -1033,7 +1033,7 @@ def timer_source(queue, event_id):
                 wake={'event_id': event_id, 'request': {k: v for k, v in wake['request'].items() if k != 'config'}})
 
 
-def phase(card, text, expected, *, authorize=False, message=None):
+def phase(card, text, expected):
     """Record a validated phase view without changing grants or user control."""
     card = Path(card)
     with state_files.locked(card):
@@ -1050,17 +1050,12 @@ def phase(card, text, expected, *, authorize=False, message=None):
             research(card.parent, phase=target["phase"])
         if target['phase'] == 'pr' and (problem := delivery_problem(card)):
             raise ValueError(problem)
-        source = {'kind': 'phase'}
-        if authorize and text != previous:
-            proof = external_authorization.authorized(card, 'phase-advance', f'rev-{expected:04d}',
-                                                      run=state['run_id'], target=target['phase'], message=message)
-            source['reference'] = external_authorization.source(proof)
         recover(card, state)
         if text == previous:
             return state
         state['card_text'] = text
         state['revision'] += 1
-        state['events'].append(dict(id=uuid.uuid4().hex, actor='host', source=source,
+        state['events'].append(dict(id=uuid.uuid4().hex, actor='host', source={'kind': 'phase'},
                                     previous=before.get('phase'), phase=after.get('phase'), at=time.time()))
         save(card, state, previous)
         return state

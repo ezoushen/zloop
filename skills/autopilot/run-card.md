@@ -12,7 +12,7 @@ in the existing mandate and preserve each required exact-head verdict as a separ
 The file autopilot writes to `.scratch/<slug>/autopilot.md` before it goes hands-off.
 It holds what the run may do and when it ends, so the stop condition survives
 compaction. Use `autopilot_card.py confirm <card> --words "<user words>"` from the
-active session and `autopilot_card.py phase <card> <phase>` for transitions.
+active session and `autopilot_card.py phase <card> <phase>` for transitions, which need no one's approval.
 Record the original words and their source in the ledger. For full cards the
 [human intent gate](../../runtime/workers/control.md#verify-human-intent) verifies
 and records direct human confirmation. Run its intent probe before the full path's interview: with no

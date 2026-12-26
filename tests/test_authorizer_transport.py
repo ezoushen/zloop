@@ -326,6 +326,16 @@ class Gate(ServiceCase):
         """The id of the request the service made last."""
         return list(self.fake.requests)[-1]
 
+    def test_a_test_file_run_on_its_own_never_reaches_the_users_service(self):
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import support; '
+                'done = support.run_cli(support.script("autopilot_card.py"), *sys.argv[2:]); '
+                'print(done.stderr); sys.exit(done.returncode)')
+        alone = subprocess.run([sys.executable, '-B', '-c', code, str(Path(__file__).resolve().parent), 'confirm',
+                                str(self.card), '--words', 'go', '--authorize'], capture_output=True, text=True, timeout=30,
+                               env=dict(os.environ, HOME=str(self.root), XDG_CONFIG_HOME=str(self.home)))
+        self.assertEqual((alone.returncode, self.fake.calls), (2, []), alone.stdout + alone.stderr)
+        self.assertIn('authorization service unavailable', alone.stdout)
+
     def test_approved_decision_advances_once(self):
         fields = self.fields()
         self.blocked('authorization request ')
@@ -372,8 +382,8 @@ class Gate(ServiceCase):
             self.blocked('authorization request ')
             request = self.latest()
             self.fake.approve(request)
-            self.blocked('authorization request ', 'phase', self.card, 'refine', '--authorize')
-            self.assertEqual(self.fake.calls[-1], ('open', dict(self.fields('phase-advance', 'refine'), ttl=3600)))
+            self.blocked('authorization request ', 'take-over', self.card, '--authorize')
+            self.assertEqual(self.fake.calls[-1], ('open', dict(self.fields('take-over'), ttl=3600)))
             self.assertEqual(self.requests()[request]['status'], 'pending')
             self.assertEqual(self.fake.state[request], 'approved')
         with self.subTest(case='card revision changed'):
