@@ -56,6 +56,23 @@ def lint(body, title=None):
     return errors, warnings
 
 
+def unlisted(body, path):
+    """What the text of a run's pull request leaves out of its unproven criteria. A run keeps its text at
+    `.scratch/<slug>/pr.md`; any other file has none."""
+    root = path.resolve().parent
+    if root.parent.name != '.scratch':
+        return []
+    import next_tickets
+    next_tickets.ROOT, next_tickets.ISSUES = root.parent.parent, root.parent
+    heading = next_tickets.run_criteria.UNPROVEN
+    left = len(next_tickets.unproven_criteria(root.name))
+    section = re.search(rf'(?ms)^{heading}[ \t]*$(.*?)(?=^## |\Z)', body)
+    listed = len(re.findall(r'(?m)^[-*] ', section[1])) if section else 0
+    return [] if listed >= left else [
+        f'{left} criteria are not proven and the text lists {listed} under `{heading}`: add the section that '
+        f'`next_tickets.py --repo {root.parent.parent} {root.name} --delivery` prints']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('body', type=Path)
@@ -65,6 +82,7 @@ def main():
     args = parser.parse_args()
     body = args.body.read_text()
     errors, warnings = lint(body, args.title)
+    errors += unlisted(body, args.body)
     if args.published:
         command = ['gh', 'pr', 'view', args.published, '--json', 'body'] + (['--repo', args.repo] if args.repo else [])
         live = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)['body']

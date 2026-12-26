@@ -34,6 +34,7 @@ import journal_store  # noqa: E402
 import native_settings  # noqa: E402
 import outcomes  # noqa: E402
 import run_control  # noqa: E402
+import run_criteria  # noqa: E402
 import source_identity  # noqa: E402
 from state_files import state_fields  # noqa: E402
 
@@ -806,6 +807,27 @@ def check_record(db, saved, data):
         raise ValueError(f'{error}; correct the record in {report} and collect again') from None
 
 
+def check_criteria(db, saved, data):
+    """What a reviewer's or verifier's report says of the run's criteria; None for other jobs and where building saved
+    none. A clean review of the whole range leaves no criterion that nobody judged at its commit."""
+    root, report = Path(state_path(db)).parent.parent, Path(data.get('report') or '')
+    if saved['job'] not in run_criteria.JUDGES or not run_criteria.saved(root) or not report.is_file():
+        return None
+    try:
+        judged = run_criteria.resolve(report.read_text(errors='replace'), root, saved['worktree'])
+        angle = agent_defs.input_value(DEFINITIONS['jobs'][saved['job']],
+                                       Path(saved.get('packet') or '').read_text(errors='replace'), 'angle') or ''
+        if report_verdict(report).get('review_status') == 'clean' and re.match(r'(all|sweep)\b', angle):
+            known = {**run_criteria.standing(attempts(db), data['head']), **judged}
+            left = [f'{number} ({run_criteria.title(text)})'
+                    for number, text in enumerate(run_criteria.required(root), 1) if text not in known]
+            require(not left, f'a clean review judges every criterion of the run, and no row under '
+                              f'`{run_criteria.HEADING}` judges criterion {", ".join(left)}')
+    except (OSError, ValueError) as error:
+        raise ValueError(f'{error}; correct the criteria rows in {report} and collect again') from None
+    return dict(at=time.time_ns(), judged=judged)
+
+
 def read_only_change(saved, now):
     """How a read-only agent's worktree, or another checkout its native record put it in, differs from when it was
     recorded, as (reason, restorable), or None when each is as it was."""
@@ -1125,6 +1147,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             data.setdefault('evidence', []).append(f't3 thread show --json {thread}: {status}; reply: {reply[:120]}')
     if kind == 'result' and data.get('status') == 'completed' and text(data.get('head')):
         findings = check_record(db, get(db, attempt), data)
+        judged = check_criteria(db, get(db, attempt), data)
     if kind == 'startup':
         require('observed' not in data and 'evidence' not in data,
                 'record startup takes native: the absolute worker session record, not observed or evidence')
@@ -1430,6 +1453,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 if data['status'] == 'completed':
                     if not saved.get('check_receipts'):
                         assign_test_claims(saved, Path(state_path(db)).parent.parent / 'autopilot.md')
+                    if judged:
+                        saved['result']['criteria'] = judged
                     if saved.get('dispatch_assignment') and saved['job'] == 'ticket':
                         saved['result'].update(check_receipts=check_receipts.sealed_receipts(data.get('evidence', [])),
                                                checks_collected_ns=time.time_ns())

@@ -63,7 +63,7 @@ Raise conflicts because only accepted ADRs bind.
   ([ADR 0026](adr/0026-the-typed-auto-merge-flag-is-the-merge-grant.md)).
 - A typed take-over proves intent in T3, a session's record elsewhere
   ([ADR 0028](adr/0028-a-persons-typed-take-over-proves-it-in-t3.md)).
-- Require evidence for direction and delivery ([ADR 0029](adr/0029-bind-decisions-and-delivery-to-evidence.md)).
+- Reviewers prove criteria, the PR lists gaps ([ADR 0031](adr/0031-reviewers-prove-criteria-the-pr-lists-gaps.md)).
 
 ## Suite and hooks
 

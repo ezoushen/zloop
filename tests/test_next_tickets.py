@@ -204,8 +204,8 @@ class PerformanceContract(unittest.TestCase):
         # board of 12 tickets costs what one of 3 does. Ready and check: the checkout's layout. Delivery of a live
         # branch: the layout, one branch listing that carries each branch's commit, and the merge base of the reviewed
         # range. Delivery of a finished workstream whose heads only the remote's main holds: the layout, the listing
-        # and one containment query for each recorded head, never one for each main.
-        budget = {'ready': 1, 'check': 1, 'live delivery': 3, 'finished delivery': 4}
+        # and one containment query for each recorded head, never one for each main, and the merge base.
+        budget = {'ready': 1, 'check': 1, 'live delivery': 3, 'finished delivery': 5}
         spent = {}
         for count in (3, 12):
             with tempfile.TemporaryDirectory() as tmp:
@@ -2590,6 +2590,94 @@ if {first!r} in sys.argv:
             support.research_fixture(folder.parent, [folder.parent.name+'/'+p.name[:2] for p in folder.glob('*.md')])
         return [t['ticket'] for t in json.loads(self.cli(slug).stdout)]
 
+    def judged_delivery(self, *rows, card=None, extra=''):
+        """fx, delivered at a head whose reviewer judged the run's three criteria as `rows` say; that head."""
+        self.write_ticket('fx/01', 'done')
+        start = self.commit('start')
+        self.git('checkout', '-b', 'feat/fx')
+        head = self.commit('reviewed work')
+        card = self.root / '.scratch/fx/autopilot.md'
+        support.run_card(card, 'fx', criteria=['Given a file, then its title shows.', 'Given an edit, then it is kept.',
+                                               'Given the PR, then CI passes.'])
+        review, evidence = self.deliver('fx', 'feat/fx', start, head, workers=False)
+        self.judge('review/fx/1', head, *rows, report=evidence)
+        support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=head)
+        return head
+
+    def judge(self, attempt, head, *rows, report='', job='diff-review'):
+        """A collected worker whose report judges criteria: (number, result, evidence or note)."""
+        path = self.root / f".scratch/fx/reports/{attempt.replace('/', '-')}.md"
+        path.write_text(report + '\n## Criteria\n' + ''.join(json.dumps(dict(
+            criterion=number, result=result, **({'evidence': [said]} if result == 'proven' else {'note': said}))) + '\n'
+            for number, result, said in rows))
+        support.collected_attempt(self.root, 'fx', attempt, path, job=job, head=head)
+
+    def test_a_pull_request_opens_with_what_is_unproven_and_the_run_ends_when_nothing_is(self):
+        # Rule: missing proof never stops the PR, which lists it; `delivered` waits until a reviewer or verifier has
+        # judged every criterion proven at the reviewed commit.
+        head = self.judged_delivery((1, 'proven', 'issues/01-task.md'), (2, 'unproven', 'the restart run is missing'),
+                                    (3, 'proven', 'issues/01-task.md'))
+        self.assertEqual(self.cli('fx', '--criteria').stdout,
+                         '1. Given a file, then its title shows. | Verify (agent): read it | settled\n'
+                         '2. Given an edit, then it is kept. | Verify (agent): read it | not proven: the restart run is '
+                         'missing\n3. Given the PR, then CI passes. | Verify (agent): read it | settled\n')
+        opened = self.cli('fx', '--delivery').stdout
+        self.assertIn('## Not proven yet\n\n- Given an edit, then it is kept. (the restart run is missing)\n', opened)
+        self.assertNotIn('title shows', opened)
+        self.assertEqual(self.cli('fx', '--delivery', '--completion', code=1).stderr,
+                         'fx: criterion 2 is not proven: Given an edit, then it is kept. (the restart run is missing)\n')
+        self.judge('e2e/fx/other', '0' * 40, (2, 'proven', 'issues/01-task.md'), job='e2e-gate')
+        self.cli('fx', '--delivery', '--completion', code=1)  # Proof at another commit is not proof of this one.
+        self.judge('e2e/fx/2', head, (2, 'proven', 'issues/01-task.md'), job='e2e-gate')
+        self.assertNotIn('Not proven yet', self.cli('fx', '--delivery', '--completion').stdout)
+
+    def test_a_criterion_the_owner_withdrew_ends_with_the_run_and_one_nobody_judged_does_not(self):
+        self.judged_delivery((1, 'proven', 'issues/01-task.md'), (2, 'dropped', 'ledger U4'),
+                             (3, 'proven', 'issues/01-task.md'))
+        self.cli('fx', '--delivery', '--completion')
+        card = self.root / '.scratch/fx/autopilot.md'
+        card.write_text(card.read_text().replace('## State', '- [ ] Given a late wish, then it works.\n'
+                                                 '      Verify (agent): try it\n\n## State'))
+        self.assertIn('criterion 4 is not proven: Given a late wish, then it works. (no reviewer or verifier judged it at ',
+                      self.cli('fx', '--delivery', '--completion', code=1).stderr)
+
+    def test_a_criterion_for_the_prs_checks_is_proven_by_their_saved_pass_at_the_reviewed_commit(self):
+        head = self.judged_delivery((1, 'proven', 'issues/01-task.md'), (2, 'proven', 'issues/01-task.md'), (3, 'ci', ''))
+        waits = "Given the PR, then CI passes. (waits for the pull request's checks)"
+        self.assertIn(f'## Not proven yet\n\n- {waits}\n', self.cli('fx', '--delivery').stdout)
+        waiting = f'criterion 3 is not proven: {waits}; once they pass, run next_tickets.py --repo '
+        self.assertIn(waiting, self.cli('fx', '--delivery', '--completion', code=1).stderr)
+        url = 'https://github.com/o/r/pull/7'
+        for pull, reason in [((head, [('ci-ok', 'pending')], []), 'ci-ok is pending'),
+                             ((head, [('ci-ok', 'pass'), ('lint', 'fail')], []), 'lint is fail'),
+                             (('0' * 40, [('ci-ok', 'pass')], []), f'is at {"0" * 40}, not the reviewed {head}'),
+                             ((head, None, [('unit', 'fail')]), 'unit is fail'),
+                             ((head, None, None), 'has no checks')]:
+            with self.subTest(reason=reason), self.checks_stub(url, *pull):
+                self.assertIn(reason, self.cli('fx', '--checks-passed', url, code=1).stderr)
+                self.assertIn(waiting, self.cli('fx', '--delivery', '--completion', code=1).stderr)
+        # An optional check may fail; without required ones every check counts.
+        with self.checks_stub(url, head, [('ci-ok', 'pass'), ('docs', 'skipping')], [('optional', 'fail')]):
+            self.cli('fx', '--checks-passed', url)
+        self.cli('fx', '--delivery', '--completion')
+
+    def checks_stub(self, url, head, required, every):
+        """A `gh` on PATH for one PR at `head`, answering its required checks and all its checks, None for none."""
+        def answer(rows):
+            return None if rows is None else json.dumps([{'name': name, 'bucket': bucket} for name, bucket in rows])
+        bin_dir = self.root / 'bin'
+        bin_dir.mkdir(exist_ok=True)
+        stub = bin_dir / 'gh'
+        stub.write_text(f'#!{sys.executable}\nimport sys\nargs = sys.argv[1:]\n'
+                        f'if args == ["pr", "view", {url!r}, "--json", "headRefOid"]:\n'
+                        f'    print({json.dumps({"headRefOid": head})!r})\n    sys.exit()\n'
+                        f'assert args[:3] == ["pr", "checks", {url!r}] and args[-2:] == ["--json", "name,bucket"], args\n'
+                        f'said = {answer(required)!r} if "--required" in args else {answer(every)!r}\n'
+                        'sys.exit("no " + "required " * ("--required" in args) + "checks reported on the branch") '
+                        'if said is None else print(said)\n')
+        stub.chmod(0o755)
+        return patch.dict(os.environ, {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
+
     def test_delivery_names_the_whole_range_final_review_after_a_delta_recheck(self):
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
@@ -2619,7 +2707,7 @@ if {first!r} in sys.argv:
         profile.write_text('# Crew\n- fxtra: builder\n')
         self.assertIn('.scratch/crew.md', self.cli('fx', '--delivery', code=1).stderr)
         profile.write_text('# Crew\n- fx: builder\n')
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+        self.cli('fx', '--delivery')
 
     def test_delivery_requires_the_dispatch_reports_candidate_adr_section(self):
         # Rule: a workstream delivers only once its dispatch report lists its candidate ADRs.
@@ -2637,7 +2725,7 @@ if {first!r} in sys.argv:
         (self.root / dispatch).write_text('# fx dispatch\n\n## Workers\n\n- review/fx/1\n')
         self.assertIn(f'{dispatch} {expected}', self.cli('fx', '--delivery', code=1).stderr)
         (self.root / dispatch).write_text('# fx dispatch\n\n## Candidate ADRs\n\nNone: nothing outlives the fix.\n')
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+        self.cli('fx', '--delivery')
 
     def test_a_candidate_adr_section_without_candidates_needs_its_reason(self):
         # Rule: a list with no candidate counts only as `None: <reason>`; the reason is the judgement the step asks
@@ -2656,7 +2744,7 @@ if {first!r} in sys.argv:
                      '- None — a one-line fix nobody builds on.'):
             with self.subTest(body=body):
                 self.deliver('fx', 'feat/fx', start, head, adrs=body)
-                self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+                self.cli('fx', '--delivery')
 
     def test_each_candidate_adr_names_the_ledger_row_it_comes_from(self):
         # Rule: a candidate counts only when its line names the ID of a row in the workstream's ledger, the decision it
@@ -2683,7 +2771,7 @@ if {first!r} in sys.argv:
                      '- A2: the sandbox\n\n## Workers\n\n- review/fx/1'):
             with self.subTest(body=body, ledger=True):
                 self.deliver('fx', 'feat/fx', start, head, adrs=body)
-                self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+                self.cli('fx', '--delivery')
         for body, entry in (('- the sandbox decision', 'the sandbox decision'), ('- A9: not a row', 'A9: not a row'),
                             ('- U12: a longer ID than a row', 'U12: a longer ID than a row'),
                             ('- #: the header row', '#: the header row'), ('- ---: a separator', '---: a separator'),
@@ -2704,7 +2792,7 @@ if {first!r} in sys.argv:
         self.assertIn('Setup', refused)
         support.collected_attempt(self.root, 'fx', 'readiness/fx', self.root / '.scratch/fx/reports/spec-review.md',
                                   job='readiness', head=start)
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+        self.cli('fx', '--delivery')
 
     def test_delivery_without_autofix_needs_no_readiness_attempt(self):
         self.write_ticket('fx/01', 'done')
@@ -2712,7 +2800,7 @@ if {first!r} in sys.argv:
         self.git('checkout', '-b', 'feat/fx')
         head = self.commit('reviewed work')
         self.deliver('fx', 'feat/fx', start, head, readiness=False)
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+        self.cli('fx', '--delivery')
 
     def test_delivery_requires_the_named_review_attempt_to_be_a_diff_review(self):
         self.write_ticket('fx/01', 'done')
@@ -2733,20 +2821,23 @@ if {first!r} in sys.argv:
         start = self.commit('start')
         head = self.commit('ticket work on main')
         review, evidence = self.deliver('onmain', 'main', start, head)
-        self.assertIn('verification failed', self.cli('onmain', '--delivery', code=1).stderr)
+        self.cli('onmain', '--delivery')
         assert self.ready_names('later') == ['later/01', 'later/02']
         self.git('branch', 'feat/later', start)
         self.deliver('later', 'main', start, start)
         self.commit('later/01 lands on main')
-        self.assertIn('verification failed', self.cli('onmain', '--delivery', code=1).stderr)
+        self.cli('onmain', '--delivery')
         assert self.ready_names('later') == ['later/01', 'later/02']
         # A report naming no branch, or one that is no branch, records its branch deleted with every reviewed head in
-        # main. Historical ancestry alone cannot release a dependent or prove current delivery.
-        review.write_text(evidence.replace('workstream_branch: main\n', ''))
-        self.assertIn('not an existing branch', self.cli('onmain', '--delivery', code=1).stderr)
-        assert self.ready_names('later') == []
-        review.write_text(evidence.replace('workstream_branch: main', 'workstream_branch: main~1'))
-        self.assertIn('not an existing branch', self.cli('onmain', '--delivery', code=1).stderr)
+        # main. That waives only the branch: every other check still applies, and it releases no dependent.
+        for branch in ('', 'workstream_branch: main~1\n'):
+            gone = evidence.replace('workstream_branch: main\n', branch)
+            review.write_text(gone)
+            self.cli('onmain', '--delivery')
+            assert self.ready_names('later') == []
+            review.write_text(gone.replace('review_by: review/onmain/1', 'review_by: review/onmain/9'))
+            self.assertEqual(self.cli('onmain', '--delivery', code=1).stderr,
+                             'onmain: review_by: review/onmain/9 names no collected worker attempt\n')
         review.write_text(evidence)
         later_review, later_evidence = self.deliver('later', 'main', start, start)
         later_review.write_text(later_evidence.replace('workstream_branch: main', 'workstream_branch: main~1'))
@@ -2861,7 +2952,7 @@ if {first!r} in sys.argv:
         support.collected_attempt(self.root, 'fx', 'review/fx/2', reviewer, job='diff-review', head=head)
         support.collected_attempt(self.root, 'fx', 'e2e/fx/2', verifier, job='e2e-gate', head=head)
         review.write_text(evidence.replace('review/fx/1', 'review/fx/2').replace('e2e/fx/1', 'e2e/fx/2'))
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+        self.cli('fx', '--delivery')
         reviewer.write_text(evidence.replace(f'review_head: {head}', f'review_head: {start}'))
         refused = self.cli('fx', '--delivery', code=1).stderr
         assert refused == f'fx: review_by: review/fx/2 report now says review_head: {start}, not {head}\n', refused
@@ -2878,7 +2969,7 @@ if {first!r} in sys.argv:
         support.collected_attempt(self.root, 'fx', 'review/fx/axis-2', split, job='diff-review', head=head)
         review.write_text(evidence.replace('review_by: review/fx/1', 'review_by: [review/fx/2, review/fx/axis-2]')
                           .replace('e2e/fx/1', 'e2e/fx/2'))
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+        self.cli('fx', '--delivery')
 
     def test_a_review_by_written_as_a_block_list_names_each_attempt_in_it(self):
         self.write_ticket('fx/01', 'done')
@@ -2896,9 +2987,9 @@ if {first!r} in sys.argv:
         angle.write_text(evidence)
         support.collected_attempt(self.root, 'fx', 'review/fx/angle-2', angle, job='diff-review', head=head)
         review.write_text(evidence.replace('review_by: review/fx/1', 'review_by:\n  - review/fx/1\n  - review/fx/angle-2'))
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+        self.cli('fx', '--delivery')
 
-    def test_e2e_the_orchestrator_ran_itself_counts_only_as_passing_checks_at_the_head(self):
+    def test_e2e_the_orchestrator_ran_itself_counts_only_where_no_reviewer_can_be_launched(self):
         self.write_ticket('fx/01', 'done')
         self.commit_gitignore()
         start = self.commit('start')
@@ -2918,18 +3009,36 @@ if {first!r} in sys.argv:
         earlier = check('earlier', 0)
         review, evidence = self.deliver('fx', 'feat/fx', start, head)
         run_by = evidence.replace('e2e_by: e2e/fx/1', f'e2e_by: [{suite}, {lint}]')
-        review.write_text(evidence.replace('e2e_by: e2e/fx/1', f'e2e_by: {lint}'))
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
         review.write_text(run_by)
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
-        review.write_text(run_by.replace(str(lint), str(failing)))
-        assert self.cli('fx', '--delivery', code=1).stderr == f'fx: e2e_by: {failing} exited 4\n'
-        review.write_text(run_by.replace(str(lint), str(earlier)))
-        assert self.cli('fx', '--delivery', code=1).stderr == f'fx: e2e_by: {earlier} ran at {start}, not {head}\n'
-        review.write_text(run_by.replace(str(lint), str(logs / 'missing.log')))
-        refused = self.cli('fx', '--delivery', code=1).stderr
-        missing = logs / 'missing.log'
-        assert refused == f'fx: e2e_by: {missing} names no collected worker attempt or check run\n', refused
+        self.assertEqual(self.cli('fx', '--delivery', code=1).stderr, ''.join(
+            f"fx: e2e_by: {log} is the orchestrator's own run: have an e2e-gate or diff-review worker confirm it at the "
+            'head, and name that attempt\n' for log in (suite, lint)))
+        local = run_by.replace('review_by: review/fx/1', 'review_by: local')
+        review.with_name('review.json').write_text(json.dumps(dict(
+            host='codex', report=str(review), route={'status': 'no_route', 'reason': 'none then'})))
+        with patch.object(nt, 'ROUTED', {'codex': []}), patch.object(nt, 'ROOT', self.root), \
+                patch.object(nt, 'ISSUES', self.root / '.scratch'):
+            for text, refused in ((local, []),
+                                  (local.replace(str(lint), str(failing)), [f'e2e_by: {failing} exited 4']),
+                                  (local.replace(str(lint), str(earlier)), [f'e2e_by: {earlier} ran at {start}, not {head}']),
+                                  (local.replace(str(lint), str(logs / 'missing.log')), [
+                                      f'e2e_by: {logs / "missing.log"} names no collected worker attempt or check run'])):
+                review.write_text(text)
+                self.assertEqual(nt.structural_problems('fx'), refused)
+
+    def test_e2e_counts_only_from_a_worker_that_did_not_write_the_change(self):
+        self.write_ticket('fx/01', 'done')
+        start = self.commit('start')
+        self.git('switch', '-q', '-c', 'feat/fx')
+        head = self.commit('reviewed work')
+        review, evidence = self.deliver('fx', 'feat/fx', start, head)
+        self.cli('fx', '--delivery')
+        for job, refused in (('ticket', 'fx: e2e_by: fx/ticket is a ticket attempt: name an e2e-gate or diff-review one\n'),
+                             ('diff-review', '')):
+            support.collected_attempt(self.root, 'fx', f'fx/{job}', review, job=job, head=head)
+            review.write_text(evidence.replace('e2e/fx/1', f'fx/{job}'))
+            self.assertEqual(self.cli('fx', '--delivery', code=bool(refused)).stderr, refused)
+            review.write_text(evidence)
 
     def test_delivery_names_the_tickets_that_are_not_done(self):
         # Rule: with current review and E2E evidence, an unfinished ticket alone fails the gate, and it is named.
@@ -2944,9 +3053,11 @@ if {first!r} in sys.argv:
         refused = self.cli('fx', '--delivery', code=1).stderr
         self.assertIn('fx: tickets not done: fx/02 (implementing), fx/03 (blocked)\n',refused)
 
-    def test_delivery_requires_live_proof_even_after_branch_deletion(self):
+    def test_a_workstream_merged_with_its_branch_deleted_is_delivered_but_not_locally(self):
         self.merged_on_remote('fx')
-        self.assertIn('not an existing branch', self.cli('fx', '--delivery', code=1).stderr)
+        self.git('fetch', '-q', 'origin')
+        self.cli('fx', '--delivery', '--completion')
+        self.assertIn('not an existing branch', self.cli('fx', '--delivery', '--local-evidence', 'x', code=1).stderr)
 
     def test_delivery_without_a_slug_includes_workstreams_with_only_refused_files(self):
         path = self.root.resolve() / '.scratch/broken/issues/01-bad.md'
@@ -2967,7 +3078,7 @@ if {first!r} in sys.argv:
         head = self.commit('reviewed work')
         self.git('switch', '-q', 'main')
         self.deliver('fx', 'feat/fx', start, head)
-        self.assertIn('verification failed for publication', self.cli('fx', '--delivery', code=1).stderr)
+        self.cli('fx', '--delivery')
         refused = self.cli('broken', '--delivery', code=1).stderr
         assert refused.startswith('broken: it cannot be checked: '), refused
         assert 'status done with no acceptance' in self.cli('other', '--delivery', code=1).stderr

@@ -338,6 +338,10 @@ DRAFT = """# run — autopilot run card
 Ship it. The user wrote:
 session: theirs, quoted, not this card's
 
+## Acceptance criteria
+- [ ] Given x, then y.
+      Verify (agent): read it
+
 ## State
 confirmed: no
 session: <each host session ID this shell exports, comma-separated; `confirm` and `take-over` rewrite it>

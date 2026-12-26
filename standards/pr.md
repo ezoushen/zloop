@@ -137,6 +137,7 @@ The linter checks:
 - private paths and links;
 - internal identifiers;
 - the title;
+- that an autopilot run's text lists each criterion nobody has proven under `## Not proven yet`;
 - that the live body equals the file.
 
 Fix every error. Fix each warning, or say why it stays. Then check the judgment
@@ -148,13 +149,6 @@ rules the script can't:
 - Out items trace to decisions;
 - merge risk and rollback are stated;
 - the Summary answers the four questions.
-
-Show the verification verdict, full head, gap IDs, HTML SHA-256 and availability.
-Include only the returned reviewer link. For separately authorized sharing,
-the host supplies `ZLOOP_REVIEWER_URL` and `ZLOOP_REVIEWER_SHA256` for the
-approved snapshot. Probe as the intended reviewer. Require a direct HTTPS
-response with identical bytes. Otherwise report owner-only access and omit
-private paths. Never upload the report implicitly.
 
 ## Watch the required checks
 

@@ -117,7 +117,8 @@ class RunControl(unittest.TestCase):
                                       '--expect', '1', '--request-id', 'delivery'],
                                      capture_output=True, text=True)
                 if reason:
-                    self.assertEqual((end.returncode, end.stderr.strip()), (2, reason))
+                    self.assertEqual(end.returncode, 2)
+                    self.assertIn(reason, end.stderr)
                     self.assertEqual((card.read_bytes(), record.read_bytes()), before)
                 else:
                     self.assertEqual(end.returncode, 0, end.stderr)

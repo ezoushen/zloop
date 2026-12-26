@@ -1726,8 +1726,10 @@ class DeliveryHold(GateRepo):
             self.assertEqual(decision['reason'], f'Stopping now leaves these gaps:\n- {self.gap()}\n')
             self.assertEqual(self.stop(pane='w1:p1', host=host, session=host, active=True)['decision'], 'block')
         self.assertIsNone(self.stop(pane='w1:p1', env={'ZLOOP_YIELD_HOOK': 'off'}))
+        # Its criteria are not its stop's to demand: some only the PR's checks can prove.
+        support.run_card(self.repo / '.scratch/fix/autopilot.md', phase='pr', session='other')
         self.review(delivered=True)
-        self.assertIn('verification failed for completion',self.check(pane='w1:p1')[0])
+        self.assertEqual(self.check(pane='w1:p1'), [])
 
     def test_one_stop_reads_the_checkout_layout_and_the_branch_list_once(self):
         # Rule: one stop is one snapshot, as one board command is: however many of its checks ask, it reads the Git
@@ -1820,9 +1822,7 @@ class DeliveryHold(GateRepo):
         (other / '02-task.md').write_bytes(b'---\nticket: other/02\nstatus: \xff\n---\n')
         self.assertEqual(self.check(pane='w1:p1'), [self.gap()])
         self.review(delivered=True)
-        gaps = self.check(pane='w1:p1')
-        self.assertIn('verification failed',gaps[0])
-        self.assertNotIn('other/',str(gaps))
+        self.assertEqual(self.check(pane='w1:p1'), [])
         own = self.repo / '.scratch/fix/issues/02-task.md'
         own.write_text('---\nticket: fix/two\nstatus: done\nblocked_by: []\ntouches: []\ndevices: []\n---\n')
         self.assertEqual(self.check(pane='w1:p1'), [self.held(
@@ -1851,9 +1851,9 @@ class DeliveryHold(GateRepo):
         config = self.repo / '.zloop/executors.json'
         config.parent.mkdir()
         config.write_text(json.dumps(NO_CODEX_REVIEWER))
-        self.assertIn('verification failed',self.check(pane='w1:p1',env=env)[0])
+        self.assertEqual(self.check(pane='w1:p1', env=env), [])
         delivery = support.run_cli(TICKETS, '--repo', str(self.repo), 'fix', '--delivery', env=self.env(None, **env))
-        self.assertIn('verification failed',delivery.stderr)
+        self.assertEqual(delivery.returncode, 0, delivery.stderr)
 
     def test_delivery_takes_no_route_from_the_router_exit_status_not_its_wording(self):
         old = "Model 'm': No configured route from 'codex' to model runtimes ['pi'] in this environment"
@@ -1869,10 +1869,8 @@ class DeliveryHold(GateRepo):
                 delivery = subprocess.run([sys.executable, '-B', str(plugin / 'scripts/next_tickets.py'), '--repo',
                                            str(self.repo), 'fix', '--delivery'], capture_output=True, text=True,
                                           env=self.env(None))
-                self.assertEqual(delivery.returncode, 1, delivery.stdout + delivery.stderr)
-                if counts:
-                    self.assertIn('verification failed',delivery.stderr)
-                else:
+                self.assertEqual(delivery.returncode, 0 if counts else 1, delivery.stdout + delivery.stderr)
+                if not counts:
                     self.assertIn(f'review_by: local cannot be judged, the router failed: {refusal}',
                                   delivery.stdout + delivery.stderr)
                 self.assertIn('agent_models.py', (root / 'stub.log').read_text())
@@ -2627,58 +2625,6 @@ class AutopilotCardHold(GateRepo):
         support.run_card(stray, 'other', phase='refine', session='01a27e39')
         self.assertEqual(self.check(cwd=scratch, session='01a27e39'), [self.gap(path)])
 
-    def test_tracker_access_holds_during_interrupted_projection(self):
-        control = support.load_script('run_control.py')
-        path = self.card(phase='pr', board='https://tracker.example/project')
-        state = control.adopt(path, 'confirmed run')
-        original = state['card_text']
-        paused = control.fields(original, {'terminal': 'blocked', 'evidence': 'waiting'})
-        invalid = 'report-access: other\n'
-        for terminal in ('', 'delivered'):
-            base = control.fields(original, {'terminal': terminal, 'evidence': 'PR 1' if terminal else ''})
-            for authority in ('report-access: remote\n', invalid,
-                              'delivery: other\n' + invalid, invalid + 'delivery: other\n',
-                              'confirmed-by: other\n' + invalid, invalid + 'confirmed-by: other\n'):
-                text = base + authority
-                for previous in (None, paused, original, control.fields(paused, {'session': 'host-2'})):
-                    with self.subTest(terminal=terminal, authority=authority, previous=previous):
-                        record = dict(state, card_text=text)
-                        if previous is None:
-                            path.unlink(missing_ok=True)
-                        else:
-                            path.write_text(previous)
-                            record['pending_view'] = control.digest(previous)
-                        control.write_control(path, record)
-                        if invalid in authority:
-                            with self.assertRaises(control.state_files.InvalidReportAccess):
-                                control.read(path)
-                        stops = [self.stop(session='host-1') for _ in range(4)]
-                        self.assertIsNone(self.stop(session='host-2'))
-                        self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 4)
-                        if invalid in authority:
-                            self.assertIn('report-access', stops[-1]['reason'])
-
-    def test_tracker_access_holds_every_stop_for_the_owner(self):
-        control = support.load_script('run_control.py')
-        for managed in (False, True):
-            path = self.card(phase='pr', board='https://tracker.example/project')
-            if managed:
-                state = control.adopt(path, 'confirmed run')
-            original = path.read_text()
-            for terminal in ('', 'delivered'):
-                base = control.fields(original, {'terminal': terminal, 'evidence': 'PR 1' if terminal else ''})
-                for entries in [('remote',), ('remote', 'local'), ('local', 'remote'), ('other',)]:
-                    with self.subTest(managed=managed, terminal=terminal, entries=entries):
-                        text = base + ''.join(f'report-access: {entry}\n' for entry in entries)
-                        path.write_text(text)
-                        if managed:
-                            control.write_control(path, dict(state, card_text=text))
-                        stops = [self.stop(session='host-1') for _ in range(4)]
-                        self.assertIsNone(self.stop(session='host-2'))
-                        self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 4)
-                        if entries != ('remote',):
-                            self.assertIn('report-access', stops[-1]['reason'])
-
     def test_an_owned_legacy_run_holds_every_stop_until_it_records_an_end(self):
         # Rule: an owned run with no recorded end holds every stop, past the bound on other gaps, on every host that
         # speaks the Stop protocol; recording an end with evidence releases it.
@@ -3179,10 +3125,15 @@ console.log(JSON.stringify(settles));
         support.collected_attempt(self.repo, 'run', 'e2e/run/1', review, job='e2e-gate', head=head)
         (self.repo / '.scratch/crew.md').write_text('# Crew\n- run: builder\n')
         (self.repo / '.scratch/run/reports/dispatch.md').write_text('## Candidate ADRs\n\nNone: a fixture run.\n')
+        # The owner's merge settles what the PR listed as unproven; a run that ends `delivered` must prove it, on a
+        # tracker's board as on a local one, without asking the tracker.
         self.card(terminal='merged', evidence='PR 1 merged', phase='pr')
-        missing_proof = held(f'verification failed for completion at {head}: '
-                             'Restore verification inputs and recheck research')
-        self.assertEqual(self.check(session='host-1'), missing_proof)
+        self.assertEqual(self.check(session='host-1'), [])
+        missing_proof = held(f'criterion 1 is not proven: Given x, then y. (no reviewer or verifier judged it at {head})',
+                             'delivered')
+        for board in ('https://linear.app/team/project/x', 'local'):
+            self.card(terminal='delivered', evidence='PR 1', phase='pr', board=board)
+            self.assertEqual(self.check(session='host-1'), missing_proof)
         # Another workstream's problem is not this session's to fix, so it holds nothing here; this
         # workstream's own does.
         other = self.repo / '.scratch/other/issues'
@@ -3205,7 +3156,7 @@ console.log(JSON.stringify(settles));
         self.assertEqual(self.check(session='host-1'), missing_proof)
         # One it waits on that no file there holds is still missing.
         ours.write_text(accepted.replace('run/01', 'run/02').replace('blocked_by: []', 'blocked_by: [other/99]'))
-        self.assertEqual(self.check(session='host-1'), held('run/02: blocked_by other/99 does not exist'))
+        self.assertEqual(self.check(session='host-1'), held('run/02: blocked_by other/99 does not exist', 'delivered'))
         ours.unlink()
         # A cycle between this workstream and another is its own.
         ours = issues / '02-task.md'
@@ -3237,9 +3188,12 @@ console.log(JSON.stringify(settles));
         ticket.write_text(accepted.replace(f"accepted: {'a' * 40}\naccepted_report: {'b' * 64}\n", ''))
         self.assertEqual(self.check(session='host-1'), held(
             'run/01: status done with no acceptance; accept it with --accept run/01, or --accept run/01 --delivered-by'
-            ' <url> for a merged PR or successful CI run'))
+            ' <url> for a merged PR or successful CI run', 'delivered'))
         ticket.write_text(accepted)
+        # Deleting its branch after the merge changes nothing while main holds its reviewed and E2E heads.
         review.write_text(evidence.replace('workstream_branch: main', 'workstream_branch: feat/run'))
+        self.assertEqual(self.check(session='host-1'), missing_proof)
+        subprocess.run([*git, 'reset', '-q', '--hard', start], check=True)
         self.assertIn('not an existing branch', self.check(session='host-1')[0])
 
     def test_a_ticket_file_that_is_not_text_is_named_not_taken_for_no_tickets(self):

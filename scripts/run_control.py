@@ -90,15 +90,6 @@ def fields(text, updates):
 
 def canonical(card):
     """Read validated canonical data without treating a diverged view as authoritative."""
-    return _canonical(card, diagnostic=False)[0]
-
-
-def diagnostic_fields(card):
-    """Recover attribution only. Invalid access must still reject every control operation."""
-    return _canonical(card, diagnostic=True)[1]
-
-
-def _canonical(card, *, diagnostic):
     state = json.loads(location(card).read_text())
     if (not isinstance(state, dict) or state.get('schema') != 1 or not isinstance(state.get('events'), list)
             or not state['events'] or not all(isinstance(event, dict) for event in state['events'])
@@ -106,21 +97,13 @@ def _canonical(card, *, diagnostic):
             or type(state.get('allow_resume')) is not bool or not isinstance(state.get('run_id'), str)
             or type(state.get('created_at')) not in (int, float) or not math.isfinite(state['created_at'])):
         raise ValueError('Unreadable managed control record; reconcile it before continuing')
-    text = state.get('card_text')
-    if not isinstance(text, str):
-        raise ValueError('Unreadable canonical card view')
-    try:
-        fields = state_files.state_fields(text)
-    except state_files.InvalidReportAccess:
-        if not diagnostic:
-            raise
-        fields = state_files.state_fields(text, validate_authority=False)
-    if fields.get('control') != state['run_id']:
+    if (not isinstance(state.get('card_text'), str)
+            or state_files.state_fields(state['card_text']).get('control') != state['run_id']):
         raise ValueError('Unreadable canonical card view')
     if 'pending_view' in state and (not isinstance(state['pending_view'], str)
                                    or not re.fullmatch(r'[0-9a-f]{64}', state['pending_view'])):
         raise ValueError('Unreadable pending card projection')
-    return state, fields
+    return state
 
 
 def observed(card, *, errors='strict'):
@@ -311,6 +294,11 @@ def verify_handoff(card):
     return dict(ok=not any(result.values()), **result)
 
 
+def owed_phase(terminal):
+    """The delivery phase a run that ends as `terminal` must meet. A merge settles what its PR listed as unproven."""
+    return 'publication' if terminal == 'merged' else 'completion'
+
+
 def local_delivery_problem(card, values, terminal, evidence):
     """Recheck every delivery, including legacy projections without a route probe."""
     if terminal == 'delivered-local' and values.get('delivery') == 'pr-only':
@@ -318,7 +306,8 @@ def local_delivery_problem(card, values, terminal, evidence):
     if problem := state_files.local_problem(card, values, terminal):
         return problem
     if terminal in ENDED:
-        return delivery_problem(card, evidence if terminal == 'delivered-local' else None, completion=True)
+        return delivery_problem(card, evidence if terminal == 'delivered-local' else None,
+                                completion=owed_phase(terminal) == 'completion')
 
 
 def delivery_problem(card, evidence=None, *, completion=False):
@@ -329,9 +318,11 @@ def delivery_problem(card, evidence=None, *, completion=False):
     if evidence is not None:
         args.append('--local-evidence=' + evidence)
     try:
-        subprocess.run(args, check=True, capture_output=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return ('local delivery verification failed, check --local-evidence' if evidence is not None else 'delivery verification failed')
+        subprocess.run(args, check=True, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        failed = ('local delivery verification failed, check --local-evidence' if evidence is not None
+                  else 'delivery verification failed')
+        return f"{failed}: {'; '.join((getattr(error, 'stderr', None) or str(error)).splitlines())}"
 
 
 def adopt(card, reference, allow_resume=False):
@@ -953,6 +944,11 @@ def merge(card, expected, pr, head, method):
             raise human_intent.WaitingOnUser('the verified merge grant was already consumed')
         grant = require_grant(card, state, values)
         target = pr_safety.merge_target(pr, head, method, grant)
+        if grant['pr'] is None:  # Given before the PR existed: its user never saw the PR's list of what is unproven.
+            if problem := delivery_problem(card, completion=True):
+                raise ValueError(problem)
+            if head != review_fields(card.parent).get('review_head'):
+                raise ValueError(f'PR head {head} is not the reviewed head; review and prove it before merging')
         pr_safety.require_passing(target)
         recover(card, state)
         submission = dict(target, authorization=grant['authorization'], outcome='pending')

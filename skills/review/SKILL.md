@@ -9,8 +9,6 @@ argument-hint: "[walkthrough] <branch|PR-number|PR-URL> [--effort low|medium|hig
 
 First read: the runtime bootstrap (`../../bootstrap.md`), the host session part.
 
-Record independent judgments first. Refresh [verification](../verification/SKILL.md) at the integrated head after review and E2E. Inspect gaps before reporting coverage.
-
 A first argument `walkthrough` selects the [walkthrough procedure](walkthrough.md)
 and is not forwarded: explain and discuss the remaining target first, then continue into
 review only when the user asks. A branch named `walkthrough` is given as `refs/heads/walkthrough`.

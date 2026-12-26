@@ -81,6 +81,9 @@ timer: <resume time and the timer's handle, while `paused-allowance` waits on on
 resume: `autopilot --take-over` after <what the user must do>
 ```
 
+Entering dispatch saves the acceptance criteria. One added later joins them; a saved one stays owed until a
+reviewer records where the user [withdrew it](../review/report.md#the-criteria-record).
+
 `confirmed-by:` and `delivery:` are optional State fields. Write each at most once.
 `delivery:` is `pr-only` or `local`. A run chooses `delivery: local` in the draft, before confirmation, to deliver
 locally in a repository that has remotes; without the field, only a repository with no remotes takes the local route.

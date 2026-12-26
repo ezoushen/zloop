@@ -42,7 +42,8 @@ Reuse valid check evidence; otherwise execute the missing check, without forcing
 a rebuild of unchanged inputs merely to avoid a cache hit.
 
 For each check, return expected versus observed activity, invalid-run conditions,
-and what the evidence proves. Report an uncovered required outcome to the
+and what the evidence proves. For run_check logs the orchestrator hands you, read the command and its output
+and confirm what they prove without running them again. Report an uncovered required outcome to the
 orchestrator rather than passing the check or silently widening scope.
 For live operations, identify each verified target, execution user, relevant
 configuration and deployed script/artifact revision or checksum. Read back the
@@ -67,5 +68,7 @@ unavailable required resource, or repeated invalid attempt described above. Miss
 evidence remains incomplete; a return is not a pass. Acceptance requires verified
 passing evidence and artifacts for every applicable step, or an authorized documented
 omission. Record your verdict as `e2e_status` and `e2e_head` in the report's front matter
-before returning: the delivery gate takes the status from it. Return per-check outcome/reuse,
+before returning: the delivery gate takes the status from it. For an autopilot run, judge each acceptance
+criterion your checks settle, either way, in the [criteria record](../report.md#the-criteria-record), and leave out
+one they cover only in part. Return per-check outcome/reuse,
 validated head or snapshot, remaining gaps and job state; the orchestrator owns the next recovery action.
