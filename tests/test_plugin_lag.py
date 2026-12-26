@@ -78,6 +78,21 @@ class PluginLag(unittest.TestCase):
                                'plugin root in another repository': [], 'session outside any repository': [],
                                'plugin root not a checkout': []})
 
+    def test_an_antigravity_session_is_judged_by_the_directory_its_hook_input_names(self):
+        # Rule: Antigravity runs the hook in the plugin's folder, so only the input says where the session works,
+        # and it leaves out an empty field: a session without a directory still gets its host line.
+        elsewhere = self.base / 'elsewhere'
+        elsewhere.mkdir()
+        got = []
+        for payload in ({'cwd': str(self.worktree)}, {'cwd': str(elsewhere)}, {}):
+            ran = subprocess.run([sys.executable, '-B', str(self.plugin / 'hooks/session_start.py'), 'antigravity'],
+                                 cwd=self.plugin, input=json.dumps(payload), capture_output=True, text=True,
+                                 timeout=30, env=support.without_host_sessions(dict(os.environ, HERDR_ENV='0')))
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            [step] = json.loads(ran.stdout)['injectSteps']
+            got.append(step['systemMessage']['systemMessage'].splitlines()[1:])
+        self.assertEqual(got, [[f'zloop plugin lag: {self.lag()}'], [], []])
+
     def test_a_lagging_plugin_root_is_judged_with_four_git_calls(self):
         # Rule: the plugin root's common directory and branch are one rev-parse and both short names one for-each-ref;
         # with the working repository's common directory and the count of commits behind, a lag costs four git calls.

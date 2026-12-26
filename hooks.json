@@ -1,0 +1,11 @@
+{
+  "zloop": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 hooks/session_start.py antigravity",
+        "timeout": 5
+      }
+    ]
+  }
+}

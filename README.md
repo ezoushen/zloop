@@ -106,7 +106,8 @@ You can invoke all 19 skills directly. For the last seven, from `diagnose` throu
 | `bootstrap.md` | Session rules every host reads first, with the triggers table for rules that fire outside their owner |
 | `agents/` | The builder, reviewer, verifier and researcher agents; Claude loads them natively |
 | `standards/` | What good looks like: engineering judgment, test-first development, module design, PR descriptions, code comments, documentation and the remediation kinds |
-| `hosts/claude/`, `hosts/codex/`, `hosts/pi/`, `hosts/opencode/` | Each host's session part and worker part; OpenCode covers model settings and the yield gate's plugin |
+| `hosts/claude/`, `hosts/codex/`, `hosts/pi/`, `hosts/opencode/`, `hosts/antigravity/` | Each host's session part and worker part; OpenCode covers model settings and the yield gate's plugin; Antigravity launches no workers |
+| `hooks.json` | The hook Antigravity runs: it reads this file only at the plugin root. Claude reads `hooks/hooks.json` |
 | `hosts/herdr.md`, `hosts/executors/` | Herdr guidance and native sub-agent executor |
 | `runtime/interview/`, `board/`, `workers/`, `checks/`, `routing/`, `resources/`, `decisions/`, `config/`, `ask/`, `domain/` | Shared docs commands and agents read, each small enough for one read: the interview (authority, question filter, ledger record) and board procedures no command owns, then worker, check, routing, resource and decision rules; `config/` holds the configuration format; `ask/` how to ask the user and re-pitch what lost them; `domain/` the glossary and ADR rules |
 | `scripts/`, `hooks/`, `schemas/` | Scheduler, resolution, checks and hooks; configuration and decision contracts |
@@ -132,7 +133,7 @@ executor, agent, job, kind, standard, runtime module or command, follow
 
 ## Install and develop
 
-- [Installation](docs/installation.md): requirements and the Claude, Codex, Pi and OpenCode setups.
+- [Installation](docs/installation.md): requirements and the Claude, Codex, Pi, OpenCode and Antigravity setups.
 - [Configuring workers](docs/configuration.md): executors, models, pools, routers and decisions.
 - [Development](docs/development.md): the binding decisions, the suite, Git hooks, native checks and rehearsals.
 - [Tools](docs/tools.md): the usage and spend reports and the local Markdown board's scheduler.

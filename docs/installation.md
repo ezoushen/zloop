@@ -152,6 +152,20 @@ Planning/review can run without delegation where the shared procedure allows it;
 dispatch requires the installed `subagent` tool (pi-subagents). See the
 [Pi session part](../hosts/pi/session.md).
 
+## Antigravity
+
+Antigravity gets the shared skills and the host line, and launches no workers
+([workers](../hosts/antigravity/workers.md)). Link the repository root:
+
+```sh
+ln -s /absolute/path/to/zloop ~/.gemini/config/plugins/zloop
+agy plugin list
+```
+
+The list should show zloop with 19 skills and 1 hook. There is no hook trust step: the hook runs in the next new
+session. `agy plugin validate` exits 1 and names the four files in `agents/`, which are Claude's and which Antigravity
+skips, and warns about `hooks/hooks.json`, which is Claude's too. Neither affects the skills or the hook.
+
 ## Runtime references
 
 [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins),

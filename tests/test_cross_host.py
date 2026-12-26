@@ -411,7 +411,7 @@ class PiAdapterProbe(unittest.TestCase):
 
 
 class NativeHosts(unittest.TestCase):
-    """Installed Claude, Codex, Pi and OpenCode package readers, without model calls."""
+    """Installed Claude, Codex, Pi, OpenCode and Antigravity package readers, without model calls."""
 
     @unittest.skipUnless(os.environ.get('ZLOOP_NATIVE') == '1', 'set ZLOOP_NATIVE=1 to check installed CLIs')
     def test_claude_and_codex_read_the_package(self):
@@ -475,6 +475,17 @@ class NativeHosts(unittest.TestCase):
                 server.wait()
             server.stdin.close()
             server.stdout.close()
+
+    @unittest.skipUnless(os.environ.get('ZLOOP_NATIVE') == '1', 'set ZLOOP_NATIVE=1 to check installed CLIs')
+    def test_antigravity_reads_its_package(self):
+        if not shutil.which('agy'):
+            self.skipTest('the agy CLI is not installed')
+        # Rule: it loads every skill and the root hook, and skips only the agents, whose `tools` are Claude's.
+        report = json.loads(run('agy', 'plugin', 'validate', '--json', str(PLUGIN), ok=False).stdout)
+        found = {kind: count for kind, count in report['components'].items() if count}
+        self.assertEqual(found, {'skills': len(list((PLUGIN / 'skills').glob('*/SKILL.md'))), 'hooks': 1}, report)
+        self.assertEqual({item['file'] for item in report['findings'] if item['severity'] == 'error'},
+                         {f'agents/{path.name}' for path in (PLUGIN / 'agents').glob('*.md')})
 
     @unittest.skipUnless(os.environ.get('ZLOOP_NATIVE') == '1', 'set ZLOOP_NATIVE=1 to check installed CLIs')
     def test_opencode_discovers_skills_and_their_invocation_policy(self):
