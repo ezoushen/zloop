@@ -84,7 +84,7 @@ class PrBodyHook(unittest.TestCase):
         card = workstream / 'autopilot.md'
         card.write_text(card.read_text().replace('Verify (agent)', 'Verify (robot)'))
         self.body(GOOD + '\nSee .scratch/x/report.md\n', path)
-        for reason in ("unknown observer 'robot'", 'private path'):
+        for reason in ("autopilot.md criterion 1: unknown observer 'robot'", 'private path'):
             self.assert_denied(f'gh pr create --title "fix: x y z" --body-file {path}', reason)
 
     def test_relative_body_file_resolves_against_the_hook_cwd(self):

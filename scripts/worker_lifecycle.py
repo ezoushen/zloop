@@ -813,14 +813,13 @@ def check_criteria(db, saved, data):
     judged at its commit."""
     root, report = Path(state_path(db)).parent.parent, Path(data.get('report') or '')
     card = root / run_control.CARD_NAME
-    if saved['job'] not in run_criteria.JUDGES or not report.is_file():
+    owed = run_criteria.saved(root)
+    if saved['job'] not in run_criteria.JUDGES or not report.is_file() or not (owed or card.is_file()):
         return None
-    said = report.read_text(errors='replace')
     try:
-        rows = run_criteria.rows(said)
-        if not run_criteria.saved(root) and not (rows and card.is_file()):
+        rows = run_criteria.rows(report.read_text(errors='replace'))
+        if not owed and not rows:
             return None
-        run_criteria.save(card)
         judged = run_criteria.resolve(rows, root, saved['worktree'])
         verdict = report_verdict(report)
         commit = verdict.get(run_criteria.JUDGES[saved['job']], data['head'])
@@ -833,6 +832,7 @@ def check_criteria(db, saved, data):
                     for number, text in enumerate(run_criteria.required(root), 1) if text not in known]
             require(not left, f'a clean review judges every criterion of the run, and no row under '
                               f'`{run_criteria.HEADING}` judges criterion {", ".join(left)}')
+        run_criteria.save(card)
     except (OSError, ValueError) as error:
         raise ValueError(f'{error}; correct that and collect {report} again') from None
     return dict(at=time.time_ns(), judged=judged)

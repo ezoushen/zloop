@@ -405,6 +405,7 @@ def checks_passed(slug, url):
         sys.exit(f'{url} reports no checks yet: run this again {NO_CHECKS_AFTER} seconds after its last change')
     if left := [f"{check['name']} is {check['bucket']}" for check in checks or ()
                 if check['bucket'] not in ('pass', 'skipping')]:
+        (ISSUES / slug / 'reports/checks.json').unlink(missing_ok=True)  # An earlier pass no longer holds.
         sys.exit(f"{url}: {', '.join(left)}")
     run_criteria.record_checks(ISSUES / slug, url, head,
                                [check['name'] for check in checks or () if check['bucket'] == 'pass'])
@@ -578,7 +579,8 @@ def rerouted(host, reports):
 def verdict_problems(slug, key, fm):
     """Each status the review report records must be the one every named worker attempt returned, as collected,
     with its report still saying so. E2E counts only from a worker that did not write the change; run_check logs of
-    checks the orchestrator ran count where `review_by: local` shows that no such worker can be launched."""
+    checks the orchestrator ran count where `review_by: local` shows that no such worker can be launched and none reported
+    at that head."""
     saved_attempts = workstream_attempts(slug)
     if key == 'review_by':
         binding_path = ISSUES / slug / 'reports' / 'review.json'
@@ -587,12 +589,15 @@ def verdict_problems(slug, key, fm):
         if problems or fm.get('review_by') == 'local':
             return problems
     attempts = {saved["attempt"]: saved for saved in saved_attempts if saved.get("result")}
+    own = fm.get('review_by') == 'local' and not any(
+        saved.get('job') in run_criteria.JUDGES and saved['result'].get('head') == fm.get('e2e_head')
+        for saved in attempts.values())
     problems = []
     for name in fm[key] if isinstance(fm[key], list) else [str(fm[key]).strip()]:
         saved = attempts.get(name)
         if saved is None and key == "e2e_by":
             ran = check_run_problems([name], str(fm.get("e2e_head") or ""))
-            problems += ran if ran or fm.get('review_by') == 'local' else [
+            problems += ran if ran or own else [
                 f"e2e_by: {name} is the orchestrator's own run: have an e2e-gate or diff-review worker confirm it at the "
                 'head, and name that attempt']
         elif saved is None:

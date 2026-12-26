@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import subprocess
+import time
 import unittest
 from unittest.mock import patch
 
@@ -97,6 +98,11 @@ class MergeSubmission(unittest.TestCase):
                 self.assertIn(f'delivery verification failed: {name}: its local board has no tickets', refused.stderr)
                 self.assertNotIn(SUBMIT.split(), self.calls())
                 self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
+        # GitHub gives whole seconds: within the opening one nobody can say which came first.
+        typed = next(event['source']['at'] for event in self.state()['events'] if event['id'] == 'merge-grant-1')
+        self.github.replies[f'api --hostname github.com {PULL}']['created_at'] = time.strftime(
+            '%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(typed)))
+        self.assertIn('delivery verification failed', self.merge(2).stderr)
         report = self.card.with_name('reports') / 'spec-review.md'
         report.parent.mkdir()
         with patch.dict(os.environ, self.github.env, clear=True), contextlib.chdir(self.github.root), \

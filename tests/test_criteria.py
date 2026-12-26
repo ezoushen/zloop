@@ -106,7 +106,7 @@ class Judged(WorkerLifecycleCase):
         (self.root / 'NOTES.md').write_text('kept after a restart\n')
 
     def report(self, attempt, *rows, job='diff-review', status='clean', head='head-1', code=0, angle='all', text=None,
-               says=None, **fields):
+               says=None, e2e=None, **fields):
         """Run one reviewer or verifier whose report judges `rows`; the refusal when code is 2."""
         name = attempt.replace('/', '-')
         self.execution.write_text(json.dumps({
@@ -121,7 +121,7 @@ class Judged(WorkerLifecycleCase):
         report = self.run / f'reports/{name}.md'
         body = ''.join(json.dumps(row) + '\n' for row in rows) if text is None else text
         verdict = f'review_status: {status}\nreview_head: {says or head}\n' if job == 'diff-review' else ''
-        report.write_text(f'---\n{verdict}e2e_head: {says or head}\n---\n## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n'
+        report.write_text(f'---\n{verdict}e2e_head: {e2e or says or head}\n---\n## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n'
                           f'## E2E\n\nRan.\n\n## Criteria\n{body}\n## Findings\n')
         return self.completed(attempt, code=code, status='completed', head=head, report=str(report), evidence=['read'],
                               **fields)
@@ -184,6 +184,9 @@ class Judged(WorkerLifecycleCase):
         card = self.run / 'autopilot.md'
         first = card.read_text()
         card.write_text(card_text(LOADS, SAVES, 'Given a late wish, then it works.\n      Verify (agent): try it'))
+        # A refused collection leaves the card's own word: nobody has judged by the new list yet.
+        self.report('review/1', judged(1, evidence=['reports/title.log']), status='incomplete', says='head-0', code=2)
+        self.assertEqual(len(run_criteria.saved(self.run)), 2)
         self.report('review/1', status='incomplete')
         card.write_text(first)
         self.assertEqual(len(run_criteria.required(self.run)), 3)
@@ -192,7 +195,8 @@ class Judged(WorkerLifecycleCase):
         row = judged(1, evidence=['reports/title.log'])
         for job in ('diff-review', 'e2e-gate'):
             self.assertIn('the report judges commit head-0, not head-1',
-                          self.report(f'{job}/1', row, job=job, status='incomplete', says='head-0', code=2))
+                          self.report(f'{job}/1', row, job=job, status='incomplete', says='head-0',
+                                      e2e='head-1' if job == 'diff-review' else None, code=2))
         # What a caller passes of its own is not a worker's word.
         (self.run / 'reports/criteria.json').unlink()
         self.report('e2e/2', job='e2e-gate', criteria={'at': 1, 'judged': {'x': {'result': 'proven'}}})
@@ -211,7 +215,7 @@ class Judged(WorkerLifecycleCase):
     def test_a_review_outside_an_autopilot_run_has_no_criteria_to_judge(self):
         for name in ('autopilot.md', 'reports/criteria.json'):
             (self.run / name).unlink()
-        self.report('review/1')
+        self.report('review/1', text='{\n  "example": 1\n}\n')
 
 
 if __name__ == '__main__':

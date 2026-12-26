@@ -2682,6 +2682,15 @@ if {first!r} in sys.argv:
         saved = self.root / '.scratch/fx/reports/checks.json'
         saved.write_text(saved.read_text().replace(head, '0' * 40))  # A pass at an earlier commit settles nothing here.
         self.assertIn(waiting, self.cli('fx', '--delivery', '--completion', code=1).stderr)
+        # Nor does one GitHub has since taken back, even where every criterion is proven.
+        self.judge('e2e/fx/2', head, (3, 'proven', 'issues/01-task.md'), job='e2e-gate')
+        for bucket in ('fail', 'pending'):
+            run_criteria.record_checks(saved.parent.parent, url, head, ['ci-ok'])
+            self.cli('fx', '--delivery', '--completion')
+            with self.checks_stub(url, head, [('ci-ok', bucket)], []):
+                self.cli('fx', '--checks-passed', url, code=1)
+            self.assertRegex(self.cli('fx', '--delivery', '--completion', code=1).stderr,
+                             f"^fx: no saved pass of the pull request's checks at {head}: once ")
 
     def test_criteria_of_a_card_a_script_cannot_read_are_refused_by_name(self):
         self.write_ticket('fx/01', 'done')
@@ -3038,12 +3047,10 @@ if {first!r} in sys.argv:
         suite, lint, failing = check('suite', 0), check('checks with spaces', 0), check('failing', 4)
         self.git('switch', '-q', 'main')
         earlier = check('earlier', 0)
-        review, evidence = self.deliver('fx', 'feat/fx', start, head)
+        review, evidence = self.deliver('fx', 'feat/fx', start, head, workers=False)
         run_by = evidence.replace('e2e_by: e2e/fx/1', f'e2e_by: [{suite}, {lint}]')
-        review.write_text(run_by)
-        self.assertEqual(self.cli('fx', '--delivery', code=1).stderr, ''.join(
-            f"fx: e2e_by: {log} is the orchestrator's own run: have an e2e-gate or diff-review worker confirm it at the "
-            'head, and name that attempt\n' for log in (suite, lint)))
+        own = [f"e2e_by: {log} is the orchestrator's own run: have an e2e-gate or diff-review worker confirm it at the "
+               'head, and name that attempt' for log in (suite, lint)]
         local = run_by.replace('review_by: review/fx/1', 'review_by: local')
         review.with_name('review.json').write_text(json.dumps(dict(
             host='codex', report=str(review), route={'status': 'no_route', 'reason': 'none then'})))
@@ -3056,6 +3063,14 @@ if {first!r} in sys.argv:
                                       f'e2e_by: {logs / "missing.log"} names no collected worker attempt or check run'])):
                 review.write_text(text)
                 self.assertEqual(nt.structural_problems('fx'), refused)
+            # A verifier that did report at this head could be launched, so its word is the one that counts.
+            review.write_text(local)
+            for at, refused in ((start, []), (head, own)):
+                support.collected_attempt(self.root, 'fx', f'e2e/fx/{at[:4]}', review, job='e2e-gate', head=at)
+                self.assertEqual(nt.structural_problems('fx'), refused)
+        review.write_text(run_by)
+        support.collected_attempt(self.root, 'fx', 'review/fx/1', review, job='diff-review', head=head)
+        self.assertEqual(self.cli('fx', '--delivery', code=1).stderr, ''.join(f'fx: {problem}\n' for problem in own))
 
     def test_e2e_counts_only_from_a_worker_that_did_not_write_the_change(self):
         self.write_ticket('fx/01', 'done')

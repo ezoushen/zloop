@@ -13,7 +13,7 @@ An autopilot run's acceptance criteria are saved when building starts. A reviewe
 
 ## Consequences
 
-Scripts check only what a script can: that a criterion saved at the start is still judged, that a named evidence file exists, and that E2E was confirmed by a worker who did not write the change. Whether the evidence shows the outcome is the reviewer's judgment, so a careless reviewer can still pass a criterion. Where no reviewer can be launched, the orchestrator's own check logs count for E2E and no criterion is proven.
+Scripts check only what a script can: that a criterion saved at the start is still judged, that a named evidence file exists, and that E2E was confirmed by a worker who did not write the change. Whether the evidence shows the outcome is the reviewer's judgment, so a careless reviewer can still pass a criterion. Where no reviewer can be launched and no worker reported at the commit, the orchestrator's own check logs count for E2E, so the pull request can open, but no criterion is proven.
 
 A criterion only the pull request's checks can prove waits for them. The script reads their result from GitHub once and saves it, so the stop hook, which rechecks every ended run, stays offline. A run that ends `merged` owes no further proof: its user had the list, or typed the merge beforehand and every criterion was proven.
 
