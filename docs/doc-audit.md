@@ -10,7 +10,8 @@ found only by reading, so the audit is repeated over what changed.
 
 `pre-push` prints that a re-audit is due once 25 files changed since the tag. Audit the whole project instead
 (`/zloop:remediate misleading-comments --project`, and the Markdown goal below with `--project`) when no tag exists
-or when `standards/code-comments.md` or the practices changed, since they judge every file.
+or when `standards/code-comments.md`, the [stale-docs](../standards/kinds/stale-docs.md) kind or the practices
+changed, since they judge every file.
 
 ## Run
 
@@ -31,24 +32,20 @@ or when `standards/code-comments.md` or the practices changed, since they judge 
 
 ## The Markdown goal
 
-Applies to the Markdown files in an assigned inventory, read whole at the pinned head, against the writing skill and
-its practices, `standards/code-comments.md` (no narration or history) and the code the docs describe.
+The [stale-docs](../standards/kinds/stale-docs.md) kind, applied whole at the pinned head to the Markdown files in an
+assigned inventory, with what this repository adds to it from the writing skill, its practices and
+`standards/code-comments.md`:
 
 - **Signal.**
-  - A stale or wrong fact: a statement about code, scripts, commands, flags, options, defaults, file paths,
-    counts, hook behaviour, job inputs or returns that the code or the rule's owner contradicts. Absolute words
-    (all, every, only, never) and numbers go stale first.
   - A practice broken: host-specific detail in a shared doc, identity phrasing, a skill description that is not
-    a trigger, time-bound wording, a link whose target no longer holds what its sentence promises, prose
-    restating a check a script already enforces.
+    a trigger, time-bound wording, prose restating a check a script already enforces.
   - A rule restated outside its owner (`<!-- rule: id -->`) with no `<!-- rule-ref: id -->`, or with a
     different value.
   - Narration or history: progress notes, review rounds, ticket or PR identifiers used as history.
-- **Proof.** Quote the doc text with file:line and the deciding evidence: the contradicting code lines or command
-  output, the owner's text, or the practice it breaks. A finding the evidence cannot decide is UNVERIFIED.
-- **Not a finding.** A style preference; text a reader follows correctly; anything `check_docs.py` reports; the size
-  of a doc that loads on every run (a cut there needs measured arms); a superseded detail in an ADR or rehearsal.
-- **Allowed repair.** The smallest wording change that makes the text true, links the owner, removes narration or
-  applies the practice, keeping every rule the text holds; a wording a test pins changes with its pin, and moves
-  keep every body line (`check_fold.py`). Not allowed: changing what a rule requires, cutting always-loaded text
-  except to correct a false statement, editing ADRs or rehearsals, touching runtime code.
+- **Proof.** The practice the text breaks, quoted beside it.
+- **Not a finding.** Anything `check_docs.py` reports; the size of a doc that loads on every run (a cut there needs
+  measured arms); a superseded detail in an ADR or rehearsal.
+- **Allowed repair.** Also the smallest change that links the owner, removes narration or applies the practice,
+  keeping every rule the text holds. A wording a test pins changes with its pin, and moves keep every body line
+  (`check_fold.py`). Not allowed: changing what a rule requires, cutting always-loaded text except to correct a
+  false statement, editing ADRs or rehearsals, touching runtime code.

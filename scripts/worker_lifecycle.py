@@ -197,17 +197,19 @@ def planned_findings(db):
 
 def assigned_findings(db, assignment, value):
     """The planned findings a repair packet's findings: line names, none of which another assignment holds."""
+    planned = set(planned_findings(db))
+    command = shlex.join(['python3', str(Path(__file__).resolve()), 'plan', '--state', state_path(db), '--job',
+                          'repair']) + ' --finding <ID>'
+    require(planned, 'The repair plan holds no finding. A repair takes findings confirmed before it starts and '
+                     f'establishes none itself: plan each one confirmed and cleared for repair with `{command}`')
     named = list(dict.fromkeys(finding for finding in re.split(r'[\s,]+', value) if finding))
     require(named, "The repair packet's findings: names no finding; list the IDs of the planned findings this "
                    'assignment repairs, separated by commas or spaces')
-    planned = set(planned_findings(db))
     unknown = [finding for finding in named if finding not in planned]
-    command = shlex.join(['python3', str(Path(__file__).resolve()), 'plan', '--state', state_path(db), '--job',
-                          'repair']) + ' --finding <ID>'
     require(not unknown, "The repair packet's findings: names what the repair plan does not hold: "
                          + ', '.join(unknown[:5]) + (f' and {len(unknown) - 5} more' if len(unknown) > 5 else '')
                          + '; list the IDs of the planned findings this assignment repairs, separated by commas or '
-                         f'spaces, after planning a confirmed one with `{command}`')
+                         f'spaces, after planning one confirmed and cleared for repair with `{command}`')
     holders = {finding: row['assignment'] for row in attempts(db) if row['assignment'] != assignment
                for finding in row.get('findings', [])}
     taken = [f'{finding} ({holders[finding]})' for finding in named if finding in holders]
@@ -1249,7 +1251,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             missing = agent_defs.missing_inputs(job, packet.read_text(errors='replace'))
             require(not missing, f'The {execution["job"]} assignment lacks {", ".join(missing)}; write each as '
                                  f'`name: value` (see {job["path"]})')
-            if execution['job'] == 'repair' and planned_findings(db):
+            if execution['job'] == 'repair':
                 data['findings'] = assigned_findings(db, data['assignment'], agent_defs.input_value(
                     job, packet.read_text(errors='replace'), 'findings'))
             problem = 'needs' in job['inputs'] and needs_problems(packet.read_text(errors='replace'))
