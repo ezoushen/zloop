@@ -45,28 +45,30 @@ codex plugin marketplace add /absolute/path/to/zloop
 codex plugin add zloop@zloop-dev
 ```
 
-The installer copies the marketplace folder into
-`~/.codex/plugins/cache/zloop-dev/zloop/0.3.0`, ignored state included, and that copy
-is what Codex loads: the SessionStart, PreToolUse and Stop hooks of
-`hosts/codex/hooks.json`. Keep it a real copy. Codex fingerprints the installed folder to
-trust its hooks and refuses a symlinked entry (`Hook failed: unsupported plugin entry
-type: .../agents`), which disables every zloop hook. A hook's trust covers that
-fingerprint, so a copy changed by hand reads `modified` and its hooks need review before
-they run.
-
-After each change to this checkout, install it again and rebuild the copy's Python
-environment (the installer copies `.venv` without its interpreter links, and the router
-and the delivery check run there), then start a new Codex session; existing
-conversations keep the hooks and instructions they loaded:
+Codex loads its own copy, `~/.codex/plugins/cache/zloop-dev/zloop/0.3.0`: the skills, and the
+SessionStart, PreToolUse and Stop hooks of `hosts/codex/hooks.json`. The installer fills it with the
+whole checkout, ignored state included. Replace that with an export of the commit, then build the copy's
+Python environment (the router and the delivery check run there). Repeat this after each change to this
+checkout; it needs no new `codex plugin add`:
 
 ```sh
-codex plugin add zloop@zloop-dev
+zloop=/absolute/path/to/zloop
 copy=~/.codex/plugins/cache/zloop-dev/zloop/0.3.0
-rm -rf "$copy/.venv" && python3 -m venv "$copy/.venv" && "$copy/.venv/bin/python" -m pip install -r "$copy/requirements.txt"
+rm -rf "$copy" && mkdir -p "$copy" && git -C "$zloop" archive HEAD | tar -x -C "$copy"
+find "$copy" -type l -delete
+python3 -m venv "$copy/.venv" && "$copy/.venv/bin/python" -m pip install -r "$copy/requirements.txt"
 ```
 
-A reinstall whose plugin files changed leaves the hooks `modified` (rebuilding `.venv`
-does not): Codex runs none of them until you approve them again in a Codex session.
+Codex fingerprints this folder before it runs a hook, which sets three limits:
+
+- **Size:** with a large `.scratch` in the copy, SessionStart times out and every shell command waits for
+  seconds, while `hooks/list` still reads `trusted`.
+- **Links:** a symlinked entry, or a symlink in place of the copy, disables every zloop hook (`Hook failed:
+  unsupported plugin entry type: .../agents`). The `find` line removes the tracked ones.
+- **Trust:** a copy whose files changed leaves the hooks `modified` (rebuilding `.venv` does not), and Codex
+  runs none of them until you approve them again in a Codex session. Approve after the export, not before.
+
+Then start a new Codex session; existing conversations keep the hooks and instructions they loaded.
 Check installation with
 `codex plugin list --marketplace zloop-dev --json` and the
 [native readers](development.md#native-checks). Also check runtime `skills/list` and
