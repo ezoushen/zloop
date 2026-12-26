@@ -175,6 +175,17 @@ The list for the first zloop change came from a reviewer that already used a kin
 Two of the eight quiet changes with a yes were then reviewed in full (`read_in_full`). They gave no wrong finding and
 used 5% more tokens.
 
+## Phase 2 result
+
+Measured 2026-12-25 for PR #69, three runs a side, scored blind:
+
+| Half | Bar | New text | Earlier text |
+|---|---|---|---|
+| Builder: defects caught, of 12 | 6 | 9.0 | 6.67 |
+| Reviewer: later cases listed, of 13 | 10.4 | 1 to 2 per run | 1 to 3 per run |
+
+The reviewer half showed no gain. On 2026-12-25 the owner dropped its text, "Close the class" in `method.md`.
+
 ## Sources
 
 Neither source is public, so there is no link. These are the points the plan weighs.
@@ -184,8 +195,9 @@ Neither source is public, so there is no link. These are the points the plan wei
   - A second, independent model family adds most: coverage rose from 47% to 72%. Use it on high-risk changes only. The
     plan does, and also gives it the second full read.
   - List the candidates first, then judge them: 10.85 points more exact matches on Go code. This is phase 1.
-  - Drop a candidate only on a concrete counter-argument, which zloop does today. Report a class once, with every case,
-    which is phase 2. Never report a closed finding again, which is phase 1.
+  - Drop a candidate only on a concrete counter-argument, which zloop does today. Report a class once, with every case:
+    phase 2 tried this, and [the text was dropped](#phase-2-result). Never report a closed finding again, which is
+    phase 1.
   - Let signals in the diff pick two or three kinds of defect. The plan departs from this: the reviewer answers for
     every kind (decision 3).
   - Stop after three rounds, then review only changes. The plan reviews only changes after the second full read

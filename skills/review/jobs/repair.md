@@ -29,6 +29,10 @@ personal preferences are not repair instructions. If the minimal fix needs a
 materially wider change, report the boundary and wait for human alignment; don't
 refactor around it. Preserve unrelated work.
 
+A finding is its whole class. Repair its anchor and every place its row lists under `instances`, then repeat its `search`
+on the repaired tree and look past the hits for the same mistake written another way. Repair each further case within
+the allowed changes; with one left outside them, the finding stays open at that boundary.
+
 Use the [TDD standard](../../../standards/tdd.md) at accepted public seams for behavioral repairs; reuse
 already accepted project/brief decisions instead of asking again. If a seam/API
 choice is genuinely new, obtain that decision before implementing it. Verify
@@ -46,14 +50,26 @@ for snapshot proof, execution output and project-required resource coordination;
 do not commit temporary probes just for identity. A repair that introduces or changes a
 domain term updates the [glossary](../../../runtime/domain/glossary.md) in the same commit that introduces or changes it.
 
+Before returning, review your own change as if someone else had written it: past repairs broke documentation and
+comments more often than code. From the diff against the starting `head`, take every added or changed line and apply:
+
+- [misleading-comments](../../../standards/kinds/misleading-comments.md) to each comment, docstring and documentation
+  sentence: open the code it describes and look for the case that makes it false. Do the same for unchanged text that
+  your change made false.
+- [tautological-tests](../../../standards/kinds/tautological-tests.md) to each test.
+
+Correct what they prove, then check the corrected lines the same way.
+
 Done when every assigned finding is repaired with evidence, or its boundary is
-reported.
+reported, and your own change has passed both kinds.
 
 ## Return
 
 Commit scoped repairs on the assigned local branch. Append finding IDs, commits,
 commands/results and any unresolved boundaries under `## Fixed round N` in the
 existing report, saying of each assigned finding whether it is repaired, open at a
-reported boundary or a suspected runtime bug. Never replace the initial evidence or clear the follow-up list.
+reported boundary or a suspected runtime bug. Under each, name every instance as its row does (`file:line`), with what
+closed it, outside any code fence, and give the repeated search with its output in a fence; collection refuses a
+repaired finding that leaves an instance out, and reads no fenced line as naming one. Add what you checked under both kinds and what that corrected. Never replace the initial evidence or clear the follow-up list.
 Return the new head and evidence; only a reviewer closes findings, after checking
 the repair. No publication or remote comment submission.

@@ -114,8 +114,8 @@ class FindingRecord(WorkerLifecycleCase):
                 self.assertEqual(self.cli('findings')['unassigned'], ['F-1'])
                 self.cli('plan', '--job', 'repair', '--replace')
 
-    def repair(self, attempt, finding):
-        """Register one repair attempt that holds finding, and collect it as repaired."""
+    def hold(self, attempt, finding):
+        """Register and start one repair attempt that holds finding."""
         reviewer = self.execution.read_text()
         self.execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': 'builder',
                                              'job': 'repair', 'settings': {'model': 'sonnet', 'effort': 'high'}}))
@@ -126,11 +126,62 @@ class FindingRecord(WorkerLifecycleCase):
         self.execution.write_text(reviewer)
         self.assertEqual(self.cli('findings')['pending'], [finding])
         self.ready(attempt)
-        report = self.root / f'{name}.md'
-        report.write_text('## Fixed round 1\n\nRepaired\n')
-        self.completed(attempt, status='completed', head='head-1', report=str(report), evidence=['checks'],
-                       findings={finding: 'repaired'})
+
+    def settle(self, attempt, finding, fixed='Repaired', value='repaired', code=0):
+        """Collect attempt with finding settled as value, its report ending in a fixed round that says fixed."""
+        report = self.root / f"{attempt.replace('/', '-')}.md"
+        report.write_text(f'## Fixed round 1\n\n{fixed}\n')
+        return self.completed(attempt, code=code, status='completed', head='head-1', report=str(report),
+                              evidence=['checks'], findings={finding: value})
+
+    def repair(self, attempt, finding):
+        """Register one repair attempt that holds finding, and collect it as repaired."""
+        self.hold(attempt, finding)
+        self.settle(attempt, finding)
         self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
+
+    def test_a_finding_is_repaired_only_when_its_repair_accounts_for_every_instance(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row(instances=['src/load.py:3', 'src/save.py:1']))
+        # A later round read more of the class: its row is the one a repair answers.
+        self.review('review/2', row(cause='same-class', instances=['src/load.py:3', 'src/save.py:14']),
+                    head=self.commit(SOURCE + '\n'))
+        self.hold('fix/1', 'F-1')
+        left = "F-1 is repaired, but the report's last `## Fixed round` leaves out "
+        for name, fixed, missing in (
+                ('no place named', 'Repaired', 'src/load.py:3, src/save.py:14'),
+                ('one left out', 'src/load.py:3 closes it', 'src/save.py:14'),
+                ('another line that starts alike', 'src/load.py:3 and src/save.py:140 close it', 'src/save.py:14'),
+                ('another file that ends alike', 'src/load.py:3 and old/src/save.py:14 close it', 'src/save.py:14'),
+                ('named only in an earlier round', 'src/load.py:3, src/save.py:14\n\n## Fixed round 2\n\nRepaired',
+                 'src/load.py:3, src/save.py:14'),
+                ('named only in pasted search output',
+                 'src/load.py:3 closes it\n\n```\n$ git grep -n "open("\nsrc/save.py:14:    open(path)\n```', 'src/save.py:14'),
+                ('named only in a later section', 'src/load.py:3\n\n## Follow-ups\n\nsrc/save.py:14', 'src/save.py:14')):
+            with self.subTest(name):
+                self.assertIn(left + missing + ':', self.settle('fix/1', 'F-1', fixed, code=2))
+        self.settle('fix/1', 'F-1', '- `src/load.py:3`: closed.\n- `src/save.py:14`: closed.')
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
+
+    def test_a_heading_quoted_in_a_fence_starts_no_section_of_a_fixed_round(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        closed = '- `src/load.py:3`: closed.'
+        for number, (name, fixed) in enumerate((
+                ('another section, quoted before the instances', f'```markdown\n## Return\n```\n\n{closed}'),
+                ('a fixed round, quoted after them', f'{closed}\n\n~~~~\n~~~\n## Fixed round 2\n~~~~\n')), 1):
+            with self.subTest(name):
+                finding = f'F-{number}'
+                self.review(f'review/{number}', row(id=finding, instances=['src/load.py:3'], **{'class': name}))
+                self.hold(f'fix/{number}', finding)
+                self.settle(f'fix/{number}', finding, fixed)
+                self.assertEqual(self.cli('findings')['counts']['repaired'], number)
+
+    def test_a_finding_left_open_owes_no_instance(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row(instances=['src/load.py:3']))
+        self.hold('fix/1', 'F-1')
+        self.settle('fix/1', 'F-1', 'One place needs a wider change', value='open')
+        self.assertEqual(self.cli('findings')['open'], ['F-1'])
 
     def test_a_confirmed_row_collected_after_a_repair_makes_its_finding_outstanding_again(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
