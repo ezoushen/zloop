@@ -6,7 +6,7 @@ outcome. If nothing fits, use engineering judgment and the project's conventions
 | What the user wants | Read and apply |
 |---|---|
 | Improve instructions, a skill or an agent definition | [Writing for agents](../../.agents/skills/writing-agent-docs/practices.md). Apply the writing practices to the target project's structure. Use its own checks. Only when maintaining Zloop itself, also follow its repository-local writing-agent-docs skill. |
-| Update a README or separate current guidance from history | [Documentation](../../standards/documentation.md) |
+| Update a README, find stale docs or separate current guidance from history | [Documentation](../../standards/documentation.md) and [stale docs](../../standards/kinds/stale-docs.md) |
 | Write or audit comments and API docs | [Code comments](../../standards/code-comments.md) and [misleading comments](../../standards/kinds/misleading-comments.md) |
 | Challenge a proposal or grill a plan | [Grilling](../../runtime/interview/grilling.md) and [question filter](../../runtime/interview/question-filter.md) |
 | Clarify terminology or record a decision | [Glossary](../../runtime/domain/glossary.md) or [ADR](../../runtime/domain/adr.md) |

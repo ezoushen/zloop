@@ -72,10 +72,10 @@ assert.deepEqual(await labels("setup", "calibration "), ["status"]);
 assert.deepEqual(await labels("autopilot", "--take-over "), ["--auto-merge", "--effort", "--dispatch-effort", "--review-effort"]);
 assert.deepEqual(await labels("autopilot", "--take-over --auto-merge "), ["--effort", "--dispatch-effort", "--review-effort"]);
 assert.equal(await labels("autopilot", "--pause "), null);
-assert.deepEqual(await labels("remediate", ""), ["tautological-tests", "misleading-comments", "--base", "--project"]);
+assert.deepEqual(await labels("remediate", ""), ["tautological-tests", "misleading-comments", "stale-docs", "--base", "--project"]);
 assert.deepEqual(await labels("remediate", "tautological-tests "), ["--base", "--project"]);
-assert.deepEqual(await labels("remediate", "--project "), ["tautological-tests", "misleading-comments"]);
-assert.deepEqual(await labels("remediate", "--base main "), ["tautological-tests", "misleading-comments", "--head"]);
+assert.deepEqual(await labels("remediate", "--project "), ["tautological-tests", "misleading-comments", "stale-docs"]);
+assert.deepEqual(await labels("remediate", "--base main "), ["tautological-tests", "misleading-comments", "stale-docs", "--head"]);
 
 // A word no literal names fills the hint's next open placeholder, ruling out the branches that placeholder excludes;
 // a flag's value is never read as a mode; a key= argument already given is not offered again.
@@ -106,7 +106,7 @@ const START = {
   brief: ["map"], diagnose: null,
   dispatch: ["--effort", "--dispatch-effort", "--review-effort", "--autofix"], explain: null, huh: null, pr: ["--auto-merge"], prototype: null, refine: null,
   "refresh-executors": ["--scope"],
-  remediate: ["tautological-tests", "misleading-comments", "--base", "--project"], research: null,
+  remediate: ["tautological-tests", "misleading-comments", "stale-docs", "--base", "--project"], research: null,
   review: ["walkthrough", "--effort", "--autofix", "--comments", "--base"],
   setup: ["show", "set", "reset", "calibrate", "calibration", "check", "retro", "replay", "--scope",
     "--config-profile", "host=claude", "host=codex", "host=pi", "host=opencode", "--candidate",

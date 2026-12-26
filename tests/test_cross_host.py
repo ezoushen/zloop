@@ -311,7 +311,7 @@ class CrossHost(unittest.TestCase):
         assert re.search(r'^name: remediate$', metadata, re.M)
         assert re.search(r'^disable-model-invocation: true$', metadata, re.M)
         hint = re.search(r'^argument-hint: (.+)$', metadata, re.M).group(1)
-        for value in ('tautological-tests', 'misleading-comments', '--base <ref>',
+        for value in ('tautological-tests', 'misleading-comments', 'stale-docs', '--base <ref>',
                       '--head <ref>', '<path>...', '--project'):
             assert value in hint, (value, hint)
         assert '[scope]' not in hint, hint
@@ -324,7 +324,7 @@ class CrossHost(unittest.TestCase):
             assert (PLUGIN / 'hosts' / host / 'session.md').is_file()
             assert (PLUGIN / 'hosts' / host / 'workers.md').is_file()
         assert json.loads((PLUGIN / '.codex-plugin/plugin.json').read_text())['skills'] == './skills/'
-        for kind in ('tautological-tests', 'misleading-comments'):
+        for kind in ('tautological-tests', 'misleading-comments', 'stale-docs'):
             definition = PLUGIN / 'standards/kinds' / f'{kind}.md'
             assert definition.is_file()
             assert f'standards/kinds/{kind}.md' in source
