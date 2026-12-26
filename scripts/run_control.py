@@ -944,12 +944,13 @@ def merge(card, expected, pr, head, method):
             raise human_intent.WaitingOnUser('the verified merge grant was already consumed')
         grant = require_grant(card, state, values)
         target = pr_safety.merge_target(pr, head, method, grant)
-        if grant['pr'] is None:  # Given before the PR existed: its user never saw the PR's list of what is unproven.
+        opened = pr_safety.require_passing(target)
+        typed = next(event for event in state['events'] if event['id'] == grant['authorization'])['source']['at']
+        if not opened or typed < opened:  # Its user had not seen the PR's list of what is unproven.
             if problem := delivery_problem(card, completion=True):
                 raise ValueError(problem)
             if head != review_fields(card.parent).get('review_head'):
                 raise ValueError(f'PR head {head} is not the reviewed head; review and prove it before merging')
-        pr_safety.require_passing(target)
         recover(card, state)
         submission = dict(target, authorization=grant['authorization'], outcome='pending')
         state['merge_submission'] = submission

@@ -813,17 +813,21 @@ def check_criteria(db, saved, data):
     judged at its commit."""
     root, report = Path(state_path(db)).parent.parent, Path(data.get('report') or '')
     card = root / run_control.CARD_NAME
-    if saved['job'] not in run_criteria.JUDGES or not report.is_file() or not card.is_file():
+    if saved['job'] not in run_criteria.JUDGES or not report.is_file():
         return None
     said = report.read_text(errors='replace')
     try:
-        if not run_criteria.saved(root) and not run_criteria.rows(said):
+        rows = run_criteria.rows(said)
+        if not run_criteria.saved(root) and not (rows and card.is_file()):
             return None
         run_criteria.save(card)
-        judged = run_criteria.resolve(said, root, saved['worktree'])
+        judged = run_criteria.resolve(rows, root, saved['worktree'])
+        verdict = report_verdict(report)
+        commit = verdict.get(run_criteria.JUDGES[saved['job']], data['head'])
+        require(not judged or commit == data['head'], f"the report judges commit {commit}, not {data['head']}")
         angle = agent_defs.input_value(DEFINITIONS['jobs'][saved['job']],
                                        Path(saved.get('packet') or '').read_text(errors='replace'), 'angle') or ''
-        if report_verdict(report).get('review_status') == 'clean' and re.match(r'\W*(all|sweep)\b', angle, re.I):
+        if verdict.get('review_status') == 'clean' and re.match(r'\W*(all|sweep)\b', angle, re.I):
             known = {**run_criteria.standing(attempts(db), data['head']), **judged}
             left = [f'{number} ({run_criteria.title(text)})'
                     for number, text in enumerate(run_criteria.required(root), 1) if text not in known]
@@ -1456,6 +1460,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                                     {row['id']: row for *_, record in collected_records(db) for row in record},
                                     collected.decode(errors='replace'))
                 saved['result'] = dict(data, report_sha256=hashlib.sha256(collected).hexdigest())
+                saved['result'].pop('criteria', None)  # Only the collected report says what it judged.
                 if data['status'] == 'completed':
                     if not saved.get('check_receipts'):
                         assign_test_claims(saved, Path(state_path(db)).parent.parent / 'autopilot.md')

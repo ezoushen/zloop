@@ -69,7 +69,7 @@ print(json.dumps(reply))
         self.replies = {
             f'api --hostname github.com {PULL}':
                 {'number': 12, 'state': 'open', 'base': {'ref': BASE, 'repo': {'full_name': REPO}},
-                 'head': {'sha': SHA}},
+                 'head': {'sha': SHA}, 'created_at': '2026-01-01T00:00:00Z'},
             f'api --hostname github.com {BRANCH}':
                 {'name': BASE, 'protected': False, 'protection': {'enabled': False}},
             f'api --hostname github.com --paginate --slurp {RULES}': [[]],
@@ -356,7 +356,7 @@ print(json.dumps(reply))
                 else:
                     self.assertIn('delivery verification failed', result.stderr)
                     self.assertEqual(calls, [read, ['api', '--hostname', 'github.com', BRANCH],
-                                             ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES], read])
+                                             ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES], read, read])
 
     def test_unscoped_managed_record_requires_a_fresh_verified_grant(self):
         self.replies[f'api --hostname github.com {BRANCH}'] = {

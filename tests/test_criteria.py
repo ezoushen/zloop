@@ -39,8 +39,8 @@ class Saved(unittest.TestCase):
         support.research_fixture(self.card.parent, ['run/01'])
         self.saved = self.card.parent / 'reports/criteria.json'
 
-    def dispatch(self, *criteria, code=0):
-        self.card.write_text(card_text(*criteria))
+    def dispatch(self, *criteria, code=0, before=''):
+        self.card.write_text(card_text(*criteria).replace('## Acceptance criteria\n', f'## Acceptance criteria\n{before}'))
         result = support.run_cli(support.script('autopilot_card.py'), 'phase', str(self.card), 'dispatch')
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stderr.strip()
@@ -68,11 +68,24 @@ class Saved(unittest.TestCase):
                 ((LOADS, 'Given no check, then nobody knows.'), 'criterion 2: no `Verify (code|agent|user):` line'),
                 (('Given a check.\n      Verify (robot): look',), "criterion 1: unknown observer 'robot'"),
                 (('Given a check.\n      Verify (agent):',), 'criterion 1: its `Verify (agent):` line is blank'),
+                ((LOADS + '\n      Verify (robot): look',), "criterion 1: unknown observer 'robot'"),
                 ((LOADS, SAVES, LOADS), 'criterion 3 repeats criterion 1')]:
             with self.subTest(reason=reason):
                 self.assertIn(reason, self.dispatch(*criteria, code=1))
                 self.assertFalse(self.saved.exists())
                 self.assertIn('\nphase: refine\n', self.card.read_text())
+        # A plain item ahead of the first checkbox would otherwise vanish.
+        self.assertIn('text before the first `- [ ]` item has a `Verify` line',
+                      self.dispatch(LOADS, code=1, before=f'- {SAVES}\n'))
+
+    def test_building_that_was_not_allowed_to_start_saves_no_criteria(self):
+        self.card.write_text(card_text(LOADS))
+        refused = support.run_cli(support.script('autopilot_card.py'), 'phase', str(self.card), 'dispatch',
+                                  '--attestation', str(self.repo / 'none.json'))
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertFalse(self.saved.exists())
+        self.dispatch(SAVES)
+        self.assertEqual(len(self.listed()), 1)
 
 
 def judged(number, result='proven', **fields):
@@ -92,7 +105,8 @@ class Judged(WorkerLifecycleCase):
         (self.run / 'reports/title.log').write_text('PASS title\n')
         (self.root / 'NOTES.md').write_text('kept after a restart\n')
 
-    def report(self, attempt, *rows, job='diff-review', status='clean', head='head-1', code=0, angle='all', text=None):
+    def report(self, attempt, *rows, job='diff-review', status='clean', head='head-1', code=0, angle='all', text=None,
+               says=None, **fields):
         """Run one reviewer or verifier whose report judges `rows`; the refusal when code is 2."""
         name = attempt.replace('/', '-')
         self.execution.write_text(json.dumps({
@@ -106,10 +120,11 @@ class Judged(WorkerLifecycleCase):
             self.ready(attempt)
         report = self.run / f'reports/{name}.md'
         body = ''.join(json.dumps(row) + '\n' for row in rows) if text is None else text
-        verdict = f'review_status: {status}\nreview_head: {head}\n' if job == 'diff-review' else ''
-        report.write_text(f'---\n{verdict}e2e_head: {head}\n---\n## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n'
+        verdict = f'review_status: {status}\nreview_head: {says or head}\n' if job == 'diff-review' else ''
+        report.write_text(f'---\n{verdict}e2e_head: {says or head}\n---\n## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n'
                           f'## E2E\n\nRan.\n\n## Criteria\n{body}\n## Findings\n')
-        return self.completed(attempt, code=code, status='completed', head=head, report=str(report), evidence=['read'])
+        return self.completed(attempt, code=code, status='completed', head=head, report=str(report), evidence=['read'],
+                              **fields)
 
     def test_collection_refuses_a_judgment_a_script_cannot_check(self):
         good = judged(1, evidence=['reports/title.log'])
@@ -121,6 +136,7 @@ class Judged(WorkerLifecycleCase):
                 (judged(2, evidence=['reports/gone.log']), 'criterion 2: no evidence file reports/gone.log'),
                 (judged(2, 'unproven'), 'criterion 2: unproven needs a note'),
                 (judged(2, 'dropped'), 'criterion 2: dropped needs a note'),
+                (judged(2, 'dropped', note=True), 'criterion 2: dropped needs a note'),
                 (judged(1, 'ci'), 'criterion 1 is judged twice'),
                 (judged(2, 'ci', proof='x'), 'criterion 2: unknown field proof')]:
             with self.subTest(reason=reason):
@@ -171,6 +187,22 @@ class Judged(WorkerLifecycleCase):
         self.report('review/1', status='incomplete')
         card.write_text(first)
         self.assertEqual(len(run_criteria.required(self.run)), 3)
+
+    def test_a_judgment_comes_only_from_the_collected_report_and_for_its_own_commit(self):
+        row = judged(1, evidence=['reports/title.log'])
+        for job in ('diff-review', 'e2e-gate'):
+            self.assertIn('the report judges commit head-0, not head-1',
+                          self.report(f'{job}/1', row, job=job, status='incomplete', says='head-0', code=2))
+        # What a caller passes of its own is not a worker's word.
+        (self.run / 'reports/criteria.json').unlink()
+        self.report('e2e/2', job='e2e-gate', criteria={'at': 1, 'judged': {'x': {'result': 'proven'}}})
+        self.assertIsNone(self.said('e2e/2'))
+
+    def test_an_example_in_a_code_block_is_no_judgment(self):
+        example = '```\n## Criteria\n' + json.dumps(judged(1, evidence=['reports/title.log'])) + '\n```\n'
+        self.assertEqual(run_criteria.rows('## Criteria\n\nNone.\n\n## Notes\n' + example), [])
+        row = judged(2, 'ci')
+        self.assertEqual(run_criteria.rows(f'## Criteria\n```json\n{json.dumps(row)}\n```\n'), [row])
 
     def test_a_verifier_judges_the_criteria_it_checked(self):
         self.report('e2e/1', judged(2, evidence=['reports/title.log']), job='e2e-gate')

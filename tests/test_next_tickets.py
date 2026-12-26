@@ -2638,6 +2638,8 @@ if {first!r} in sys.argv:
         # Declining a worker's report leaves what it said of the criteria: only a later judgment replaces it.
         self.judge('e2e/fx/3', head, (2, 'unproven', 'the log ends early'), job='e2e-gate', declined=True)
         self.assertIn('the log ends early', self.cli('fx', '--delivery', '--completion', code=1).stderr)
+        (self.root / '.scratch/fx/autopilot.md').unlink()  # Losing the card does not settle what the run owes.
+        self.assertIn('autopilot.md', self.cli('fx', '--delivery', '--completion', code=1).stderr)
 
     def test_a_criterion_the_owner_withdrew_ends_with_the_run_and_one_nobody_judged_does_not(self):
         self.judged_delivery((1, 'proven', 'issues/01-task.md'), (2, 'dropped', 'ledger U4'),
@@ -3068,6 +3070,10 @@ if {first!r} in sys.argv:
             review.write_text(evidence.replace('e2e/fx/1', f'fx/{job}'))
             self.assertEqual(self.cli('fx', '--delivery', code=bool(refused)).stderr, refused)
             review.write_text(evidence)
+        support.collected_attempt(self.root, 'fx', 'fx/early', review, job='e2e-gate', head=start)
+        review.write_text(evidence.replace('e2e/fx/1', 'fx/early'))
+        self.assertEqual(self.cli('fx', '--delivery', code=1).stderr,
+                         f'fx: e2e_by: fx/early was collected at {start}, not e2e_head {head}\n')
 
     def test_delivery_names_the_tickets_that_are_not_done(self):
         # Rule: with current review and E2E evidence, an unfinished ticket alone fails the gate, and it is named.

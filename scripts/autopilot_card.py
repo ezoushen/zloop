@@ -196,7 +196,7 @@ def phase(card, text, value):
             sys.exit(str(error))
     if value in ('dispatch', 'pr'):
         try:
-            run_criteria.save(card)
+            run_criteria.required(card.parent)
         except (OSError, ValueError) as error:
             sys.exit(str(error))
     if value == 'pr' and (problem := run_control.delivery_problem(card)):
@@ -374,9 +374,12 @@ def advance(card, value, attestation, authorize=False):
                 external_authorization.authorized(card, 'phase-advance', state_files.digest(view),
                                                   run=card.parent.name, target=value)
             state_files.write_atomic(card, proposed)
-            return
-        proposed = phase(card, managed['card_text'], value)
-    run_control.phase(card, proposed, managed['revision'], attestation=attestation, authorize=authorize)
+        else:
+            proposed = phase(card, managed['card_text'], value)
+    if managed is not None:
+        run_control.phase(card, proposed, managed['revision'], attestation=attestation, authorize=authorize)
+    if value in ('dispatch', 'pr'):
+        run_criteria.save(card)
 
 
 def main():

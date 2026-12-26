@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 
 import acceptance_freeze
+import finding_record
 import state_files
 
 HEADING = '## Criteria'
@@ -22,7 +23,8 @@ OBSERVERS = ('code', 'agent', 'user')
 RESULTS = ('proven', 'unproven', 'ci', 'dropped')
 WAITS = "waits for the pull request's checks"
 UNCHECKED = 'no check of the pull request ran: have a reviewer or verifier judge it'
-JUDGES = ('diff-review', 'e2e-gate')  # Jobs whose worker did not write what it judges.
+# Jobs whose worker did not write what it judges, each with the field of its report that names the commit it judged.
+JUDGES = {'diff-review': 'review_head', 'e2e-gate': 'e2e_head'}
 
 
 def require(value, message):
@@ -32,16 +34,20 @@ def require(value, message):
 
 def read(card):
     """The card's criteria, each as one line of text with its Verify line; refuses the first a script cannot read."""
-    items = acceptance_freeze.acceptance_items(acceptance_freeze.acceptance_section(card.read_text()) or '')
+    section = acceptance_freeze.acceptance_section(card.read_text()) or ''
+    items = acceptance_freeze.acceptance_items(section)
     require(items, f'{card} has no `## Acceptance criteria` items: write each as a `- [ ]` item with its '
                    '`Verify (code|agent|user):` line')
+    require('Verify (' not in section[:section.index(items[0])], f'{card}: text before the first `- [ ]` item has a '
+            '`Verify` line: write each criterion as a `- [ ]` item')
     found = []
     for number, item in enumerate(items, 1):
-        verify = re.search(r'^\s*Verify \(([^)\n]*)\):[ \t]*(.*)$', item, re.M)
+        verify = re.findall(r'^\s*Verify \(([^)\n]*)\):[ \t]*(.*)$', item, re.M)
         require(verify, f'{card} criterion {number}: no `Verify (code|agent|user):` line')
-        require(verify[1] in OBSERVERS, f'{card} criterion {number}: unknown observer {verify[1]!r}; use one of '
-                                        f'{", ".join(OBSERVERS)}')
-        require(verify[2].strip(), f'{card} criterion {number}: its `Verify ({verify[1]}):` line is blank')
+        for observer, check in verify:
+            require(observer in OBSERVERS, f'{card} criterion {number}: unknown observer {observer!r}; use one of '
+                                           f'{", ".join(OBSERVERS)}')
+            require(check.strip(), f'{card} criterion {number}: its `Verify ({observer}):` line is blank')
         text = ' '.join(item.split())
         if text in found:
             raise ValueError(f'{card} criterion {number} repeats criterion {found.index(text) + 1}')
@@ -76,8 +82,8 @@ def required(root):
 def rows(report):
     """The JSON rows of the report's last `## Criteria` section; its other lines are the reviewer's own."""
     found, within, number = [], False, 0
-    for line in report.splitlines():
-        if line.startswith('## '):
+    for line, outside in finding_record.outside_fences(report):
+        if outside and line.startswith('## '):
             within = line.rstrip() == HEADING
             found, number = ([], 0) if within else (found, number)
         elif within:
@@ -95,11 +101,11 @@ def exists(name, places):
     return any((place / path).is_file() for place in places for path in (name, re.sub(r':\d+$', '', name)))
 
 
-def resolve(report, root, worktree):
-    """The judgments of a report's text by criterion text; refuses a row a script cannot check. Evidence is a file of
+def resolve(rows, root, worktree):
+    """The judgments of a report's `rows` by criterion text; refuses a row a script cannot check. Evidence is a file of
     the run at `root` or of the reviewed `worktree`."""
     texts, judged = required(root), {}
-    for row in rows(report):
+    for row in rows:
         number, result, evidence = row.get('criterion'), row.get('result'), row.get('evidence', [])
         name = f'criterion {number}'
         unknown = sorted(set(row) - {'criterion', 'result', 'evidence', 'note'})
@@ -112,9 +118,10 @@ def resolve(report, root, worktree):
         require(result != 'proven' or evidence, f'{name}: proven needs the evidence files that show it')
         missing = [item for item in evidence if not exists(item, (root, Path(worktree)))]
         require(not missing, f'{name}: no evidence file {", ".join(missing)}')
-        require(result not in ('unproven', 'dropped') or str(row.get('note') or '').strip(),
+        note = row.get('note') or ''
+        require(isinstance(note, str) and (note.strip() or result not in ('unproven', 'dropped')),
                 f'{name}: {result} needs a note: what is missing, or where the owner withdrew it')
-        judged[texts[number - 1]] = dict(result=result, evidence=evidence, note=str(row.get('note') or ''))
+        judged[texts[number - 1]] = dict(result=result, evidence=evidence, note=note)
     return judged
 
 

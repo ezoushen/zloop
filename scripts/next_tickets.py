@@ -35,7 +35,6 @@ branch merged into main and the target workstream branch. --check detects missin
 edges and cycles between tickets or workstreams. One orchestrator per checkout.
 """
 import argparse
-import datetime
 import hashlib
 import json
 import math
@@ -58,6 +57,7 @@ import check_receipts  # noqa: E402
 import dispatch_state  # noqa: E402
 import factory_state  # noqa: E402
 import front_matter  # noqa: E402
+import pr_safety  # noqa: E402
 import run_control  # noqa: E402
 import run_criteria  # noqa: E402
 import state_files  # noqa: E402
@@ -378,7 +378,7 @@ def delivery_problems(slug, *, local_evidence=None, phase='completion'):
 def unproven_criteria(slug):
     """`run_criteria.unproven` at the workstream's reviewed commit; none for a workstream without a run card."""
     root = ISSUES / slug
-    if not (root / run_control.CARD_NAME).is_file():
+    if not (root / run_control.CARD_NAME).is_file() and not run_criteria.saved(root):
         return []
     return run_criteria.unproven(root, workstream_attempts(slug), (review_front_matter(slug) or {}).get('review_head'))
 
@@ -401,8 +401,7 @@ def checks_passed(slug, url):
     if pull['headRefOid'] != head:
         sys.exit(f"{url} is at {pull['headRefOid']}, not the reviewed {head}")
     checks = ask('checks', url, '--required', '--json', 'name,bucket') or ask('checks', url, '--json', 'name,bucket')
-    changed = datetime.datetime.fromisoformat(pull['updatedAt'].replace('Z', '+00:00')).timestamp()
-    if not checks and time.time() - changed < NO_CHECKS_AFTER:
+    if not checks and time.time() - pr_safety.github_seconds(pull['updatedAt']) < NO_CHECKS_AFTER:
         sys.exit(f'{url} reports no checks yet: run this again {NO_CHECKS_AFTER} seconds after its last change')
     if left := [f"{check['name']} is {check['bucket']}" for check in checks or ()
                 if check['bucket'] not in ('pass', 'skipping')]:
@@ -602,6 +601,8 @@ def verdict_problems(slug, key, fm):
             problems.append(f"{key}: {name} returned {saved['result']['status']}")
         elif key == 'e2e_by' and saved.get('job') not in run_criteria.JUDGES:
             problems.append(f"e2e_by: {name} is a {saved.get('job')} attempt: name an e2e-gate or diff-review one")
+        elif key == 'e2e_by' and saved['result'].get('head') != fm.get('e2e_head'):
+            problems.append(f"e2e_by: {name} was collected at {saved['result'].get('head')}, not e2e_head {fm.get('e2e_head')}")
         else:
             problems += returned_verdict_problems(key, name, saved, fm)
     return problems

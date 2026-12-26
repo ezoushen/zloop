@@ -79,19 +79,24 @@ class MergeSubmission(unittest.TestCase):
         self.assertNotIn(SUBMIT.split(), self.calls())
         self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
 
-    def test_a_merge_granted_before_the_pr_existed_waits_until_every_criterion_is_proven(self):
-        # Rule: a user who grants PR 12's merge has its list of what is unproven; one who granted a merge in advance
-        # has not, so the script submits it only once the run could end `delivered`.
-        subprocess.run(['git', 'symbolic-ref', 'HEAD', 'refs/heads/feat/early'], cwd=self.github.root, check=True)
-        self.grant('.scratch/early', target=('--merge-base', BASE))
-        self.github.pull_from(self.card)
-        self.github.mergeable()
-        before = self.card.read_bytes(), self.control.read_bytes()
-        refused = self.merge(2)
-        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertIn('delivery verification failed: early: its local board has no tickets', refused.stderr)
-        self.assertNotIn(SUBMIT.split(), self.calls())
-        self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
+    def test_a_merge_the_user_typed_before_the_pr_opened_waits_until_every_criterion_is_proven(self):
+        # Rule: a user who types the command once PR 12 is open has its list of what is unproven; one who typed it
+        # before has not, whichever target the host then records, so the script submits only what could end `delivered`.
+        for name, target, created in (('planned', ('--merge-base', BASE), '2999-01-01T00:00:00Z'),
+                                      ('named', ('--merge-pr', '12'), '2999-01-01T00:00:00Z'),
+                                      ('unknown', ('--merge-pr', '12'), None)):
+            with self.subTest(name=name):
+                self.github.replies[f'api --hostname github.com {PULL}']['created_at'] = created
+                subprocess.run(['git', 'symbolic-ref', 'HEAD', f'refs/heads/feat/{name}'], cwd=self.github.root, check=True)
+                self.grant(f'.scratch/{name}', target=target)
+                self.github.pull_from(self.card)
+                self.github.mergeable()
+                before = self.card.read_bytes(), self.control.read_bytes()
+                refused = self.merge(2)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn(f'delivery verification failed: {name}: its local board has no tickets', refused.stderr)
+                self.assertNotIn(SUBMIT.split(), self.calls())
+                self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
         report = self.card.with_name('reports') / 'spec-review.md'
         report.parent.mkdir()
         with patch.dict(os.environ, self.github.env, clear=True), contextlib.chdir(self.github.root), \
@@ -152,7 +157,7 @@ class MergeSubmission(unittest.TestCase):
                 self.assertEqual(self.calls().count(SUBMIT.split()), 1)
                 self.github.replies[f'api --hostname github.com {PULL}'] = {
                     'number': 12, 'state': 'open', 'base': {'ref': BASE, 'repo': {'full_name': 'fixture/zloop'}},
-                    'head': {'sha': SHA}}
+                    'head': {'sha': SHA}, 'created_at': '2026-01-01T00:00:00Z'}
 
 
 if __name__ == '__main__':
