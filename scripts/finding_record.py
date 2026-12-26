@@ -2,7 +2,8 @@
 
 read(report) returns the rows; check(rows, schema, commit, lines) refuses, naming the row, what a script cannot trust;
 distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier) holds a later round to the rounds
-before it; to_repair(rows) names those a repair may take.
+before it; to_repair(rows) names those a repair may take; left_out(row, report) names the instances a repair's report
+leaves out.
 """
 import json
 from pathlib import Path
@@ -20,6 +21,37 @@ def closed(row):
 
 def to_repair(rows):
     return [row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and row['disposition'] == 'comment']
+
+
+def outside_fences(report):
+    """Each line of a report with whether it stands outside every fenced block, where alone a heading is one."""
+    fenced = None
+    for line in report.splitlines():
+        fence = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
+        if fenced is None and fence and not (fence.group(1)[0] == '`' and '`' in fence.group(2)):
+            fenced = fence.group(1)
+        elif fenced is None:
+            yield line, True
+            continue
+        # Only a bare run of the same character, at least as long, closes a fence.
+        elif fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced) \
+                and not fence.group(2).strip():
+            fenced = None
+        yield line, False
+
+
+def left_out(row, report):
+    """The row's instances that the last fixed round of a repair's report doesn't name outside code fences, each as the
+    row writes it."""
+    last, within = [], False
+    for line, outside in outside_fences(report):
+        if outside and line.startswith('## '):
+            within = bool(re.match(r'## Fixed round\b', line))
+            last = [] if within else last
+        if within and outside:
+            last.append(line)
+    named = '\n'.join(last)
+    return [place for place in row['instances'] if not re.search(rf'(?<![\w./-]){re.escape(place)}(?!\d)', named)]
 
 
 def same_finding(row, other):

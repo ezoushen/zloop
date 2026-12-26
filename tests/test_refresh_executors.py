@@ -479,8 +479,8 @@ class Apply(Fixture):
         self.assertFalse(self.user.exists())
 
     def test_a_managed_run_whose_state_is_missing_or_malformed_holds_the_target(self):
-        # Rule: only a legacy card is skipped; a managed card without its control record, or with dispatch state of an
-        # unexpected shape, may hold receipts, so it stops the write.
+        # Rule: a managed run with dispatch state may hold receipts, so a missing control record or dispatch state of an
+        # unexpected shape stops the write.
         card = self.managed_run()
         control, routes = card.with_name('autopilot-control.json'), card.with_name('dispatch-state.json')
         saved = json.loads(routes.read_text())
@@ -503,6 +503,14 @@ class Apply(Fixture):
                 self.assertFalse(self.user.exists())
                 if case == 'no control record':
                     control.write_bytes(kept)
+
+    def test_a_run_without_dispatch_state_does_not_hold_the_target(self):
+        # Rule: route receipts live only in the dispatch state, so a run without one holds nothing, even when its card
+        # cannot be read.
+        support.run_card(self.repo / '.scratch/run/autopilot.md', **{'confirmed-by': 'unrecognised(source)'})
+        written = self.apply(self.VALID, '--write', '--base-sha256', 'absent')
+        self.assertEqual(written.returncode, 0, written.stderr)
+        self.assertEqual(json.loads(self.user.read_text()), self.VALID)
 
     def test_an_ended_run_no_longer_holds_the_target(self):
         # Rule: only a run that has ended (delivered or merged) releases its receipts.

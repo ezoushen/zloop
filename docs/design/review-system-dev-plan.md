@@ -55,12 +55,13 @@ findings table (`report.md:79-81`), both cause notes (`:89-90`, `layers.md:70-72
 
 ### 2. Close the whole class
 
-The reviewer reports one finding per class with every instance. The builder settles them all and repeats the search.
-Before returning, it applies both built-in kinds to its own change. Of the 61 defects that past repairs introduced, 33
-were in documentation or comments.
+The builder settles every listed instance and repeats the search. Before returning, it applies both built-in
+kinds to its own change: 33 of 61 defects from past repairs were in docs or comments.
 
-*Lives in* `method.md`, `jobs/repair.md`, `agents/builder.md`, whose core skills gain the comment kind (`:5`), and
-`require_settled` (`worker_lifecycle.py:222`). *New: nothing.*
+*Lives in* `jobs/repair.md`, `agents/builder.md`, `require_settled`. *New: nothing.*
+
+*[Result](review-system-baseline.md#phase-2-result):* the builder half passed. The reviewer half missed; the owner
+dropped it. Phase 3's premise for the 13 is unsupported.
 
 ### 3. Two full reads, then deltas
 

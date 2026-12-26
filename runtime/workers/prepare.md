@@ -63,10 +63,12 @@ After preparing an attempt, [wait](wait.md), [collect](collect.md) and [retire](
    job scope; attempt IDs identify retries. The execution snapshot must carry
    `agent` and `job`, and supplies the requested settings. `packet` is the exact
    assignment text sent to the worker. Inspect its required inputs and permissions with
-   `agent_defs.py --job <job>`; name inputs as `name: value`. A repair attempt adds `repairs`, naming the collected
-   attempt whose work it fixes; a third repair in a chain also adds `premise`, a sentence naming the earlier
-   fixes' shared assumption and why it is being changed. When `wake-triage` is enabled, add `journal`, the
-   absolute session decisions journal. A worker started through Herdr adds
+   `agent_defs.py --job <job>`; name inputs as `name: value`. A repair's `findings:`
+   names IDs the repair plan already holds when the worker starts: collecting a completed review under `--autofix`
+   plans its confirmed ones marked `comment`, and `plan --job repair --finding <ID>` adds any other one cleared for
+   repair. A repair of a collected attempt's work adds `repairs`, naming that attempt; a third repair in a chain also
+   adds `premise`, a sentence naming the earlier fixes' shared assumption and why it is being changed. When
+   `wake-triage` is enabled, add `journal`, the absolute session decisions journal. A worker started through Herdr adds
    `"herdr": {"session": "<herdr session>"}` (`herdr session list` names it), with its agent name or pane as
    `worker`; registration reads its pane, tab,
    workspace and name from Herdr and refuses what Herdr contradicts, or a tab the worker shares
