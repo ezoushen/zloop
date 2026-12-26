@@ -76,39 +76,6 @@ class LocalDelivery(GateRepo):
         self.card.write_text(ended)
         self.assertEqual((self.stop(session='host-1') or {}).get('decision'), 'block')
 
-    def retain_delivery(self, head):
-        import test_refresh_report as refresh
-        import run_control
-        import verification as v
-        case = refresh.Refresh()
-        case.setUp()
-        self.addCleanup(case.doCleanups)
-        c = case.c
-        c.fixture()
-        c.root, c.head = self.work, head
-        case.reports = self.work/'reports'
-        ticket = next((self.work/'issues').glob('*.md'))
-        c.source.update(kind='inline',ticket='run/01',path=str(ticket.relative_to(self.work)),
-                        criteria=v.check_receipts.criteria(ticket)['criteria'])
-        c.scope.update(slug='run',base=self.base)
-        c.state.update(attempts=[],judgments=[])
-        c.add_attempt('1','loaded')
-        support.research_fixture(self.work,['run/01'])
-        binding = run_control.research(self.work,phase='pr')
-        c.state.update(phase='completion',review_head=head,e2e_head=head,
-                       ready=binding['decisions'],research_sha256=binding['sha256'])
-        c.freeze()
-        command = [sys.executable,'-c','print("checked")']
-        self.git('config','--local','zloop.fullGate',json.dumps(command))
-        log = case.reports/'gate.log'
-        self.cli('run_check','--timeout','60','--log',log,'--gate','--',*command)
-        gate = v.review_target.integrated_binding(self.repo,'run',dict(head=head),log)
-        (case.reports/'review.json').write_bytes(v.canonical(dict(integrated=gate,resolution=dict(head=head),
-                                                    report=str(case.reports/'spec-review.md'))))
-        case.save()
-        case.approve()
-        self.assertEqual(v.run('render',self.work,head),0)
-
     def prepare_local_delivery(self):
         self.confirm()
         self.cli('autopilot_card', 'phase', self.card, 'refine')
@@ -138,15 +105,15 @@ class LocalDelivery(GateRepo):
         review = reports / 'spec-review.md'
         review.write_text(f'---\nworkstream_branch: feat/run\nreview_status: clean\ndocumentation_status: passed\n'
                           f'review_head: {head}\nreview_base: {self.base}\nreview_diff_base: {self.base}\n'
-                          f'e2e_status: passed\ne2e_head: {head}\nreview_by: review/run/1\ne2e_by: e2e/run/1\n---\n')
+                          f'e2e_status: passed\ne2e_head: {head}\nreview_by: review/run/1\ne2e_by: e2e/run/1\n---\n'
+                          '## Criteria\n{"criterion": 1, "result": "proven", "evidence": ["reports/01.md"]}\n')
         for job, attempt in [('diff-review', 'review/run/1'), ('e2e-gate', 'e2e/run/1')]:
             support.collected_attempt(self.repo, 'run', attempt, review, job=job, head=head)
-        self.retain_delivery(head)
         self.cli('autopilot_card', 'phase', self.card, 'pr')
         self.cli(*board, '--delivery')
         return board, head, reports, review
 
-    def test_local_recovery_requires_current_report(self):
+    def test_an_interrupted_local_end_is_published_only_while_its_delivery_still_passes(self):
         import run_control
         board, head, reports, _ = self.prepare_local_delivery()
         evidence = f'feat/run: {head} delivery passed'
@@ -156,7 +123,7 @@ class LocalDelivery(GateRepo):
         state = dict(card_text=ended,pending_view=run_control.digest(original))
         self.assertIsNone(run_control.local_delivery_problem(
             self.card, state_files.state_fields(ended), 'delivered-local', evidence))
-        (reports/'verification.json').unlink()
+        (reports/'dispatch.md').unlink()
         with self.assertRaisesRegex(ValueError,'local delivery verification failed'):
             run_control.recover(self.card,state)
         self.assertEqual(self.card.read_text(),original)
@@ -176,7 +143,6 @@ class LocalDelivery(GateRepo):
         self.git('branch', '-D', 'feat/run')
         self.card.write_text(live.replace('terminal:', 'terminal: delivered-local').replace(
             'evidence:', f'evidence: feat/run: {head} delivery passed'))
-        self.assertIn('not an existing branch', self.cli(*board, '--delivery', code=1))
         self.assertIn('not an existing branch', self.cli(*board, '--delivery', '--local-evidence',
                                                        f'feat/run: {head} delivery passed', code=1))
         self.assertIn('not an existing branch', self.stop(session='host-1')['reason'])
@@ -550,10 +516,10 @@ class LocalDelivery(GateRepo):
         review = reports / 'spec-review.md'
         review.write_text(f'---\nworkstream_branch: feat/run\nreview_status: clean\ndocumentation_status: passed\n'
                           f'review_head: {head}\nreview_base: {self.base}\nreview_diff_base: {self.base}\n'
-                          f'e2e_status: passed\ne2e_head: {head}\nreview_by: review/run/1\ne2e_by: e2e/run/1\n---\n')
+                          f'e2e_status: passed\ne2e_head: {head}\nreview_by: review/run/1\ne2e_by: e2e/run/1\n---\n'
+                          '## Criteria\n{"criterion": 1, "result": "proven", "evidence": ["reports/01.md"]}\n')
         for job, attempt in [('diff-review', 'review/run/1'), ('e2e-gate', 'e2e/run/1')]:
             support.collected_attempt(self.repo, 'run', attempt, review, job=job, head=head)
-        self.retain_delivery(head)
         self.cli('autopilot_card', 'phase', self.card, 'pr')
         evidence = f'feat/run: {head} delivery passed'
         self.cli(*board, '--delivery', '--local-evidence', evidence)

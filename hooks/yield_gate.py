@@ -454,16 +454,17 @@ def delivery_gaps(root, path, state, local):
     return delivery_gap(root, slug, f"{path}: this session's autopilot run records `terminal: {terminal}` while its "
                                     'workstream is not delivered: ', '; finish what it names, or record the terminal state '
                                                                       'that fits',
-                        local_evidence=state.get('evidence', '') if terminal == 'delivered-local' else None)
+                        local_evidence=state.get('evidence', '') if terminal == 'delivered-local' else None,
+                        phase=script('run_control').owed_phase(terminal))
 
 
-def delivery_gap(root, slug, lead, tail, *, local_evidence=None):
+def delivery_gap(root, slug, lead, tail, *, local_evidence=None, phase='publication'):
     """The gap (a list of one, or none) naming what keeps workstream `slug` from delivered, as
     `next_tickets.undelivered` names it for both delivery holds and the panel, worded `lead`, the problems, `tail`. A
     board that could not be checked is a failed check."""
     try:
         board = pointed(root)
-        problems = board.undelivered(slug, local_evidence=local_evidence)
+        problems = board.undelivered(slug, local_evidence=local_evidence, phase=phase)
     except Exception as error:
         return [Unverified(f"could not check delivery of {slug}: {error}")]
     return [f"{lead}{'; '.join(problems)}{tail}"] if problems else []
@@ -473,7 +474,7 @@ def diagnostic_states(path):
     """Read canonical and visible State for attributing holds only, even when the projection is invalid."""
     control, files = script('run_control'), script('state_files')
     try:
-        saved = control.diagnostic_fields(path)
+        saved = files.state_fields(control.canonical(path)['card_text'])
     except (OSError, ValueError):
         saved = {}
     try:
@@ -504,18 +505,13 @@ def unfinished_runs(root, session, named, *, nested=False):
         except (OSError, ValueError) as error:
             saved, view = diagnostic_states(path)
             owned = owns_run(session, saved, path)
-            access_error = isinstance(error, control_api.state_files.InvalidReportAccess)
-            # An interrupted projection may still name a previous owner or pause.
-            if access_error and saved:
-                view = saved
             if owned or owns_run(session, view, path):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
                 local = script('state_files').local_probe(saved or view, path)
-                invalid_access = access_error and (saved or view).get('terminal') not in life.PAUSED
                 # Without a control record the card alone can say only that its user paused it, not that it was delivered.
                 ended = saved.get('terminal') if saved else view.get('terminal') in life.PAUSED
                 live = (owned or not saved) and not ended
-                gap_type = Required if local or invalid_access else Unverified if live else Unchecked
+                gap_type = Required if local else Unverified if live else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))
             continue
         state = state_fields(control['card_text']) if control else life.card_state(path)

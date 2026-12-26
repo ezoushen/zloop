@@ -69,7 +69,7 @@ print(json.dumps(reply))
         self.replies = {
             f'api --hostname github.com {PULL}':
                 {'number': 12, 'state': 'open', 'base': {'ref': BASE, 'repo': {'full_name': REPO}},
-                 'head': {'sha': SHA}},
+                 'head': {'sha': SHA}, 'created_at': '2026-01-01T00:00:00Z'},
             f'api --hostname github.com {BRANCH}':
                 {'name': BASE, 'protected': False, 'protection': {'enabled': False}},
             f'api --hostname github.com --paginate --slurp {RULES}': [[]],
@@ -316,7 +316,7 @@ print(json.dumps(reply))
                 ('main', REPO, branch, 'the PR base does not match the verified merge grant'),
                 (BASE, REPO, 'feat/other', 'the PR head does not match the verified workstream branch'),
                 (BASE, 'fork/zloop', branch, 'the PR head does not match the verified workstream branch'),
-                (BASE, REPO, branch, None)):
+                (BASE, REPO, branch, None)):  # The target matches; this card's run has proven nothing yet.
             with self.subTest(base=base, head_repo=head_repo, head_ref=head_ref):
                 self.replies[f'api --hostname github.com {PULL}'] = {
                     'number': 12, 'state': 'open', 'base': {'ref': base, 'repo': {'full_name': REPO}},
@@ -330,11 +330,9 @@ print(json.dumps(reply))
                     self.assertEqual((result.returncode, result.stderr.strip()), (2, f'waiting-on-user: {reason}'))
                     self.assertEqual(calls, [read])
                 else:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(json.loads(result.stdout)['outcome'], 'merged')
+                    self.assertIn('delivery verification failed', result.stderr)
                     self.assertEqual(calls, [read, ['api', '--hostname', 'github.com', BRANCH],
-                                             ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES],
-                                             read, read, SUBMIT.split(), read])
+                                             ['api', '--hostname', 'github.com', '--paginate', '--slurp', RULES], read, read])
 
     def test_unscoped_managed_record_requires_a_fresh_verified_grant(self):
         self.replies[f'api --hostname github.com {BRANCH}'] = {

@@ -6,7 +6,7 @@
 
 The [ledger](../../../runtime/interview/record.md) owns decisions, the [board](../../../runtime/board/board.md) owns tickets and the [acceptance freeze](../../../schemas/acceptance-freeze.schema.json) pins code checks. Preserve [retained evidence](../../../runtime/checks/evidence.md) and validate [receipts](../../../scripts/check_receipts.py) and [integrated bindings](../../../scripts/review_target.py) at their source.
 
-The [pack](../../../schemas/research-pack.schema.json), [attempt](../../../schemas/evidence.schema.json) and [report](../../../schemas/verification-report.schema.json) schemas own field shapes. R1 and R2 implement the semantic checks below. Schema validity alone grants no readiness. Paths resolve from the main checkout's workstream directory, normally `.scratch/<slug>/`. Both views can be regenerated. An edited view has no authority.
+The [pack](../../../schemas/research-pack.schema.json), [attempt](../../../schemas/evidence.schema.json) and report (removed by [ADR 0031](../0031-reviewers-prove-criteria-the-pr-lists-gaps.md)) schemas own field shapes. R1 and R2 implement the semantic checks below. Schema validity alone grants no readiness. Paths resolve from the main checkout's workstream directory, normally `.scratch/<slug>/`. Both views can be regenerated. An edited view has no authority.
 
 ## Who writes what
 

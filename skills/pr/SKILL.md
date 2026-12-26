@@ -51,10 +51,10 @@ Honor the delivery restriction on any governing run card.
    for follow-up attention after checking the evidence, or record an evidenced skip
    when no discretionary choice remains. Check this phase record at delivery.
    Required gates and publication permission are facts the backend cannot waive.
-   Refresh the report and repeat step 1 immediately before publishing or editing.
-   Run `verification.py publication --root "$workstream" --head "$head"` for the
-   PR summary. After checks, refresh completion proof and add `--completion` to
-   the board command before declaring delivery.
+   Repeat step 1 immediately before publishing or editing. A `## Not proven yet`
+   section it prints goes into the description in the reviewer's language; publishing
+   with it needs no further permission. Once the PR's checks pass, save that with
+   `--checks-passed <PR URL>` and add `--completion` before declaring delivery.
 2. **Read the whole range**, not the last commit: `git log --oneline main..feat/<slug>`
    and `git diff main...feat/<slug>`. Use the accepted brief to explain intent and
    the final diff to explain resulting behavior, and list the ADRs the workstream adds. Reuse the current review report;

@@ -92,13 +92,13 @@ class PluginLag(unittest.TestCase):
         plugin = self.worktree  # behind origin/main, as the plugin root on main is, but detached
         got = {'detached': (self.session_start(plugin, self.repo)[1:], self.phase('dispatch', plugin)[:2])}
         support.git(plugin, 'checkout', '-q', '-b', 'feature')
-        got['on a feature branch'] = (self.session_start(plugin, self.repo)[1:], self.phase('pr', plugin)[:2])
+        got['on a feature branch'] = (self.session_start(plugin, self.repo)[1:], self.phase('dispatch', plugin)[:2])
         context = self.session_start(self.plugin, self.repo, deleted=False)
         doomed = self.base / 'doomed'
         doomed.mkdir()
         deleted = self.session_start(self.plugin, doomed, deleted=True)
         got['deleted working directory'] = (deleted[1:], deleted[0] == context[0])
-        self.assertEqual(got, {'detached': ([], (0, '')), 'on a feature branch': ([], (1, 'delivery verification failed')),
+        self.assertEqual(got, {'detached': ([], (0, '')), 'on a feature branch': ([], (0, '')),
                                'deleted working directory': ([], True)})
 
     def phase(self, phase, plugin=None):
@@ -123,7 +123,7 @@ class PluginLag(unittest.TestCase):
         self.set_main(self.behind)
         for phase in ('dispatch', 'pr'):
             status, error, before, after = self.phase(phase)
-            got[f'{phase} at origin/main'] = (status, error, after)
+            got[f'{phase} at origin/main'] = (status, error.partition(':')[0], after)
             expected[f'{phase} at origin/main'] = ((1,'delivery verification failed',before) if phase == 'pr'
                 else (0, '', before.replace('phase: refine\n', f'phase: {phase}\n')))
         self.assertEqual(got, expected)

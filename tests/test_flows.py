@@ -102,7 +102,7 @@ class Flows(unittest.TestCase):
         linked = {target.parts[:2] for target in targets(SKILLS / 'brief/pipeline.md') if target.parts[0] in ('runtime', 'skills')}
         expected = {('runtime', name) for name in SHARED}
         expected |= {('skills', command) for command in COMMANDS if command != 'brief'}
-        expected |= {('skills', skill) for skill in ('diagnose', 'research', 'verification', 'prototype', 'explain', 'system-design', 'tdd')}
+        expected |= {('skills', skill) for skill in ('diagnose', 'research', 'prototype', 'explain', 'system-design', 'tdd')}
         self.assertLessEqual(expected, linked)
 
     def test_system_design_is_reachable_when_selecting_and_reviewing_an_architecture(self):

@@ -47,7 +47,7 @@ class ArchitectureDocs(unittest.TestCase):
 
     def test_the_readme_says_only_skills_face_the_user_and_nothing_below_them_links_one(self):
         section = ' '.join(README.split('## Architecture', 1)[1].split('\n## ', 1)[0].split())
-        self.assertIn('diagnose, research, verification, prototype, explain, system-design and tdd', section)
+        self.assertIn('diagnose, research, prototype, explain, system-design and tdd', section)
         self.assertIn('nothing below the skills links one', section)
 
     def test_the_readme_command_table_lists_every_skill_the_user_types(self):

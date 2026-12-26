@@ -1,5 +1,0 @@
-interface:
-  short_description: "Check each expected outcome against retained artifacts"
-  default_prompt: "Use $zloop:verification <target and expected outcomes> to check retained proof, identify gaps and create a local offline HTML report on request."
-policy:
-  allow_implicit_invocation: true

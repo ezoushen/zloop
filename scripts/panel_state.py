@@ -87,7 +87,7 @@ def blocker_row(workstream, state, found_tickets, scheduled, session_id):
     held = confirmed(state) and session_id in card_sessions(state)
     if terminal in ENDED and state.get('board') == 'local' and held:  # A card the stop check holds this session to.
         try:
-            gaps = next_tickets.undelivered(workstream.name, scheduled)
+            gaps = next_tickets.undelivered(workstream.name, scheduled, phase=run_control.owed_phase(terminal))
         except Exception as error:  # The stop check holds a run it cannot check; say so.
             gaps = [f'it cannot be checked: {error}']
         if gaps:

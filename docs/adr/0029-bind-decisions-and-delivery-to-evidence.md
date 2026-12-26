@@ -1,3 +1,6 @@
+---
+status: superseded by ADR-0031
+---
 # Bind direction and completion to evidence the owner can inspect
 
 Thin research can leave a choice resting on an assumption that fails after tickets are cut, and a green summary can hide which outcome nobody observed. At **Intent**, require a Research Pack before align commits to WHAT, WHY and HOW or refine commits to a cut, so the deciding question can still change the design cheaply. At **Observation**, build a Verification Report while the output still exists, then revalidate it at **Delivery** before PR publication or a claim of completion in brief, so the owner can trace each outcome to the bytes that support it.

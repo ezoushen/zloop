@@ -60,5 +60,3 @@ Before the result lists an item as unverified, run any check for it that fits th
 remaining budget, such as a search, a read or a short command, and report what it
 showed. List as unverified only items that need missing access, an owner decision
 or a run beyond budget, and name which.
-
-Send the [frozen inventory](../../runtime/checks/verification.md) with assignments. Collect original commands, attempt pins and exact criterion joins before releasing the checkout.

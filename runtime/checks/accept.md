@@ -86,5 +86,3 @@ E2E, required or added by a level, runs in the review's autofix E2E stage, so wi
 No level relaxes the engineering standard's floor: every criterion maps to passing
 evidence the acceptance cites (command, exit status, identity), and the dispatch report
 says what the level left out. A lower level buys fewer extra checks, not less proof.
-
-Freeze [every expected observation](verification.md) before execution, including manual criteria and checks due only at completion.

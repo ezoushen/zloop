@@ -269,6 +269,34 @@ class RelayedMessage(fixtures.ExternalAuthorization):
             code, _, err = self.run_cli(*resume, '--message', self.relay())
         self.assertEqual(code, 0, err)
 
+    def test_a_relayed_grant_that_names_no_pull_request_merges_only_proven_work(self):
+        # The owner answered after the request, so a request for an open pull request shows they could see its gaps.
+        for name, target, option, said in (
+                ('open', {'repo': 'a/b', 'base': 'main', 'pr': 12}, ('--merge-pr', '12'), None),
+                ('planned', {'repo': 'a/b', 'base': 'main', 'pr': None, 'branch': 'feat/run'}, ('--merge-base', 'main'),
+                 'delivery verification failed')):
+            with self.subTest(name):
+                self.card = support.run_card(self.root / name / '.scratch/run/autopilot.md', phase='pr')
+                revision = run_control.adopt(self.card, 'fixture')['revision']
+                resume = (run_control, 'resume', self.card, '--expect', revision, '--request-id', 'merge',
+                          '--reason', 'grant', *option)
+                with (patch.object(pr_safety, 'requested_target', return_value=target),
+                      patch.object(pr_safety, 'verify_target', return_value=(target, ['docs']))):
+                    self.ask(*resume, '--authorize')
+                    code, _, err = self.run_cli(*resume, '--message', self.relay(f'{GRANT} {self.card.parent.name}', name))
+                self.assertEqual(code, 0, err)
+                with (patch.object(pr_safety, 'merge_target', return_value=dict(target, pr=12, head='a' * 40, method='squash')),
+                      patch.object(pr_safety, 'require_passing', return_value=float(self.start - 60)),
+                      patch.object(pr_safety, 'submit_merge') as submitted,
+                      patch.object(pr_safety, 'read_merge_state', return_value='merged')):
+                    merge = lambda: run_control.merge(self.card, revision + 1, 12, 'a' * 40, 'squash')
+                    if said:
+                        with self.assertRaisesRegex(ValueError, said):
+                            merge()
+                    else:
+                        merge()
+                self.assertEqual(submitted.called, said is None)
+
     def test_a_target_github_refuses_leaves_the_message_unspent(self):
         revision = self.managed()
         target = {'repo': 'a/b', 'base': 'main', 'pr': 12}

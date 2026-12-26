@@ -27,9 +27,6 @@
    "pr"
   ],
   [
-   "verification-report"
-  ],
-  [
    "review"
   ],
   [
@@ -46,7 +43,6 @@
   [
    "diagnose",
    "research",
-   "verification",
    "prototype",
    "explain",
    "system-design",
@@ -180,11 +176,6 @@
     "scripts/lint_pr_body.py"
    ]
   },
-  "verification-report": {
-   "code": [
-    "scripts/verification.py"
-   ]
-  },
   "review": {
    "docs": [
     "skills/review/**/*.md"
@@ -211,11 +202,6 @@
   "diagnose": {
    "docs": [
     "skills/diagnose/**/*.md"
-   ]
-  },
-  "verification": {
-   "docs": [
-    "skills/verification/**/*.md"
    ]
   },
   "research": {
@@ -295,6 +281,7 @@
     "runtime/workers/**/*.md"
    ],
    "code": [
+    "scripts/run_criteria.py",
     "scripts/finding_record.py",
     "scripts/native_wait.py",
     "scripts/t3_send.py",

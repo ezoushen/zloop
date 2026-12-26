@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify a GitHub merge target and submit the reviewed head through GitHub's own merge call."""
 import argparse
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -170,20 +171,20 @@ def merge_target(pr, head, method, grant):
 
 
 def read_pull(target):
-    """Read the PR from GitHub once: its state for this target, distinguishing missing proof and changed targets, and
-    GitHub's own readiness in that same answer."""
+    """Read the PR from GitHub once: its state for this target, distinguishing missing proof and changed targets, and in
+    that same answer GitHub's own readiness and when the PR opened."""
     try:
         answer = api(f"repos/{target['repo']}/pulls/{target['pr']}")
     except WaitingOnUser:
-        return 'unavailable', None
+        return 'unavailable', None, None
     try:
         same = (type(answer['number']) is int and answer['number'] == target['pr']
                 and answer['base']['repo']['full_name'].casefold() == target['repo']
                 and answer['base']['ref'] == target['base'] and answer['head']['sha'] == target['head'])
         state = 'merged' if answer.get('merged') is True else answer['state']
     except (AttributeError, KeyError, TypeError):
-        return 'mismatch', None
-    return (state if same and state in ('open', 'merged') else 'mismatch'), answer.get('mergeable_state')
+        return 'mismatch', None, None
+    return (state if same and state in ('open', 'merged') else 'mismatch'), answer.get('mergeable_state'), answer.get('created_at')
 
 
 def read_merge_state(target):
@@ -206,17 +207,23 @@ def require_merge_state(observed, expected):
 def require_passing(target, wait=2):
     """Defer unless one GitHub answer shows this target open and ready under its base's rules, so an account that may
     bypass a rule still merges only what the rules pass. GitHub computes readiness on demand: a first read can say
-    `unknown`."""
+    `unknown`. Returns the seconds since the epoch when the PR opened, None where the answer does not say."""
     for attempt in range(3):
         if attempt:
             time.sleep(wait)
-        state, ready = read_pull(target)
+        state, ready, opened = read_pull(target)
         require_merge_state(state, 'open')
         if ready != 'unknown':
             break
     if ready != 'clean':
         raise WaitingOnUser(f'GitHub reports the pull request `{ready}`, not `clean`: its required checks, approvals '
                             'or branch state do not allow the merge yet')
+    return opened and github_seconds(opened)
+
+
+def github_seconds(stamp):
+    """A time as GitHub writes it, in seconds since the epoch."""
+    return datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp()
 
 
 def submit_merge(target):

@@ -60,7 +60,7 @@ Raise conflicts because only accepted ADRs bind.
   ([ADR 0025](adr/0025-the-user-is-reached-for-context-or-authority.md)).
 - The owner's own message authorizes any gate, whoever relays it, once the gate has checked that their account sent it;
   what they type in T3 or the session counts too ([ADR 0030](adr/0030-the-owners-message-counts-whoever-relays-it.md)).
-- Require evidence for direction and delivery ([ADR 0029](adr/0029-bind-decisions-and-delivery-to-evidence.md)).
+- Reviewers prove criteria, the PR lists gaps ([ADR 0031](adr/0031-reviewers-prove-criteria-the-pr-lists-gaps.md)).
 
 ## Suite and hooks
 

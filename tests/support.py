@@ -138,15 +138,16 @@ def ticket_file(repo, name, status='ready', *, blocked_by='', touches=None, devi
 
 
 def run_card(path, slug=None, *, confirmed='2026-10-27 "go"', session='host-1', terminal='', evidence='',
-             phase='dispatch', board='local', **extra):
+             phase='dispatch', board='local', criteria=('Given x, then y.',), **extra):
     """A run card at `path` with the State section the panel, the stop hook and reap read; `board:` only when given
-    (None leaves it out) and `extra` fields after the standard ones."""
+    (None leaves it out) and `extra` fields after the standard ones. An agent verifies each of `criteria`."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = dict(confirmed=confirmed, session=session, **{'auto-merge': 'no'}, **({'board': board} if board else {}),
                   phase=phase, terminal=terminal, history='', evidence=evidence, timer='',
                   resume='`autopilot --take-over`', **extra)
-    path.write_text(f'# {slug or path.parent.name} \u2014 autopilot run card\n\n## Goal\nx\n\n## State\n'
+    path.write_text(f'# {slug or path.parent.name} \u2014 autopilot run card\n\n## Goal\nx\n\n## Acceptance criteria\n'
+                    + ''.join(f'- [ ] {text}\n      Verify (agent): read it\n' for text in criteria) + '\n## State\n'
                     + ''.join(f'{key}: {value}\n'.replace(': \n', ':\n') for key, value in fields.items()))
     return path
 
@@ -439,7 +440,7 @@ def lifecycle_setup(state, env, action, *args):
     return json.loads(output.getvalue())
 
 
-def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed'):
+def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
     lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded."""
     from unittest.mock import patch
@@ -472,4 +473,6 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
         result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'])
     # Collection acknowledges the result receipt; a record that left it would be a yield gap of its own.
     lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
+    if declined:
+        record('declined', reason='the orchestrator disagrees', evidence=['checks.log'])
     return state
