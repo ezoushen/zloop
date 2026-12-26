@@ -468,13 +468,15 @@ def resolves(repo, user, target, config, hosts):
 
 
 def holding_runs(repo, target):
-    """(card, attempts) for each managed run of repo that has not ended and holds a route receipt over target; a run
-    whose state cannot be read holds it too."""
+    """(card, attempts) for each managed run of repo that has not ended and holds a route receipt over target. Receipts
+    live only in the dispatch state, so a run without one holds nothing; one whose state cannot be read holds target."""
     import dispatch_state  # Here, not at the top: only a write needs the run state.
     import run_control
     held = []
     for card in run_control.cards(repo):
         try:
+            if not dispatch_state.location(card).exists():
+                continue
             state = run_control.read(card)  # None for a legacy card; a managed one without its record raises.
             if state is None or state_files.state_fields(state['card_text']).get('terminal') in run_control.ENDED:
                 continue
