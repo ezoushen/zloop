@@ -43,15 +43,11 @@ def validate_confirmation_source(value):
         raise ValueError('Invalid confirmed-by: expected human or relayed(agent)')
 
 
-class InvalidReportAccess(ValueError):
-    """The card cannot establish its report access requirement."""
-
-
 def state_fields(text, *, validate_authority=True):
     """Read State lines, validating authority fields unless diagnosing the rejected view."""
     heading = re.search(r'^## State[ \t]*$', text, re.M)
     fields = {}
-    authority = {'report-access': [], 'confirmed-by': [], 'delivery': []}
+    authority = {'confirmed-by': [], 'delivery': []}
     for line in re.split(r'^## ', text[heading.end():], maxsplit=1, flags=re.M)[0].splitlines() if heading else []:
         key, colon, value = line.partition(':')
         if colon and re.fullmatch(r'[a-z-]+', key):
@@ -59,18 +55,13 @@ def state_fields(text, *, validate_authority=True):
             if validate_authority and key in authority:
                 authority[key].append(value)
             fields.setdefault(key, '' if value.startswith('<') else value)
-    # Diagnose report access first so another invalid field cannot hide a required Stop hold.
     for key, values in authority.items():
         if not values:
             continue
         if len(values) > 1:
-            error = InvalidReportAccess if key == 'report-access' else ValueError
-            raise error(f'Duplicate {key} in card State')
+            raise ValueError(f'Duplicate {key} in card State')
         value = values[0]
-        if key == 'report-access':
-            if value not in ('local', 'remote'):
-                raise InvalidReportAccess('Invalid report-access: expected local or remote')
-        elif key == 'confirmed-by':
+        if key == 'confirmed-by':
             validate_confirmation_source(value)
         elif value not in ('pr-only', 'local'):
             raise ValueError('Invalid delivery: expected pr-only or local')

@@ -1,6 +1,6 @@
 # Offline renderer for R2
 
-[Research](../../../skills/research/SKILL.md) and [verification](../../../skills/verification/SKILL.md) own the callable procedures. R0 supports manual inspection and export. The following automation remains in R2.
+[Research](../../../skills/research/SKILL.md) and verification (removed by [ADR 0031](../0031-reviewers-prove-criteria-the-pr-lists-gaps.md)) own the callable procedures. R0 supports manual inspection and export. The following automation remains in R2.
 
 ## Deterministic renderer contract for R2
 

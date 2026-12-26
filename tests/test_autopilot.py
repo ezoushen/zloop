@@ -134,8 +134,10 @@ class StopCondition(unittest.TestCase):
         self.assertEqual(sorted(listed), sorted(STATES))
         self.assertIn('exactly one terminal state, with its evidence', prose(SKILL))
 
-    def test_delivered_needs_passing_evidence_for_every_acceptance_criterion(self):
-        self.assertIn('Never record `delivered` while any acceptance criterion lacks passing evidence', prose(SKILL))
+    def test_missing_proof_never_holds_back_the_pr_and_waits_for_the_user_only_where_the_user_must_settle_it(self):
+        text = prose(SKILL)
+        self.assertIn('Missing proof is listed in the PR, never a question or a reason to hold it back', text)
+        self.assertIn('A criterion only the user can settle, or no reviewer can judge, ends the run `waiting-on-user` with the PR open', text)
 
     def test_a_pause_list_action_ends_the_run_waiting_on_the_user_instead_of_being_decided(self):
         text = prose(SKILL)
@@ -470,6 +472,7 @@ class RuleContracts(unittest.TestCase):
     """A rule a script enforces: its one owning doc is found by the rule's marker, and the script behaves as the rule
     says. Rewording the owner passes; moving the marker or breaking the script fails."""
 
+    CRITERIA = '## Acceptance criteria\n- [ ] Given x, then y.\n      Verify (agent): read it\n'
     STATE = ('## State\nconfirmed: {confirmed}\nsession: host-1\nauto-merge: no\nmode: full\n'
              'board: https://github.com/acme/widgets/issues\ndispatch-effort: medium\nreview-effort: high\n'
              'phase: refine\nterminal:\nhistory:\nevidence:\ntimer:\nresume: `autopilot --take-over`\n'
@@ -492,6 +495,7 @@ class RuleContracts(unittest.TestCase):
             # An absolute card in a folder outside any repository: the verdict never depends on the checkout running it.
             path = Path(tmp).resolve() / '.scratch/run/autopilot.md'
             support.research_fixture(path.parent, [])
+            path.write_text(self.CRITERIA)
             for value in ('dispatch', 'pr'):
                 with self.assertRaises(SystemExit):
                     card.phase(path, self.STATE.format(confirmed='2026-11-06 by rule "go"'), value)
@@ -558,6 +562,7 @@ class RuleContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / '.scratch/run/autopilot.md'
             support.research_fixture(path.parent, [])
+            path.write_text(self.CRITERIA)
             for value in ('dispatch', 'pr'):
                 with self.assertRaises(SystemExit):
                     card.phase(path, unprobed, value)

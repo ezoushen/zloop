@@ -53,6 +53,7 @@ import state_files  # noqa: E402
 import next_tickets  # noqa: E402
 import plugin_lag  # noqa: E402
 import run_control  # noqa: E402
+import run_criteria  # noqa: E402
 from worker_lifecycle import SESSION_VARIABLES, card_sessions, host_sessions, state_fields  # noqa: E402
 
 LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
@@ -191,6 +192,11 @@ def phase(card, text, value):
     if value in ('refine', 'dispatch', 'pr'):
         try:
             run_control.research(card.parent, phase=value)
+        except (OSError, ValueError) as error:
+            sys.exit(str(error))
+    if value in ('dispatch', 'pr'):
+        try:
+            run_criteria.required(card.parent)
         except (OSError, ValueError) as error:
             sys.exit(str(error))
     if value == 'pr' and (problem := run_control.delivery_problem(card)):
@@ -368,9 +374,12 @@ def advance(card, value, attestation, authorize=False):
                 external_authorization.authorized(card, 'phase-advance', state_files.digest(view),
                                                   run=card.parent.name, target=value)
             state_files.write_atomic(card, proposed)
-            return
-        proposed = phase(card, managed['card_text'], value)
-    run_control.phase(card, proposed, managed['revision'], attestation=attestation, authorize=authorize)
+        else:
+            proposed = phase(card, managed['card_text'], value)
+    if managed is not None:
+        run_control.phase(card, proposed, managed['revision'], attestation=attestation, authorize=authorize)
+    if value in ('dispatch', 'pr'):
+        run_criteria.save(card)
 
 
 def main():

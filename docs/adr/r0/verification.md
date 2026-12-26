@@ -1,6 +1,6 @@
 # Verification Report · reports/verification.json and verification.html
 
-See the [shared contract](schema.md) and [report schema](../../../schemas/verification-report.schema.json).
+Removed by [ADR 0031](../0031-reviewers-prove-criteria-the-pr-lists-gaps.md). See the [shared contract](schema.md).
 
 Root fields are `schema: 1`, `slug`, `base`, `head` (target), `review_head`, `e2e_head`, `input_sha256`, `claims[]+`, `evidence[]` (approved projections of original attempts and environments under the [export boundary](skills.md#safe-export)), `gaps[]`, `verdict`. Missing review or E2E pins use explicit nulls and gaps while pending. Include the current scoped pack input identity as `research_sha256`. Hash it with the canonical inventory, ledger dependencies, attempt metadata, artifacts, review bindings and renderer version in sorted order. Rebuild and compare both outputs before delivery.
 

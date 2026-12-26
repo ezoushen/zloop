@@ -4,8 +4,8 @@
 follow the [routing decision contract](../../runtime/routing/report.md).
 Front matter uses literal scalars, never quoted placeholders in a finished report.
 `review_by` and `e2e_by` name the collected worker attempts (one, or a list) whose own
-reports gave those statuses at those heads; for checks the orchestrator ran itself, `e2e_by`
-names their run_check logs. At `xhigh` and `max`, `review_by` names every angle and sweep attempt that
+reports gave those statuses at those heads. Checks the orchestrator ran itself count once a reviewer or
+e2e-gate worker confirms their run_check logs; with `review_by: local`, `e2e_by` names the logs. At `xhigh` and `max`, `review_by` names every angle and sweep attempt that
 reviewed the whole range from `review_base` at the final head, not only the repair delta.
 The delivery gate takes each status only from them. A workstream the
 user ran directly on main adds `workstream_branch: main`; the gate reads `feat/<slug>` otherwise.
@@ -107,9 +107,33 @@ For each unfinished gate: next action and responsible job, or concrete blocker.
 Read-only review may leave this not-run; autofix completes verification or records
 failed/incomplete status with concrete blockers. Never invent a passing run.
 
+## Criteria
+For an autopilot run: one row per acceptance criterion, by the rules below.
+
 ## Findings
 The report's last section: only the record's rows, by the rules below.
 ```
+
+## The criteria record
+
+An autopilot run's pull request lists what nobody has proven, and the run ends only once every criterion is. Say
+which under `## Criteria`, one JSON object per line:
+
+```json
+{"criterion": 1, "result": "proven", "evidence": ["reports/evidence/e2e/restart.log"]}
+{"criterion": 2, "result": "unproven", "note": "no run restarts the app after the edit"}
+```
+
+- `criterion`: its number in `next_tickets.py --repo <repo> <slug> --criteria`.
+- `result`: `proven` when evidence you opened shows the outcome the criterion promises; `unproven`, with what is
+  missing in `note`; `ci` when all that is missing is the pull request and its checks; `dropped`, with the ledger row
+  where the user withdrew it in `note`.
+- `evidence`: each file you opened, by its path in the workstream or the reviewed worktree, or an absolute path. Saved
+  output counts without running the check again. Evidence from an earlier commit or another workstream counts when
+  nothing it depends on differs; say why in `note`.
+
+A clean review of the whole range judges every criterion. An `unproven` row keeps no review from `clean`: a defect is a
+finding, and `incomplete` is for what the review itself did not cover.
 
 ## The findings record
 
@@ -142,5 +166,3 @@ CONFIRMED rows with the disposition `comment` become the repair plan; one collec
 Add numbered rounds as needed; don't overwrite previous evidence. The report is
 the durable record, not the conversational word limit. A complete review with open
 findings is `findings`; a gap in coverage or required evidence is `incomplete`.
-
-Record [judgments and dispositions](../../runtime/checks/verification.md) against the integrated revision while the evidence is available. Preserve contradictory runs.

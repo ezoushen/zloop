@@ -31,9 +31,10 @@ The binding decisions of this repository, newest last. Format, statuses and supe
 - [0025](0025-the-user-is-reached-for-context-or-authority.md) The user is reached for context or authority, and assume replaces authority tiers: a reserved decision is assumable or grant-only; `autopilot --assume` records assumptions instead of asking and delivers only a PR, with no merge grant.
 - [0026](0026-the-typed-auto-merge-flag-is-the-merge-grant.md) The typed `--auto-merge` flag is the merge grant: read from the bound host's conversation record, checked against T3's origin where T3 can say, merged through GitHub with the reviewed head pinned once GitHub reports `clean`.
 - [0028](0028-a-persons-typed-take-over-proves-it-in-t3.md) A person's typed take-over proves it in T3; elsewhere the session's own record proves human intent: in T3 a legacy take-over passes on the `autopilot --take-over` a person typed in the app to start the turn, after the card's last change, and a full-card confirmation on the gate's text; any other session proves either by the user's own message in its conversation record, newer than the card's last change.
-- [0029](0029-bind-decisions-and-delivery-to-evidence.md) Bind direction and completion to evidence the owner can inspect: require a Research Pack at Intent and current proof at Delivery.
+- [0031](0031-reviewers-prove-criteria-the-pr-lists-gaps.md) Reviewers prove criteria, the PR lists gaps: criteria are saved when building starts, a worker who did not write the change judges each, missing proof is listed in the PR and blocks only `delivered` and a merge typed before the PR opened; a Research Pack still comes first.
 
 ## Superseded
 - [0027](0027-a-session-record-proves-human-intent.md) A session's own record proves human intent where T3 cannot say: a session holding T3's credential keeps the read-back from T3; any other proves a full-card confirmation or a legacy take-over by the user's own message in its conversation record, newer than the card's last change. Superseded by [0028](0028-a-persons-typed-take-over-proves-it-in-t3.md).
+- [0029](0029-bind-decisions-and-delivery-to-evidence.md) Bind direction and completion to evidence the owner can inspect: require a Research Pack at Intent and current proof at Delivery. Superseded by [0031](0031-reviewers-prove-criteria-the-pr-lists-gaps.md).
 
 ## Deprecated

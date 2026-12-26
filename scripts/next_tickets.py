@@ -57,7 +57,9 @@ import check_receipts  # noqa: E402
 import dispatch_state  # noqa: E402
 import factory_state  # noqa: E402
 import front_matter  # noqa: E402
+import pr_safety  # noqa: E402
 import run_control  # noqa: E402
+import run_criteria  # noqa: E402
 import state_files  # noqa: E402
 import title_rules  # noqa: E402
 import worker_lifecycle  # noqa: E402
@@ -90,6 +92,7 @@ MAX_LIVE = 8  # Tickets live at once, unless --max-live or MAX_LIVE in the envir
 # Critical path first. TICKET_PRIORITY=spec-a,spec-b names the specs to drain first; default is name order.
 PRIORITY = [s for s in os.environ.get("TICKET_PRIORITY", "").split(",") if s]
 MEASURE_TIMEOUT = 600  # seconds a measurement command may run unless its entry sets timeout_seconds
+NO_CHECKS_AFTER = 120
 
 
 # What makes the board invalid, and the workstreams it bears on; a refused file also names the tickets it may hold.
@@ -355,33 +358,66 @@ def merged(sha):
 
 
 def delivery_problems(slug, *, local_evidence=None, phase='completion'):
+    """What keeps the workstream from its phase, read from this machine alone. A pull request (`publication`) needs the
+    structural checks; a run that ends delivered (`completion`) also needs every criterion of its card settled and, unless
+    it ends locally, its pull request's checks saved as passed."""
     problems = structural_problems(slug, local_evidence=local_evidence)
-    if problems:
+    if problems or phase == 'publication':
         return problems
-    head = review_front_matter(slug)['review_head']
-    failure = f'verification failed for {phase} at {head}'
+    root, head = ISSUES / slug, (review_front_matter(slug) or {}).get('review_head')
     try:
-        checked = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('verification.py')),
-                                  phase, '--root', str(ISSUES/slug), '--head', head],
-                                 capture_output=True, text=True, timeout=45)
-        if checked.returncode == 0:
-            return []
-        gaps = json.loads(checked.stdout)['gaps']
-        if isinstance(gaps, list):
-            reasons = [gap for gap in gaps if isinstance(gap, str) and re.fullmatch(
-                r'(?:[GX][0-9]+ )?[A-Za-z][A-Za-z0-9 ,_-]*', gap)]
-            if reasons:
-                return [failure + ': ' + '; '.join(reasons)]
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        pass
-    return [failure]
+        problems = [f'criterion {number} is not proven: {title} ({why})' for number, title, why in unproven_criteria(slug)]
+        if local_evidence is None and (root / run_control.CARD_NAME).is_file() and run_criteria.checks(root, head) is None:
+            problems.append(f"no saved pass of the pull request's checks at {head}: once they pass, run "
+                            f'next_tickets.py --repo {ROOT} {slug} --checks-passed <PR URL>')
+        return problems
+    except (OSError, ValueError) as error:
+        return [str(error)]
+
+
+def unproven_criteria(slug):
+    """`run_criteria.unproven` at the workstream's reviewed commit; none for a workstream without a run card."""
+    root = ISSUES / slug
+    if not (root / run_control.CARD_NAME).is_file() and not run_criteria.saved(root):
+        return []
+    return run_criteria.unproven(root, workstream_attempts(slug), (review_front_matter(slug) or {}).get('review_head'))
+
+
+def checks_passed(slug, url):
+    """Save which of the PR's required checks passed at the reviewed commit, or of all its checks where none is required;
+    exits naming one that is failing or pending. GitHub reports no checks for a moment after a push, as it always does
+    where none runs, so no checks count only once the PR has been still for NO_CHECKS_AFTER seconds."""
+    head = (review_front_matter(slug) or {}).get('review_head')
+
+    def ask(*args):
+        result = subprocess.run(['gh', 'pr', *args], capture_output=True, text=True, timeout=60)
+        if result.returncode and re.match(r'no (required )?checks reported', result.stderr):
+            return None
+        if result.returncode:
+            sys.exit(f'gh cannot read {url}: {result.stderr.strip()}')
+        return json.loads(result.stdout)
+
+    pull = ask('view', url, '--json', 'headRefOid,updatedAt')
+    if pull['headRefOid'] != head:
+        sys.exit(f"{url} is at {pull['headRefOid']}, not the reviewed {head}")
+    checks = ask('checks', url, '--required', '--json', 'name,bucket') or ask('checks', url, '--json', 'name,bucket')
+    if not checks and time.time() - pr_safety.github_seconds(pull['updatedAt']) < NO_CHECKS_AFTER:
+        sys.exit(f'{url} reports no checks yet: run this again {NO_CHECKS_AFTER} seconds after its last change')
+    if left := [f"{check['name']} is {check['bucket']}" for check in checks or ()
+                if check['bucket'] not in ('pass', 'skipping')]:
+        (ISSUES / slug / 'reports/checks.json').unlink(missing_ok=True)  # An earlier pass no longer holds.
+        sys.exit(f"{url}: {', '.join(left)}")
+    run_criteria.record_checks(ISSUES / slug, url, head,
+                               [check['name'] for check in checks or () if check['bucket'] == 'pass'])
 
 
 def structural_problems(slug, *, local_evidence=None):
     """Structural delivery gate: each recorded field that fails it, [] when none does. The orchestrator must also
     judge the recorded evidence.
 
-    main keeps moving after a workstream delivered on it, so there the reviewed head only has to stay in main.
+    main keeps moving after a workstream delivered on it, so there the reviewed head only has to stay in main. A branch
+    deleted once main holds its reviewed and E2E heads is judged at the reviewed head, except for a local end
+    (`local_evidence`), which nothing merged.
     """
     fm = review_front_matter(slug)
     if fm is None:
@@ -410,7 +446,7 @@ def structural_problems(slug, *, local_evidence=None):
     if local_evidence is not None and local_evidence != f"{branch}: {fm.get('review_head')} delivery passed":
         problems.append('local delivery evidence must match the branch, reviewed head and passing delivery result')
     ref = branch_ref(branch)
-    sha = ref and branch_head(ref)
+    sha = branch_head(ref) if ref else local_evidence is None and finished(slug) and fm['review_head']
     if not sha:
         gone = [key for key in ('review_head', 'e2e_head')
                 if re.fullmatch('[0-9a-f]{40}', str(fm.get(key) or '')) and not merged(str(fm[key]))]
@@ -542,7 +578,9 @@ def rerouted(host, reports):
 
 def verdict_problems(slug, key, fm):
     """Each status the review report records must be the one every named worker attempt returned, as collected,
-    with its report still saying so; e2e_by may name run_check logs of checks the orchestrator ran instead."""
+    with its report still saying so. E2E counts only from a worker that did not write the change; run_check logs of
+    checks the orchestrator ran count where `review_by: local` shows that no such worker can be launched and none reported
+    at that head."""
     saved_attempts = workstream_attempts(slug)
     if key == 'review_by':
         binding_path = ISSUES / slug / 'reports' / 'review.json'
@@ -551,15 +589,25 @@ def verdict_problems(slug, key, fm):
         if problems or fm.get('review_by') == 'local':
             return problems
     attempts = {saved["attempt"]: saved for saved in saved_attempts if saved.get("result")}
+    own = fm.get('review_by') == 'local' and not any(
+        saved.get('job') in run_criteria.JUDGES and saved['result'].get('head') == fm.get('e2e_head')
+        for saved in attempts.values())
     problems = []
     for name in fm[key] if isinstance(fm[key], list) else [str(fm[key]).strip()]:
         saved = attempts.get(name)
         if saved is None and key == "e2e_by":
-            problems += check_run_problems([name], str(fm.get("e2e_head") or ""))
+            ran = check_run_problems([name], str(fm.get("e2e_head") or ""))
+            problems += ran if ran or own else [
+                f"e2e_by: {name} is the orchestrator's own run: have an e2e-gate or diff-review worker confirm it at the "
+                'head, and name that attempt']
         elif saved is None:
             problems.append(f"{key}: {name} names no collected worker attempt")
         elif saved["result"]["status"] != "completed":
             problems.append(f"{key}: {name} returned {saved['result']['status']}")
+        elif key == 'e2e_by' and saved.get('job') not in run_criteria.JUDGES:
+            problems.append(f"e2e_by: {name} is a {saved.get('job')} attempt: name an e2e-gate or diff-review one")
+        elif key == 'e2e_by' and saved['result'].get('head') != fm.get('e2e_head'):
+            problems.append(f"e2e_by: {name} was collected at {saved['result'].get('head')}, not e2e_head {fm.get('e2e_head')}")
         else:
             problems += returned_verdict_problems(key, name, saved, fm)
     return problems
@@ -1581,9 +1629,11 @@ def run(argv):
     actions.add_argument("--board", action="store_true")
     actions.add_argument("--accept", metavar="TICKET")
     actions.add_argument("--can-verify", metavar="TICKET")
-    parser.add_argument('--completion', action='store_true', help='include hosted results at delivery')
+    parser.add_argument('--completion', action='store_true', help="with --delivery: also require every criterion settled and the PR's checks passed")
     parser.add_argument("--local-evidence", help="bind --delivery to this local terminal's branch, SHA and result")
     actions.add_argument("--delivery", action="store_true", help="require done tickets and current review/E2E evidence")
+    actions.add_argument("--criteria", action="store_true", help="print the run's numbered criteria and what is still missing for each")
+    actions.add_argument("--checks-passed", metavar="PR_URL", help="save which of the PR's checks passed at the reviewed commit; refuses one failing or pending")
     actions.add_argument("--set", nargs="+", metavar=("TICKET", "ASSIGNMENT"))
     actions.add_argument("--blockers", action="store_true", help="print the workstream's failing-gate evidence")
     actions.add_argument("--factory", action="store_true", help="print every workstream's phase, owner, blockers and live workers")
@@ -1644,6 +1694,23 @@ def run(argv):
             parser.error("--factory lists every workstream and takes no slug")
         print(json.dumps(factory_state.factory(ROOT, time.time()), indent=2))
         return
+    if (args.criteria or args.checks_passed) and not args.slug:
+        parser.error("--criteria and --checks-passed need the workstream slug")
+    if args.checks_passed:
+        if not PR_URL.fullmatch(args.checks_passed):
+            parser.error("--checks-passed takes a pull request's URL")
+        checks_passed(args.slug, args.checks_passed)
+        return
+    if args.criteria:
+        try:
+            left = {number: why for number, _, why in unproven_criteria(args.slug)}
+            listed = run_criteria.required(ISSUES / args.slug)
+        except (OSError, ValueError) as error:
+            sys.exit(f'{args.slug}: {error}')
+        for number, text in enumerate(listed, 1):
+            print(f"{number}. {run_criteria.title(text)} | Verify ({text.partition(' Verify (')[2]} | "
+                  + (f'not proven: {left[number]}' if number in left else 'settled'))
+        return
     if args.delivery:  # The stop hold's reader, so another workstream's refused file or problem does not fail this one.
         board = judged()
         slugs = [args.slug] if args.slug else sorted({spec_of(t) for t in board[0]}.union(*(p.slugs for p in board[1])))
@@ -1655,6 +1722,14 @@ def run(argv):
         if bad:
             sys.exit('\n'.join(bad))
         print('delivery evidence matches selected workstream heads; inspect the recorded artifacts')
+        if args.slug and not args.completion:
+            try:
+                left = unproven_criteria(args.slug)
+            except (OSError, ValueError) as error:
+                sys.exit(f'{args.slug}: {error}')
+            if left:
+                print(f'Put this section in the pull request text:\n\n{run_criteria.UNPROVEN}\n')
+                print('\n'.join(f'- {title} ({why})' for _, title, why in left))
         return
     tickets = load_whole()
     if args.new is not None:

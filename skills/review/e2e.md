@@ -83,10 +83,12 @@ blocker that prevents progress. "Awaiting stakeholder decision" needs an identif
 decision beyond executing already authorized verification.
 Set `e2e_status: passed` only when every applicable gate is satisfied or has an
 explicit project-approved omission; a verified absence of applicable E2E checks
-needs a reason. Set `e2e_head` to the validated head, `e2e_by` to the e2e-gate attempt (or the
-run_check logs of the checks the orchestrator ran itself), and retain original execution
+needs a reason. Set `e2e_head` to the validated head and `e2e_by` to the attempt that confirmed it, handing an
+e2e-gate worker the run_check logs of any check you ran yourself, and retain original execution
 heads for reused checks. Any unresolved failed check makes the aggregate `failed`;
 otherwise missing evidence/access or unresolved requirements make it `incomplete`.
+For an autopilot run, `next_tickets.py --repo <repo> <slug> --criteria` then names each criterion still unproven: have
+a reviewer judge one whose evidence now exists.
 Keep every per-check failure and gap visible. Neither status certifies verification.
 Recheck the target/base and local repair head before finishing; any movement or
 new tracked edits reopens affected review and verification. For a zloop

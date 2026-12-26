@@ -20,7 +20,7 @@ const pi = {
 // Every skill has a command alongside /zloop-panel.
 assert.deepEqual([...commands.keys()].sort(), [
   "align", "autopilot", "brief", "diagnose", "dispatch", "do", "explain", "housekeeping", "huh", "pr", "prototype", "refine", "refresh-executors", "remediate",
-  "research", "review", "setup", "system-design", "tdd", "verification",
+  "research", "review", "setup", "system-design", "tdd",
 ].map((skill) => `zloop:${skill}`).concat("zloop-panel").sort());
 assert.equal(commands.get("zloop-panel").description, "Open or close the zloop panel");
 
@@ -111,7 +111,7 @@ const START = {
   setup: ["show", "set", "reset", "calibrate", "calibration", "check", "retro", "replay", "--scope",
     "--config-profile", "host=claude", "host=codex", "host=pi", "host=opencode", "--candidate",
     "thinking="],
-  "system-design": null, tdd: null, verification: null,
+  "system-design": null, tdd: null,
 };
 for (const [name, expected] of Object.entries(START)) assert.deepEqual(await labels(name, ""), expected, name);
 

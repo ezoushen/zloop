@@ -115,7 +115,6 @@ folder; commands read the shared interview and board procedures and the other ru
 - [Board](../../runtime/board/board.md): tracker conventions, scope, ticket slicing and the project loop.
 - [Diagnose](../diagnose/SKILL.md): find a defect’s cause and reproduce it.
 - [Research](../research/SKILL.md): [Check the pack](../../runtime/interview/research.md) read-only.
-- [Verification](../verification/SKILL.md): inspect proof and gaps.
 - [Prototype](../prototype/SKILL.md): a verdict from throwaway code, for the user and align's prototype job.
 - [System design](../system-design/SKILL.md) compares service architectures and supplies a workload or failure case for verification.
 - [TDD](../tdd/SKILL.md): test-first work with the user in place of a ticket.

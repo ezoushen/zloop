@@ -29,7 +29,7 @@ def linter():
     spec = importlib.util.spec_from_file_location('lint_pr_body', ROOT / 'scripts/lint_pr_body.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.lint
+    return module
 
 
 def expand(word, variables):
@@ -155,7 +155,9 @@ def problems(args, cwd, written, stdin):
     else:
         return [f'--body-file "{path_text}" is not a file the hook can read before the command runs; write it '
                 'in an earlier command, then pass its literal path so the body can be linted']
-    return linter()(body)[0]  # Titles follow each repository's own convention.
+    rules = linter()
+    # Titles follow each repository's own convention.
+    return rules.lint(body)[0] + (rules.unlisted(body, Path(path)) if path else [])
 
 
 def main():

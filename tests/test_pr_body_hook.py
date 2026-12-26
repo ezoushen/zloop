@@ -62,6 +62,31 @@ class PrBodyHook(unittest.TestCase):
         path = self.body(GOOD + '\nEvidence: /Users/me/notes.md\n')
         self.assert_denied(f'gh pr edit 12 --body-file {path}', 'private path')
 
+    def test_a_runs_text_lists_every_criterion_that_is_not_proven(self):
+        # Rule: a PR may open with unproven criteria only while its text says so, one list item for each.
+        workstream = self.cwd / '.scratch/run'
+        support.run_card(workstream / 'autopilot.md', criteria=('Given x, then y.', 'Given z, then w.'))
+        (workstream / 'reports').mkdir()
+        (workstream / 'reports/spec-review.md').write_text(f'---\nreview_head: {"a" * 40}\n---\n')
+        path = '.scratch/run/pr.md'
+        for listed, text in ((0, ''), (0, '\n- an item of another section\n'), (1, '\n## Not proven yet\n\n- y\n'),
+                             (1, '\n## Not proven yet\n\n- y\n\n## Risks\n\n- none\n')):
+            with self.subTest(text=text):
+                self.body(GOOD + text, path)
+                self.assert_denied(f'gh pr create --title "fix: x y z" --body-file {path}',
+                                   f'2 criteria are not proven and the text lists {listed} under `## Not proven yet`')
+                checked = support.run_cli(support.script('lint_pr_body.py'), str(self.cwd / path))
+                self.assertIn('2 criteria are not proven', checked.stdout)
+        self.body(GOOD + '\n## Not proven yet\n\n- y waits for the checks\n- w\n', path)
+        self.assertIsNone(self.run_hook(f'gh pr create --title "fix: x y z" --body-file {path}'))
+        self.assertEqual(support.run_cli(support.script('lint_pr_body.py'), str(self.cwd / path)).returncode, 0)
+        # A card nobody can count is named, and the other rules still apply.
+        card = workstream / 'autopilot.md'
+        card.write_text(card.read_text().replace('Verify (agent)', 'Verify (robot)'))
+        self.body(GOOD + '\nSee .scratch/x/report.md\n', path)
+        for reason in ("autopilot.md criterion 1: unknown observer 'robot'", 'private path'):
+            self.assert_denied(f'gh pr create --title "fix: x y z" --body-file {path}', reason)
+
     def test_relative_body_file_resolves_against_the_hook_cwd(self):
         self.body(GOOD + '\nSee .scratch/x/report.md\n', 'bad.md')
         self.assert_denied('gh pr edit 12 --body-file bad.md', 'private path')

@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Exercise the managed merge through the CLI against a fake GitHub: one head-pinned submission, GitHub's readback."""
+import contextlib
 import json
+import os
+import subprocess
+import time
 import unittest
+from unittest.mock import patch
 
 import support
+import run_control
 import test_pr_safety
 from test_pr_safety import BASE, BRANCH, PULL, RULES, SHA, SUBMIT
 
@@ -21,10 +27,10 @@ class MergeSubmission(unittest.TestCase):
             'name': BASE, 'protected': True, 'protection': {'enabled': True,
                 'required_status_checks': {'enforcement_level': 'everyone', 'contexts': ['checks']}}}
 
-    def grant(self, scenario):
+    def grant(self, scenario, target=('--merge-pr', '12')):
         self.card = support.run_card(self.github.root / scenario / 'autopilot.md', phase='pr')
         self.control = self.card.with_name('autopilot-control.json')
-        self.github.grant(self.card)
+        self.github.grant(self.card, target=target)
         self.github.calls.write_text('')
 
     def state(self):
@@ -74,6 +80,41 @@ class MergeSubmission(unittest.TestCase):
         self.assertNotIn(SUBMIT.split(), self.calls())
         self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
 
+    def test_a_merge_the_user_typed_before_the_pr_opened_waits_until_every_criterion_is_proven(self):
+        # Rule: a user who types the command once PR 12 is open has its list of what is unproven; one who typed it
+        # before has not, whichever target the host then records, so the script submits only what could end `delivered`.
+        for name, target, created in (('planned', ('--merge-base', BASE), '2999-01-01T00:00:00Z'),
+                                      ('named', ('--merge-pr', '12'), '2999-01-01T00:00:00Z'),
+                                      ('unknown', ('--merge-pr', '12'), None)):
+            with self.subTest(name=name):
+                self.github.replies[f'api --hostname github.com {PULL}']['created_at'] = created
+                subprocess.run(['git', 'symbolic-ref', 'HEAD', f'refs/heads/feat/{name}'], cwd=self.github.root, check=True)
+                self.grant(f'.scratch/{name}', target=target)
+                self.github.pull_from(self.card)
+                self.github.mergeable()
+                before = self.card.read_bytes(), self.control.read_bytes()
+                refused = self.merge(2)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn(f'delivery verification failed: {name}: its local board has no tickets', refused.stderr)
+                self.assertNotIn(SUBMIT.split(), self.calls())
+                self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
+        # GitHub gives whole seconds: within the opening one nobody can say which came first.
+        typed = next(event['source']['at'] for event in self.state()['events'] if event['id'] == 'merge-grant-1')
+        self.github.replies[f'api --hostname github.com {PULL}']['created_at'] = time.strftime(
+            '%Y-%m-%dT%H:%M:%SZ', time.gmtime(int(typed)))
+        self.assertIn('delivery verification failed', self.merge(2).stderr)
+        report = self.card.with_name('reports') / 'spec-review.md'
+        report.parent.mkdir()
+        with patch.dict(os.environ, self.github.env, clear=True), contextlib.chdir(self.github.root), \
+                patch.object(run_control, 'delivery_problem', return_value=None) as proven:
+            report.write_text(f'---\nreview_head: {"b" * 40}\n---\n')
+            with self.assertRaisesRegex(ValueError, 'not the reviewed head'):
+                run_control.merge(self.card, 2, 12, SHA, 'squash')
+            self.assertNotIn(SUBMIT.split(), self.calls())
+            report.write_text(f'---\nreview_head: {SHA}\n---\n')
+            self.assertEqual(json.loads(run_control.merge(self.card, 2, 12, SHA, 'squash'))['outcome'], 'merged')
+            proven.assert_called_with(self.card, completion=True)
+
     def test_a_submission_github_refuses_is_spent_and_never_sent_again(self):
         self.grant('refused')
         card = self.card.read_bytes()
@@ -116,12 +157,13 @@ class MergeSubmission(unittest.TestCase):
                     'number': 12, 'state': 'closed', 'merged': True,
                     'base': {'ref': BASE, 'repo': {'full_name': 'fixture/zloop'}}, 'head': {'sha': SHA}}
                 terminal = self.end()
-                self.assertEqual((terminal.returncode,terminal.stderr.strip()),(2,'delivery verification failed'))
+                self.assertEqual(terminal.returncode, 2)
+                self.assertIn('delivery verification failed', terminal.stderr)
                 self.assertEqual((self.card.read_bytes(),self.control.read_bytes()),before)
                 self.assertEqual(self.calls().count(SUBMIT.split()), 1)
                 self.github.replies[f'api --hostname github.com {PULL}'] = {
                     'number': 12, 'state': 'open', 'base': {'ref': BASE, 'repo': {'full_name': 'fixture/zloop'}},
-                    'head': {'sha': SHA}}
+                    'head': {'sha': SHA}, 'created_at': '2026-01-01T00:00:00Z'}
 
 
 if __name__ == '__main__':
