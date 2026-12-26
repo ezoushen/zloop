@@ -2147,6 +2147,17 @@ class FailedChecks(GateRepo):
         with support.fault('early-return', metadata):
             self.assertIsNone(self.stop(cwd=away, session='host-9', pane=None))
 
+    def test_a_newer_gits_words_for_lost_worktree_metadata_mean_no_repository(self):
+        # Git 2.56 names the .git file instead of saying "not a git repository".
+        away = self.worktree()
+        self.collected()
+        git = self.bin / 'git'
+        git.unlink(missing_ok=True)
+        git.write_text('#!/bin/sh\necho "fatal: gitfile does not point to a valid repository: $2/.git" >&2\nexit 128\n')
+        git.chmod(0o755)
+        self.assertEqual(self.stop(cwd=away, session=self.SESSION)['decision'], 'block')
+        self.assertIsNone(self.stop(cwd=away, session='host-9', pane=None))
+
     def test_a_failing_git_holds_every_stop_of_a_session_its_main_checkout_names(self):
         # Rule: the records are found from the worktree without Git; a session they do not name is held once.
         away = self.worktree()

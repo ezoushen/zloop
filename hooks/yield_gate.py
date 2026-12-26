@@ -129,13 +129,17 @@ def script(name):
     return module
 
 
+# How Git says that no repository holds a folder; the second, from newer versions, for a worktree whose metadata is gone.
+NO_REPOSITORY = ('not a git repository', 'gitfile does not point to a valid repository')
+
+
 def git_common_dir(cwd):
     """The absolute Git common directory of the checkout holding cwd, None outside one; read once in a stop."""
     if STOP is not None and str(cwd) in STOP['common']:
         return STOP['common'][str(cwd)]
     result = subprocess.run(['git', '-C', str(cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
                             capture_output=True, text=True, timeout=5, env=dict(os.environ, LC_ALL='C'))
-    if result.returncode == 0 or 'not a git repository' in result.stderr:
+    if result.returncode == 0 or any(words in result.stderr for words in NO_REPOSITORY):
         common = Path(result.stdout.strip()) if result.returncode == 0 else None
         if STOP is not None:
             STOP['common'][str(cwd)] = common
