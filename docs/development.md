@@ -22,8 +22,6 @@ Raise conflicts because only accepted ADRs bind.
   ([ADR 0008](adr/0008-builders-refactor-after-green-within-the-ticket.md)).
 - The plugin declares no external skill package as a dependency
   ([ADR 0009](adr/0009-the-framework-depends-on-no-external-skill-package.md)).
-- Autopilot merges only with `--auto-merge`, through the repository's normal path
-  ([ADR 0010](adr/0010-autopilot-merges-only-through-the-normal-path.md)).
 - Docs that link the engineering standard add rules and never relax one of its principles
   ([ADR 0011](adr/0011-the-engineering-standard-is-extended-never-overridden.md)).
 - An autopilot resume timer is the user's own take-over, authorized on the run card and run as `--take-over --timed`
@@ -58,10 +56,10 @@ Raise conflicts because only accepted ADRs bind.
 - The user is reached only for context or authority an agent lacks. A reserved decision is assumable or grant-only, and
   `autopilot --assume` records assumptions instead of asking and delivers only a PR, with no merge grant
   ([ADR 0025](adr/0025-the-user-is-reached-for-context-or-authority.md)).
-- The owner's own message authorizes any gate, whoever relays it, once the gate has checked that their account sent it;
-  what they type in T3 or the session counts too ([ADR 0030](adr/0030-the-owners-message-counts-whoever-relays-it.md)).
-- Moving a run to its next phase never asks the owner
-  ([ADR 0032](adr/0032-moving-a-phase-carries-no-authority.md)).
+- One owner confirmation pre-authorizes what the card's `grant:` lists (re-confirm, take-over, local delivery, merge)
+  within its scope until its expiry; deploy and publish are asked each time. Autopilot merges only through the normal
+  path, on `--auto-merge` or the grant, at the reviewed head. A relayed owner message counts once its account is
+  checked, and a phase change asks no one ([ADR 0033](adr/0033-one-confirmation-pre-authorizes-the-run.md)).
 - Reviewers prove criteria, the PR lists gaps ([ADR 0031](adr/0031-reviewers-prove-criteria-the-pr-lists-gaps.md)).
 
 ## Suite and hooks

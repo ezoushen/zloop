@@ -31,7 +31,8 @@ def fields_of(text):
     for line in re.split(r'^## ', text[heading.end():], maxsplit=1, flags=re.M)[0].splitlines() if heading else []:
         key, colon, value = line.partition(':')
         if colon and re.fullmatch(r'[a-z-]+', key):
-            fields.setdefault(key, value.strip())
+            value = value.strip()
+            fields.setdefault(key, '' if value.startswith('<') else value)  # A draft's placeholder grants nothing.
     return fields
 
 

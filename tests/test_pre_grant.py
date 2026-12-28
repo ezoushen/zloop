@@ -301,5 +301,22 @@ class PerActionStays(CardCase):
             self.assertIn('asked per action at the exact head', pre_grant.covers(text, action))
 
 
+class Docs(unittest.TestCase):
+    def read(self, path):
+        return ' '.join((support.ROOT / path).read_text().split())
+
+    def test_the_docs_describe_the_pre_authorization_and_keep_deploy_and_publish_per_action(self):
+        self.assertIn('Deploy and publish are never granted ahead: each is asked at the exact head.',
+                      self.read('runtime/ask/reserved.md'))
+        self.assertIn('Deploy and publish are never granted ahead: each is asked at the exact head it acts on.',
+                      self.read('docs/adr/0033-one-confirmation-pre-authorizes-the-run.md'))
+        self.assertIn('`resume --grant` needs no command (not after a user pause), `merge` no recorded grant.',
+                      self.read('runtime/workers/control.md'))
+        self.assertIn("or a run card's grant that lists `merge`", self.read('runtime/board/approval-path.md'))
+        self.assertIn("The owner's confirmation of the card is the one ask for the actions its `grant:` lists.",
+                      self.read('skills/autopilot/run-card.md'))
+        self.assertIn('merging without `--auto-merge` or a covering grant', self.read('skills/autopilot/SKILL.md'))
+
+
 if __name__ == '__main__':
     unittest.main()

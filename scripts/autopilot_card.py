@@ -12,6 +12,12 @@ change.
 
 A phase needs no one's approval, so it takes neither `--authorize` nor `--message`.
 
+A card whose State lists `grant:`, `grant-scope:` and `grant-until:` is pre-authorized by the owner's own confirmation,
+which writes `grant-binding:` (see `pre_grant.py`). While that grant has not expired and the card is unchanged, `confirm`
+of the card and a `take-over` it lists need no proof, except the take-over of a run the user paused; outside it they
+ask as below. `confirm` refuses grant lines that list deploy or publish, expire already, or come with a by-rule,
+assume or unproven relayed confirmation.
+
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
