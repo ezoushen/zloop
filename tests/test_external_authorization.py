@@ -452,6 +452,32 @@ class ExternalAuthorization(unittest.TestCase):
         self.assertNotIn('origin', source)
         self.assertEqual(state_files.state_fields(self.card.read_text())['terminal'], '')
 
+    def test_a_managed_take_over_asks_without_its_card_file(self):
+        revision = self.end(self.adopt())
+        self.card.unlink()
+        code, _, err = self.run_cli(run_control, 'resume', self.card, '--expect', revision, '--request-id', 'resume',
+                                    '--reason', 'continue', '--authorize')
+        self.assertEqual(code, 2)
+        self.assertIn('authorization request 00000000000000000000000000000002', err)
+        self.assertEqual(self.service.questions[-1], '要讓 zloop 接手並繼續這個任務嗎？')
+
+    def test_a_merge_take_over_asks_about_the_merge_and_records_its_grant(self):
+        revision = self.end(self.adopt())
+        run_id = run_control.read(self.card)['run_id']
+        self.service.answer = dict(APPROVED, statement='4'.zfill(64))
+        target = {'repo': 'a/b', 'base': 'main', 'pr': 12}
+        args = ('resume', self.card, '--expect', revision, '--request-id', 'resume', '--reason', 'continue',
+                '--merge-pr', '12', '--authorize')
+        with (patch.object(pr_safety, 'requested_target', return_value=target),
+              patch.object(pr_safety, 'verify_target', return_value=(target, []))):
+            self.assert_blocked(self.run_cli(run_control, *args), self.card.read_bytes(), 'authorization request ')
+            self.assertTrue(self.service.questions[-1].startswith('要讓 zloop 接手並繼續這個任務，完成後自動合併嗎？'))
+            self.assertEqual(self.service.opened[-1][0], self.fields('take-over', f'rev-{revision:04d}', run_id,
+                                                                      dict(target, merge=True)))
+            code, _, err = self.run_cli(run_control, *args)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(run_control.read(self.card)['merge_grant'], dict(target, authorization='resume'))
+
     def buildable(self):
         """Give the card what each phase checks besides authority: a ticket, its research, a publish probe."""
         support.research_fixture(self.card.parent, ['authorized-run/01'])

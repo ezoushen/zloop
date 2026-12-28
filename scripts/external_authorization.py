@@ -54,6 +54,7 @@ BY_MESSAGE = ('any message the owner sent after the request opened also answers 
               'if it says yes pass it as --message <file> in place of --authorize')
 MESSAGE_ID = re.compile(r'[a-zA-Z0-9_-]{1,192}')
 ASK_LENGTH = 160
+HIDDEN = ('Cc', 'Cf', 'Cs', 'Zl', 'Zp')  # Characters the service refuses: they could forge or reorder a card line.
 QUESTIONS = {'confirm': '要讓 zloop 開始執行這個任務嗎？', 'take-over': '要讓 zloop 接手並繼續這個任務嗎？',
              'allowance': '要同意放寬這個任務的量測標準嗎？', 'recover-evidence': '要讓 zloop 執行這個補救動作嗎？'}
 MERGE_QUESTION = '要讓 zloop 接手並繼續這個任務，完成後自動合併嗎？'
@@ -133,11 +134,11 @@ def decided(answer, request):
 
 def text(value):
     return (isinstance(value, str) and 1 <= len(value) <= 256
-            and not any(unicodedata.category(character) == 'Cc' for character in value))
+            and not any(unicodedata.category(character) in HIDDEN for character in value))
 
 
 def scope(fields):
-    """Refuse fields outside the service's rules: strings of 1-256 characters without control characters, and a
+    """Refuse fields outside the service's rules: strings of 1-256 characters without HIDDEN ones, and a
     target that is null, such a string, or a flat object of 1-8 keys with string, integer or boolean values."""
     target = fields['target']
     valid = (all(text(fields[key]) for key in ('zloop_run', 'action', 'card', 'revision'))
@@ -151,11 +152,16 @@ def scope(fields):
 
 
 def question(card, action, target):
-    """The approval card's question in one line: what is asked, then the goal the run card states, cut to ASK_LENGTH."""
+    """The approval card's question in one line: what is asked, then the goal the run card states, cut to ASK_LENGTH.
+    A managed run may have lost its card file, which only leaves the goal out."""
     asked = QUESTIONS.get(action, f'要准許 zloop 執行「{action}」嗎？')
     if action == 'take-over' and isinstance(target, dict) and target.get('merge') is True:
         asked = MERGE_QUESTION
-    section = re.split(r'^## Goal[ \t]*$', card.read_text(encoding='utf-8'), maxsplit=1, flags=re.M)[1:]
+    try:
+        body = card.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        body = ''
+    section = re.split(r'^## Goal[ \t]*$', body, maxsplit=1, flags=re.M)[1:]
     goal = re.split(r'^#+ ', section[0], maxsplit=1, flags=re.M)[0].strip() if section else ''
     if goal:
         asked += '目標：' + re.split(r'\n[ \t]*\n', goal, maxsplit=1)[0]

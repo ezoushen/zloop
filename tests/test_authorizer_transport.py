@@ -469,6 +469,8 @@ class Gate(ServiceCase):
         for name, card, arguments in (
                 ('card path over 256 characters', long_card, {'revision': revision}),
                 ('control character', self.card, {'revision': 'rev-0001\n'}),
+                *((f'hidden character U+{ord(hidden):04X}', self.card,
+                   {'revision': revision, 'target': {'choice': f'a{hidden}b'}}) for hidden in '\u200d\u2028\u2029\ufeff\ud83d'),
                 ('empty run', self.card, {'revision': revision, 'run': ''}),
                 ('nine target keys', self.card, {'revision': revision, 'target': {f'k{n}': 'v' for n in range(9)}}),
                 ('nested target', self.card, {'revision': revision, 'target': {'k': {'nested': 1}}}),
