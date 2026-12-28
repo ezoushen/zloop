@@ -144,7 +144,7 @@ class ExternalAuthorization(unittest.TestCase):
                 ('confirm', None, '要讓 zloop 開始執行這個任務嗎？'),
                 ('take-over', {'dispatch_effort': 'high'}, '要讓 zloop 接手並繼續這個任務嗎？'),
                 ('take-over', merge, '要讓 zloop 接手並繼續這個任務，完成後自動合併嗎？'),
-                ('allowance', {'choice': 'one more run'}, '要同意這個任務使用這項額度例外嗎？'),
+                ('allowance', {'choice': 'one more run'}, '要同意放寬這個任務的量測標準嗎？'),
                 ('recover-evidence', {'choice': 'probe'}, '要讓 zloop 執行這個補救動作嗎？'),
                 ('archive', None, '要准許 zloop 執行「archive」嗎？')):
             with self.subTest(action=action, target=target):

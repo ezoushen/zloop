@@ -55,7 +55,7 @@ BY_MESSAGE = ('any message the owner sent after the request opened also answers 
 MESSAGE_ID = re.compile(r'[a-zA-Z0-9_-]{1,192}')
 ASK_LENGTH = 160
 QUESTIONS = {'confirm': '要讓 zloop 開始執行這個任務嗎？', 'take-over': '要讓 zloop 接手並繼續這個任務嗎？',
-             'allowance': '要同意這個任務使用這項額度例外嗎？', 'recover-evidence': '要讓 zloop 執行這個補救動作嗎？'}
+             'allowance': '要同意放寬這個任務的量測標準嗎？', 'recover-evidence': '要讓 zloop 執行這個補救動作嗎？'}
 MERGE_QUESTION = '要讓 zloop 接手並繼續這個任務，完成後自動合併嗎？'
 REFUSE = {'consumed': 'replayed', 'mismatch': 'mismatch', 'rejected': 'rejected'}  # Decision: recorded status.
 Unavailable = authorizer_transport.Unavailable
