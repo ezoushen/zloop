@@ -3,6 +3,7 @@
 grant's scope and until its expiry; outside it, and for deploy and publish, the owner is asked as before."""
 import contextlib
 import datetime
+import io
 import json
 import os
 import subprocess
@@ -16,9 +17,12 @@ import support
 import pre_grant
 import run_control
 import state_files
+import autopilot_card
+import external_authorization
 import test_local_delivery
 import test_pr_safety
 from t3_intent_fixture import T3Read
+from test_external_authorization import FakeService
 from test_pr_safety import BASE, PULL, REPO, SHA, SUBMIT
 
 COMMAND = support.script('autopilot_card.py')
@@ -219,11 +223,41 @@ class InsideGrant(CardCase):
         self.assertIn('"yes to the new card"', fields['confirmed'])
         self.assertNotEqual(fields['confirmation-item'], before['confirmation-item'])
         self.assertIsNone(covers(after, 'confirm'))
-        for args, record in ((('--words', 'yes to the new card'), None), ((), ['yes to the new card'])):
-            with self.subTest(args=args):  # Words with no proof, and a record with no words, are not a bare confirm.
+        for args, record in ((('--words', 'yes to the new card'), None), ((), ['yes to the new card']),
+                             (('--confirmed-by', 'relayed(agent)'), None), (('--confirmed-by', 'human'), None)):
+            # Words with no proof, a record with no words, and a claimed source are not a bare confirm.
+            with self.subTest(args=args):
                 code, after, error = self.run_card('confirm', text, *args, record=record)
                 self.assertNotEqual(code, 0)
                 self.assertEqual(after, text)
+
+    def test_a_confirm_that_asks_the_authorization_service_is_not_answered_by_the_grant(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        card = Path(tmp.name) / '.scratch/run/autopilot.md'
+        card.parent.mkdir(parents=True)
+        text = confirmed(DRAFT, 'confirm')
+        card.write_text(text)
+        service, error = FakeService(), io.StringIO()
+        with bound('claude-1'), patch.object(external_authorization, 'client', return_value=service), \
+                patch.object(sys, 'argv', [str(COMMAND), 'confirm', str(card), '--authorize']), \
+                contextlib.redirect_stderr(error), self.assertRaises(SystemExit) as stopped:
+            autopilot_card.main()
+        self.assertEqual(stopped.exception.code, 2, error.getvalue())
+        self.assertEqual([fields['action'] for fields, _ in service.opened], ['confirm'])
+        self.assertEqual(card.read_text(), text)
+
+    def test_a_take_over_the_owner_approves_binds_an_unbound_session_and_keeps_the_grant(self):
+        # Rule: this is the way out the refusals of an unbound session name.
+        card = managed(self, confirmed(DRAFT, 'take-over, local-delivery', 'local'))
+        proof = {'request': '1' * 32, 'statement': '2' * 64, 'origin': 'account-only', 'human_presence_proved': False}
+        with bound('claude-2'), patch.object(external_authorization, 'authorized', return_value=proof):
+            fields = run_control.card_fields(card)
+            self.assertIn('--authorize', run_control.unbound_local_end(fields))
+            state = run_control.transition(card, '', {'kind': 'authorized'}, 'approved take-over', 1, 'resume-1',
+                                           authorize=True)
+            self.assertIsNone(run_control.unbound_local_end(state_files.state_fields(state['card_text'])))
+        self.assertIsNone(pre_grant.covers(card, state['card_text'], 'local-delivery'))
 
 
 class LocalUnderGrant(test_local_delivery.LocalDelivery):
@@ -375,7 +409,7 @@ class OutsideGrant(CardCase):
                 self.assertIn(change[0], kept)
                 text = kept.replace(*change)
                 self.assertIn('as it now reads', covers(text, 'confirm'))
-                code, after, error = self.run_card('confirm', text, '--words', 'go')
+                code, after, error = self.run_card('confirm', text)
                 self.assertNotEqual(code, 0)
                 self.assertEqual(after, text)
 
@@ -449,6 +483,19 @@ class OutsideGrant(CardCase):
         self.assertEqual(code, 0, error)
         self.assertIn('as it now reads', covers(after, 'take-over'))
 
+    def test_a_managed_take_over_by_a_new_session_never_renews_a_binding_that_did_not_hold(self):
+        # Rule: the owner's typed take-over binds the new session on a changed card, and leaves its grant broken.
+        card = managed(self, confirmed(DRAFT, 'take-over', terminal='waiting-on-user').replace('Ship it.', 'Ship more.'))
+        native = card.with_name('record.jsonl')
+        stamp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(milliseconds=10)).isoformat()
+        native.write_text(json.dumps({'type': 'user', 'sessionId': 'claude-1', 'timestamp': stamp, 'message': {
+            'role': 'user', 'content': '/zloop:autopilot --take-over'}}) + '\n')
+        typed = {'kind': 'user', 'command': 'resume', 'native': str(native), 'runtime': 'claude'}
+        with bound('claude-2'):
+            state = run_control.transition(card, '', typed, 'typed take-over', 1, 'resume-1')
+        self.assertEqual(state_files.state_fields(state['card_text'])['session'], 'claude-1, claude-2')
+        self.assertIn('as it now reads', pre_grant.covers(card, state['card_text'], 'take-over'))
+
     def test_a_resume_on_the_grant_takes_no_merge_target(self):
         card = managed(self, confirmed(DRAFT, 'take-over, merge', terminal='waiting-on-user'))
         with bound('claude-1'), self.assertRaisesRegex(ValueError, 'records no target'):
@@ -463,7 +510,7 @@ class ExpiredGrant(CardCase):
         code, after, error = self.run_card('take-over', text)
         self.assertNotEqual(code, 0)
         self.assertEqual(after, text)
-        code, after, error = self.run_card('confirm', text, '--words', 'go')
+        code, after, error = self.run_card('confirm', text)
         self.assertNotEqual(code, 0)
         self.assertEqual(after, text)
 
@@ -674,7 +721,7 @@ class Docs(unittest.TestCase):
                       self.read('runtime/ask/reserved.md'))
         self.assertIn('deploy and publish are never granted ahead, each is asked at the exact head it acts on.',
                       self.read('docs/adr/0033-one-confirmation-pre-authorizes-the-run.md'))
-        self.assertIn('`resume --grant` needs no command (not after a user pause), `merge` no recorded grant.',
+        self.assertIn('`resume --grant` needs no command (not after a user pause or unrecorded merge), `merge` no recorded grant.',
                       self.read('runtime/workers/control.md'))
         self.assertIn("or a run card's grant that lists `merge`", self.read('runtime/board/approval-path.md'))
         self.assertIn("The owner's confirmation of the card is the one ask for the actions its `grant:` lists.",

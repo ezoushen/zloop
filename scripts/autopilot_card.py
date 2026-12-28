@@ -493,7 +493,8 @@ def main():
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
             held = {*card_sessions(values), values.get('intent-thread')} - {None, ''}
             bound = bool(held & {*provider_sessions, thread})  # The grant passes only where the card is decided.
-            answered = args.authorize or args.words is not None or args.native is not None  # The owner's word to check.
+            answered = (args.authorize or args.words is not None or args.native is not None
+                        or args.confirmed_by is not None)  # The owner's word to check, or a claim about it.
             if (args.command == 'confirm' and not answered and bound
                     and pre_grant.covers(args.card, original, 'confirm') is None):
                 proposed = reconfirm(original, sessions)

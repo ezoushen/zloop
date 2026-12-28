@@ -6,7 +6,8 @@ merge at most, which `run_control.merge` enforces),
 `YYYY-MM-DDTHH:MM:SSZ`. When the owner's own word confirms the card, `confirm` writes `grant-binding:`, the digest of
 what they confirmed: the run (the card's `.scratch/<slug>` folder, so a copy grants nothing), SECTIONS, the confirmation,
 the ROUTE lines and the three grant lines. `covers` says whether an action may proceed on the grant, or why it asks the
-owner as it would without one. Deploy and publish are never covered: they are asked per action at the exact head.
+owner as it would without one; a local delivery the grant lists is refused instead. Deploy and publish are never
+covered: they are asked per action at the exact head.
 """
 import datetime
 import hashlib

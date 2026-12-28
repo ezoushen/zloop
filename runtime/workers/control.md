@@ -123,10 +123,10 @@ run it even on an active card with an unchanged goal, so the card names the host
 
 ## Take over a managed run
 
-The authority is the card's grant while it covers the action, the user's typed command,
-`autopilot --take-over` with `--auto-merge` for a merge grant, or their relayed message
-([Verify human intent](#verify-human-intent)): `--message <file>` in place of `--runtime` and `--native`. Inside it,
-`resume --grant` needs no command (not after a user pause), `merge` no recorded grant.
+The authority is the card's grant while it holds, the user's typed command,
+`autopilot --take-over` with `--auto-merge` for a merge, or their relayed message
+([Verify human intent](#verify-human-intent)): `--message <file>` replacing `--runtime` and `--native`. Inside it,
+`resume --grant` needs no command (not after a user pause or unrecorded merge), `merge` no recorded grant.
 
 ```sh
 python3 <plugin_root>/scripts/run_control.py resume <card> \

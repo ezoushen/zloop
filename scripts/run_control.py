@@ -312,8 +312,9 @@ def unbound_local_end(values):
     a grant that does not list local delivery leaves it to the confirmation receipt."""
     listed = 'local-delivery' in [action.strip() for action in values.get('grant', '').split(',')]
     if listed and values.get('terminal') != 'delivered-local' and not binds_here(values):
-        return ('a session the card does not bind cannot deliver locally on its grant; the user types '
-                '`autopilot --take-over` in it first')
+        return ('a session the card does not bind cannot deliver locally on its grant: deliver from a session it binds '
+                '(if the run has ended, after `resume --grant` or a typed `autopilot --take-over` there), or bind this '
+                'one with a take-over the owner approves through `--authorize`')
 
 
 def local_delivery_problem(card, values, terminal, evidence):
