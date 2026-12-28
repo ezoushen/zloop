@@ -31,6 +31,7 @@ class FakeService:
     def __init__(self):
         self.records = {}
         self.opened = []
+        self.questions = []
         self.asked = []
         self.answer = dict(decision='pending', statement=None, origin=None, human_presence_proved=None)
         self.failure = None
@@ -41,6 +42,8 @@ class FakeService:
     def open(self, fields, ttl):
         if self.failure:
             raise self.failure
+        fields = dict(fields)
+        self.questions.append(fields.pop('ask'))
         self.opened.append((dict(fields), ttl))
         if self.open_answer is not None:
             return self.open_answer
@@ -122,6 +125,50 @@ class ExternalAuthorization(unittest.TestCase):
         self.assert_blocked(self.confirm(), before, '00000000000000000000000000000001')
         self.assertEqual(len(self.service.opened), 1)
         self.assertEqual(self.service.asked, [('00000000000000000000000000000001', expected)])
+
+    def asked(self, action='confirm', target=None):
+        """The question the approval card carries for `action`, as the service receives it."""
+        with self.assertRaises(external_authorization.human_intent.WaitingOnUser):
+            external_authorization.authorized(self.card, action, self.revision(), run='authorized-run', target=target,
+                                              service=self.service)
+        return self.service.questions[-1]
+
+    def goal(self, text):
+        self.card.write_text(f'# run\n\n{text}\n## Acceptance criteria\n- [ ] Given a, when b, then c.\n')
+
+    def test_the_question_names_the_decision_and_the_cards_goal(self):
+        self.goal('## Goal\n\nLet one approval\ncover the run.\n\nA second paragraph.\n')
+        goal = '目標：Let one approval cover the run.'
+        merge = {'repo': 'owner/demo', 'base': 'main', 'pr': 7, 'merge': True}
+        for action, target, words in (
+                ('confirm', None, '要讓 zloop 開始執行這個任務嗎？'),
+                ('take-over', {'dispatch_effort': 'high'}, '要讓 zloop 接手並繼續這個任務嗎？'),
+                ('take-over', merge, '要讓 zloop 接手並繼續這個任務，完成後自動合併嗎？'),
+                ('allowance', {'choice': 'one more run'}, '要同意這個任務使用這項額度例外嗎？'),
+                ('recover-evidence', {'choice': 'probe'}, '要讓 zloop 執行這個補救動作嗎？'),
+                ('archive', None, '要准許 zloop 執行「archive」嗎？')):
+            with self.subTest(action=action, target=target):
+                self.assertEqual(self.asked(action, target), words + goal)
+
+    def test_the_question_is_one_short_line_whatever_the_card_says(self):
+        for text, expected in (
+                ('## Goal\n', '要讓 zloop 開始執行這個任務嗎？'),
+                ('No goal section.\n', '要讓 zloop 開始執行這個任務嗎？'),
+                ('## Goal\na\u2028b\x85c\u202ed\te\n', '要讓 zloop 開始執行這個任務嗎？目標：a b cd e')):
+            with self.subTest(text=text):
+                self.goal(text)
+                self.assertEqual(self.asked(), expected)
+        self.goal('## Goal\n' + '目' * 400 + '\n')
+        long = self.asked()
+        self.assertEqual((len(long), long[-1]), (external_authorization.ASK_LENGTH, '…'))
+
+    def test_the_question_is_no_part_of_the_scope(self):
+        before = self.card.read_bytes()
+        self.assert_blocked(self.confirm(), before, '1'.zfill(32))
+        self.assertTrue(self.service.questions[0])
+        self.assert_blocked(self.confirm(), before, 'still pending')
+        self.assertEqual(self.requests()['1'.zfill(32)]['fields'], self.fields())
+        self.assertEqual(self.service.asked, [('1'.zfill(32), self.fields())])
 
     def test_notification_retry_tracks_the_replacement_request(self):
         before = self.card.read_bytes()

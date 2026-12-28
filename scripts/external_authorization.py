@@ -15,6 +15,10 @@ same request. Any other refused call (HTTP 401, `invalid_arguments`, `card_too_l
 a scope outside the service's field rules also change nothing; the latter sends nothing. `authorizer_transport.py`
 carries the calls.
 
+`open` also carries `ask`, the question the owner reads on the approval card: what is asked, then the run card's goal.
+It is shown only, so neither the record nor `decision` holds it. A service from before `ask` refuses it with
+`invalid_arguments`, and the gate stays blocked until that service is upgraded.
+
 The owner can also answer in their own words: any message they sent, relayed by any bot or tool. The relay gives its
 `messageId`, `replyTo` (empty for none) and exact `text`, and the gate itself asks the service whether the owner's
 account sent it. It must be newer than the request, which stays open to a message after the approval card expires, name
@@ -49,12 +53,16 @@ WAITING = ('pending', 'expired', 'void', 'rejected')  # Statuses a relayed messa
 BY_MESSAGE = ('any message the owner sent after the request opened also answers it, even once the card expires: read it, and '
               'if it says yes pass it as --message <file> in place of --authorize')
 MESSAGE_ID = re.compile(r'[a-zA-Z0-9_-]{1,192}')
+ASK_LENGTH = 160
+QUESTIONS = {'confirm': '要讓 zloop 開始執行這個任務嗎？', 'take-over': '要讓 zloop 接手並繼續這個任務嗎？',
+             'allowance': '要同意這個任務使用這項額度例外嗎？', 'recover-evidence': '要讓 zloop 執行這個補救動作嗎？'}
+MERGE_QUESTION = '要讓 zloop 接手並繼續這個任務，完成後自動合併嗎？'
 REFUSE = {'consumed': 'replayed', 'mismatch': 'mismatch', 'rejected': 'rejected'}  # Decision: recorded status.
 Unavailable = authorizer_transport.Unavailable
 
 
 def client():
-    """The service's `open(fields, ttl)` and `decision(request, fields)`."""
+    """The service's `open(fields, ttl)`, whose fields also hold `ask`, and `decision(request, fields)`."""
     return authorizer_transport.Service()
 
 
@@ -140,6 +148,20 @@ def scope(fields):
     if not valid:
         raise human_intent.WaitingOnUser('the authorization scope breaks the service\'s field rules; nothing was sent '
                                          'and the gate stays blocked')
+
+
+def question(card, action, target):
+    """The approval card's question in one line: what is asked, then the goal the run card states, cut to ASK_LENGTH."""
+    asked = QUESTIONS.get(action, f'要准許 zloop 執行「{action}」嗎？')
+    if action == 'take-over' and isinstance(target, dict) and target.get('merge') is True:
+        asked = MERGE_QUESTION
+    section = re.split(r'^## Goal[ \t]*$', card.read_text(encoding='utf-8'), maxsplit=1, flags=re.M)[1:]
+    goal = re.split(r'^#+ ', section[0], maxsplit=1, flags=re.M)[0].strip() if section else ''
+    if goal:
+        asked += '目標：' + re.split(r'\n[ \t]*\n', goal, maxsplit=1)[0]
+    asked = ' '.join(''.join(' ' if unicodedata.category(character) in ('Cc', 'Zl', 'Zp') else character
+                             for character in asked if unicodedata.category(character) != 'Cf').split())
+    return asked if len(asked) <= ASK_LENGTH else asked[:ASK_LENGTH - 1] + '…'
 
 
 def read_message(path):
@@ -280,7 +302,7 @@ def authorized(card, action, revision, *, run, target=None, message=None, servic
                 request, entry = pending
                 if time.time() < entry['expires_at'] and not entry['notified']:
                     # Opening the same fields again retries the owner's notification.
-                    answer = opened(ask(service.open, fields, MAX_TTL), time.time())
+                    answer = opened(ask(service.open, dict(fields, ask=question(card, action, target)), MAX_TTL), time.time())
                     if answer[0] != request:
                         entry['status'] = 'expired'
                         record_open(answer)
@@ -334,7 +356,7 @@ def authorized(card, action, revision, *, run, target=None, message=None, servic
                 save()
                 raise human_intent.WaitingOnUser(f'authorization request {request} expired. Run the same command '
                                                  f'to open a new request; {BY_MESSAGE}')
-            record_open(opened(ask(service.open, fields, MAX_TTL), time.time()))
+            record_open(opened(ask(service.open, dict(fields, ask=question(card, action, target)), MAX_TTL), time.time()))
     except Unavailable as error:
         raise human_intent.WaitingOnUser(f'authorization service unavailable ({error}); the gate stays blocked') from None
     except authorizer_transport.Refused as error:

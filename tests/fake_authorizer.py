@@ -151,7 +151,7 @@ class FakeAuthorizer:
             return self.result(handler, ident, failure[1], error=True)
         if isinstance(failure, tuple) and failure[0] == 'raw':
             return self.send(handler, 200, {'jsonrpc': '2.0', 'id': ident, 'result': failure[1]})
-        if name == 'open' and set(arguments) == set(FIELDS) | {'ttl'}:
+        if name == 'open' and set(arguments) - {'ask'} == set(FIELDS) | {'ttl'}:
             return self.result(handler, ident, self.open(arguments))
         if name == 'decision' and set(arguments) == set(FIELDS) | {'request'}:
             answer = self.decide(arguments)

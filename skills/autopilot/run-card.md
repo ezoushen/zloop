@@ -48,7 +48,7 @@ Record any merge grant through managed control under the
 # <slug> — autopilot run card
 
 ## Goal
-The user's goal, in their words, with its ledger IDs.
+The user's goal, in their words, with its ledger IDs. The approval card quotes this first paragraph.
 
 ## Acceptance criteria
 - [ ] Given <state>, when <action>, then <observable outcome>.

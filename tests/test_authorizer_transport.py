@@ -277,6 +277,11 @@ class Configuration(ServiceCase):
 class Gate(ServiceCase):
     """The card gate end to end: autopilot_card.py with --authorize, the real transport and the fake service."""
 
+    def opening(self, fields):
+        """The `open` call for `fields`, with the question their action puts to the owner."""
+        ask = external_authorization.question(self.card, fields['action'], fields['target'])
+        return 'open', dict(fields, ttl=3600, ask=ask)
+
     def setUp(self):
         super().setUp()
         self.card = self.root / '.scratch' / 'authorized-run' / 'autopilot.md'
@@ -340,7 +345,7 @@ class Gate(ServiceCase):
         fields = self.fields()
         self.blocked('authorization request ')
         request = self.latest()
-        self.assertEqual(self.fake.calls, [('open', dict(fields, ttl=3600))])
+        self.assertEqual(self.fake.calls, [self.opening(fields)])
         self.assertEqual(self.requests()[request]['status'], 'pending')
         statement = 'ab' * 32
         self.fake.approve(request, statement)
@@ -383,7 +388,7 @@ class Gate(ServiceCase):
             request = self.latest()
             self.fake.approve(request)
             self.blocked('authorization request ', 'take-over', self.card, '--authorize')
-            self.assertEqual(self.fake.calls[-1], ('open', dict(self.fields('take-over'), ttl=3600)))
+            self.assertEqual(self.fake.calls[-1], self.opening(self.fields('take-over')))
             self.assertEqual(self.requests()[request]['status'], 'pending')
             self.assertEqual(self.fake.state[request], 'approved')
         with self.subTest(case='card revision changed'):
@@ -422,7 +427,7 @@ class Gate(ServiceCase):
         self.assertFalse(self.record.exists())
         self.fake.failure = None
         self.blocked(f'authorization request {request} ')
-        self.assertEqual(self.fake.calls[-2:], [('open', dict(self.fields(), ttl=3600))] * 2)
+        self.assertEqual(self.fake.calls[-2:], [self.opening(self.fields())] * 2)
 
     def test_credential_refusals_block(self):
         self.blocked('authorization request ')
@@ -491,7 +496,7 @@ class Gate(ServiceCase):
         self.blocked('authorization request ')
         reopened = self.latest()
         self.assertNotEqual(reopened, request)
-        self.assertEqual(self.fake.calls[-1], ('open', dict(fields, ttl=3600)))
+        self.assertEqual(self.fake.calls[-1], self.opening(fields))
         self.blocked(f'{reopened} is still pending')
         self.fake.approve(reopened)
         self.assertEqual(self.confirm()[0], 0)
@@ -565,7 +570,7 @@ class Gate(ServiceCase):
         self.fake.notified = True
         self.blocked(f'{request} is still pending')
         fields = self.fields()
-        self.assertEqual(self.fake.calls, [('open', dict(fields, ttl=3600)), ('open', dict(fields, ttl=3600)),
+        self.assertEqual(self.fake.calls, [self.opening(fields), self.opening(fields),
                                            ('decision', dict(fields, request=request))])
         self.assertIs(self.requests()[request]['notified'], True)
 
