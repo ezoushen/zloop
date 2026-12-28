@@ -87,7 +87,7 @@ def managed(test, text):
 
 
 class CardCase(unittest.TestCase):
-    def run_card(self, command, text, *args, session='claude-1', record=None, age=60):
+    def run_card(self, command, text, *args, session='claude-1', record=None, age=60, thread=None):
         """Run `autopilot_card.py <command>` on a copy of `text`, last changed `age` seconds ago, from Claude session
         `session` holding no T3 credential; `record` is the user messages its own record holds, typed just now.
         Returns the exit code, the card's text and stderr."""
@@ -102,6 +102,8 @@ class CardCase(unittest.TestCase):
         env['CLAUDE_CODE_SESSION_ID'] = session
         for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
             env.pop(name, None)
+        if thread:
+            env['T3CODE_THREAD_ID'] = thread
         flags = []
         if record is not None:
             stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -135,6 +137,10 @@ class InsideGrant(CardCase):
     def test_a_reconfirmation_on_the_grant_writes_no_local_receipt(self):
         # Rule: re-confirming on the grant writes no local-delivery receipt; only the owner's own proof does.
         text = confirmed(DRAFT, 'confirm') + 'intent-thread: thread-1\n'
+        # Rule: a session the card's T3 conversation hosts re-confirms on the grant and the card then names it.
+        code, again, error = self.run_card('confirm', text, '--words', 'go', session='claude-2', thread='thread-1')
+        self.assertEqual(code, 0, error)
+        self.assertEqual(state_files.state_fields(again)['session'], 'claude-2, thread-1')
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / '.scratch/run/autopilot.md'
@@ -186,9 +192,12 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
         with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
             self.assertFalse(state_files.local_eligible(self.card, fields))
         text = self.card.read_text()
-        # Rule: a delivery that finished inside the grant stays delivered after the grant expires.
+        # Rule: an ended delivery is judged at its passing publish probe: one probed inside the grant stays delivered
+        # after the grant expires, and one probed after the expiry is refused.
         with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
             self.assertTrue(state_files.local_eligible(self.card, dict(fields, terminal='delivered-local')))
+        late = dict(fields, terminal='delivered-local', **{'publish-probe': 'ok 2999-01-02T00:00:00Z local'})
+        self.assertFalse(state_files.local_eligible(self.card, late))
         # Rule: a card changed since the confirmation is outside the grant.
         self.card.write_text(text.replace('## Goal\nx', '## Goal\ny'))
         self.assertFalse(state_files.local_eligible(self.card, fields))
@@ -373,6 +382,19 @@ class MergeUnderGrant(unittest.TestCase):
         control.write_text(json.dumps(state))
         with self.proven(), self.assertRaisesRegex(Exception, 'merge grant'):
             run_control.require_grant(card, state, state_files.state_fields(state['card_text']))
+
+    def test_a_merge_made_on_the_grant_is_recorded_after_the_grant_expires(self):
+        # Rule: the merge is judged at its submission: recording it later, past grant-until, still uses that grant.
+        card = self.card('late')
+        self.reviewed(card, SHA)
+        self.github.mergeable()
+        with self.proven():
+            run_control.merge(card, 1, 12, SHA, 'squash')
+        state = json.loads(card.with_name('autopilot-control.json').read_text())
+        values = state_files.state_fields(state['card_text'])
+        with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
+            grant = run_control.require_grant(card, state, values)
+        self.assertEqual((grant['authorization'], grant['repo'], grant['base']), ('pre-grant', REPO, BASE))
 
     def test_outside_the_grant_or_after_it_the_merge_asks_the_owner(self):
         for scenario, options in (('unlisted', {'actions': 'take-over'}), ('other-base', {'scope': f'{REPO} main'}),

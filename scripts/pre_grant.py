@@ -26,15 +26,9 @@ def now():
 
 
 def fields_of(text):
-    """The State's `key: value` lines, the first of each key."""
-    heading = re.search(r'^## State[ \t]*$', text, re.M)
-    fields = {}
-    for line in re.split(r'^## ', text[heading.end():], maxsplit=1, flags=re.M)[0].splitlines() if heading else []:
-        key, colon, value = line.partition(':')
-        if colon and re.fullmatch(r'[a-z-]+', key):
-            value = value.strip()
-            fields.setdefault(key, '' if value.startswith('<') else value)  # A draft's placeholder grants nothing.
-    return fields
+    """The State's lines, as `state_files` reads them; a draft's `<placeholder>` reads as empty and grants nothing."""
+    import state_files  # Here, not at the top: state_files imports this module.
+    return state_files.state_fields(text, validate_authority=False)
 
 
 def section(text, name):

@@ -99,8 +99,9 @@ grant lines on a by-rule, assume or unproven relayed confirmation, an expiry alr
 which are asked each time at the exact head. While the binding holds and the grant has not expired, `confirm` of the
 unchanged card, `take-over` and `run_control.py resume --grant` from a session or T3 conversation the card binds, local
 delivery and one `run_control.py merge` proceed with no ask, except a take-over of a run the user paused. A grant that
-does not list `local-delivery` leaves local delivery to the confirmation receipt. Outside the grant each asks as it would without one. To renew it, change
-`grant-until:` and have the owner confirm the card again.
+does not list `local-delivery` leaves local delivery to the confirmation receipt. Outside the grant each asks as it would without one. Before adoption, renew it
+by changing `grant-until:` and having the owner confirm the card again; an adopted run past its grant asks as it would
+without one (a typed `--take-over [--auto-merge]` or a proven message).
 
 Entering dispatch saves the acceptance criteria. One added later joins them at the next review; a saved one stays
 owed until a reviewer records where the user [withdrew it](../review/report.md#the-criteria-record).

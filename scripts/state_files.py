@@ -115,11 +115,16 @@ def local_eligible(card, fields):
         receipt = json.loads(Path(card).with_name('local-confirmation.json').read_text())
     except (OSError, ValueError):
         return False
-    if pre_grant.declared(fields) and fields.get('terminal') != 'delivered-local':
-        # A grant that lists local delivery holds it to the grant's time; a finished delivery stays delivered.
+    if pre_grant.declared(fields):
+        # A grant that lists local delivery holds it to the grant's time: an ended delivery is judged at its passing
+        # publish probe, the last check before it, so it stays delivered once the grant expires.
         try:
+            at = None
+            if fields.get('terminal') == 'delivered-local':
+                at = datetime.datetime.strptime(fields.get('publish-probe', ''), 'ok %Y-%m-%dT%H:%M:%SZ local').replace(
+                    tzinfo=datetime.timezone.utc)
             listed = 'local-delivery' in pre_grant.parse(fields)[0]
-            if listed and pre_grant.covers(Path(card).read_text(), 'local-delivery', scope=('local',)):
+            if listed and pre_grant.covers(Path(card).read_text(), 'local-delivery', scope=('local',), at=at):
                 return False
         except (OSError, ValueError):
             return False
