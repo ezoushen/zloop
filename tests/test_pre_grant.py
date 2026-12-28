@@ -205,6 +205,11 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
         self.assertNotIn(expired, board.delivery_problems('run', local_evidence='feat/run: x delivery passed'))
         with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
             self.assertIn(expired, board.delivery_problems('run', local_evidence='feat/run: x delivery passed'))
+        # Rule: once the end is recorded inside the grant, the same check (the stop hook's) passes after the expiry.
+        self.card.write_text(text.replace('terminal:\n', 'terminal: delivered-local\n'))
+        with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
+            self.assertNotIn(expired, board.delivery_problems('run', local_evidence='feat/run: x delivery passed'))
+        self.card.write_text(text)
         # Rule: a card changed since the confirmation is outside the grant.
         self.card.write_text(text.replace('## Goal\nx', '## Goal\ny'))
         self.assertFalse(state_files.local_eligible(self.card, fields))
