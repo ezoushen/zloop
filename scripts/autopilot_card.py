@@ -295,6 +295,14 @@ def grant_problem(values, unproven):
                  'assume and unproven relayed confirmations grant nothing; remove the grant lines or take the full path')
 
 
+def grant_target(values):
+    """What the owner's approval card names beside the confirmation: the actions it grants, their scope and expiry, or
+    None for a card that grants nothing."""
+    if not pre_grant.declared(values):
+        return None
+    return {'grant': values['grant'], 'grant_scope': values['grant-scope'], 'grant_until': values['grant-until']}
+
+
 def reconfirm(text, sessions):
     """The card's text re-confirmed inside its grant: the owner's recorded confirmation and binding stand, and the
     host sessions are those exported here. It writes no local-delivery receipt: only the owner's own proof does."""
@@ -507,7 +515,8 @@ def main():
                     proposed = run_control.fields(proposed, {'delivery': 'pr-only'})
                 if args.authorize:
                     proof = external_authorization.authorized(args.card, 'confirm', state_files.digest(view),
-                                                              run=args.card.parent.name, message=message)
+                                                              run=args.card.parent.name, message=message,
+                                                              target=grant_target(values))
                     proposed = run_control.fields(proposed, {'confirmed-by': external_authorization.source(proof)})
                     item, challenge, hosted = external_authorization.source(proof), proof['statement'], True
                 elif not (relayed or by_rule):
