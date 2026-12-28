@@ -5,7 +5,6 @@ Expected flags and native values are the verified ones in the retro's startup-co
 """
 
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys

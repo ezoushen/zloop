@@ -2,7 +2,6 @@
 """An overruled decision is superseded, never rewritten, and the index shows what holds now."""
 import unittest
 
-import support
 from support import prose
 
 

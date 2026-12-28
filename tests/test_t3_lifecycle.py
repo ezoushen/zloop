@@ -8,7 +8,6 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from lifecycle_case import WorkerLifecycleCase, SCRIPT
 from journal_store import execution_status
@@ -132,7 +131,6 @@ class RemoteEnvironment(T3Threads):
             def do_POST(self):
                 length = int(self.headers.get('Content-Length', 0))
                 body = json.loads(self.rfile.read(length) or b'{}')
-                sid = self.headers.get('mcp-session-id')
                 if body.get('method') == 'initialize':
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json')
@@ -245,7 +243,7 @@ class RemoteLifecycle(RemoteEnvironment):
         self.mcp_recorded['calls'].clear()
         for receipt in self.cli('status').get('pending', []):
             self.cli('ack', '--event-id', str(receipt['id']))
-        result = self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(self.t3_retire_request()))
+        self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(self.t3_retire_request()))
         organize = [c for c in self.mcp_recorded['calls'] if c['tool'] == 't3_thread_organize']
         self.assertTrue(organize, 'retirement never archived the remote thread')
         self.assertEqual(organize[0]['args'].get('action'), 'archive')
@@ -483,7 +481,6 @@ class RemoteTransport(RemoteEnvironment):
         # Rule: the lifecycle's remote send is the MCP t3_thread_send — the local CLI cannot reach another
         # environment's thread; the arguments carry only thread-scoped fields.
         import os
-        import urllib.request
         self.environment_route()
         self.mcp_fixture(thread='mcp:peer-1')
         os.environ['T3_MCP_URL'] = self.mcp_url
@@ -1034,7 +1031,7 @@ class Retirement(T3Threads):
         # Rule: T3 has no CLI stop, so retirement records the thread idle-retained with its state evidence.
         self.registered()
         self.ready()
-        report = self.collect()
+        self.collect()
         self.acknowledge()
         result = self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(self.t3_retire_request()))
         self.assertTrue(result['closed'])
@@ -1131,7 +1128,7 @@ class WaitingThreadRetirement(T3Threads):
         # Rule: waiting-on-answer is the user's decision, not the orchestrator's.
         self.registered()
         self.ready()
-        report = self.collect()
+        self.collect()
         self.acknowledge()
         self.t3_fixture(status='waiting', asks=1)
         request = self.root / 'retire-waiting.json'

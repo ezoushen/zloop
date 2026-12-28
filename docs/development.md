@@ -93,7 +93,7 @@ authorization service, and provides temporary zloop state, Codex home and fixtur
 test count, so N machines cover the suite once. A run ends with its ten slowest units and their wall seconds.
 `run_clean.py --parity` uses the same slot budget. Python resolves only loopback hosts, and the run prints tool versions and refuses git older than 2.40.
 
-Hosted CI runs on PRs and pushes to `main`. New pushes cancel older runs. `fast` runs the whole-repository doc check and the workflow contract test. `suite` runs the
+Hosted CI runs on PRs and pushes to `main`. New pushes cancel older runs. `fast` runs the whole-repository doc check, workflow contract and `test_ruff.py` (unused code). `suite` runs the
 parity lane as 4 shards on `ubuntu-latest`; re-pick from the slowest units. `macos`
 runs the parity lane on the scripts that branch on `darwin` or reach `sandbox-exec`, even indirectly; `tests/test_ci_workflow.py` lists them.
 `minimum` installs dependencies and tests the authorization transport on Python 3.9 and 3.10.

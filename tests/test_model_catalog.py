@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import support
+import executor_config
 
 
 models = support.load_script('agent_models.py', 'models')
@@ -136,7 +137,7 @@ class Catalog(unittest.TestCase):
             {'models': {'old': {'model': 'old', 'description': 'Old layout.', 'executors': {'pi': {'type': 'subagent'}}}}},
         ):
             with self.subTest(data=data), self.assertRaises(ValueError):
-                models.validate_execution_config(data, 'test')
+                executor_config.validate_execution_config(data, 'test')
 
     def test_herdr_is_the_built_in_provider_for_every_runtime(self):
         self.data['transports']['codex'] = ['subagent']
@@ -317,11 +318,11 @@ class Catalog(unittest.TestCase):
         bad = {'models': {'custom': {'description': 'x', 'thinking': {'default': 'high', 'allowed': ['high']},
                                      'bindings': [{'transport': 't3', 'provider': 'custom_p', 'id': 'm1'}]}}}
         with self.assertRaisesRegex(ValueError, 'thinking_option'):
-            models.validate_execution_config(bad, 'test')
+            executor_config.validate_execution_config(bad, 'test')
         good = {'models': {'custom': {'description': 'x', 'thinking': {'default': 'high', 'allowed': ['high']},
                                       'bindings': [{'transport': 't3', 'provider': 'custom_p', 'id': 'm1',
                                                     'thinking_option': 'reasoningEffort'}]}}}
-        models.validate_execution_config(good, 'test')
+        executor_config.validate_execution_config(good, 'test')
 
     def test_catalog_cli_is_read_only_and_explains_exclusions(self):
         before = self.user.read_bytes()

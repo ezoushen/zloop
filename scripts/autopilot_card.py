@@ -52,7 +52,6 @@ import front_matter  # noqa: E402
 import external_authorization  # noqa: E402
 import human_intent  # noqa: E402
 import state_files  # noqa: E402
-import next_tickets  # noqa: E402
 import plugin_lag  # noqa: E402
 import run_control  # noqa: E402
 import run_criteria  # noqa: E402

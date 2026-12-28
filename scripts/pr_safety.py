@@ -9,7 +9,6 @@ import subprocess
 import time
 from urllib.parse import quote
 
-import state_files
 from human_intent import WaitingOnUser
 
 

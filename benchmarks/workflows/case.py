@@ -12,7 +12,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'scripts'))
-import autopilot_card
 import run_control
 import source_identity
 import worker_lifecycle

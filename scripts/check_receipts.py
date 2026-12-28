@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))

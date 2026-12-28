@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import support
+import executor_config
 
 
 models = support.load_script('agent_models.py', 'models')
@@ -166,7 +167,7 @@ class Pools(unittest.TestCase):
         ]
         for value in bad:
             with self.subTest(value=value), self.assertRaises(ValueError):
-                models.validate_execution_config(value, 'test')
+                executor_config.validate_execution_config(value, 'test')
         self.user.write_text(json.dumps({'models': self.models, 'transports': self.transports,
                                          'agents': {'builder': self.pool}}))
         self.project.write_text(json.dumps({

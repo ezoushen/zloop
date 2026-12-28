@@ -3,6 +3,7 @@
 import unittest
 
 from router_case import RouterCase, models
+import executor_config
 
 
 class JobPools(RouterCase):
@@ -56,7 +57,7 @@ class JobPools(RouterCase):
                      {'profiles': {'balanced': {'implement': {'candidate': 'sol'}}}}):
             with self.subTest(data=data):
                 with self.assertRaises(ValueError):
-                    models.validate_execution_config(data, 'test')
+                    executor_config.validate_execution_config(data, 'test')
         self.data['jobs'] = {'diff-review': {'candidates': ['sol']}}
         self.save()
         with self.assertRaisesRegex(ValueError, "Job 'diff-review' is done by reviewer, not builder"):

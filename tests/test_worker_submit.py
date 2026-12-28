@@ -834,7 +834,7 @@ class NativeWorkingDirectory(WorkerLifecycleCase):
         self.assertNotIn('warnings', self.attempt(attempt))
 
     def test_a_native_child_requires_its_own_session_record(self):
-        attempt, session = self.native_child('claude'), self.SESSIONS['claude']
+        attempt = self.native_child('claude')
         self.assertIn('requires native', self.startup(attempt, 'claude', code=2))
         self.assertNotIn('observed_cwd', self.attempt(attempt))
         refused = self.startup(attempt, 'claude', self.native_rows('claude', self.worktree, 'other-child'), code=2)

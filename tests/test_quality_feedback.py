@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import support
+import support  # noqa: F401 - puts scripts/ on the path and empties the user's configuration
 import outcomes
 import worker_lifecycle as life
 

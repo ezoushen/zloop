@@ -88,9 +88,10 @@ class CIWorkflow(unittest.TestCase):
         fast = self.job('fast')
         self.assertIn('    name: Docs and workflow contract\n', fast)
         self.assertIn('    runs-on: ubuntu-latest\n', fast)
-        self.assertEqual(self.commands(fast)[-2:],
+        self.assertEqual(self.commands(fast)[-3:],
                          ['.venv/bin/python .agents/skills/writing-agent-docs/check_docs.py',
-                          '.venv/bin/python tests/test_ci_workflow.py'])
+                          '.venv/bin/python tests/test_ci_workflow.py',
+                          '.venv/bin/python tests/test_ruff.py'])
         for step in self.steps(fast):
             self.assertNotRegex(step, r'(?m)^        if:')
 
