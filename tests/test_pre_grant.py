@@ -237,6 +237,12 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
         probe = support.load_script('publish_probe.py', 'publish_probe_pre_grant')
         with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
             self.assertEqual(probe.probe(self.card), (False, problem))
+        # Rule: a run that delivers through GitHub needs no grant, so the expired local grant leaves its probe alone.
+        with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)), \
+                patch.object(probe.pr_safety, 'repository', return_value=REPO), \
+                patch.object(probe.pr_safety, 'command', return_value=''), \
+                patch.object(probe.pr_safety, 'api', return_value={'permissions': {'push': True}}):
+            self.assertEqual(probe.probe(self.card), (True, REPO))
 
     def test_a_grant_that_does_not_list_local_delivery_leaves_todays_check(self):
         # Rule: outside the grant local delivery is decided as it would be without one: by the owner's confirmation.

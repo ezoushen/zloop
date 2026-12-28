@@ -48,12 +48,11 @@ def probe(card):
     repo, branch = card.resolve().parents[2], run_control.workstream_branch(card.parent)
     managed = run_control.read(card)
     fields = state_files.state_fields(managed['card_text'] if managed else card.read_text())
-    if refusal := state_files.local_grant_refusal(card, fields):
-        return False, refusal  # Before any route error, so the owner is asked.
     if fields.get('delivery') == 'local':
         if state_files.local_eligible(card, fields):
             return True, 'local'
-        return False, 'delivery: local needs a human-confirmed local board in its main checkout'
+        return False, (state_files.local_grant_refusal(card, fields)
+                       or 'delivery: local needs a human-confirmed local board in its main checkout')
     try:
         remote = pr_safety.repository(cwd=repo)
     except human_intent.WaitingOnUser as error:
@@ -62,7 +61,8 @@ def probe(card):
             return False, 'origin is not a GitHub repository'
         if state_files.local_eligible(card, fields):
             return True, 'local'
-        return False, 'origin is not a GitHub repository'
+        # The local route failed: an expired grant that listed it names the owner's next step.
+        return False, state_files.local_grant_refusal(card, fields) or 'origin is not a GitHub repository'
     if not ssh_is_configured(repo):
         os.environ['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
     try:
