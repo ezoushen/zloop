@@ -46,7 +46,7 @@ def state_fields(text, *, validate_authority=True):
     """Read State lines, validating authority fields unless diagnosing the rejected view."""
     heading = re.search(r'^## State[ \t]*$', text, re.M)
     fields = {}
-    authority = {'confirmed-by': [], 'delivery': []}
+    authority = {'confirmed-by': [], 'delivery': [], **{key: [] for key in (*pre_grant.LINES, 'grant-binding')}}
     for line in re.split(r'^## ', text[heading.end():], maxsplit=1, flags=re.M)[0].splitlines() if heading else []:
         key, colon, value = line.partition(':')
         if colon and re.fullmatch(r'[a-z-]+', key):
@@ -62,7 +62,7 @@ def state_fields(text, *, validate_authority=True):
         value = values[0]
         if key == 'confirmed-by':
             validate_confirmation_source(value)
-        elif value not in ('pr-only', 'local'):
+        elif key == 'delivery' and value not in ('pr-only', 'local'):
             raise ValueError('Invalid delivery: expected pr-only or local')
     return fields
 
@@ -116,7 +116,7 @@ def local_grant_problem(card, fields):
                 tzinfo=datetime.timezone.utc)
         if 'local-delivery' not in pre_grant.parse(fields)[0]:
             return None
-        return pre_grant.covers(Path(card).read_text(), 'local-delivery', scope=('local',), at=at)
+        return pre_grant.covers(card, Path(card).read_text(), 'local-delivery', scope=('local',), at=at)
     except (OSError, ValueError) as error:
         return f'the grant cannot be read: {error}'
 

@@ -13,11 +13,12 @@ change.
 A phase needs no one's approval, so it takes neither `--authorize` nor `--message`.
 
 A card whose State lists `grant:`, `grant-scope:` and `grant-until:` is pre-authorized by the owner's own confirmation,
-which writes `grant-binding:` over the goal, criteria, granted actions, confirmation and grant lines (see
-`pre_grant.py`). While that grant has not expired and those are unchanged, `confirm` and a `take-over` it lists need no
-proof from a session or T3 conversation the card binds, except the take-over of a run the user paused; otherwise they
-ask as below. `confirm` refuses grant lines that list deploy or publish, expire already, or come with a by-rule,
-assume or unproven relayed confirmation.
+which writes `grant-binding:` over the run, the goal, criteria, granted actions, pause list, confirmation, mode, board,
+delivery, bound sessions and grant lines (see `pre_grant.py`). While that grant has not expired and those are unchanged,
+`confirm` with no `--words` and a `take-over` it lists need no proof from a session or T3 conversation the card binds,
+except the take-over of a run the user paused; otherwise they ask as below. `--words`, `--native`, `--authorize` and
+`--message` bring an answer of the owner's, so `confirm` proves and records that one. `confirm` refuses grant lines that
+list deploy or publish, expire already, or come with a by-rule, assume or unproven relayed confirmation.
 
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
@@ -492,9 +493,11 @@ def main():
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
             held = {*card_sessions(values), values.get('intent-thread')} - {None, ''}
             bound = bool(held & {*provider_sessions, thread})  # The grant passes only where the card is decided.
-            if (args.command == 'confirm' and not args.authorize and bound
-                    and pre_grant.covers(original, 'confirm') is None):
+            answered = args.authorize or args.words is not None or args.native is not None  # The owner's word to check.
+            if (args.command == 'confirm' and not answered and bound
+                    and pre_grant.covers(args.card, original, 'confirm') is None):
                 proposed = reconfirm(original, sessions)
+                proposed = run_control.fields(proposed, pre_grant.rebound(args.card, original, proposed))
             elif args.command == 'confirm':
                 by_rule = values.get('mode') in BY_RULE and source is None and not args.authorize
                 if values.get('delivery') == 'local' and (by_rule or relayed or values.get('mode') == 'assume'):
@@ -539,8 +542,6 @@ def main():
                         item, challenge = 'native:' + proof['key'], proof['key']
                 if not (relayed or by_rule):
                     proposed = run_control.fields(proposed, {'confirmation-item': item})
-                    if pre_grant.declared(values):
-                        proposed = run_control.fields(proposed, {'grant-binding': pre_grant.binding(proposed)})
                     if (hosted and (candidate_thread or args.authorize) and values.get('board') == 'local'
                             and values.get('delivery', '') in ('', 'local') and values.get('mode') in ('full', 'direct')):
                         decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread or ''})
@@ -551,12 +552,15 @@ def main():
                 if candidate_thread:
                     proposed = run_control.fields(proposed, {'intent-thread': candidate_thread})
                 proposed = run_control.fields(proposed, {'auto-merge': 'no'})
+                if pre_grant.declared(values):  # `grant_problem` left only the owner's own word here.
+                    proposed = run_control.fields(proposed, {'grant-binding': pre_grant.binding(args.card, proposed)})
             else:
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
+                proposed = run_control.fields(proposed, pre_grant.rebound(args.card, original, proposed))
                 target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
                 if (not args.authorize and bound and values.get('terminal') != 'paused-by-user'
-                        and pre_grant.covers(original, 'take-over') is None):
+                        and pre_grant.covers(args.card, original, 'take-over') is None):
                     item = 'grant:' + values['grant-binding']
                 elif args.authorize:
                     proof = external_authorization.authorized(args.card, 'take-over', state_files.digest(view),

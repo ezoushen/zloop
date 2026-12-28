@@ -364,7 +364,8 @@ def delivery_problems(slug, *, local_evidence=None, phase='completion'):
     problems = structural_problems(slug, local_evidence=local_evidence)
     card = ISSUES / slug / run_control.CARD_NAME
     if local_evidence is not None and card.is_file():  # An active run's local end is judged now, inside its grant.
-        if problem := state_files.local_problem(card, run_control.card_fields(card)):
+        fields = run_control.card_fields(card)
+        if problem := state_files.local_problem(card, fields) or run_control.unbound_local_end(fields):
             problems.append(problem)
     if problems or phase == 'publication':
         return problems

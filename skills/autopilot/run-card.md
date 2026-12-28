@@ -94,11 +94,14 @@ grant-scope: <owner/repo> <base> | local   (the merge's repository and base, or 
 grant-until: <the UTC time the grant ends, YYYY-MM-DDTHH:MM:SSZ>
 ```
 
-A confirmation in the owner's own word, typed or proven, writes `grant-binding:` over the goal, criteria, Granted actions, the confirmation and those lines; `confirm` refuses
+A confirmation in the owner's own word, typed or proven, writes `grant-binding:` over the run's slug, the goal, criteria,
+Granted actions, Pause list, the confirmation, `mode:`, `board:`, `delivery:`, the bound sessions and those lines; a
+take-over renews it for the sessions it binds. `confirm` refuses
 grant lines on a by-rule, assume or unproven relayed confirmation, an expiry already past, and `deploy` or `publish`,
 which are asked each time at the exact head. While the binding holds and the grant has not expired, `confirm` of the
-unchanged card, `take-over` and `run_control.py resume --grant` from a session or T3 conversation the card binds, local
-delivery and one `run_control.py merge` proceed with no ask, except a take-over of a run the user paused. A grant that
+unchanged card (with no `--words`: words are a new answer to prove), `take-over`, `run_control.py resume --grant`, local
+delivery and one `run_control.py merge` proceed with no ask from a session or T3 conversation the card binds, except a
+take-over of a run the user paused or whose submitted merge is not recorded yet. A grant that
 does not list `local-delivery` leaves local delivery to the confirmation receipt. Outside the grant each asks as it would without one. Before adoption, renew it
 by changing `grant-until:` and having the owner confirm the card again; an adopted run past its grant asks as it would
 without one (a typed `--take-over [--auto-merge]` or a proven message), except a local delivery its grant listed,

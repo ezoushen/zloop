@@ -18,6 +18,7 @@ import run_control
 import state_files
 import test_local_delivery
 import test_pr_safety
+from t3_intent_fixture import T3Read
 from test_pr_safety import BASE, PULL, REPO, SHA, SUBMIT
 
 COMMAND = support.script('autopilot_card.py')
@@ -34,6 +35,9 @@ Ship it.
 
 ## Granted actions
 All phases; the merge, within the grant below.
+
+## Pause list
+Any deploy.
 
 ## State
 confirmed: no
@@ -52,6 +56,17 @@ resume: `autopilot --take-over`
 """
 
 
+RUN = Path('.scratch/run/autopilot.md')  # Every card here but the merge scenarios' belongs to the run `run`.
+
+
+def binding(text, card=RUN):
+    return pre_grant.binding(card, text)
+
+
+def covers(text, action, card=RUN, **options):
+    return pre_grant.covers(card, text, action, **options)
+
+
 def granted(text, actions, scope=f'{REPO} {BASE}', until=LATER):
     """`text` with the three grant lines the owner confirms, after its `resume:` line."""
     return text.replace('resume: `autopilot --take-over`\n', 'resume: `autopilot --take-over`\n'
@@ -62,7 +77,7 @@ def confirmed(text, actions, scope=f'{REPO} {BASE}', until=LATER, terminal=''):
     """A card the owner confirmed with that grant, as `confirm` leaves it."""
     text = granted(text, actions, scope, until).replace('confirmed: no', 'confirmed: 2026-12-28 "go"\nconfirmed-by: human')
     text = text.replace('terminal:\n', f'terminal: {terminal}\n') + 'confirmation-item: native:' + 'c' * 64 + '\n'
-    return text + f'grant-binding: {pre_grant.binding(text)}\n'
+    return text + f'grant-binding: {binding(text)}\n'
 
 
 @contextlib.contextmanager
@@ -124,10 +139,10 @@ class InsideGrant(CardCase):
                                           record=['go'])
         self.assertEqual(code, 0, error)
         fields = state_files.state_fields(text)
-        self.assertEqual(fields['grant-binding'], pre_grant.binding(text))
-        self.assertIsNone(pre_grant.covers(text, 'confirm'))
+        self.assertEqual(fields['grant-binding'], binding(text))
+        self.assertIsNone(covers(text, 'confirm'))
         # Rule: inside the grant a re-confirmation of the unchanged card asks nothing from a session it binds.
-        code, again, error = self.run_card('confirm', text, '--words', 'go')
+        code, again, error = self.run_card('confirm', text)
         self.assertEqual(code, 0, error)
         after = state_files.state_fields(again)
         self.assertEqual({key: after[key] for key in ('confirmed', 'confirmed-by', 'confirmation-item', 'grant-binding')},
@@ -136,11 +151,12 @@ class InsideGrant(CardCase):
 
     def test_a_reconfirmation_on_the_grant_writes_no_local_receipt(self):
         # Rule: re-confirming on the grant writes no local-delivery receipt; only the owner's own proof does.
-        text = confirmed(DRAFT, 'confirm') + 'intent-thread: thread-1\n'
+        text = confirmed(DRAFT + 'intent-thread: thread-1\n', 'confirm')
         # Rule: a session the card's T3 conversation hosts re-confirms on the grant and the card then names it.
-        code, again, error = self.run_card('confirm', text, '--words', 'go', session='claude-2', thread='thread-1')
+        code, again, error = self.run_card('confirm', text, session='claude-2', thread='thread-1')
         self.assertEqual(code, 0, error)
         self.assertEqual(state_files.state_fields(again)['session'], 'claude-2, thread-1')
+        self.assertIsNone(covers(again, 'confirm'))  # The binding follows the session it now names.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / '.scratch/run/autopilot.md'
@@ -150,7 +166,7 @@ class InsideGrant(CardCase):
         env['CLAUDE_CODE_SESSION_ID'] = 'claude-1'
         for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
             env.pop(name, None)
-        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'confirm', str(path), '--words', 'go'],
+        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'confirm', str(path)],
                                 capture_output=True, text=True, timeout=20, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(path.with_name('local-confirmation.json').exists())
@@ -163,6 +179,13 @@ class InsideGrant(CardCase):
         self.assertEqual((fields['terminal'], fields['take-over-item']),
                          ('', 'grant:' + state_files.state_fields(text)['grant-binding']))
         self.assertIn('waiting-on-user', fields['history'])
+        self.assertIsNone(covers(taken, 'take-over'))
+        # Rule: a take-over that binds another session, from the card's T3 conversation, carries the grant to it.
+        text = confirmed(DRAFT + 'intent-thread: thread-1\n', 'take-over', terminal='waiting-on-user')
+        code, taken, error = self.run_card('take-over', text, session='claude-2', thread='thread-1')
+        self.assertEqual(code, 0, error)
+        self.assertEqual(state_files.state_fields(taken)['session'], 'claude-2, thread-1')
+        self.assertIsNone(covers(taken, 'take-over'))
 
     def test_a_managed_take_over_inside_the_grant_asks_nothing(self):
         tmp = tempfile.TemporaryDirectory()
@@ -174,7 +197,33 @@ class InsideGrant(CardCase):
         with bound('claude-1'):
             state = run_control.transition(card, '', {'kind': 'grant'}, 'resume on the grant', 1, 'resume-1')
         self.assertEqual(state_files.state_fields(state['card_text'])['terminal'], '')
-        self.assertEqual(state['events'][-1]['source']['kind'], 'grant')
+        event, reference = state['events'][-1], 'grant:' + state_files.state_fields(state['card_text'])['grant-binding']
+        self.assertEqual((event['source']['kind'], event['reason']), ('grant', 'resume on the grant'))
+        # Rule: the card says why the run was resumed, in the caller's words.
+        self.assertEqual(state_files.state_fields(state['card_text'])['evidence'], f'{reference}: resume on the grant')
+        self.assertIsNone(pre_grant.covers(card, state['card_text'], 'take-over'))
+
+    def test_a_managed_take_over_that_binds_a_new_session_keeps_the_grant(self):
+        card = managed(self, confirmed(DRAFT + 'intent-thread: thread-1\n', 'take-over', terminal='waiting-on-user'))
+        with bound('claude-2'), patch.dict(os.environ, {'T3CODE_THREAD_ID': 'thread-1'}):
+            state = run_control.transition(card, '', {'kind': 'grant'}, 'resume on the grant', 1, 'resume-1')
+        self.assertEqual(state_files.state_fields(state['card_text'])['session'], 'claude-1, claude-2')
+        self.assertIsNone(pre_grant.covers(card, state['card_text'], 'take-over'))
+
+    def test_an_answer_the_owner_gives_inside_the_grant_is_recorded_not_dropped(self):
+        # Rule: the grant answers only a bare confirm; words the owner typed are proven and replace the confirmation.
+        text = confirmed(DRAFT, 'confirm')
+        code, after, error = self.run_card('confirm', text, '--words', 'yes to the new card', record=['yes to the new card'])
+        self.assertEqual(code, 0, error)
+        before, fields = state_files.state_fields(text), state_files.state_fields(after)
+        self.assertIn('"yes to the new card"', fields['confirmed'])
+        self.assertNotEqual(fields['confirmation-item'], before['confirmation-item'])
+        self.assertIsNone(covers(after, 'confirm'))
+        for args, record in ((('--words', 'yes to the new card'), None), ((), ['yes to the new card'])):
+            with self.subTest(args=args):  # Words with no proof, and a record with no words, are not a bare confirm.
+                code, after, error = self.run_card('confirm', text, *args, record=record)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(after, text)
 
 
 class LocalUnderGrant(test_local_delivery.LocalDelivery):
@@ -244,6 +293,51 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
                 patch.object(probe.pr_safety, 'api', return_value={'permissions': {'push': True}}):
             self.assertEqual(probe.probe(self.card), (True, REPO))
 
+    def test_a_card_routed_to_local_delivery_after_its_confirmation_is_confirmed_anew_with_a_receipt(self):
+        # Rule: a changed route is outside the grant, so the owner's new confirmation writes the receipt it needs.
+        host = T3Read(self, self.bin, self.environment)
+        command = host.command(support.script('autopilot_card.py'), 'confirm', str(self.card), '--words', 'go')
+
+        def confirm():
+            host.accept(self.command(*command, code=2), 'go')
+            self.command(*command)
+
+        self.card.write_text(granted(self.card.read_text(), 'confirm, local-delivery', 'local'))
+        confirm()
+        receipt = self.card.with_name('local-confirmation.json')
+        first = receipt.read_text()
+        self.git('remote', 'add', 'origin', 'unused')
+        self.card.write_text(self.card.read_text() + 'delivery: local\n')
+        self.assertIn('as it now reads', pre_grant.covers(self.card, self.card.read_text(), 'confirm'))
+        confirm()
+        self.assertNotEqual(receipt.read_text(), first)
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.assertIn('ok ', self.cli('publish_probe', self.card))
+
+    def test_a_session_the_card_does_not_bind_delivers_nothing_locally_on_the_grant(self):
+        board = support.load_script('next_tickets.py', 'next_tickets_unbound')
+        board.ROOT, board.ISSUES = self.repo, self.repo / '.scratch'
+
+        def refused():
+            return [problem for problem in board.delivery_problems('run', local_evidence='feat/run: x delivery passed')
+                    if 'does not bind' in problem]
+
+        self.card.write_text(granted(self.card.read_text(), 'take-over, local-delivery', 'local'))
+        self.confirm()
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.cli('publish_probe', self.card)
+        with bound('host-1'):
+            self.assertFalse(refused())
+        with bound('stranger'):
+            self.assertTrue(refused())
+            # Rule: an end already recorded is not judged again by whoever reads it, such as another session's hook.
+            text = self.card.read_text()
+            self.card.write_text(text.replace('terminal:\n', 'terminal: delivered-local\n'))
+            self.assertFalse(refused())
+            # Rule: a grant that does not list local delivery adds no session check.
+            self.card.write_text(text.replace('grant: take-over, local-delivery', 'grant: take-over'))
+            self.assertFalse(refused())
+
     def test_a_grant_that_does_not_list_local_delivery_leaves_todays_check(self):
         # Rule: outside the grant local delivery is decided as it would be without one: by the owner's confirmation.
         self.card.write_text(granted(self.card.read_text(), 'take-over', f'{test_pr_safety.REPO} main'))
@@ -259,27 +353,37 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
 class OutsideGrant(CardCase):
     def test_an_action_the_grant_does_not_list_asks_the_owner(self):
         text = confirmed(DRAFT, 'confirm', terminal='waiting-on-user')
-        self.assertIn('does not list take-over', pre_grant.covers(text, 'take-over'))
+        self.assertIn('does not list take-over', covers(text, 'take-over'))
         code, after, error = self.run_card('take-over', text)
         self.assertNotEqual(code, 0)
         self.assertIn('--native', error)
         self.assertEqual(after, text)
 
     def test_a_card_changed_since_the_confirmation_is_confirmed_again_only_by_the_owner(self):
+        draft = DRAFT + 'delivery: pr-only\nintent-thread: thread-1\n'
         for change in (('Ship it.', 'Ship something else.'), ('Given x, then y.', 'Given x, then z.'),
-                       ('the merge, within', 'the merge and a deploy, within'), (f'{REPO} {BASE}', f'{REPO} main')):
+                       ('the merge, within', 'the merge and a deploy, within'), ('Any deploy.', 'Nothing.'),
+                       ('mode: full', 'mode: direct'), ('board: local', 'board: https://example.test/board'),
+                       ('delivery: pr-only', 'delivery: local'), ('session: claude-1', 'session: claude-1, claude-9'),
+                       ('intent-thread: thread-1', 'intent-thread: thread-9'),
+                       ('grant: confirm, take-over', 'grant: confirm, take-over, merge'), (f'{REPO} {BASE}', f'{REPO} main'),
+                       (f'grant-until: {LATER}', 'grant-until: 2998-01-01T00:00:00Z'), ('"go"', '"go on"'),
+                       ('confirmed-by: human', 'confirmed-by: relayed(agent)'), ('native:' + 'c' * 64, 'native:' + 'd' * 64)):
             with self.subTest(change=change[1]):
-                text = confirmed(DRAFT, 'confirm, take-over').replace(*change)
-                self.assertIn('as it now reads', pre_grant.covers(text, 'confirm'))
+                kept = confirmed(draft, 'confirm, take-over')
+                self.assertIsNone(covers(kept, 'confirm'))
+                self.assertIn(change[0], kept)
+                text = kept.replace(*change)
+                self.assertIn('as it now reads', covers(text, 'confirm'))
                 code, after, error = self.run_card('confirm', text, '--words', 'go')
                 self.assertNotEqual(code, 0)
                 self.assertEqual(after, text)
 
     def test_a_target_outside_the_scope_is_not_covered(self):
         text = confirmed(DRAFT, 'merge')
-        self.assertIsNone(pre_grant.covers(text, 'merge', scope=(REPO, BASE)))
-        self.assertIn('outside', pre_grant.covers(text, 'merge', scope=(REPO, 'main')))
-        self.assertIn('outside', pre_grant.covers(text, 'merge', scope=('other/repo', BASE)))
+        self.assertIsNone(covers(text, 'merge', scope=(REPO, BASE)))
+        self.assertIn('outside', covers(text, 'merge', scope=(REPO, 'main')))
+        self.assertIn('outside', covers(text, 'merge', scope=('other/repo', BASE)))
 
     def test_the_grant_never_resumes_a_run_the_user_paused(self):
         card = managed(self, confirmed(DRAFT, 'take-over', terminal='paused-by-user'))
@@ -293,7 +397,7 @@ class OutsideGrant(CardCase):
 
     def test_a_session_the_card_does_not_bind_takes_nothing_over_on_the_grant(self):
         text = confirmed(DRAFT, 'confirm, take-over', terminal='waiting-on-user')
-        for command, args in (('take-over', ()), ('confirm', ('--words', 'go'))):
+        for command, args in (('take-over', ()), ('confirm', ())):
             with self.subTest(command=command):
                 code, after, error = self.run_card(command, text, *args, session='claude-2')
                 self.assertNotEqual(code, 0)
@@ -314,18 +418,48 @@ class OutsideGrant(CardCase):
                     run_control.transition(card, '', {'kind': 'grant'}, 'resume on the grant', 1, 'resume-1')
 
     def test_a_grant_needs_the_owners_own_confirmation(self):
-        direct = granted(DRAFT, 'take-over').replace('mode: full', 'mode: direct')
-        code, after, error = self.run_card('confirm', direct, '--words', 'go')
-        self.assertNotEqual(code, 0)
-        self.assertIn("owner's own confirmation", error)
-        self.assertEqual(after, direct)
+        for name, mode, args in (('by rule', 'direct', ('--words', 'go')), ('assume', 'assume', ('--words', 'x --assume')),
+                                 ('assume, typed', 'assume', ('--words', 'go', '--confirmed-by', 'human')),
+                                 ('relayed', 'full', ('--words', 'go', '--confirmed-by', 'relayed(agent)'))):
+            with self.subTest(source=name):
+                draft = granted(DRAFT, 'take-over').replace('mode: full', f'mode: {mode}')
+                code, after, error = self.run_card('confirm', draft, *args)
+                self.assertNotEqual(code, 0)
+                self.assertIn("owner's own confirmation", error)
+                self.assertEqual(after, draft)
+
+    def test_a_grant_line_written_twice_is_refused(self):
+        for line in ('grant: confirm', f'grant-scope: {REPO} main', 'grant-until: 2998-01-01T00:00:00Z',
+                     'grant-binding: ' + 'e' * 64):
+            with self.subTest(line=line):
+                text = confirmed(DRAFT, 'confirm, take-over') + line + '\n'
+                code, after, error = self.run_card('confirm', text)
+                self.assertNotEqual(code, 0)
+                self.assertIn(f'Duplicate {line.partition(":")[0]} in card State', error)
+
+    def test_a_confirmed_card_copied_to_another_run_grants_that_run_nothing(self):
+        text = confirmed(DRAFT, 'confirm, take-over, merge')
+        self.assertIsNone(covers(text, 'merge'))
+        self.assertIn('as it now reads', covers(text, 'merge', card=Path('.scratch/two/autopilot.md')))
+
+    def test_a_take_over_never_renews_a_binding_that_did_not_hold(self):
+        # Rule: the owner's typed take-over resumes a changed card, and leaves its grant broken.
+        text = confirmed(DRAFT, 'take-over', terminal='waiting-on-user').replace('Ship it.', 'Ship more.')
+        code, after, error = self.run_card('take-over', text, record=['/zloop:autopilot --take-over'])
+        self.assertEqual(code, 0, error)
+        self.assertIn('as it now reads', covers(after, 'take-over'))
+
+    def test_a_resume_on_the_grant_takes_no_merge_target(self):
+        card = managed(self, confirmed(DRAFT, 'take-over, merge', terminal='waiting-on-user'))
+        with bound('claude-1'), self.assertRaisesRegex(ValueError, 'records no target'):
+            run_control.transition(card, '', {'kind': 'grant'}, 'resume on the grant', 1, 'resume-1', merge_pr=12)
 
 
 class ExpiredGrant(CardCase):
     def test_an_expired_grant_covers_nothing_and_each_action_asks(self):
         text = confirmed(DRAFT, 'confirm, take-over, merge', until=PAST, terminal='waiting-on-user')
         for action in ('confirm', 'take-over', 'merge'):
-            self.assertIn('expired', pre_grant.covers(text, action))
+            self.assertIn('expired', covers(text, action))
         code, after, error = self.run_card('take-over', text)
         self.assertNotEqual(code, 0)
         self.assertEqual(after, text)
@@ -353,7 +487,7 @@ class MergeUnderGrant(unittest.TestCase):
         card = support.run_card(self.github.root / '.scratch' / scenario / 'autopilot.md', phase='pr')
         text = card.read_text().replace('confirmed: 2026-10-27 "go"', 'confirmed: 2026-10-27 "go"\nconfirmed-by: human')
         text += f'confirmation-item: native:{"c" * 64}\ngrant: {actions}\ngrant-scope: {scope}\ngrant-until: {until}\n'
-        card.write_text(text + f'grant-binding: {pre_grant.binding(text)}\n')
+        card.write_text(text + f'grant-binding: {binding(text, card)}\n')
         run_control.adopt(card, 'confirmation')
         self.github.pull_from(card)
         (card.parent / 'reports').mkdir()
@@ -363,11 +497,17 @@ class MergeUnderGrant(unittest.TestCase):
         (card.parent / 'reports' / 'spec-review.md').write_text(f'---\nreview_head: {head}\n---\n')
 
     @contextlib.contextmanager
-    def proven(self):
+    def proven(self, session='host-1', problem=None):
         self.github.fixture.write_text(json.dumps(self.github.replies))
-        with patch.dict(os.environ, self.github.env, clear=True), contextlib.chdir(self.github.root), \
-                patch.object(run_control, 'delivery_problem', return_value=None):
+        env = dict(self.github.env, CLAUDE_CODE_SESSION_ID=session)
+        env.pop('T3CODE_THREAD_ID', None)
+        with patch.dict(os.environ, env, clear=True), contextlib.chdir(self.github.root), \
+                patch.object(run_control, 'delivery_problem', return_value=problem) as self.completion:
             yield
+
+    def submitted(self):
+        calls = self.github.calls.read_text() if self.github.calls.exists() else ''
+        return SUBMIT.split() in [json.loads(line) for line in calls.splitlines()]
 
     def test_the_grant_merges_the_reviewed_head_and_records_it(self):
         card = self.card('merged')
@@ -380,6 +520,51 @@ class MergeUnderGrant(unittest.TestCase):
         state = json.loads(card.with_name('autopilot-control.json').read_text())
         self.assertEqual(state['merge_submission']['head'], SHA)
         self.assertEqual(state['merge_grant']['authorization'], 'pre-grant')
+        # Rule: a merge on the grant ran the completion check, since the owner granted it before any proof existed.
+        self.completion.assert_called_once_with(card, completion=True)
+
+    def test_the_grant_merges_nothing_while_the_completion_check_fails(self):
+        card = self.card('incomplete')
+        self.reviewed(card, SHA)
+        self.github.mergeable()
+        with self.proven(problem='criterion 1 is not proven'), self.assertRaisesRegex(ValueError, 'criterion 1'):
+            run_control.merge(card, 1, 12, SHA, 'squash')
+        self.assertFalse(self.submitted())
+
+    def test_a_session_the_card_does_not_bind_merges_nothing_on_the_grant(self):
+        card = self.card('stranger')
+        self.reviewed(card, SHA)
+        self.github.mergeable()
+        with self.proven(session='stranger'), patch.dict(os.environ, {'T3CODE_THREAD_ID': 'stranger-thread'}), \
+                self.assertRaisesRegex(Exception, 'does not bind'):
+            run_control.merge(card, 1, 12, SHA, 'squash')
+        self.assertFalse(self.submitted())
+
+    def test_the_grant_merges_only_the_runs_own_branch(self):
+        card = self.card('own-branch')
+        self.github.pull_from(card, branch='feat/another')
+        self.reviewed(card, SHA)
+        self.github.mergeable()
+        with self.proven(), self.assertRaisesRegex(Exception, 'does not match the verified workstream branch'):
+            run_control.merge(card, 1, 12, SHA, 'squash')
+        self.assertFalse(self.submitted())
+
+    def test_a_grant_that_ends_during_the_checks_submits_nothing(self):
+        card = self.card('slow')
+        self.reviewed(card, SHA)
+        self.github.mergeable()
+        passing = run_control.pr_safety.require_passing
+        with self.proven(), contextlib.ExitStack() as later:
+            def slow(target):
+                opened = passing(target)
+                later.enter_context(patch.object(pre_grant, 'now', return_value=datetime.datetime(
+                    2999, 1, 1, tzinfo=datetime.timezone.utc)))
+                return opened
+            with patch.object(run_control.pr_safety, 'require_passing', slow), \
+                    self.assertRaisesRegex(Exception, 'the grant expired at'):
+                run_control.merge(card, 1, 12, SHA, 'squash')
+        self.assertFalse(self.submitted())
+        self.assertNotIn('merge_submission', json.loads(card.with_name('autopilot-control.json').read_text()))
 
     def test_a_head_a_review_fix_moved_merges_once_reviewed_with_no_new_ask(self):
         moved = 'b' * 40
@@ -404,8 +589,12 @@ class MergeUnderGrant(unittest.TestCase):
         self.github.mergeable()
         with self.proven():
             run_control.merge(card, 1, 12, SHA, 'squash')
-        state = json.loads(card.with_name('autopilot-control.json').read_text())
-        with bound('host-1'):
+            state = json.loads(card.with_name('autopilot-control.json').read_text())
+            # Rule: the grant does not resume a run whose submitted merge is not recorded: that would lose the submission.
+            with self.assertRaisesRegex(Exception, 'not reconciled'):
+                run_control.transition(card, '', {'kind': 'grant'}, 'resume on the grant', state['revision'], 'early')
+            state = run_control.transition(card, 'merged', {'kind': 'host', 'reference': 'PR 12'}, 'merged',
+                                           state['revision'], 'end')
             state = run_control.transition(card, '', {'kind': 'grant'}, 'resume on the grant', state['revision'], 'again')
         self.github.mergeable()
         with self.proven(), self.assertRaisesRegex(Exception, 'already covered one merge'):
@@ -446,8 +635,7 @@ class MergeUnderGrant(unittest.TestCase):
                 self.github.mergeable()
                 with self.proven(), self.assertRaisesRegex(Exception, 'merge grant'):
                     run_control.merge(card, 1, 12, SHA, 'squash')
-                calls = self.github.calls.read_text() if self.github.calls.exists() else ''
-                self.assertNotIn(SUBMIT.split(), [json.loads(line) for line in calls.splitlines()])
+                self.assertFalse(self.submitted())
 
 
 class PerActionStays(CardCase):
@@ -463,7 +651,7 @@ class PerActionStays(CardCase):
     def test_no_grant_ever_covers_deploy_or_publish(self):
         text = confirmed(DRAFT, 'confirm, take-over, merge')
         for action in ('deploy', 'publish'):
-            self.assertIn('asked per action at the exact head', pre_grant.covers(text, action))
+            self.assertIn('asked per action at the exact head', covers(text, action))
 
 
 class LoadedByPath(unittest.TestCase):

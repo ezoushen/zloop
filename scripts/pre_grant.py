@@ -4,20 +4,22 @@ The card's State names it in three lines the owner sees before confirming: `gran
 merge at most, which `run_control.merge` enforces),
 `grant-scope:` is `<owner/repo> <base>` for a merge or `local` for local delivery, and `grant-until:` is a UTC time,
 `YYYY-MM-DDTHH:MM:SSZ`. When the owner's own word confirms the card, `confirm` writes `grant-binding:`, the digest of
-what they confirmed: the goal, the criteria, the granted actions, the confirmation and the three lines. `covers` says
-whether an action may proceed on the grant, or why it asks the owner as it would without one. Deploy and publish are
-never covered: they are asked per action at the exact head.
+what they confirmed: the run (the card's `.scratch/<slug>` folder, so a copy grants nothing), SECTIONS, the confirmation,
+the ROUTE lines and the three grant lines. `covers` says whether an action may proceed on the grant, or why it asks the
+owner as it would without one. Deploy and publish are never covered: they are asked per action at the exact head.
 """
 import datetime
 import hashlib
 import json
+from pathlib import Path
 import re
 
 GRANTABLE = ('confirm', 'take-over', 'local-delivery', 'merge')
 PER_ACTION = ('deploy', 'publish')
 LINES = ('grant', 'grant-scope', 'grant-until')
-SECTIONS = ('Goal', 'Acceptance criteria', 'Granted actions')
+SECTIONS = ('Goal', 'Acceptance criteria', 'Granted actions', 'Pause list')
 CONFIRMATION = ('confirmed', 'confirmed-by', 'confirmation-item')
+ROUTE = ('mode', 'board', 'delivery', 'session', 'intent-thread')  # How the run delivers, and whose sessions act on it.
 UNTIL = '%Y-%m-%dT%H:%M:%SZ'
 
 
@@ -68,16 +70,30 @@ def parse(fields):
     return actions, scope, until
 
 
-def binding(text):
-    """The digest of what the owner confirms: the goal, criteria, granted actions, confirmation and grant lines."""
+def slug(card):
+    """The run a card belongs to: its `.scratch/<slug>` folder."""
+    return Path(card).resolve().parent.name
+
+
+def binding(card, text):
+    """The digest of what the owner confirms on `card`, whose text is `text`."""
     fields = fields_of(text)
-    signed = [section(text, name) for name in SECTIONS] + [fields.get(key, '') for key in CONFIRMATION + LINES]
+    signed = [slug(card), *(section(text, name) for name in SECTIONS),
+              *(fields.get(key, '') for key in CONFIRMATION + ROUTE + LINES)]
     return hashlib.sha256(json.dumps(signed, ensure_ascii=False).encode()).hexdigest()
 
 
-def covers(text, action, *, scope=None, at=None):
-    """None when the grant on the card `text` covers `action` (at `scope`, at time `at`, default now); otherwise why
-    the action asks the owner as it would without a grant."""
+def rebound(card, before, after):
+    """The binding line for `after`, a take-over or re-confirmation of `before` that changed its sessions, or {}: a
+    binding that did not hold on `before` is not renewed."""
+    if fields_of(before).get('grant-binding') != binding(card, before):
+        return {}
+    return {'grant-binding': binding(card, after)}
+
+
+def covers(card, text, action, *, scope=None, at=None):
+    """None when the grant on `card`, whose text is `text`, covers `action` (at `scope`, at time `at`, default now);
+    otherwise why the action asks the owner as it would without a grant."""
     if action in PER_ACTION:
         return f'{action} is asked per action at the exact head; no grant covers it'
     fields = fields_of(text)
@@ -87,7 +103,7 @@ def covers(text, action, *, scope=None, at=None):
         actions, granted, until = parse(fields)
     except ValueError as error:
         return str(error)
-    if fields.get('grant-binding') != binding(text):
+    if fields.get('grant-binding') != binding(card, text):
         return "the owner's confirmation does not cover this card as it now reads"
     if action not in actions:
         return f'the grant does not list {action}'

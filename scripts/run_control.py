@@ -300,6 +300,22 @@ def owed_phase(terminal):
     return 'publication' if terminal == 'merged' else 'completion'
 
 
+def binds_here(values):
+    """Whether the card with these State fields binds a session or T3 conversation this shell exports."""
+    here = {os.environ.get(variable) for variable in (*SESSION_VARIABLES, 'T3CODE_THREAD_ID')}
+    held = {part.strip() for part in values.get('session', '').split(',')} | {values.get('intent-thread')}
+    return bool((here & held) - {None, ''})
+
+
+def unbound_local_end(values):
+    """Why this shell cannot end the run locally on its grant, or None. An end already recorded is not judged again, and
+    a grant that does not list local delivery leaves it to the confirmation receipt."""
+    listed = 'local-delivery' in [action.strip() for action in values.get('grant', '').split(',')]
+    if listed and values.get('terminal') != 'delivered-local' and not binds_here(values):
+        return ('a session the card does not bind cannot deliver locally on its grant; the user types '
+                '`autopilot --take-over` in it first')
+
+
 def local_delivery_problem(card, values, terminal, evidence):
     """Recheck every delivery, including legacy projections without a route probe."""
     if terminal == 'delivered-local' and values.get('delivery') == 'pr-only':
@@ -633,12 +649,15 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                                      'resumes it')
                 if grant_merge:
                     raise ValueError('a merge under the grant records no target: submit it with merge')
-                here = {os.environ.get(variable) for variable in (*SESSION_VARIABLES, 'T3CODE_THREAD_ID')} - {None, ''}
-                if not here & {*sessions(state['card_text']), values.get('intent-thread')}:
+                if 'merge_submission' in state and old != 'merged':
+                    raise human_intent.WaitingOnUser(
+                        'the merge submitted on this run is not reconciled: read the PR on GitHub and record a merged '
+                        'one with `end --terminal merged`; otherwise the user types `autopilot --take-over`')
+                if not binds_here(values):
                     raise human_intent.WaitingOnUser('a session the card does not bind cannot take the run over; take '
                                                      'it over from one it binds')
-                if reason := pre_grant.covers(state['card_text'], 'take-over'):
-                    raise human_intent.WaitingOnUser(f'{reason}; the user types `autopilot --take-over`')
+                if refusal := pre_grant.covers(card, state['card_text'], 'take-over'):
+                    raise human_intent.WaitingOnUser(f'{refusal}; the user types `autopilot --take-over`')
             elif not authorize and (source.get('kind') != 'user' or source.get('command') != 'resume'):
                 raise human_intent.WaitingOnUser("take-over requires the bound user's typed autopilot command")
             if updates:
@@ -698,6 +717,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             changes['timer'] = ''
         before = state['card_text']
         state['card_text'] = fields(before, changes)
+        if provider_sessions:
+            state['card_text'] = fields(state['card_text'], pre_grant.rebound(card, before, state['card_text']))
         state['revision'] += 1
         state['events'].append(dict(id=request_id, actor=source['kind'], source=source,
                                     terminal=terminal, previous=old, reason=reason, at=time.time(), request=request))
@@ -944,7 +965,7 @@ def require_grant(card, state, values):
     grant = state.get('merge_grant')
     if isinstance(grant, dict) and grant.get('authorization') == 'pre-grant':
         at = datetime.datetime.fromtimestamp(grant.get('at', 0), datetime.timezone.utc)
-        if reason := pre_grant.covers(state['card_text'], 'merge', scope=(grant['repo'], grant['base']), at=at):
+        if reason := pre_grant.covers(card, state['card_text'], 'merge', scope=(grant['repo'], grant['base']), at=at):
             raise human_intent.WaitingOnUser(f'{reason}; obtain a new merge grant for this managed run: the user types '
                                              '`autopilot --take-over --auto-merge`')
         return grant
@@ -985,17 +1006,27 @@ def pre_granted(card, state, pr):
     """The merge target the owner's pre-authorization covers: this run's own PR, at the granted repository and base,
     while the grant lists the merge and has not expired."""
     ask = 'obtain a new merge grant for this managed run: the user types `autopilot --take-over --auto-merge`'
-    if not pre_grant.declared(pre_grant.fields_of(state['card_text'])):
+    values = pre_grant.fields_of(state['card_text'])
+    if not pre_grant.declared(values):
         raise human_intent.WaitingOnUser(ask)
     ask = '; ' + ask
+    if not binds_here(values):
+        raise human_intent.WaitingOnUser('a session the card does not bind cannot merge on its grant' + ask)
     if any(event.get('source', {}).get('authorization') == 'pre-grant' for event in state['events']):
         raise human_intent.WaitingOnUser('the grant already covered one merge submission' + ask)
-    if reason := pre_grant.covers(state['card_text'], 'merge'):
+    if reason := pre_grant.covers(card, state['card_text'], 'merge'):
         raise human_intent.WaitingOnUser(reason + ask)
     target = pr_safety.requested_target(pr=pr, workstream=workstream_branch(Path(card).parent))
-    if reason := pre_grant.covers(state['card_text'], 'merge', scope=(target['repo'], target['base'])):
-        raise human_intent.WaitingOnUser(reason + ask)
-    return dict(target, authorization='pre-grant', at=time.time())
+    return still_granted(card, state, dict(target, authorization='pre-grant'))
+
+
+def still_granted(card, state, grant):
+    """The pre-granted merge target stamped with the time the owner's grant was found to cover it: now."""
+    at = pre_grant.now()
+    if reason := pre_grant.covers(card, state['card_text'], 'merge', scope=(grant['repo'], grant['base']), at=at):
+        raise human_intent.WaitingOnUser(f'{reason}; obtain a new merge grant for this managed run: the user types '
+                                         '`autopilot --take-over --auto-merge`')
+    return dict(grant, at=at.timestamp())
 
 
 def merge(card, expected, pr, head, method):
@@ -1026,6 +1057,8 @@ def merge(card, expected, pr, head, method):
             if head != review_fields(card.parent).get('review_head'):
                 raise ValueError(f'PR head {head} is not the reviewed head; review and prove it before merging')
         recover(card, state)
+        if not recorded:  # The checks above take time: a grant that ended during them submits nothing.
+            grant = still_granted(card, state, grant)
         submission = dict(target, authorization=grant['authorization'], outcome='pending')
         state['merge_submission'] = submission
         if not recorded:
