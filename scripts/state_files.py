@@ -121,6 +121,15 @@ def local_grant_problem(card, fields):
         return f'the grant cannot be read: {error}'
 
 
+def local_grant_refusal(card, fields):
+    """The refusal for a local delivery its grant no longer covers, naming the owner's next step, or None."""
+    if problem := local_grant_problem(card, fields):
+        # Renewal comes before adoption, so past its grant only a fresh card the owner confirms delivers locally.
+        return (f'{problem}: local delivery needs a fresh card the owner confirms, or a renewed `grant-until:` '
+                'confirmed again before adoption')
+    return None
+
+
 def local_eligible(card, fields):
     """Recheck the verified decision without requiring the original T3 turn to still be active."""
     confirmed = fields.get('confirmed', '')
@@ -167,10 +176,8 @@ def local_problem(card, fields, terminal=''):
         stamp = datetime.datetime.strptime(probe, 'ok %Y-%m-%dT%H:%M:%SZ local')
     except ValueError:
         return 'malformed local publish probe'
-    if stamp.strftime('ok %Y-%m-%dT%H:%M:%SZ local') == probe and (problem := local_grant_problem(card, fields)):
-        # Renewal comes before adoption, so past its grant only a fresh card the owner confirms delivers locally.
-        return (f'{problem}: local delivery needs a fresh card the owner confirms, or a renewed `grant-until:` '
-                'confirmed again before adoption')
+    if stamp.strftime('ok %Y-%m-%dT%H:%M:%SZ local') == probe and (refusal := local_grant_refusal(card, fields)):
+        return refusal
     if stamp.strftime('ok %Y-%m-%dT%H:%M:%SZ local') != probe or not local_eligible(card, fields):
         return 'local publish probe no longer valid for this card or checkout'
     if terminal in ('delivered', 'merged'):

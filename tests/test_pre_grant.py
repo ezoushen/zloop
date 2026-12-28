@@ -233,6 +233,10 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
             problem = state_files.local_problem(self.card, fields)
         self.assertIn('the grant expired at', problem)
         self.assertIn('a fresh card the owner confirms', problem)
+        # Rule: a publish probe repeated after the expiry fails with the same refusal, not a route error.
+        probe = support.load_script('publish_probe.py', 'publish_probe_pre_grant')
+        with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
+            self.assertEqual(probe.probe(self.card), (False, problem))
 
     def test_a_grant_that_does_not_list_local_delivery_leaves_todays_check(self):
         # Rule: outside the grant local delivery is decided as it would be without one: by the owner's confirmation.

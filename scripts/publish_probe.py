@@ -48,6 +48,8 @@ def probe(card):
     repo, branch = card.resolve().parents[2], run_control.workstream_branch(card.parent)
     managed = run_control.read(card)
     fields = state_files.state_fields(managed['card_text'] if managed else card.read_text())
+    if refusal := state_files.local_grant_refusal(card, fields):
+        return False, refusal  # Before any route error, so the owner is asked.
     if fields.get('delivery') == 'local':
         if state_files.local_eligible(card, fields):
             return True, 'local'
