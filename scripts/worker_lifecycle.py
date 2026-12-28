@@ -803,6 +803,10 @@ def check_record(db, saved, data):
         require(report_verdict(report).get('review_status') != 'findings'
                 or not all(map(finding_record.closed, rows)),
                 f'review_status is findings, but no row under `{finding_record.HEADING}` is open: give each finding its row')
+        left = finding_record.to_repair(rows)
+        require(report_verdict(report).get('review_status') != 'clean' or not left,
+                f'review_status is clean, but `{finding_record.HEADING}` holds CONFIRMED rows with the disposition '
+                f'comment: {", ".join(left)}')
         return rows
     except ValueError as error:
         raise ValueError(f'{error}; correct the record in {report} and collect again') from None

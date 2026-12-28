@@ -223,6 +223,22 @@ class FindingRecord(WorkerLifecycleCase):
                 if code:
                     self.assertIn('review_status is findings, but no row under `## Findings` is open', answer)
 
+    def test_a_clean_report_leaves_no_confirmed_comment_row(self):
+        clean = '---\nreview_status: clean\n---\n'
+        follow_up = row('F-2', disposition='follow-up', **{'class': 'b'})
+        # An accepted exception keeps CONFIRMED and names its source in the trace.
+        exception = row('F-3', disposition='dismissed', trace='the owner accepts the leak: ledger U2', **{'class': 'c'})
+        refused = self.review('review/1', row(), follow_up, exception, row('F-4', **{'class': 'd'}), front=clean, code=2)
+        self.assertIn('review_status is clean, but `## Findings` holds CONFIRMED rows with the disposition comment: F-1, F-4',
+                      refused)
+        self.review('review/1', row(), front='---\nreview_status: findings\n---\n')
+        # Another reader of the same commit answers for its own rows, not for the first one's open finding.
+        self.review('review/1b', follow_up, exception, front=clean)
+        # The later round that settles the finding is clean.
+        moved = dict(row()['anchor'], line=3)
+        self.review('review/2', row(disposition='fixed', anchor=moved), dict(follow_up, anchor=moved, cause='missed'),
+                    dict(exception, anchor=moved), front=clean, head=self.commit('import os\n' + SOURCE))
+
     def test_a_new_place_is_not_a_closed_finding_that_the_report_still_lists(self):
         closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it')
         self.review('review/1', closed)
