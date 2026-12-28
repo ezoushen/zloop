@@ -17,6 +17,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import pre_grant
+
 
 CONTROL_NAME = 'autopilot-control.json'
 AUTHORIZED_SOURCE = re.compile(r'authorized\([A-Za-z0-9][A-Za-z0-9._-]{0,127}:[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
@@ -113,6 +115,12 @@ def local_eligible(card, fields):
         receipt = json.loads(Path(card).with_name('local-confirmation.json').read_text())
     except (OSError, ValueError):
         return False
+    if pre_grant.declared(fields):  # The owner granted local delivery for a time: past it, or outside it, they confirm again.
+        try:
+            if pre_grant.covers(Path(card).read_text(), 'local-delivery', scope=('local',)):
+                return False
+        except OSError:
+            return False
     return (isinstance(receipt, dict) and receipt.get('binding') == confirmation_binding(card, fields)
             and bool(re.fullmatch('[a-f0-9]{64}', str(receipt.get('challenge')))) and local_checkout(card)
             and (fields.get('delivery') == 'local' or remote_free(card)))

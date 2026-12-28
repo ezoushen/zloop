@@ -54,6 +54,7 @@ import human_intent  # noqa: E402
 import state_files  # noqa: E402
 import next_tickets  # noqa: E402
 import plugin_lag  # noqa: E402
+import pre_grant  # noqa: E402
 import run_control  # noqa: E402
 import run_criteria  # noqa: E402
 from worker_lifecycle import SESSION_VARIABLES, card_sessions, host_sessions, state_fields  # noqa: E402
@@ -273,6 +274,36 @@ def confirm(card, text, words, sessions, today, confirmed_by=None):
     return text[:state.start()] + lines + text[state.end():]
 
 
+def grant_problem(values, unproven):
+    """Exit naming why the grant lines of a card whose State reads as `values` cannot be confirmed: they do not parse,
+    have already expired, or the confirmation is not the owner's own word (`unproven`)."""
+    try:
+        until = pre_grant.parse(values)[2]
+    except ValueError as error:
+        sys.exit(str(error))
+    if until <= pre_grant.now():
+        sys.exit(f'`grant-until:` {values["grant-until"]} has passed: set a later expiry, then confirm')
+    if unproven:
+        sys.exit("a pre-authorization needs the owner's own confirmation, typed or proven with --authorize: by-rule, "
+                 'assume and unproven relayed confirmations grant nothing; remove the grant lines or take the full path')
+
+
+def reconfirm(card, text, sessions):
+    """The card's text re-confirmed inside its grant: the owner's recorded confirmation and binding stand, the host
+    sessions are those exported here, and a local card's receipt is written again for the same decision."""
+    if not sessions:
+        sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): confirm from the shell of the '
+                 'host session that runs this autopilot')
+    state = state_section(text)
+    proposed = text[:state.start()] + set_field(state[0], 'session', ', '.join(sessions)) + text[state.end():]
+    values = state_fields(proposed)
+    if (values.get('board') == 'local' and values.get('delivery', '') in ('', 'local')
+            and values.get('mode') in ('full', 'direct') and values.get('intent-thread')):
+        receipt = {'binding': state_files.confirmation_binding(card, values), 'challenge': values['grant-binding']}
+        state_files.write_atomic(card.with_name('local-confirmation.json'), json.dumps(receipt), mode=0o600)
+    return proposed
+
+
 def take_over(text, dispatch_effort, review_effort, today, sessions):
     """The card's text after a take-over by the host sessions exported here; only the lines of its `## State` section
     change."""
@@ -453,11 +484,15 @@ def main():
             if any(session.splitlines() != [session] for session in sessions):
                 raise ValueError('Host session IDs must fit one line')
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
-            if args.command == 'confirm':
+            if args.command == 'confirm' and not args.authorize and pre_grant.covers(original, 'confirm') is None:
+                proposed = reconfirm(args.card, original, sessions)
+            elif args.command == 'confirm':
                 by_rule = values.get('mode') in BY_RULE and source is None and not args.authorize
                 if values.get('delivery') == 'local' and (by_rule or relayed or values.get('mode') == 'assume'):
                     sys.exit("delivery: local needs the owner's own confirmation, typed or proven with --authorize; "
                              'by-rule and assume confirmations and an unproven relay deliver pr-only')
+                if pre_grant.declared(values):
+                    grant_problem(values, by_rule or relayed or values.get('mode') == 'assume')
                 initial = re.match(r'no\b|$', values.get('confirmed', ''), re.I)
                 candidate_thread = bound_thread or (thread if initial else None)
                 # A proven message is quoted as sent; the approval card approves on one reply, `核准`.
@@ -494,6 +529,8 @@ def main():
                         item, challenge = 'native:' + proof['key'], proof['key']
                 if not (relayed or by_rule):
                     proposed = run_control.fields(proposed, {'confirmation-item': item})
+                    if pre_grant.declared(values):
+                        proposed = run_control.fields(proposed, {'grant-binding': pre_grant.binding(proposed)})
                     if (hosted and (candidate_thread or args.authorize) and values.get('board') == 'local'
                             and values.get('delivery', '') in ('', 'local') and values.get('mode') in ('full', 'direct')):
                         decision = dict(state_fields(proposed), **{'intent-thread': candidate_thread or ''})
@@ -508,7 +545,10 @@ def main():
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
                 target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
-                if args.authorize:
+                if (not args.authorize and values.get('terminal') != 'paused-by-user'
+                        and pre_grant.covers(original, 'take-over') is None):
+                    item = 'grant:' + values['grant-binding']
+                elif args.authorize:
                     proof = external_authorization.authorized(args.card, 'take-over', state_files.digest(view),
                                                               run=args.card.parent.name, target=target, message=message)
                     item = external_authorization.source(proof)

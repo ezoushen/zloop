@@ -19,6 +19,7 @@ import front_matter  # noqa: E402
 import external_authorization  # noqa: E402
 import human_intent  # noqa: E402
 import pr_safety  # noqa: E402
+import pre_grant  # noqa: E402
 import state_files  # noqa: E402
 
 ENDED = ('delivered', 'delivered-local', 'merged')
@@ -625,7 +626,16 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                     or event['request']['control_revision'] != state['revision']):
                 raise ValueError('Wake no longer owns this allowance pause')
         elif terminal == '':
-            if not authorize and (source.get('kind') != 'user' or source.get('command') != 'resume'):
+            on_grant = source.get('kind') == 'grant'
+            if on_grant:
+                if old == 'paused-by-user':
+                    raise human_intent.WaitingOnUser('the user paused this run: only their own `autopilot --take-over` '
+                                                     'resumes it')
+                if grant_merge:
+                    raise ValueError('a merge under the grant records no target: submit it with merge')
+                if reason := pre_grant.covers(state['card_text'], 'take-over'):
+                    raise human_intent.WaitingOnUser(f'{reason}; the user types `autopilot --take-over`')
+            elif not authorize and (source.get('kind') != 'user' or source.get('command') != 'resume'):
                 raise human_intent.WaitingOnUser("take-over requires the bound user's typed autopilot command")
             if updates:
                 raise ValueError('Take-over retains the bound session, phase and pending instructions')
@@ -642,7 +652,9 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             provider_sessions = list(dict.fromkeys(session for variable in SESSION_VARIABLES
                                                    if (session := os.environ.get(variable)) and session not in bound
                                                    and re.fullmatch(r'[\w.-]+', session)))
-            if authorize:
+            if on_grant:
+                source = dict(kind='grant', reference='grant:' + values['grant-binding'], card=str(card.resolve()))
+            elif authorize:
                 if target is not None:
                     target = pr_safety.verify_target(target)[0]  # Before the owner's decision is spent on it.
                 proof = external_authorization.authorized(
@@ -922,9 +934,16 @@ def reserve_recovery(card, identity, head, scope, probe):
 
 
 def require_grant(card, state, values):
-    """Load a grant only from the matching authorization in this run's event history."""
+    """Load a grant only from the matching authorization in this run's event history, or the owner's pre-authorization
+    a submission already used while it covered the merge."""
     pr_safety.require_merge_authority(values)
     grant = state.get('merge_grant')
+    if isinstance(grant, dict) and grant.get('authorization') == 'pre-grant':
+        at = datetime.datetime.fromtimestamp(grant.get('at', 0), datetime.timezone.utc)
+        if reason := pre_grant.covers(state['card_text'], 'merge', scope=(grant['repo'], grant['base']), at=at):
+            raise human_intent.WaitingOnUser(f'{reason}; obtain a new merge grant for this managed run: the user types '
+                                             '`autopilot --take-over --auto-merge`')
+        return grant
     if values.get('auto-merge') != 'yes' or not isinstance(grant, dict):
         raise human_intent.WaitingOnUser('obtain a new merge grant for this managed run: the user types '
                                          '`autopilot --take-over --auto-merge`')
@@ -958,6 +977,21 @@ def used_merge_grant(state, grant):
     return submission
 
 
+def pre_granted(card, state, pr):
+    """The merge target the owner's pre-authorization covers: this run's own PR, at the granted repository and base,
+    while the grant lists the merge and has not expired."""
+    ask = 'obtain a new merge grant for this managed run: the user types `autopilot --take-over --auto-merge`'
+    if not pre_grant.declared(pre_grant.fields_of(state['card_text'])):
+        raise human_intent.WaitingOnUser(ask)
+    ask = '; ' + ask
+    if reason := pre_grant.covers(state['card_text'], 'merge'):
+        raise human_intent.WaitingOnUser(reason + ask)
+    target = pr_safety.requested_target(pr=pr, workstream=workstream_branch(Path(card).parent))
+    if reason := pre_grant.covers(state['card_text'], 'merge', scope=(target['repo'], target['base'])):
+        raise human_intent.WaitingOnUser(reason + ask)
+    return dict(target, authorization='pre-grant', at=time.time())
+
+
 def merge(card, expected, pr, head, method):
     """Consume the matching grant under the control lock before submitting once."""
     with state_files.locked(card):
@@ -969,13 +1003,17 @@ def merge(card, expected, pr, head, method):
             raise human_intent.WaitingOnUser('the current delivery run lacks an active merge grant')
         if 'merge_submission' in state:
             raise human_intent.WaitingOnUser('the verified merge grant was already consumed')
-        grant = require_grant(card, state, values)
+        recorded = values.get('auto-merge') == 'yes' and isinstance(state.get('merge_grant'), dict)
+        pr_safety.require_merge_authority(values)
+        grant = require_grant(card, state, values) if recorded else pre_granted(card, state, pr)
         target = pr_safety.merge_target(pr, head, method, grant)
         opened = pr_safety.require_passing(target)
-        source = next(event for event in state['events'] if event['id'] == grant['authorization'])['source']
-        # Whether its user could see the PR's list of what is unproven. GitHub gives only the second the PR opened in; a
-        # decision from the authorization service follows its request, which names the PR only once that is open.
-        listed = opened and source['at'] >= opened + 1 if 'at' in source else grant['pr'] is not None
+        listed = False  # The owner pre-authorized the merge before the PR listed what is unproven.
+        if recorded:
+            source = next(event for event in state['events'] if event['id'] == grant['authorization'])['source']
+            # Whether its user could see the PR's list of what is unproven. GitHub gives only the second the PR opened
+            # in; a decision from the authorization service follows its request, which names the PR only once open.
+            listed = opened and source['at'] >= opened + 1 if 'at' in source else grant['pr'] is not None
         if not listed:
             if problem := delivery_problem(card, completion=True):
                 raise ValueError(problem)
@@ -984,6 +1022,8 @@ def merge(card, expected, pr, head, method):
         recover(card, state)
         submission = dict(target, authorization=grant['authorization'], outcome='pending')
         state['merge_submission'] = submission
+        if not recorded:
+            state['merge_grant'] = grant
         state['revision'] += 1
         state['events'].append(dict(id=uuid.uuid4().hex, actor='host', source={'kind': 'merge-submission'}, at=time.time()))
         write_control(card, state)
@@ -1110,6 +1150,8 @@ def main():
     parser.add_argument('--event-id')
     parser.add_argument('--authorize', action='store_true',
                         help="resume: wait on the external authorization service's decision")
+    parser.add_argument('--grant', action='store_true',
+                        help="resume: take the run over on the owner's pre-authorization, with no typed command")
     parser.add_argument('--message', type=Path, help="resume: the owner's relayed message that answers the request "
                         '--authorize opened, a JSON file of its messageId, replyTo and text')
     target = parser.add_mutually_exclusive_group()
@@ -1125,6 +1167,8 @@ def main():
             if args.command != 'resume' or args.native or args.runtime or args.wake:
                 parser.error('--authorize and --message are only supported by resume without --native, --runtime or --wake')
             args.card = args.card.resolve()
+        if args.grant and (args.command != 'resume' or args.authorize or args.native or args.runtime or args.wake):
+            parser.error('--grant is only supported by resume, without --authorize, --message, --native, --runtime or --wake')
         if args.command == 'merge':
             print(merge(args.card, args.expect, args.merge_pr, args.head, args.method), end='')
             return
@@ -1150,6 +1194,8 @@ def main():
             source = {'kind': 'host', 'reference': args.source}
             if args.authorize:
                 source = {'kind': 'authorized'}
+            elif args.command == 'resume' and args.grant:
+                source = {'kind': 'grant'}
             elif args.command == 'resume' and args.wake:
                 source = timer_source(args.wake, args.event_id)
             elif args.command == 'resume':
