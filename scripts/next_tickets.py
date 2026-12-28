@@ -362,6 +362,10 @@ def delivery_problems(slug, *, local_evidence=None, phase='completion'):
     structural checks; a run that ends delivered (`completion`) also needs every criterion of its card settled and, unless
     it ends locally, its pull request's checks saved as passed."""
     problems = structural_problems(slug, local_evidence=local_evidence)
+    card = ISSUES / slug / run_control.CARD_NAME
+    if local_evidence is not None and card.is_file():  # A local end is judged now, inside any grant it relies on.
+        if problem := state_files.local_problem(card, dict(run_control.card_fields(card), terminal='')):
+            problems.append(problem)
     if problems or phase == 'publication':
         return problems
     root, head = ISSUES / slug, (review_front_matter(slug) or {}).get('review_head')

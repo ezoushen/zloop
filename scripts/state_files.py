@@ -15,9 +15,11 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
-import pre_grant
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # Hooks load this file by path.
+import pre_grant  # noqa: E402
 
 
 CONTROL_NAME = 'autopilot-control.json'
@@ -116,8 +118,9 @@ def local_eligible(card, fields):
     except (OSError, ValueError):
         return False
     if pre_grant.declared(fields):
-        # A grant that lists local delivery holds it to the grant's time: an ended delivery is judged at its passing
-        # publish probe, the last check before it, so it stays delivered once the grant expires.
+        # A grant that lists local delivery holds it to the grant's time. The delivery check (`--local-evidence`) judges
+        # it now, before the end is recorded; an ended delivery is judged at its passing publish probe, so it stays
+        # delivered once the grant expires.
         try:
             at = None
             if fields.get('terminal') == 'delivered-local':

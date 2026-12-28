@@ -198,6 +198,13 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
             self.assertTrue(state_files.local_eligible(self.card, dict(fields, terminal='delivered-local')))
         late = dict(fields, terminal='delivered-local', **{'publish-probe': 'ok 2999-01-02T00:00:00Z local'})
         self.assertFalse(state_files.local_eligible(self.card, late))
+        # Rule: the delivery check that comes before a local end judges the grant now.
+        board = support.load_script('next_tickets.py', 'next_tickets_pre_grant')
+        board.ROOT, board.ISSUES = self.repo, self.repo / '.scratch'
+        expired = 'local publish probe no longer valid for this card or checkout'
+        self.assertNotIn(expired, board.delivery_problems('run', local_evidence='feat/run: x delivery passed'))
+        with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
+            self.assertIn(expired, board.delivery_problems('run', local_evidence='feat/run: x delivery passed'))
         # Rule: a card changed since the confirmation is outside the grant.
         self.card.write_text(text.replace('## Goal\nx', '## Goal\ny'))
         self.assertFalse(state_files.local_eligible(self.card, fields))
@@ -423,6 +430,17 @@ class PerActionStays(CardCase):
         text = confirmed(DRAFT, 'confirm, take-over, merge')
         for action in ('deploy', 'publish'):
             self.assertIn('asked per action at the exact head', pre_grant.covers(text, action))
+
+
+class LoadedByPath(unittest.TestCase):
+    def test_a_hook_loads_state_files_by_its_path_alone(self):
+        # Rule: the stop hook loads state_files by file path, with no scripts folder on the import path.
+        code = ('import importlib.util, sys; spec = importlib.util.spec_from_file_location("state_files", sys.argv[1]); '
+                'spec.loader.exec_module(importlib.util.module_from_spec(spec))')
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, '-I', '-c', code, str(support.script('state_files.py'))],
+                                    capture_output=True, text=True, timeout=20, cwd=folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class Docs(unittest.TestCase):
