@@ -101,7 +101,8 @@ unchanged card, `take-over` and `run_control.py resume --grant` from a session o
 delivery and one `run_control.py merge` proceed with no ask, except a take-over of a run the user paused. A grant that
 does not list `local-delivery` leaves local delivery to the confirmation receipt. Outside the grant each asks as it would without one. Before adoption, renew it
 by changing `grant-until:` and having the owner confirm the card again; an adopted run past its grant asks as it would
-without one (a typed `--take-over [--auto-merge]` or a proven message).
+without one (a typed `--take-over [--auto-merge]` or a proven message), except a local delivery its grant listed,
+which then needs a fresh card the owner confirms.
 
 Entering dispatch saves the acceptance criteria. One added later joins them at the next review; a saved one stays
 owed until a reviewer records where the user [withdrew it](../review/report.md#the-criteria-record).

@@ -201,19 +201,38 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
         # Rule: the delivery check that comes before a local end judges the grant now.
         board = support.load_script('next_tickets.py', 'next_tickets_pre_grant')
         board.ROOT, board.ISSUES = self.repo, self.repo / '.scratch'
-        expired = 'local publish probe no longer valid for this card or checkout'
-        self.assertNotIn(expired, board.delivery_problems('run', local_evidence='feat/run: x delivery passed'))
+        expired = 'the grant expired at'
+
+        def refused():
+            return [p for p in board.delivery_problems('run', local_evidence='feat/run: x delivery passed') if expired in p]
+
+        self.assertFalse(refused())
         with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
-            self.assertIn(expired, board.delivery_problems('run', local_evidence='feat/run: x delivery passed'))
+            self.assertTrue(refused())
         # Rule: once the end is recorded inside the grant, the same check (the stop hook's) passes after the expiry.
         self.card.write_text(text.replace('terminal:\n', 'terminal: delivered-local\n'))
         with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
-            self.assertNotIn(expired, board.delivery_problems('run', local_evidence='feat/run: x delivery passed'))
+            self.assertFalse(refused())
         self.card.write_text(text)
         # Rule: a card changed since the confirmation is outside the grant.
         self.card.write_text(text.replace('## Goal\nx', '## Goal\ny'))
         self.assertFalse(state_files.local_eligible(self.card, fields))
         self.card.write_text(text)
+
+    def test_an_adopted_run_past_its_grant_names_the_expiry_and_the_owners_next_step(self):
+        self.card.write_text(granted(self.card.read_text(), 'take-over, local-delivery', 'local'))
+        self.confirm()
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.cli('publish_probe', self.card)
+        run_control.adopt(self.card, 'confirmation')
+        fields = run_control.card_fields(self.card)
+        self.assertIsNone(state_files.local_problem(self.card, fields))
+        # Rule: past its expiry the refusal says the grant expired and that only a fresh confirmed card delivers
+        # locally, since an adopted card cannot be confirmed again.
+        with patch.object(pre_grant, 'now', return_value=datetime.datetime(2999, 1, 1, tzinfo=datetime.timezone.utc)):
+            problem = state_files.local_problem(self.card, fields)
+        self.assertIn('the grant expired at', problem)
+        self.assertIn('a fresh card the owner confirms', problem)
 
     def test_a_grant_that_does_not_list_local_delivery_leaves_todays_check(self):
         # Rule: outside the grant local delivery is decided as it would be without one: by the owner's confirmation.
