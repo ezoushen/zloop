@@ -115,11 +115,13 @@ def local_eligible(card, fields):
         receipt = json.loads(Path(card).with_name('local-confirmation.json').read_text())
     except (OSError, ValueError):
         return False
-    if pre_grant.declared(fields):  # The owner granted local delivery for a time: past it, or outside it, they confirm again.
+    if pre_grant.declared(fields) and fields.get('terminal') != 'delivered-local':
+        # A grant that lists local delivery holds it to the grant's time; a finished delivery stays delivered.
         try:
-            if pre_grant.covers(Path(card).read_text(), 'local-delivery', scope=('local',)):
+            listed = 'local-delivery' in pre_grant.parse(fields)[0]
+            if listed and pre_grant.covers(Path(card).read_text(), 'local-delivery', scope=('local',)):
                 return False
-        except OSError:
+        except (OSError, ValueError):
             return False
     return (isinstance(receipt, dict) and receipt.get('binding') == confirmation_binding(card, fields)
             and bool(re.fullmatch('[a-f0-9]{64}', str(receipt.get('challenge')))) and local_checkout(card)

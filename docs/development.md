@@ -58,8 +58,8 @@ Raise conflicts because only accepted ADRs bind.
   ([ADR 0025](adr/0025-the-user-is-reached-for-context-or-authority.md)).
 - One owner confirmation pre-authorizes what the card's `grant:` lists (re-confirm, take-over, local delivery, merge)
   within its scope until its expiry; deploy and publish are asked each time. Autopilot merges only through the normal
-  path, on `--auto-merge` or the grant, at the reviewed head. A relayed owner message counts once its account is
-  checked, and a phase change asks no one ([ADR 0033](adr/0033-one-confirmation-pre-authorizes-the-run.md)).
+  path, on `--auto-merge` or the grant, at the reviewed head. What the owner types counts, a relayed owner message
+  counts once its account is checked, and a phase change asks no one ([ADR 0033](adr/0033-one-confirmation-pre-authorizes-the-run.md)).
 - Reviewers prove criteria, the PR lists gaps ([ADR 0031](adr/0031-reviewers-prove-criteria-the-pr-lists-gaps.md)).
 
 ## Suite and hooks

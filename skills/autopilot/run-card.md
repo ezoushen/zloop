@@ -41,7 +41,7 @@ Use the skill's [pause list](SKILL.md#decide-without-asking) and
 [terminal-state rule](SKILL.md#stop). Record mandate-specific restrictions on the card.
 Set `delivery: pr-only` when the mandate requires a PR. For network restrictions,
 use the [routing policy](../../runtime/routing/choose.md#local-capacity).
-Record any merge grant through managed control under the
+Record a typed or relayed merge grant through managed control under the
 [approval path](../../runtime/board/approval-path.md).
 
 ```markdown
@@ -81,21 +81,25 @@ history: <earlier terminal states, each with its date, kept on take-over>
 evidence: <commit, report, PR URL>
 timer: <resume time and the timer's handle, while `paused-allowance` waits on one>
 resume: `autopilot --take-over` after <what the user must do>
-grant: <what the owner's confirmation pre-authorizes, from confirm, take-over, local-delivery, merge; leave out for none>
-grant-scope: <owner/repo> <base> | local
-grant-until: <the UTC time the grant ends, YYYY-MM-DDTHH:MM:SSZ>
 ```
 
 ## Pre-authorization
 
 The owner's confirmation of the card is the one ask for the actions its `grant:` lists. Draft the three grant lines
-before confirmation, so the owner sees them: the actions, the scope (`<owner/repo> <base>` for the merge, `local` for
-local delivery) and an explicit expiry the run needs. A confirmation in the owner's own word, typed or proven,
-writes `grant-binding:` over the goal, criteria, Granted actions, the confirmation and those lines; `confirm` refuses
+before confirmation, so the owner sees them; leave them out for no grant:
+
+```markdown
+grant: <actions from confirm, take-over, local-delivery, merge>
+grant-scope: <owner/repo> <base> | local   (the merge's repository and base, or local delivery)
+grant-until: <the UTC time the grant ends, YYYY-MM-DDTHH:MM:SSZ>
+```
+
+A confirmation in the owner's own word, typed or proven, writes `grant-binding:` over the goal, criteria, Granted actions, the confirmation and those lines; `confirm` refuses
 grant lines on a by-rule, assume or unproven relayed confirmation, an expiry already past, and `deploy` or `publish`,
 which are asked each time at the exact head. While the binding holds and the grant has not expired, `confirm` of the
-unchanged card, `take-over`, `run_control.py resume --grant`, local delivery and `run_control.py merge` proceed with no
-ask, except a take-over of a run the user paused. Outside the grant each asks as below. To renew it, change
+unchanged card, `take-over` and `run_control.py resume --grant` from a session or T3 conversation the card binds, local
+delivery and one `run_control.py merge` proceed with no ask, except a take-over of a run the user paused. A grant that
+does not list `local-delivery` leaves local delivery to the confirmation receipt. Outside the grant each asks as it would without one. To renew it, change
 `grant-until:` and have the owner confirm the card again.
 
 Entering dispatch saves the acceptance criteria. One added later joins them at the next review; a saved one stays
@@ -136,6 +140,6 @@ terminal state, on `dispatch` or `pr` without a passing publish probe.
 
 The user's typed `--auto-merge`, or their proven relayed message, is the merge grant: record it with the
 [managed take-over](../../runtime/workers/control.md#take-over-a-managed-run). A grant that lists `merge` needs no
-recording: `merge` uses it at submission.
+recording: `merge` uses it at one submission.
 
 On transfer verify alignment against the [handoff](../../runtime/workers/control.md), restore missing originals and refresh the board before resuming. A recovery probe grants no phase advance.

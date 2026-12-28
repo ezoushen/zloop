@@ -1,6 +1,7 @@
 """The owner's pre-authorization on a run card: which actions their one confirmation grants, where, and until when.
 
-The card's State names it in three lines the owner sees before confirming: `grant:` lists actions from GRANTABLE,
+The card's State names it in three lines the owner sees before confirming: `grant:` lists actions from GRANTABLE (one
+merge at most, which `run_control.merge` enforces),
 `grant-scope:` is `<owner/repo> <base>` for a merge or `local` for local delivery, and `grant-until:` is a UTC time,
 `YYYY-MM-DDTHH:MM:SSZ`. When the owner's own word confirms the card, `confirm` writes `grant-binding:`, the digest of
 what they confirmed: the goal, the criteria, the granted actions, the confirmation and the three lines. `covers` says

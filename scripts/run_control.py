@@ -633,6 +633,10 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                                      'resumes it')
                 if grant_merge:
                     raise ValueError('a merge under the grant records no target: submit it with merge')
+                here = {os.environ.get(variable) for variable in (*SESSION_VARIABLES, 'T3CODE_THREAD_ID')} - {None, ''}
+                if not here & {*sessions(state['card_text']), values.get('intent-thread')}:
+                    raise human_intent.WaitingOnUser('a session the card does not bind cannot take the run over; take '
+                                                     'it over from one it binds')
                 if reason := pre_grant.covers(state['card_text'], 'take-over'):
                     raise human_intent.WaitingOnUser(f'{reason}; the user types `autopilot --take-over`')
             elif not authorize and (source.get('kind') != 'user' or source.get('command') != 'resume'):
@@ -984,6 +988,8 @@ def pre_granted(card, state, pr):
     if not pre_grant.declared(pre_grant.fields_of(state['card_text'])):
         raise human_intent.WaitingOnUser(ask)
     ask = '; ' + ask
+    if any(event.get('source', {}).get('authorization') == 'pre-grant' for event in state['events']):
+        raise human_intent.WaitingOnUser('the grant already covered one merge submission' + ask)
     if reason := pre_grant.covers(state['card_text'], 'merge'):
         raise human_intent.WaitingOnUser(reason + ask)
     target = pr_safety.requested_target(pr=pr, workstream=workstream_branch(Path(card).parent))
@@ -1025,7 +1031,8 @@ def merge(card, expected, pr, head, method):
         if not recorded:
             state['merge_grant'] = grant
         state['revision'] += 1
-        state['events'].append(dict(id=uuid.uuid4().hex, actor='host', source={'kind': 'merge-submission'}, at=time.time()))
+        state['events'].append(dict(id=uuid.uuid4().hex, actor='host', at=time.time(), source={
+            'kind': 'merge-submission', **({} if recorded else {'authorization': 'pre-grant'})}))
         write_control(card, state)
         pr_safety.submit_merge(target)
         observed = pr_safety.read_merge_state(target)

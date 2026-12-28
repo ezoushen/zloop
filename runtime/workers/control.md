@@ -72,8 +72,8 @@ and continue once it succeeds. A refusal that prints no text to send names why t
 cannot read its conversation; no message passes until that is fixed.
 
 The gate verifies the loopback listener against the runtime record in the OS
-account's protected T3 directory, reads with the inherited MCP credential and follows the messages view across
-pages. The confirmation gate requires
+account's protected T3 directory, reads with the inherited MCP credential and follows the same run's messages
+across pages. The confirmation gate requires
 one fresh user item from the web or mobile app and binds its text to the card,
 thread, action and revision. Copied transcripts and CLI projections
 lack this authority. An unavailable binding, transport or complete read reports

@@ -13,8 +13,9 @@ change.
 A phase needs no one's approval, so it takes neither `--authorize` nor `--message`.
 
 A card whose State lists `grant:`, `grant-scope:` and `grant-until:` is pre-authorized by the owner's own confirmation,
-which writes `grant-binding:` (see `pre_grant.py`). While that grant has not expired and the card is unchanged, `confirm`
-of the card and a `take-over` it lists need no proof, except the take-over of a run the user paused; outside it they
+which writes `grant-binding:` over the goal, criteria, granted actions, confirmation and grant lines (see
+`pre_grant.py`). While that grant has not expired and those are unchanged, `confirm` and a `take-over` it lists need no
+proof from a session or T3 conversation the card binds, except the take-over of a run the user paused; otherwise they
 ask as below. `confirm` refuses grant lines that list deploy or publish, expire already, or come with a by-rule,
 assume or unproven relayed confirmation.
 
@@ -294,20 +295,11 @@ def grant_problem(values, unproven):
                  'assume and unproven relayed confirmations grant nothing; remove the grant lines or take the full path')
 
 
-def reconfirm(card, text, sessions):
-    """The card's text re-confirmed inside its grant: the owner's recorded confirmation and binding stand, the host
-    sessions are those exported here, and a local card's receipt is written again for the same decision."""
-    if not sessions:
-        sys.exit(f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): confirm from the shell of the '
-                 'host session that runs this autopilot')
+def reconfirm(text, sessions):
+    """The card's text re-confirmed inside its grant: the owner's recorded confirmation and binding stand, and the
+    host sessions are those exported here. It writes no local-delivery receipt: only the owner's own proof does."""
     state = state_section(text)
-    proposed = text[:state.start()] + set_field(state[0], 'session', ', '.join(sessions)) + text[state.end():]
-    values = state_fields(proposed)
-    if (values.get('board') == 'local' and values.get('delivery', '') in ('', 'local')
-            and values.get('mode') in ('full', 'direct') and values.get('intent-thread')):
-        receipt = {'binding': state_files.confirmation_binding(card, values), 'challenge': values['grant-binding']}
-        state_files.write_atomic(card.with_name('local-confirmation.json'), json.dumps(receipt), mode=0o600)
-    return proposed
+    return text[:state.start()] + set_field(state[0], 'session', ', '.join(sessions)) + text[state.end():]
 
 
 def take_over(text, dispatch_effort, review_effort, today, sessions):
@@ -490,8 +482,11 @@ def main():
             if any(session.splitlines() != [session] for session in sessions):
                 raise ValueError('Host session IDs must fit one line')
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
-            if args.command == 'confirm' and not args.authorize and pre_grant.covers(original, 'confirm') is None:
-                proposed = reconfirm(args.card, original, sessions)
+            held = {*card_sessions(values), values.get('intent-thread')} - {None, ''}
+            bound = bool(held & {*provider_sessions, thread})  # The grant passes only where the card is decided.
+            if (args.command == 'confirm' and not args.authorize and bound
+                    and pre_grant.covers(original, 'confirm') is None):
+                proposed = reconfirm(original, sessions)
             elif args.command == 'confirm':
                 by_rule = values.get('mode') in BY_RULE and source is None and not args.authorize
                 if values.get('delivery') == 'local' and (by_rule or relayed or values.get('mode') == 'assume'):
@@ -551,7 +546,7 @@ def main():
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
                 target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
-                if (not args.authorize and values.get('terminal') != 'paused-by-user'
+                if (not args.authorize and bound and values.get('terminal') != 'paused-by-user'
                         and pre_grant.covers(original, 'take-over') is None):
                     item = 'grant:' + values['grant-binding']
                 elif args.authorize:
