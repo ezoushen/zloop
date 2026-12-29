@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import subprocess
@@ -119,7 +120,7 @@ class Decisions(unittest.TestCase):
         return result
 
     def test_disabled_family_never_contacts_backend(self):
-        request = dict(self.request, family='alignment')
+        request = dict(self.request, family='skill-selection')
         result = decisions.decide(self.policy, request, transport=self.transport)
         self.assertEqual(result['status'], 'host_required')
         self.assertEqual(self.calls, [])
@@ -264,7 +265,7 @@ class Decisions(unittest.TestCase):
         # Configuration and requests are validated against the schemas, so a family missing there cannot be enabled.
         def enums(node):
             if isinstance(node, dict):
-                if 'mandate' in node.get('enum', []):
+                if 'recovery' in node.get('enum', []):
                     yield node['enum']
                 for value in node.values():
                     yield from enums(value)
@@ -312,8 +313,8 @@ class Decisions(unittest.TestCase):
         return decisions.checkpoint(self.policy, family, transport=self.transport, trace=trace, **kwargs)
 
     def test_every_configured_family_has_an_executable_checkpoint_and_handoff(self):
-        phases = ('mandate', 'alignment', 'refinement', 'worker-selection',
-                  'review-triage', 'recovery', 'delivery', 'skill-selection')
+        phases = ('worker-selection', 'recovery', 'skill-selection')
+        self.assertEqual(decisions.PHASE_FAMILIES, phases)
         self.policy['enabled'] = list(decisions.FAMILIES)
         for family in phases:
             with self.subTest(family=family):
@@ -334,8 +335,13 @@ class Decisions(unittest.TestCase):
         inventory = journal.inspect(self.root / 'phases.jsonl')
         self.assertEqual({row['family'] for row in inventory['checkpoints']}, set(phases))
 
+    def test_the_phase_table_names_exactly_the_families_with_a_checkpoint(self):
+        # A family the table omits has no named boundary; one it adds cannot be enabled.
+        table = (decisions.ROOT / 'runtime/decisions/phases.md').read_text().split('| Family |', 1)[1].split('\n\n', 1)[0]
+        self.assertEqual(re.findall(r'^\| `([a-z-]+)` \|', table, re.M), list(decisions.PHASE_FAMILIES))
+
     def test_disabled_checkpoint_needs_no_record_or_backend(self):
-        result = self.checkpoint('alignment')
+        result = self.checkpoint('skill-selection')
         self.assertEqual((result['status'], result['skip_reason']), ('skipped', 'disabled'))
         self.assertFalse(result['checkpoint_recorded'])
         self.assertNotIn('decision_id', result)
@@ -366,7 +372,7 @@ class Decisions(unittest.TestCase):
 
     def test_unresolved_enabled_checkpoint_cannot_be_silently_skipped(self):
         for kwargs in ({}, {'reason': 'Host already knows best.'},
-                       {'request': dict(self.request, family='alignment')},
+                       {'request': dict(self.request, family='skill-selection')},
                        {'skip': 'settled', 'reason': 'Settled.', 'evidence': ['scope.md'], 'request': self.request}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 self.checkpoint(**kwargs)
@@ -414,7 +420,7 @@ class Decisions(unittest.TestCase):
     def test_configured_checkpoint_requires_trace_but_unconfigured_workflow_stays_offline(self):
         with self.assertRaises(ValueError):
             decisions.checkpoint(self.policy, 'recovery', self.request, transport=self.transport)
-        result = decisions.checkpoint({'enabled': []}, 'alignment', transport=self.transport)
+        result = decisions.checkpoint({'enabled': []}, 'recovery', transport=self.transport)
         self.assertEqual(result['skip_reason'], 'disabled')
         self.assertFalse(result['checkpoint_recorded'])
         self.assertEqual(self.calls, [])
@@ -430,9 +436,9 @@ class CheckpointCLI(unittest.TestCase):
         self.user = self.root / 'user.json'
         self.journal = self.root / 'phases.jsonl'
         self.request = self.root / 'request.json'
-        self.request.write_text(json.dumps({'family': 'review-triage', 'state': 'Lifetime finding confirmed.',
-                                           'instruction': 'Choose the next investigation.',
-                                           'options': {'trace-owner': 'Trace affected ownership before repairs.'}}))
+        self.request.write_text(json.dumps({'family': 'recovery', 'state': 'Lifetime finding confirmed.',
+                                           'instruction': 'Choose the recovery action.',
+                                           'options': {'replan': 'Trace affected ownership before repairs.'}}))
         self.calls = []
         self.fixed_choice = None
         self.fixed_probabilities = None
@@ -483,7 +489,7 @@ class CheckpointCLI(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout) if result.stdout else result.stderr
 
-    def phase(self, family='review-triage', assignment='review/head-a', *args, code=0):
+    def phase(self, family='recovery', assignment='review/head-a', *args, code=0):
         return self.cli('decisions.py', 'checkpoint', '--repo', self.repo, '--user-executors', self.user,
                         '--family', family, '--journal', self.journal, '--assignment-id', assignment,
                         *args, code=code)
@@ -491,13 +497,13 @@ class CheckpointCLI(unittest.TestCase):
     def handoff(self, *args, code=0):
         return self.cli('decision_journal.py', 'check', '--journal', self.journal, '--repo', self.repo,
                         '--user-executors', self.user, '--assignment-id', 'review/head-a',
-                        '--family', 'review-triage', *args, code=code)
+                        '--family', 'recovery', *args, code=code)
 
     def test_real_cli_consults_reuses_checks_and_records_outcome(self):
         self.assertEqual(self.handoff('--stage', 'launch', code=1)['missing_evidence'], ['checkpoint'])
-        result = self.phase('review-triage', 'review/head-a', '--request', self.request)
+        result = self.phase('recovery', 'review/head-a', '--request', self.request)
         self.assertEqual(result['status'], 'recommended')
-        self.assertTrue(self.phase('review-triage', 'review/head-a', '--request', self.request)['reused'])
+        self.assertTrue(self.phase('recovery', 'review/head-a', '--request', self.request)['reused'])
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.handoff('--stage', 'launch', code=1)['missing_evidence'], ['action'])
         self.cli('decision_journal.py', 'action', '--journal', self.journal, '--decision-id', result['decision_id'],
@@ -512,7 +518,7 @@ class CheckpointCLI(unittest.TestCase):
 
     def test_project_and_session_policy_control_the_same_cli(self):
         project = copy.deepcopy(self.config)
-        project['decisions']['enabled'] = ['alignment']
+        project['decisions']['enabled'] = ['worker-selection']
         (self.repo / '.zloop/executors.json').write_text(json.dumps(project))
         result = self.phase()
         self.assertEqual(result['skip_reason'], 'disabled')
@@ -522,13 +528,13 @@ class CheckpointCLI(unittest.TestCase):
         self.cli('agent_models.py', '--repo', self.repo, '--user-executors', self.user,
                  '--host', 'codex', '--agent', 'reviewer', '--session', 'root-1',
                  '--save-session', session)
-        result = self.phase('review-triage', 'review/head-a', '--session', 'root-1', '--request', self.request)
+        result = self.phase('recovery', 'review/head-a', '--session', 'root-1', '--request', self.request)
         self.assertEqual(result['status'], 'recommended')
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(len(journal.inspect(self.journal)['checkpoints']), 1)
 
     def test_cli_phase_check_treats_a_disabled_family_as_complete_without_a_record(self):
-        self.config['decisions']['enabled'] = ['alignment']
+        self.config['decisions']['enabled'] = ['worker-selection']
         self.user.write_text(json.dumps(self.config))
         self.assertEqual(self.phase()['skip_reason'], 'disabled')
         checked = self.handoff('--stage', 'completion', '--user-executors', self.user)
@@ -537,14 +543,14 @@ class CheckpointCLI(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_phase_check_prefers_the_journal_and_never_passes_on_missing_configuration(self):
-        result = self.phase('review-triage', 'review/head-a', '--request', self.request)
-        self.config['decisions']['enabled'] = ['alignment']
+        result = self.phase('recovery', 'review/head-a', '--request', self.request)
+        self.config['decisions']['enabled'] = ['worker-selection']
         self.user.write_text(json.dumps(self.config))
         recorded = self.handoff('--stage', 'completion', '--user-executors', self.user, code=1)
         self.assertEqual(recorded['missing_evidence'], ['action', 'outcome'])
         self.assertTrue(result['decision_id'])
         absent = self.cli('decision_journal.py', 'check', '--journal', self.journal, '--repo', self.repo,
-                          '--assignment-id', 'review/other', '--family', 'review-triage', '--stage', 'completion',
+                          '--assignment-id', 'review/other', '--family', 'recovery', '--stage', 'completion',
                           '--user-executors', self.root / 'typo.json', code=1)
         self.assertEqual(absent['checkpoint_status'], 'missing')
 
@@ -564,8 +570,8 @@ class CheckpointCLI(unittest.TestCase):
 
     def test_cli_skip_is_visible_and_bad_inputs_do_not_contact_service(self):
         self.phase(code=2)
-        self.phase('review-triage', 'review/head-a', '--skip', 'settled', '--reason', 'No findings.', code=2)
-        result = self.phase('review-triage', 'review/head-a', '--skip', 'settled', '--reason', 'No findings.',
+        self.phase('recovery', 'review/head-a', '--skip', 'settled', '--reason', 'No findings.', code=2)
+        result = self.phase('recovery', 'review/head-a', '--skip', 'settled', '--reason', 'No findings.',
                             '--evidence', 'review.md@head-a#coverage')
         self.assertEqual(result['skip_reason'], 'settled')
         self.assertTrue(self.handoff('--stage', 'completion')['complete'])
@@ -679,7 +685,7 @@ class CheckpointCLI(unittest.TestCase):
         self.assertEqual(summary['missing_evidence'], [])
 
     def test_wake_and_phase_checks_validate_inputs_even_when_disabled(self):
-        self.config['decisions']['enabled'] = ['alignment']
+        self.config['decisions']['enabled'] = ['worker-selection']
         self.user.write_text(json.dumps(self.config))
         missing = self.root / 'missing-capture.txt'
         self.assertEqual(self.cli('decisions.py', 'classify-wake', '--repo', self.repo, '--user-executors', self.user,

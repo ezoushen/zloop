@@ -17,8 +17,8 @@ dependent edits and supply the requirement, evidence and decision-brief path.
 Use the supplied attempt/state with `worker_lifecycle.py escalate` and its armed
 parent channel before dependent work. A read-only or unsupported progress channel
 returns the structured blocker immediately; the orchestrator records the hold.
-Within-agreement uncertainty uses the phase's optional decision consultation or
-host investigation. A possible agreement breach always reaches the human; neither
+Within-agreement uncertainty
+is settled by host investigation. A possible agreement breach always reaches the human; neither
 a worker nor a backend may authorize it. Resume only after a sourced ruling and
 current canonical criteria. Carry unaffected accepted decisions forward.
 A forwarding executor may transport the request to its one worker, without becoming

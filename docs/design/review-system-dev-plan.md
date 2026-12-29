@@ -117,13 +117,13 @@ area (`levels.md:34`):
   join the first repairs.
 - *On failure* (backend off, slow, undecided or invalid): no retry. The area is saved as "not judged" with the cause,
   never as `ordinary`, and doesn't count as listed. With no area listed, the review starts as it does today.
-- *Lives in* the review start, as one `review-triage` checkpoint per area and commit (`decisions.py:472`), with
+- *Lives in* the review start, as one checkpoint per area and commit (`decisions.py:472`) in a new `area-risk` family, with
   assignment ID `<review>/risk/<area>/<commit>`: an ID holds one per family (`journal_store.py:151`).
 - *New:* `risk.md`, `high_risk` on a project's `jobs.diff-review` entry, `family` on a model definition
   (`schemas/executors.schema.json`), and the list as a diff-review input that registration requires
   (`worker_lifecycle.py:1185`).
-- *Also changes:* `review-triage` is defined as running after a review layer. `runtime/decisions/phases.md:29`, `:81`
-  and `coverage.md:17` must name this use too.
+- *Also changes:* the family joins `FAMILIES` (`scripts/journal_store.py`), both schemas and the table in
+  `runtime/decisions/phases.md`.
 
 The second full read also goes to another family (`agent_models.py:1094`), which adds no pass. At `xhigh` and `max` the
 sweep changes family. With one family configured, another session reads and the report says so.

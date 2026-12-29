@@ -47,10 +47,6 @@ Honor the delivery restriction on any governing run card.
    structural markers alone are not proof. Follow-ups are separate future work, not PR
    blockers or implied permission to implement them. Missing/stale evidence means
    return to the corresponding phase, never call an implemented branch delivered.
-   Run the configured [`delivery` checkpoint](../../runtime/decisions/checkpoint-command.md)
-   for follow-up attention after checking the evidence, or record an evidenced skip
-   when no discretionary choice remains. Check this phase record at delivery.
-   Required gates and publication permission are facts the backend cannot waive.
    Repeat step 1 immediately before publishing or editing. A `## Not proven yet`
    section it prints goes into the description in the reviewer's language; publishing
    with it needs no further permission. Once the PR's checks pass, save that with

@@ -11,8 +11,7 @@ Each child meets the bar a refined ticket meets: a one-sentence story; observabl
 Given/When/Then criteria, each with a `Verify` line naming the command or test and who
 observes it (`code`, `agent` or `user`), and a check that cannot pass while the
 criterion is broken and that normal variation cannot swamp. An edge the parent's brief
-does not settle is a ledger row with a hinge. Run the configured
-[`refinement` checkpoint](../../runtime/decisions/checkpoint-command.md) on the cut.
+does not settle is a ledger row with a hinge.
 A child is ready when a builder with an empty context can build it from these, the
 parent's brief and the project instructions. On a local Markdown board, create each new
 child with the [board's `--new` command](../../runtime/board/board.md#local-markdown-board)

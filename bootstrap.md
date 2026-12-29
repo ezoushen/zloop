@@ -41,7 +41,7 @@ Each rule below fires outside its owner's document: when the trigger occurs, rea
 <!-- rule-ref: autopilot.confirm-before-phases -->
 | When | Read |
 |---|---|
-| Before creating a PR, editing its title or body, or pushing to a PR branch, invoked as `/zloop:pr` or not | [PR writing guide](standards/pr.md); each such push or edit is a `delivery` boundary: run the `delivery` checkpoint or record an evidenced skip, then the [required-check watch](standards/pr.md#watch-the-required-checks) |
+| Before creating a PR, editing its title or body, or pushing to a PR branch, invoked as `/zloop:pr` or not | [PR writing guide](standards/pr.md); after each such push or edit, the [required-check watch](standards/pr.md#watch-the-required-checks) |
 | Before mandate/alignment questions, including a request to "grill" the plan | [grilling](runtime/interview/grilling.md) and its [question filter](runtime/interview/question-filter.md): they own question depth and continuation; even exhaustive depth asks only principles and material forks |
 | Explicit phase composition, such as refinement after research | [refinement procedure](skills/refine/SKILL.md#explicit-phase-composition) |
 | Before each worker launch, including helper workers | [launch](runtime/workers/launch.md), [before launch](runtime/workers/before-launch.md), then the host's worker part, which its session part names; register the worker before its first prompt ([prepare](runtime/workers/prepare.md)) and arm its [wait](runtime/workers/wait.md) |

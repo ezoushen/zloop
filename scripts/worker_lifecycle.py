@@ -1687,16 +1687,12 @@ def escalate(db, state, attempt, request):
     criteria = Path(request['criteria'])
     require(criteria.is_absolute() and criteria.is_file() and criteria.read_text().strip(),
             'Escalation requires existing canonical criteria')
-    phase = request.get('phase', 'alignment')
-    require(phase in ('alignment', 'recovery'), 'Escalation phase must be alignment or recovery')
-    enabled = phase in saved['execution_snapshot'].get('decision_policy', {}).get('enabled', [])
     notify = request.get('notify', saved.get('monitor', {}).get('notify'))
-    result = record(db, dict(request, kind='hold', attempt=attempt, phase=phase,
-                            canonical_criteria=str(criteria.resolve()), consultation_enabled=enabled,
+    result = record(db, dict(request, kind='hold', attempt=attempt, canonical_criteria=str(criteria.resolve()),
                             **({'notify': notify} if notify else {})))
     if notify:
         result['delivery'] = deliver(db, state, result['event_id'], {})
-    return dict(result, risk=risk, phase=phase, consultation_enabled=enabled)
+    return dict(result, risk=risk)
 
 
 def deliver(db, state, event_id, request):

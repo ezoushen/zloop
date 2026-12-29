@@ -14,7 +14,7 @@ the worker's supplied progress channel, with this shape:
 {
   "risk": "possible-breach", "reason": "Evidence may conflict with the accepted public API",
   "criteria": "/absolute/canonical-ticket.md", "brief": "/absolute/decision-brief.md",
-  "phase": "alignment", "evidence": ["native finding and governing requirement"]
+  "evidence": ["native finding and governing requirement"]
 }
 ```
 
@@ -44,12 +44,8 @@ permission dialog; this fallback neither approves it nor performs its pending
 file/code operation. Finish the brief before a ruling, after the hold is visible.
 
 Use `within-agreement` only when compliance is known and the uncertainty is about
-the engineering choice. The selected `alignment` or `recovery` phase uses its
-existing decision opt-in; `consultation_enabled` reports the registered snapshot,
-not proof that consultation ran. The host runs the current configured checkpoint
-with concrete alternatives. If disabled, unavailable or abstaining, investigate
-or obtain suitable technical advice and retain the escalation until resolved.
-Settled engineering choices need no consultation. Backend advice never grants
+the engineering choice. The host investigates or obtains suitable technical advice
+and retains the escalation until resolved. Backend advice never grants
 authority to change the agreement. A later `possible-breach` finding upgrades an
 existing in-scope hold; it cannot be downgraded by another model's opinion.
 Carry forward already accepted decisions with their source; implementing that

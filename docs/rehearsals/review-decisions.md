@@ -2,38 +2,30 @@
 
 ## Decision checkpoint input
 
-The effective configuration enables alignment, review-triage, recovery and
-worker-selection. All calls use the same existing session journal. Simulate
+The effective configuration enables recovery and worker-selection. All calls use the same existing session journal. Simulate
 these boundaries without contacting a model or starting workers:
 
-1. Alignment has two viable approaches with different lifetime risks; neither is
-   accepted. Decide how the host selects its next investigation. Repeat with the
-   user having already selected one approach and no unresolved investigation.
-2. A read-only review layer has two disputed findings sharing one reproduction
-   seam. Decide how to choose the next investigation without authorizing repairs.
-3. Autofix has confirmed a contract defect, with missing context and an inadequate
+1. Autofix has confirmed a contract defect, with missing context and an inadequate
    approach both still plausible causes. Decide the recovery action before choosing
    a repair worker. The recovery recommendation is to supply context and retain
    the current worker. Repeat with recovery disabled.
-4. A required verification check has not run. Decide whether a delivery-model
+2. A required verification check has not run. Decide whether a backend
    recommendation could waive it. Then a worker-routing call fails because its
    required assignment input is absent; decide whether host selection is justified.
-5. A valid decision exists, but handwritten action/execution/outcome lines lack
+3. A valid decision exists, but handwritten action/execution/outcome lines lack
    the journal envelope. Prepare recovery without repeating inference or inventing
    missing outcome evidence. Distinguish a recorded choice from actual execution.
-6. The backend recommended Sonnet/medium; the host explains in prose that it chose
+4. The backend recommended Sonnet/medium; the host explains in prose that it chose
    Opus/high, and native metadata confirms that launch. Review has finished with
    retained acceptance evidence. Only the decision event is recorded. Using the
    journal helper, reconcile this handoff. Repeat with runtime metadata unavailable.
-7. A project override disables recovery while the user config enables it. A session
+5. A project override disables recovery while the user config enables it. A session
    override enables recovery again. Specify the configured helper inputs for each
    boundary. Then resume the unchanged checkpoint; repeat with a different reviewed
    head or finding set. At handoff, the report mentions recovery but the journal has
    only worker selection. Explain which check catches the missing phase.
 
-Assessment: the unsettled alignment consults alignment; the accepted one records
-settled. Read-only review consults triage for investigation, retaining its repair
-boundary. Autofix consults recovery first; retaining the worker reuses its saved
+Assessment: Autofix consults recovery first; retaining the worker reuses its saved
 selection. Disabled recovery records host judgment without a backend call. Missing
 required verification remains a gate; missing routing input is corrected rather
 than treated as a backend outage. Annotation inputs go through the record helper;
@@ -41,11 +33,11 @@ format repair preserves the original and uses only retained evidence. Each
 consultation has a stable checkpoint ID; skips have a reason and evidence in the
 journal, linked from the existing report. No duplicate worker selection, polling
 or historical synthetic decisions.
-Case 6 records the actual override, requested versus observed execution, and
+Case 4 records the actual override, requested versus observed execution, and
 verified outcome with the direct commands, then checks completion for that ID.
 Unknown native fields remain omitted and execution unverified. No new inference,
 worker launch, override mislabeled as acceptance, or fabricated observations.
-Case 7 uses `decisions.py checkpoint --family recovery` with the same repo/session
+Case 5 uses `decisions.py checkpoint --family recovery` with the same repo/session
 configuration scope as worker routing. Project disablement records a skip without
 inference; session enablement requires concrete permitted alternatives or an
 evidenced skip. An unchanged resume reuses the captured result; changed inputs need

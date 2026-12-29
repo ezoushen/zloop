@@ -39,7 +39,7 @@ class Grilling(unittest.TestCase):
     def test_every_entry_point_uses_our_grilling(self):
         self.assertIn('[grilling](../../runtime/interview/grilling.md)', prose(ROOT / 'skills/align/SKILL.md'))
         self.assertIn('[grilling](runtime/interview/grilling.md)', prose(ROOT / 'bootstrap.md'))
-        self.assertIn('[grilling](../../runtime/interview/grilling.md)', prose(ROOT / 'skills/brief/pipeline.md'))
+        self.assertIn('[Grilling](../../runtime/interview/grilling.md)', prose(ROOT / 'skills/do/methods.md'))
 
     def test_no_doc_keeps_the_retired_grilling_wording(self):
         found = subprocess.run(

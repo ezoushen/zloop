@@ -69,9 +69,9 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(re.findall(r'`host=(\w+)`', fallback), list(HOSTS))
         self.assertIn('selects `hosts/<host>/session.md`', fallback)
 
-    def test_the_pr_row_names_the_delivery_checkpoint_before_the_check_watch(self):
+    def test_the_pr_row_names_the_check_watch(self):
         [owner] = [cell for trigger, cell in rows() if re.search(r'creat\w+ a PR', trigger)]
-        self.assertRegex(owner, r'run the `delivery` checkpoint or record an evidenced skip, then the \[required-check watch\]')
+        self.assertRegex(owner, r'after each such push or edit, the \[required-check watch\]')
 
     def test_the_worker_launch_row_links_the_lifecycle_docs_directly(self):
         # Rule: the worker-launch row links prepare.md and wait.md itself, so an orchestrator reaches them without following

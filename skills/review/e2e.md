@@ -75,8 +75,6 @@ access, unresolved intent or a wider repair is a reported blocker, not a new gat
 approval round for already authorized testing.
 
 Write the check-by-check evidence, reuse reasons, exclusions and gaps under `## E2E`.
-Before accepting a pass, verify the scenario's expected versus observed activity
-and invalid-run conditions, not just its exit code or the worker's summary.
 On resumption, apply [resume interrupted checks](../../runtime/checks/plan.md#resume-interrupted-checks).
 Give each unfinished gate its next action and responsible job, or the concrete
 blocker that prevents progress. "Awaiting stakeholder decision" needs an identified

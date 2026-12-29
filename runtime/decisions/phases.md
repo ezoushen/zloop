@@ -22,14 +22,9 @@ families need no checkpoint or check call: configuration is their record.
 
 | Family | Checkpoint and bounded question | Existing owner retained |
 | --- | --- | --- |
-| `mandate` | Before grouping unresolved questions: investigate, make a reversible decision, or request material human direction? | User intent, reserved decisions and the question filter |
-| `alignment` | After concrete alternatives exist: which alternative or uncertainty deserves investigation? | The design standard, open-ended reasoning and accepted scope |
-| `refinement` | After task boundaries exist: which supplied split/group addresses an evidenced gap? | Task identity, dependency validity and acceptance criteria |
 | `worker-selection` | After preflight: which permitted model/thinking pair fits this assignment? | Existing router, pins, candidate eligibility and executor |
-| `review-triage` | After a review layer: which proposed grouping or next investigation fits the evidence? | Finding proof, all required coverage, priorities and comment policy |
 | `recovery` | At a blocker, confirmed review defect or failed required check: which permitted recovery action addresses the cause? | Attempt budget, safe handoff and unchanged acceptance gates |
 | `skill-selection` | Before a launch, per open skill candidate: load or skip? | Agent core gates, user-named skills and the assignment's facts |
-| `delivery` | After assembling delivery evidence: which unresolved follow-up needs attention? | Verified tests/revisions and publication authorization |
 
 Worker and skill selection score both option orders and average them (`order_balanced`),
 so the result doesn't depend on how the host listed the options. It also carries the
@@ -78,11 +73,9 @@ evidence or report its capture gap; a worker-selection entry does not account fo
 a separate phase choice.
 
 The family follows the question, not the slash command or the assigned agent or job.
-`review-triage` chooses the next investigation/grouping after a review layer;
 `recovery` chooses how to address a confirmed defect or failed check before repair;
 `worker-selection` then chooses who carries out that action if a worker is needed.
-`--autofix` authorizes repairs and verification, not these opt-ins; read-only review
-also uses enabled triage. Alignment uses `alignment` without an autofix flag.
+`--autofix` authorizes repairs and verification, not these opt-ins.
 
 Never substitute a recommendation for discovering a fact or executing a required
 check. Conditional questions requiring new evidence wait for that evidence. The

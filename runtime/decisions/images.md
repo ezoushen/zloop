@@ -1,17 +1,17 @@
 # Image evidence
 
 Attach images when an existing unresolved choice depends on visible evidence,
-usually review triage or recovery. Use the same checkpoint command and configuration;
+usually recovery. Use the same checkpoint command and configuration;
 there is no separate image phase. For example, a request may include:
 
 ```json
 {
-  "family": "review-triage",
+  "family": "recovery",
   "state": "At revision abc, the view became blank after resize. Expected and actual captures use the same device and viewport. Interaction logs are in report.md#resize.",
-  "instruction": "Choose the next investigation supported by the captures and logs.",
+  "instruction": "Choose the recovery action the captures and logs support.",
   "options": {
-    "investigate": "Investigate the visible mismatch within the accepted resize scope.",
-    "capture": "Verify capture timing and collect missing frame evidence."
+    "replan": "Change the resize approach; the captures show the mismatch it leaves.",
+    "supply-context": "Verify capture timing and collect the missing frame evidence."
   },
   "images": [
     {"path": "/evidence/expected.png", "label": "Expected appearance"},

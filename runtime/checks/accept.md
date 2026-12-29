@@ -29,7 +29,7 @@ and artifacts, then **reuse** with an equivalence reason or **execute** with the
 specific missing/invalidated proof. A new phase, head hash or cache hit alone does
 not invalidate evidence. Changed behavior, inputs, toolchain or environment can;
 guarded and unguarded runs are not automatically equivalent. Honor any explicit
-requirement for fresh execution. Retest affected checks, preserving other passes.
+requirement for fresh execution; reconcile a blanket one with what the project requires. Retest affected checks, preserving other passes.
 Before an expensive run or final handoff, refresh the relevant integration base,
 dependency/release state and actual built artifact identity. Equal version or ABI
 labels alone cannot establish matching content or symbols. Use copied or immutable
@@ -61,7 +61,8 @@ If the method cannot reproduce the baseline, report the comparison inconclusive
 and recover the method.
 When two paths can share the same defect, compare against an independent oracle;
 agreement between equally wrong outputs is not correctness evidence. Optimization
-claims use comparable metrics and measured variability; an improved submetric does
+claims use the same metric under comparable workload conditions, with measured variability
+and limitations recorded; an improved submetric does
 not prove an unchanged or noisy end-to-end metric improved. Keep the original unmet
 criterion visible alongside any human-approved narrowing or follow-up.
 

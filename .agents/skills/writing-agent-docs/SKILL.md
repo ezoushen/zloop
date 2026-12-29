@@ -108,7 +108,7 @@ tests after each addition ([check tiers](../../../runtime/checks/accept.md)).
 - **Add a runtime module:** text several commands or agents share and none owns goes in
   `runtime/<module>/`, named with a noun (`board`, `interview`, `checks`), mapped in
   `architecture.json` at a level below every module that reads it; a procedure commands
-  share is also named in the pipeline map (`skills/brief/pipeline.md`).
+  share is also named in the method index (`skills/do/methods.md`).
 - **Add a command:** create `skills/<command>/SKILL.md` holding its procedure, after a
   `First read:` paragraph naming the bootstrap and host session part, with its other
   docs and `jobs/` beside it. Map `skills/<command>/**/*.md` as a module at its level

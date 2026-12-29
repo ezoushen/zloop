@@ -49,7 +49,7 @@ evidence with the relevant assignment; preserve prior attempts across switches.
 Absolute evidence directory outside disposable worktrees; all retained links resolve.
 For phase checkpoints, record the family, phase assignment, checkpoint ID and
 decision ID or skip reason. Check each reached boundary before
-its handoff; a worker-selection record does not account for triage or recovery.
+its handoff; a worker-selection record does not account for recovery.
 For consulted boundaries include the host action, outcome or pending state, and
 the journal completeness result or explicit capture gap.
 
