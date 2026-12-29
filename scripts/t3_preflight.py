@@ -120,7 +120,6 @@ def _environment_problem(problem, target, detail):
 
 def diagnose(project, home=None):
     """Read-only diagnostics for a failing gate: doctor --dry-run only, never a repair or a restart."""
-    resolved = home_dir(home)
     try:
         process = subprocess.run(['t3', 'doctor', '--dry-run'], capture_output=True, text=True,
                                  timeout=LOOKUP_SECONDS)

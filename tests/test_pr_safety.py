@@ -2,7 +2,6 @@
 """Exercise the supported merge commands against a fake GitHub CLI."""
 import datetime
 import json
-import os
 from pathlib import Path
 import shlex
 import shutil

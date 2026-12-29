@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import random
-import re
 import sqlite3
 import subprocess
 import sys
@@ -22,7 +21,7 @@ import journal_store
 import native_settings
 import outcomes
 from executor_config import (read_executors, read_session, reset_session, save_session, session_path,
-                             validate_execution_config, validate_schema, validate_settings)
+                             validate_schema, validate_settings)
 
 from decisions import systemone_request
 

@@ -39,6 +39,8 @@ jobs:
         run: .venv/bin/python .agents/skills/writing-agent-docs/check_docs.py
       - name: Check the workflow contract
         run: .venv/bin/python tests/test_ci_workflow.py
+      - name: Check for unused imports, variables and redefinitions
+        run: .venv/bin/python tests/test_ruff.py
 
   suite:
     name: Suite ${{ matrix.shard }}

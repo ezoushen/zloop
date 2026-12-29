@@ -15,7 +15,7 @@ from unittest.mock import patch
 from PIL import Image
 from jsonschema import Draft202012Validator
 
-import support
+import support  # noqa: F401 - puts scripts/ on the path and empties the user's configuration
 
 import decisions
 import decision_journal as commands

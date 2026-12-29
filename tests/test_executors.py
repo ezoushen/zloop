@@ -13,6 +13,7 @@ from unittest.mock import patch
 from jsonschema import Draft202012Validator
 
 import support
+import executor_config
 
 
 models = support.load_script('agent_models.py', 'agent_models')
@@ -55,7 +56,7 @@ class Executors(unittest.TestCase):
                 assert result.returncode != 0 and 'Unknown routing profile' in result.stderr
             for invalid in ({'profiles': {'': {}}}, {'profiles': {'balanced': {'unknown': {}}}},
                             {'profiles': {'balanced': {'agents': {}}}}):
-                fails(lambda invalid=invalid: models.validate_execution_config(invalid, 'test'))
+                fails(lambda invalid=invalid: executor_config.validate_execution_config(invalid, 'test'))
 
     def test_the_resolver_takes_the_host_and_refuses_the_old_flag(self):
         with tempfile.TemporaryDirectory(prefix='zloop host flag ') as tmp:
@@ -166,9 +167,10 @@ class Executors(unittest.TestCase):
                 {'models': {'m': {'description': 'd', 'thinking': 'high', 'bindings': [{'runtime': 'codex', 'id': 'x'}]}}},
             ]
             for value in invalid:
-                fails(lambda value=value: models.validate_execution_config(value, 'test'))
+                fails(lambda value=value: executor_config.validate_execution_config(value, 'test'))
             # An editor's $schema value cannot replace bundled validation or trigger a fetch.
-            models.validate_execution_config({'$schema': 'https://invalid.example/schema', 'agents': {'builder': None}}, 'test')
+            executor_config.validate_execution_config({'$schema': 'https://invalid.example/schema',
+                                                       'agents': {'builder': None}}, 'test')
 
 
 if __name__ == '__main__':

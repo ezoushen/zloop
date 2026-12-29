@@ -2,7 +2,6 @@
 """Every question to the user carries the context needed to answer it, as /huh's re-pitch does."""
 import unittest
 
-import support
 from support import prose
 
 

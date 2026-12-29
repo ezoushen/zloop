@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import support
+import executor_config
 
 
 SCRIPT = support.script('agent_models.py')
@@ -97,7 +98,7 @@ class NativeFallbackAndValidation(unittest.TestCase):
     def test_opencode_subagent_transport_is_refused_and_native_dispatch_blocked(self):
         for entry in ('subagent', {'type': 'subagent', 'agent': 'opencode-worker', 'callers': ['claude']}):
             with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, 'native OpenCode dispatch is not supported'):
-                models.validate_execution_config({'transports': {'opencode': [entry]}}, 'test')
+                executor_config.validate_execution_config({'transports': {'opencode': [entry]}}, 'test')
         config = self.root / 'executors.json'
         config.write_text(json.dumps({
             'models': {'worker': {'description': 'OpenCode worker',

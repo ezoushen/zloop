@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from router_case import RouterCase, models
+import executor_config
 
 
 class Profiles(RouterCase):
@@ -146,26 +147,26 @@ class Profiles(RouterCase):
                        {'profiles': {'codex': {'agents': {}}}},
                        {'profiles': {'balanced': {'builder': {'codex': {'candidate': 'sol'}}}}}):
             with self.subTest(config=config), self.assertRaises(ValueError):
-                models.validate_execution_config(config, 'fixture')
+                executor_config.validate_execution_config(config, 'fixture')
 
     def test_schema_rejects_unknown_router_fields_and_profile_wrappers(self):
         for router in ({'type': 'fixed'}, {'type': 'skill'}, {'type': 'profile'},
                        {'type': 'skill', 'skill': 'route', 'profile': 'balanced'}, {'type': 'host', 'skill': 'route'}):
             with self.subTest(router=router), self.assertRaises(ValueError):
-                models.validate_execution_config({'router': router}, 'fixture')
+                executor_config.validate_execution_config({'router': router}, 'fixture')
         with self.assertRaises(ValueError):
-            models.validate_execution_config({'profiles': {'balanced': {'choices': {}}}}, 'fixture')
+            executor_config.validate_execution_config({'profiles': {'balanced': {'choices': {}}}}, 'fixture')
 
     def test_schema_accepts_the_host_router_with_an_optional_instruction(self):
         for router in ({'type': 'host'}, {'type': 'host', 'instruction': 'Prefer native work.'}):
             with self.subTest(router=router):
-                models.validate_execution_config({'router': router}, 'fixture')
+                executor_config.validate_execution_config({'router': router}, 'fixture')
 
     def test_malformed_config_sections_report_validation_errors(self):
         for key in ('profiles', 'agents'):
             for value in (None, [], 'invalid'):
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, 'fixture'):
-                    models.validate_execution_config({key: value}, 'fixture')
+                    executor_config.validate_execution_config({key: value}, 'fixture')
 
     def test_profile_preserves_target_when_candidate_has_multiple_bindings(self):
         self.data['models']['opus']['bindings'].append({'runtime': 'codex', 'id': 'codex/opus'})

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import support
 from router_case import RouterCase, models
+import executor_config
 
 
 class DecisionRouting(RouterCase):
@@ -274,7 +275,7 @@ class DecisionRouting(RouterCase):
                       {'calibration': {'suite': '/tmp/cases.json', 'baseline': '/tmp/cases.json'}},
                       {'calibration': {'suite': '/tmp/cases.json', 'baseline': '/tmp/base.json', 'max_accuracy_drop': 2}}):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
-                models.validate_execution_config({'decisions': {'backend': backend, 'enabled': ['recovery'], **extra}}, 'test')
+                executor_config.validate_execution_config({'decisions': {'backend': backend, 'enabled': ['recovery'], **extra}}, 'test')
 
     def test_decision_model_can_select_higher_permitted_effort(self):
         def reply(result):
@@ -431,7 +432,7 @@ class DecisionRouting(RouterCase):
         for change in ({'protocol': 'chat'}, {'endpoint': 'file:///tmp/a'},
                        {'timeout_seconds': 0}, {'timeout_seconds': 61}, {'model': ''}):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                models.validate_execution_config({
+                executor_config.validate_execution_config({
                     'decisions': {'backend': dict(self.data['decisions']['backend'], **change),
                                   'enabled': ['worker-selection']}}, 'fixture')
 

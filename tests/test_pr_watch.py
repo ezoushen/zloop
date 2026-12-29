@@ -2,7 +2,6 @@
 """Exercise a managed external wait through the CLI and the stop hook."""
 import json
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import unittest

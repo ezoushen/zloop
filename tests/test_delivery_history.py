@@ -2,7 +2,6 @@
 """Delivering a workstream turns its lasting ledger decisions into ADRs whose numbers never collide on main."""
 import unittest
 
-import support
 from support import prose
 
 

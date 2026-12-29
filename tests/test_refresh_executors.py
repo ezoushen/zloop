@@ -4,7 +4,6 @@ writes executors.json only after the schema, the resolver and the run guard pass
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys

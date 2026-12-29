@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Dispatch runs each ticket inline or delegated, and both follow one ticket contract."""
-import subprocess
 import unittest
 
 import support
