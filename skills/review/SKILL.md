@@ -1,25 +1,20 @@
 ---
 name: review
-description: "Review a branch or PR within agreed scope, or first walk through it to understand it; draft, preview or post comments, with optional repairs and E2E verification."
+description: "Review a branch or PR within agreed scope; draft, preview or post comments, with optional repairs and E2E verification."
 disable-model-invocation: true
-argument-hint: "[walkthrough] <branch|PR-number|PR-URL> [--effort low|medium|high|xhigh|max] [--autofix] [--comments draft|confirm|post] [--base <ref>]"
+argument-hint: "<branch|PR-number|PR-URL> [--effort low|medium|high|xhigh|max] [--autofix] [--comments draft|confirm|post] [--base <ref>]"
 ---
 
 # Shared review procedure
 
 First read: the runtime bootstrap (`../../bootstrap.md`), the host session part.
 
-A first argument `walkthrough` selects the [walkthrough procedure](walkthrough.md)
-and is not forwarded: explain and discuss the remaining target first, then continue into
-review only when the user asks. A branch named `walkthrough` is given as `refs/heads/walkthrough`.
-
-This procedure is shared by review, dispatch and an authorized walkthrough handoff.
-The public command stays user-invoked: dispatch and the walkthrough read this file
+This procedure is shared by review and dispatch.
+The public command stays user-invoked: dispatch reads this file
 directly instead of calling the command through Skill, and reading it is not an
 alternative entry point after a tool refusal. The entry point loads the runtime bootstrap and selected adapter first.
 Review forwards the user's target and flags; dispatch supplies the verified workstream
-branch, selected ticket scope and accepted alignment. Walkthrough supplies the
-discussion, agreed review criteria and authorization to begin review.
+branch, selected ticket scope and accepted alignment.
 Record the initiating request, entry point and comment policy in the report. Only
 these entry points initiate this procedure; this is a workflow convention, not a native caller ACL.
 
@@ -89,8 +84,8 @@ Record fixed-target versus requested follow-up closure using
 Each review batch keeps its boundary; outstanding work selected by the user's
 broader mandate continues in later bounded batches or remains explicitly incomplete.
 
-Reuse any accepted [walkthrough](walkthrough.md) discussion and decisions;
-direct review starts assessment without a teaching or readiness checkpoint.
+Reuse the decisions and priorities the user settled when this change was explained in
+the conversation; review starts assessment without a teaching or readiness checkpoint.
 Complete the exhaustive review without per-finding approval rounds. If evidence
 challenges an agreement, explain the conflict and reopen the affected decision
 and coverage. Opening a design choice authorizes scrutiny, not a replacement

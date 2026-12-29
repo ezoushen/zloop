@@ -41,18 +41,18 @@ Each command's procedure lives in `skills/<name>/SKILL.md`.
 | `align` | Settle the goal and constraints, then a WHAT / WHY / HOW plan |
 | `refine` | Split the plan into tickets on the project's tracker or local Markdown |
 | `dispatch` | Implement the tickets, inline or in builder worktrees, then review; `--autofix` adds repairs and E2E, and `--effort`, `--dispatch-effort` and `--review-effort` set how thorough the verification and review are |
-| `review` | Review a branch or PR; `review walkthrough <target>` explains it first, and `--effort <level>` sets how thorough it is |
+| `review` | Review a branch or PR; `--effort <level>` sets how thorough it is |
 | `pr` | Open the PR once review and verification evidence is current |
 | `autopilot` | Settle the goal in one interview and confirm a run card with its stop condition (a small change skips both), then refine, dispatch, review and open the PR hands-off; `--assume` to skip both at any size, recording assumptions and delivering only a PR; `--effort` for both steps, `--dispatch-effort` and `--review-effort` per step; `--take-over` mid-session, `--pause` to take control and `--take-over` to hand it back, `--auto-merge` to merge too |
 | `remediate` | Find, prove and repair tautological tests, misleading comments or stale docs |
 | `setup` | Explain or change worker, routing and decision settings |
 | `refresh-executors` | Detect which models and executors this machine can run, then set up or refresh `executors.json` from that |
 | `brief` | Report progress; `brief map` shows which command fits |
-| `huh` | Back up to what lost you and re-pitch it plainly |
+| `huh` | Alias of `explain` for "you lost me": back up and re-pitch it plainly |
 | `diagnose` | Find the cause of a bug or failing check and return a reproducer |
 | `research` | Build a cited Research Pack before deciding direction |
 | `prototype` | Settle one design question with throwaway code and report the verdict |
-| `explain` | Explain code, a change or a design in layers |
+| `explain` | Explain code, a design, or a branch or PR and what is proven about it, in layers |
 | `system-design` | Choose a service architecture from workload and failure evidence, and define how to verify it |
 | `tdd` | Build or fix test-first, one business rule at a time |
 | `housekeeping` | Clean up task residue, update affected docs and preserve useful evidence |

@@ -274,10 +274,6 @@ _Avoid_: none
 One of the ordered levels a review assesses: direction (why, what, how), scope, then implementation; an unresolved decision pauses only the review that depends on it.
 _Avoid_: none
 
-**Walkthrough**:
-A read-only explanation of a change before a review, giving the user understanding and review criteria, not an exhaustive assessment.
-_Avoid_: none
-
 **Autofix**:
 The review setting that permits scoped local repairs of confirmed findings and applicable E2E, never publication.
 _Avoid_: none

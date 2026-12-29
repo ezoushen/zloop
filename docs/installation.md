@@ -143,7 +143,7 @@ restricting the link prevents optional add-on skills elsewhere in the repository
 loading. Re-point an extension symlink that does not target `hosts/pi/bootstrap.ts`.
 
 Run `/reload` in Pi, then `/zloop:dispatch <scope> --autofix` or
-`/zloop:review walkthrough <target>`. The extension supplies the bootstrap and Pi's
+`/zloop:explain <target>`. The extension supplies the bootstrap and Pi's
 session part before each turn, registers the `zloop_wake` tool, and registers
 `/zloop:<name>` for each command, completing its flags and modes and sending
 `/skill:<name> <args>`. With explicit

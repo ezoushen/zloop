@@ -29,7 +29,7 @@ HOLDS = {
     'skills/housekeeping/SKILL.md': ('## Remove disposable residue', '## Reduce a finished scratch folder'),
     'skills/pr/SKILL.md': ('## Repository approval path',),
     'skills/review/SKILL.md': ('# Shared review procedure',),
-    'skills/review/walkthrough.md': ('## Continue into review when requested',),
+    'skills/explain/SKILL.md': ('## Explain a branch or PR',),
     'skills/remediate/SKILL.md': ('## Arguments',),
     'skills/setup/SKILL.md': ('## Direct changes', 'No arguments means read-only inspection'),
     'skills/setup/tour.md': ('## Explain the actual setup', '## Discuss one useful topic at a time'),
@@ -64,13 +64,6 @@ class Flows(unittest.TestCase):
         self.assertFalse((ROOT / 'flows').exists())
         for name in SHARED:
             self.assertTrue((RUNTIME / name).is_dir(), name)
-
-    def test_review_reads_the_walkthrough_only_when_asked_for_one(self):
-        text = (SKILLS / 'review/SKILL.md').read_text()
-        declaration = re.search(r'^First read:.*?(?:\n\n|\Z)', text, re.M | re.S).group(0)
-        self.assertNotIn('walkthrough', declaration)
-        argument = ' '.join(text.split('\n## ', 1)[0].split())
-        self.assertIn('A first argument `walkthrough` selects the [walkthrough procedure](walkthrough.md)', argument)
 
     def test_each_procedure_is_in_its_new_home(self):
         for name, markers in HOLDS.items():

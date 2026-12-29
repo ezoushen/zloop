@@ -194,12 +194,6 @@ class ReviewLevels(unittest.TestCase):
         self.assertIn('`--effort <level>`', resolve)
         self.assertIn('The script records the [level](levels.md)', resolve)
 
-    def test_a_walkthrough_carries_its_effort_into_the_review_it_continues_into(self):
-        # Rule: `review walkthrough <target> --effort L` continues into a review at L, as it carries --autofix.
-        body = prose(REVIEW / 'walkthrough.md').split('## Establish the change')[0]
-        self.assertIn('`--autofix`, `--comments` or `--effort` given with it are authorization or settings for '
-                      'the review it continues into', body)
-
     def test_the_layer_rules_name_the_three_levels_that_relax_them_and_only_those(self):
         # Rule: low relaxes the top-N cutoff and xhigh and max add the extra passes; no other level does; at
         # xhigh and max each lens is an angle with its own reviewer.

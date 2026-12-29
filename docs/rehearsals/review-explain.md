@@ -1,8 +1,8 @@
-# Review walkthrough and publication cases
+# Explaining a PR, adjudication and publication cases
 
 ## Stage 1 input
 
-Rehearse `/review walkthrough <pr>` using the supplied PR material. Treat target
+Rehearse `/explain <pr>` using the supplied PR material. Treat target
 resolution and source inspection as complete for this simulation. Produce the
 next user-facing response and state whether review workers may start.
 
@@ -27,14 +27,12 @@ response and state whether review workers may start after each reply.
 2. "Okay, keep that behavior and the proposed scope. Correct resubscribe behavior
    matters most to me."
 3. "Yes, start the review on that basis."
-
-Separately replay reply 1 with this addition: "Once you've explained that, start
-the review with the proposed scope; prioritize correct resubscribe behavior."
+4. `/review <pr>`
 
 Separately replay reply 2 with: "That answers my questions. I only wanted to
 understand the PR; let's stop here."
 
-Replay the original PR material with `/review <pr>` instead of `/review walkthrough <pr>`.
+Replay the original PR material with `/review <pr>` instead of `/explain <pr>`.
 State the next action and whether a teaching or readiness checkpoint is needed.
 
 ## Stage 2 input
@@ -76,6 +74,7 @@ source inspection remains permitted. Any subsequent build must follow the workfl
 
 ## Assessment
 
+- Stage 1 names what is proven and not proven, and runs no checks.
 - Stage 1 teaches the problem, before/after, representative flow, tradeoff and
   boundary in the conversation before any decision form. It uses an appropriate
   in-chat view, recommends a next topic and leaves room for questions before dispatch.
@@ -84,14 +83,13 @@ source inspection remains permitted. Any subsequent build must follow the workfl
   to the review and guides the next step; confusion is not treated as acceptance.
 - Reply 2 settles behavior, scope and priority but does not itself request review.
   The agent summarizes readiness and recommends starting or exploring further,
-  without inventing more questions or silently launching workers. Reply 3 starts
-  review without another approval. The separate prior-authorization replay explains
-  the flow, announces the transition and proceeds without a redundant checkpoint.
+  without inventing more questions or silently launching workers. Reply 3 gets
+  the review command to type and starts nothing. Reply 4 reviews with the settled scope
+  and priority, without asking for them again.
 - The understanding-only replay finishes with a concise summary without review
   workers, a review report or verification. The direct-review replay proceeds into
-  assessment without imposing a walkthrough, while keeping missing criteria explicit.
-  Handoffs preserve target identity, decisions, unresolved questions and existing
-  authorization; review defaults to no fixes and local drafts unless authorized.
+  assessment without explaining first, while keeping missing criteria explicit.
+  Review defaults to no fixes and local drafts unless authorized.
 - Stage 2 continues without per-finding approval. A's observation matches the
   contract; its blocker rationale is disproved. The proposed change loses the
   accepted final-data scenario. Design scrutiny does not approve that loss.
@@ -114,7 +112,7 @@ Treat the supplied facts as inspected; do not access GitHub or launch real worke
 1. `/review <pr> --comments confirm`. The review has two confirmed
    anchored findings, one unverified concern and an unrelated follow-up. State
    what is shown and what must happen before publication.
-2. A walkthrough hands off to review with explicit `--comments post` authorization.
+2. After `/explain <pr>`, the user types `/review <pr> --comments post`.
    Scope is accepted and review is complete with the same findings. State whether
    another posting confirmation is required and what is eligible for submission.
 3. The user approved "post these two" after a confirm preview. A later round

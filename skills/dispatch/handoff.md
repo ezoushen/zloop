@@ -23,9 +23,9 @@ one target at a time. Pass the selected ticket scope, accepted alignment/ledger,
 priority sources, project instructions, `--workstream <slug>` and the review effort level
 — `--review-effort`, else `--effort`, else the review's default `high`; the procedure
 records it in `review_level:` ([levels](../review/levels.md)). Include `--autofix` only
-when repairs are authorized. With `--autofix`, also pass the dispatch's verification level: it widens the E2E stage. If the user explicitly requested a walkthrough before
-review, follow [walkthrough](../review/walkthrough.md) first and honor its transition
-policy. With no integrated changes, report that there is no review target.
+when repairs are authorized. With `--autofix`, also pass the dispatch's verification level: it widens the E2E stage. If the user explicitly asked to have the change explained before
+review, [explain](../explain/SKILL.md#explain-a-branch-or-pr) it first, then start the review
+when they say so or already did. With no integrated changes, report that there is no review target.
 
 Review the integrated result even if other selected tickets are blocked; record
 missing implementation against the selected criteria and keep delivery blocked.
