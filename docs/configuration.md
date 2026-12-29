@@ -100,7 +100,7 @@ For a local Jev/OpenJev service, configure its endpoint and model ID under
 [decision-model router](../runtime/routing/decision-model.md) selects a permitted
 model/effort pair and falls back to host judgment if unavailable or undecided. The
 [shared decision loop](../runtime/decisions/phases.md) uses the same backend for
-recovery and other explicitly enabled phase checkpoints; enable only the families
+recovery and skill selection; enable only the families
 you want. The [decision journal](../runtime/decisions/journal.md) retains prompts,
 responses, actions, worker settings and outcomes. `/zloop:setup calibrate`
 runs a labeled calibration, `retro <journal>` an offline retrospective and

@@ -101,12 +101,6 @@ Check the brief, and any design ruling it adopts, against the user's recorded
 principles quoted in the Mandate section; a ruling that judges only API coherence has
 not checked them. Report each deviation as a material fork.
 
-Before selecting an approach or the next investigation, run the configured
-[`alignment` checkpoint](../../runtime/decisions/checkpoint-command.md)
-with concrete alternatives and evidence. Preserve accepted choices; record an
-evidenced skip when the approach is already settled. Check this phase record
-before declaring alignment ready.
-
 Show the brief, consequential assumptions and any material unresolved questions.
 Once those are settled, continue within existing authorization. With `--interactive`,
 wait for the requested check before dependent work, without repeated approval for

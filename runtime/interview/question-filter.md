@@ -12,12 +12,6 @@ For each unresolved choice:
    [reserved decision](../ask/reserved.md). State the consequence and your
    recommendation. Missing context matters only when it changes such a decision.
 
-After filtering the questions above, run the configured
-[`mandate` checkpoint](../decisions/checkpoint-command.md)
-before choosing among permitted investigate/decide/ask actions. Record an evidenced
-skip when the next step is settled or reserved to the user; user-reserved choices
-remain human. Check this phase record before leaving mandate.
-
 Reuse accepted priorities and ask for the highest unresolved goal, principle or
 constraint that settles related forks together. Ask what may change before asking
 how to implement it. Defer questions whose answer depends on that unresolved

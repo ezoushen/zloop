@@ -39,9 +39,6 @@ operation stops with its input kept (see [Explicit phase composition](#explicit-
    ([format](../../runtime/board/project-loop.md#standing-measurements)): each baseline run at that base,
    each entry's tool and fixtures listed in `paths`.
 2. **Slice** by the [slicing rules](../../runtime/board/slicing.md), keeping existing issue identities.
-   Before adopting the cut, run the [`refinement` checkpoint](../../runtime/decisions/checkpoint-command.md) with the viable
-   cuts and their evidence, or an evidenced skip when the cuts are settled, and check its record before
-   calling the breakdown ready.
 3. **Draw the edges.** Remote: native blocking links. Local: `blocked_by` IDs. An unresolved
    external prerequisite stays blocked, recorded by the board's conventions. An edge the brief settles is a
    fact; one it does not is a ledger row with its hinge, appended to `.scratch/<slug>/ledger.md`.

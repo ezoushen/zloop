@@ -122,8 +122,7 @@ details in reports and inline only the essentials.
 4. Check the title (Title).
 5. Lint, then publish with `gh pr edit <n> --body-file .scratch/<slug>/pr.md`, then
    verify the live body equals the file (`--published` below).
-6. A push or an edit is a delivery boundary. Run the `delivery` checkpoint, or
-   record an evidenced skip, and [watch the required checks](#watch-the-required-checks).
+6. After each push or edit, [watch the required checks](#watch-the-required-checks).
 
 ## Self-check before every publish
 

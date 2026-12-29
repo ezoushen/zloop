@@ -565,13 +565,8 @@
           "uniqueItems": true,
           "items": {
             "enum": [
-              "mandate",
-              "alignment",
-              "refinement",
               "worker-selection",
-              "review-triage",
               "recovery",
-              "delivery",
               "skill-selection",
               "failure-cause",
               "wake-triage",

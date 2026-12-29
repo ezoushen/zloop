@@ -79,7 +79,6 @@ class Slicing(unittest.TestCase):
                 'or `user`), and a check that cannot pass while the criterion is broken and that normal variation '
                 'cannot swamp.',
                 "An edge the parent's brief does not settle is a ledger row with a hinge.",
-                'Run the configured [`refinement` checkpoint](../../runtime/decisions/checkpoint-command.md) on the cut.',
                 'A child is ready when a builder with an empty context can build it from these, the parent\'s brief and '
                 'the project instructions.',
                 '](../../runtime/board/board.md#local-markdown-board)', '`--new`', '`--blocked-by`',

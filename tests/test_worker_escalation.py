@@ -26,23 +26,17 @@ class Escalation(WorkerLifecycleCase):
         gate = self.cli('gate', '--attempt', 'ticket-1/1', '--stage', 'work', code=1)
         self.assertIn('approved criteria integrity', gate['missing'])
 
-    def test_within_agreement_uncertainty_preserves_phase_opt_in(self):
-        for i, enabled in enumerate(([], ['alignment'])):
-            execution = json.loads(self.execution.read_text())
-            execution['decision_policy'] = {'enabled': enabled}
-            self.execution.write_text(json.dumps(execution))
-            attempt = f'ticket-{i}/1'
-            self.register(attempt, f'ticket-{i}', f'native-{i}', f'pane-{i}')
-            self.ready(attempt)
-            result = self.escalate('within-agreement', attempt)
-            self.assertEqual(result['consultation_enabled'], bool(enabled))
-            self.cli('gate', '--attempt', attempt, '--stage', 'work', code=1)
-            source = self.root / 'host-investigation.md'
-            source.write_text('Host checked a compatible implementation; decision backend is advisory.\n')
-            self.record('ruling', attempt, authority='host', decision='Use compatible implementation',
-                criteria=str(self.root / 'criteria.md'), ruling_source=str(source),
-                source_kind='host-investigation', evidence=['checked investigation and accepted criteria'])
-            self.assertTrue(self.cli('gate', '--attempt', attempt, '--stage', 'work')['complete'])
+    def test_the_host_rules_on_within_agreement_uncertainty_from_its_own_investigation(self):
+        self.register()
+        self.ready()
+        self.escalate('within-agreement')
+        self.cli('gate', '--attempt', 'ticket-1/1', '--stage', 'work', code=1)
+        source = self.root / 'host-investigation.md'
+        source.write_text('Host checked a compatible implementation.\n')
+        self.record('ruling', authority='host', decision='Use compatible implementation',
+                    criteria=str(self.root / 'criteria.md'), ruling_source=str(source),
+                    source_kind='host-investigation', evidence=['checked investigation and accepted criteria'])
+        self.assertTrue(self.cli('gate', '--attempt', 'ticket-1/1', '--stage', 'work')['complete'])
 
     def test_possible_breach_upgrades_uncertainty_and_delivers_early(self):
         self.register()

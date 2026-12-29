@@ -3,7 +3,7 @@
   "title": "zloop bounded decision request",
   "type": "object",
   "properties": {
-    "family": {"enum": ["mandate", "alignment", "refinement", "worker-selection", "review-triage", "recovery", "delivery", "skill-selection", "failure-cause", "wake-triage", "test-shape"]},
+    "family": {"enum": ["worker-selection", "recovery", "skill-selection", "failure-cause", "wake-triage", "test-shape"]},
     "state": {"type": "string", "pattern": "\\S", "maxLength": 16000},
     "instruction": {"type": "string", "pattern": "\\S", "maxLength": 16000},
     "images": {

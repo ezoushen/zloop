@@ -29,11 +29,11 @@ class DecisionImages(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.image = self.root / 'actual.png'
         Image.new('RGB', (12, 8), 'red').save(self.image)
-        self.request = {'family': 'review-triage', 'state': 'After resize at revision abc; expected red.',
+        self.request = {'family': 'recovery', 'state': 'After resize at revision abc; expected red.',
                         'instruction': 'Choose the next investigation.',
-                        'options': {'investigate': 'Investigate the mismatch.', 'capture': 'Verify the capture.'},
+                        'options': {'replan': 'Investigate the mismatch.', 'supply-context': 'Verify the capture.'},
                         'images': [{'path': str(self.image), 'label': 'Actual after resize'}]}
-        self.policy = {'enabled': ['review-triage'], 'backend': {
+        self.policy = {'enabled': ['recovery'], 'backend': {
             'protocol': 'systemone', 'endpoint': 'http://localhost:1241/v1/systemone', 'model': 'test-model'}}
         self.path = self.root / 'decisions.jsonl'
         self.trace = journal.trace_config(self.path, self.root, 'triage/abc', 'session-1')
@@ -43,15 +43,15 @@ class DecisionImages(unittest.TestCase):
         self.calls.append(copy.deepcopy(payload))
         qid, question = next(iter(payload['questions'].items()))
         return {'model': backend['model'], 'answers': {qid: {
-            'type': 'choice', 'choice': 'investigate',
-            'probabilities': {key: float(key == 'investigate') for key in question['criteria']}}}}
+            'type': 'choice', 'choice': 'replan',
+            'probabilities': {key: float(key == 'replan') for key in question['criteria']}}}}
 
     def checkpoint(self):
-        return decisions.checkpoint(self.policy, 'review-triage', self.request,
+        return decisions.checkpoint(self.policy, 'recovery', self.request,
                                     trace=self.trace, transport=self.transport)
 
     def cases(self, result):
-        return [{'decision_id': result['decision_id'], 'expected': ['investigate'],
+        return [{'decision_id': result['decision_id'], 'expected': ['replan'],
                  'evidence': 'Independent assessment at abc', 'instruction': 'Which investigation fits?'}]
 
     def test_schema_and_validator_accept_ordered_image_references(self):
@@ -210,7 +210,7 @@ class DecisionImages(unittest.TestCase):
         second = self.checkpoint()
         suite_path = self.root / 'suite.json'
         suite_path.write_text(json.dumps({'kind': 'adjudicated', 'cases': [
-            {'id': str(i), 'request': self.request, 'expected': ['investigate'], 'evidence': 'Human assessment.'}
+            {'id': str(i), 'request': self.request, 'expected': ['replan'], 'evidence': 'Human assessment.'}
             for i in range(2)]}))
         self.policy['calibration'] = {'suite': str(suite_path), 'baseline': str(self.root / 'baseline.json')}
         with patch('decision_images.MAX_EVALUATION_BYTES', len(self.calls[0]['images'][0])):
@@ -234,7 +234,7 @@ class DecisionImages(unittest.TestCase):
             result = self.checkpoint()
         self.assertEqual(result['status'], 'recommended')
         expected = {'model': 'test-model', 'state': self.request['state'], 'questions': {
-            'review-triage': {'type': 'choice', 'instructions': self.request['instruction'],
+            'recovery': {'type': 'choice', 'instructions': self.request['instruction'],
                              'criteria': dict(self.request['options'], abstain='Evidence is insufficient to recommend a listed option.')}}}
         self.assertEqual(self.calls, [expected])
         self.assertEqual(journal.read(self.path)[0]['payload'], expected)
@@ -268,7 +268,7 @@ class DecisionImages(unittest.TestCase):
     def test_visual_calibration_preflights_all_cases_and_hashes_image_contents(self):
         suite_path = self.root / 'suite.json'
         missing = dict(self.request, images=[{'path': str(self.root / 'missing.png'), 'label': 'Missing'}])
-        cases = [{'id': 'first', 'request': self.request, 'expected': ['investigate'], 'evidence': 'Human assessment.'},
+        cases = [{'id': 'first', 'request': self.request, 'expected': ['replan'], 'evidence': 'Human assessment.'},
                  {'id': 'missing', 'request': missing, 'expected': ['abstain'], 'evidence': 'Capture absent.'}]
         suite_path.write_text(json.dumps({'kind': 'adjudicated', 'cases': cases}))
         baseline_path = self.root / 'baseline.json'

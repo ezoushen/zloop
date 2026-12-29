@@ -11,8 +11,7 @@ import uuid
 
 import decision_images
 
-FAMILIES = ('mandate', 'alignment', 'refinement', 'worker-selection', 'review-triage', 'recovery', 'delivery',
-            'skill-selection', 'failure-cause', 'wake-triage', 'test-shape')
+FAMILIES = ('worker-selection', 'recovery', 'skill-selection', 'failure-cause', 'wake-triage', 'test-shape')
 EVENTS = {'decision', 'action', 'execution', 'outcome', 'assessment', 'checkpoint'}
 CATEGORIES = {'context', 'prompt', 'options', 'model', 'host', 'execution', 'none', 'unknown'}
 # Who established an assessment label: a rerun/later observed state, an independent reviewer, or the host.
