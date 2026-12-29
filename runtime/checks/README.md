@@ -9,3 +9,4 @@ Required checks, from planning through retained evidence.
 | [run.md](run.md) | when running a check: the bounded runner and failure-path proof |
 | [test-claims.md](test-claims.md) | recording or checking test-first receipts for a managed ticket |
 | [evidence.md](evidence.md) | retaining a check's evidence |
+| [feature-contracts.md](feature-contracts.md) | recording a scenario that is verified repeatedly |

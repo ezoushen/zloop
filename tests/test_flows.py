@@ -91,8 +91,11 @@ class Flows(unittest.TestCase):
             for target in targets(path):
                 self.assertNotEqual(target.parts[:2], ('skills', 'review'), path)
 
-    def test_the_pipeline_map_links_every_command_and_every_shared_flow(self):
-        linked = {target.parts[:2] for target in targets(SKILLS / 'brief/pipeline.md') if target.parts[0] in ('runtime', 'skills')}
+    def test_the_pipeline_map_reaches_every_command_and_every_shared_flow(self):
+        # The map holds the loop; the method index, which it links, holds the choice of a method by outcome.
+        self.assertIn(Path('skills/do/methods.md'), list(targets(SKILLS / 'brief/pipeline.md')))
+        linked = {target.parts[:2] for doc in ('brief/pipeline.md', 'do/methods.md')
+                  for target in targets(SKILLS / doc) if target.parts[0] in ('runtime', 'skills')}
         expected = {('runtime', name) for name in SHARED}
         expected |= {('skills', command) for command in COMMANDS if command != 'brief'}
         expected |= {('skills', skill) for skill in ('diagnose', 'research', 'prototype', 'explain', 'system-design', 'tdd')}

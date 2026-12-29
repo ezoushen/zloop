@@ -5,12 +5,9 @@ Contents:
 - [The outer loop](#the-outer-loop)
 - [Failure modes and where the loop catches them](#failure-modes-and-where-the-loop-catches-them)
 - [Re-entry](#re-entry)
-- [Flows](#flows)
-- [Our methods underneath](#our-methods-underneath)
+- [Outside the loop](#outside-the-loop)
 - [Left to the human](#left-to-the-human)
 - [Delivery composition](#delivery-composition)
-
-[Do](../do/SKILL.md) picks methods for a goal.
 
 The loop runs align, refine, dispatch, review and pr. [`/zloop:autopilot`](../autopilot/SKILL.md)
 runs it hands-off after alignment and run-card confirmation. Workstream artefacts live in
@@ -21,11 +18,11 @@ can veto. Each row records the number, decision, hinge and rejected alternatives
 
 | Phase | Command | Owns | Writes | Hands on |
 |---|---|---|---|---|
-| Mandate and alignment | `/zloop:align` | the question filter; the mandate's tree (goal, principles, constraints, context); the ledger row shape; WHAT / WHY / HOW, depth proportional to risk; reuse accepted decisions and ask only material forks | `ledger.md` (first rows), settled terms in `GLOSSARY.md`, standing principles in ADRs/memory, `alignment.md` | slug, ledger, the brief |
-| Refinement | `/zloop:refine` | ticket slicing by the board's [slicing rules](../../runtime/board/slicing.md) from the brief or a plan agreed in chat, edges, sizing and their rejected alternatives | configured tracker issues, or local Markdown tickets | dispatch-ready tickets |
-| Execution | `/zloop:dispatch` | scheduling on `blocked_by`, capacity and area locks; how each ticket runs (inline or a builder worktree) and integration; builder evidence and merge-conflict jobs; handoff to shared review | `reports/*.md`, `feat/<slug>` (or `main` when the user says so) | implementation status and review report |
-| Review | `/zloop:review` | direction → blast radius → implementation, complete layer batches, scoped invalidation, reproduction, optional autofix with applicable E2E, local comment drafts and follow-ups | review and verification report | reviewed commit, gate outcomes and unresolved findings |
-| Delivery | `/zloop:pr` (optional) | the description assembled from the artefacts above | `pr.md`, the PR | a URL |
+| Mandate and alignment | [`/zloop:align`](../align/SKILL.md) | the question filter; the mandate's tree (goal, principles, constraints, context); the ledger row shape; WHAT / WHY / HOW, depth proportional to risk; reuse accepted decisions and ask only material forks | `ledger.md` (first rows), settled terms in `GLOSSARY.md`, standing principles in ADRs/memory, `alignment.md` | slug, ledger, the brief |
+| Refinement | [`/zloop:refine`](../refine/SKILL.md) | ticket slicing by the board's [slicing rules](../../runtime/board/slicing.md) from the brief or a plan agreed in chat, edges, sizing and their rejected alternatives | configured tracker issues, or local Markdown tickets | dispatch-ready tickets |
+| Execution | [`/zloop:dispatch`](../dispatch/SKILL.md) | scheduling on `blocked_by`, capacity and area locks; how each ticket runs (inline or a builder worktree) and integration; builder evidence and merge-conflict jobs; handoff to shared review | `reports/*.md`, `feat/<slug>` (or `main` when the user says so) | implementation status and review report |
+| Review | [`/zloop:review`](../review/SKILL.md) | direction → blast radius → implementation, complete layer batches, scoped invalidation, reproduction, optional autofix with applicable E2E, local comment drafts and follow-ups | review and verification report | reviewed commit, gate outcomes and unresolved findings |
+| Delivery | [`/zloop:pr`](../pr/SKILL.md) (optional) | the description assembled from the artefacts above | `pr.md`, the PR | a URL |
 
 ## Guides and configuration
 
@@ -96,44 +93,12 @@ human-authorized merge by the orchestrator.
 - A veto or a steering answer is recorded where `/zloop:align` settles the mandate, so the
   same question is decided, not asked, next time.
 
-## Flows
+## Outside the loop
 
-Each command's procedure is its `SKILL.md`, with its other docs and jobs in the same
-folder; commands read the shared interview and board procedures and the other rules in `runtime/`.
-
-- [Align](../align/SKILL.md): the mandate, then the WHAT / WHY / HOW brief, and the prototype job.
-- [Refine](../refine/SKILL.md): ticket slicing and the ticket template.
-- [Dispatch](../dispatch/SKILL.md) covers scheduling, the [iteration](../dispatch/iteration.md) and its [worker jobs](../dispatch/jobs/), and the [review handoff](../dispatch/handoff.md).
-- [Review](../review/SKILL.md): the shared review procedure and its jobs.
-- [PR](../pr/SKILL.md): the description and publication.
-- [Remediate](../remediate/SKILL.md): the audit procedure and job.
-- [Setup](../setup/SKILL.md): the configuration procedure and its tour.
-- [Brief](SKILL.md): progress briefings and this map.
-- [Housekeeping](../housekeeping/SKILL.md): residue and documentation currency, run directly or by dispatch and PR.
-- [Interview](../../runtime/interview/question-filter.md): authority, [grilling](../../runtime/interview/grilling.md), the question filter and the ledger record, shared by the commands that ask questions.
-- [Board](../../runtime/board/board.md): tracker conventions, scope, ticket slicing and the project loop.
-- [Diagnose](../diagnose/SKILL.md): find a defect’s cause and reproduce it.
-- [Research](../research/SKILL.md): [Check the pack](../../runtime/interview/research.md) read-only.
-- [Prototype](../prototype/SKILL.md): a verdict from throwaway code, for the user and align's prototype job.
-- [System design](../system-design/SKILL.md) compares service architectures and supplies a workload or failure case for verification.
-- [TDD](../tdd/SKILL.md): test-first work with the user in place of a ticket.
-- [Explain](../explain/SKILL.md): telling in layers and the views, shared by briefings, the setup tour and `/zloop:huh`, its alias and a sibling command this map names without a link.
-- [Ask with context](../../runtime/ask/ask.md): the context and the re-pitch every question to the user carries.
-
-## Our methods underneath
-
-Every method the phases use ships in this plugin: test-first work from the
-[TDD standard](../../standards/tdd.md), which the [tdd](../tdd/SKILL.md) skill works with the user, module design from the
-[design standard](../../standards/design.md), ticket slicing from
-[slicing](../../runtime/board/slicing.md), missing facts from
-[research](../research/SKILL.md), defects from
-[diagnosis](../diagnose/SKILL.md), and a question paper cannot settle
-from a [prototype](../prototype/SKILL.md). The review command supplies
-scope, priority and allowed mutation context and its own
-[Standards/Spec method](../review/method.md). Simplicity is part of that review.
-For PR descriptions, the [PR guide](../../standards/pr.md) owns structure,
-evidence, refresh and self-check. The PR phase (`/zloop:pr`) owns the description
-and publication.
+The [method index](../do/methods.md) chooses a method by outcome; [do](../do/SKILL.md) applies
+it to a goal in plain language. [Remediate](../remediate/SKILL.md) finds, proves and repairs weak
+tests, misleading comments and stale docs. Each command's procedure is its `SKILL.md`, with its
+other docs and jobs in the same folder.
 
 ## Left to the human
 

@@ -90,15 +90,12 @@ class Standalone(unittest.TestCase):
         self.assertIn("Honor each skill's invocation policy in the host's catalog: never read a skill's body to get "
                       "around an invocation that is denied or reserved for the user.", prose('runtime/workers/skills.md'))
 
-    def test_the_pipeline_map_names_our_methods_underneath(self):
-        text = (ROOT / 'skills/brief/pipeline.md').read_text()
-        section = re.search(r'^## Our methods underneath\n(.+?)^## ', text, re.M | re.S).group(1)
+    def test_the_method_index_names_our_own_methods(self):
+        text = (ROOT / 'skills/do/methods.md').read_text()
         for link in ('../../standards/tdd.md', '../../standards/design.md', '../../runtime/board/slicing.md',
-                     '../research/SKILL.md', '../diagnose/SKILL.md',
-                     '../prototype/SKILL.md', '../review/method.md'):
+                     '../research/SKILL.md', '../diagnose/SKILL.md', '../prototype/SKILL.md'):
             with self.subTest(link=link):
-                self.assertIn(f']({link})', section)
-        self.assertIn('- [Our methods underneath](#our-methods-underneath)', text)
+                self.assertIn(f']({link})', text)
 
 
 if __name__ == '__main__':

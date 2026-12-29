@@ -10,7 +10,7 @@ outcome. If nothing fits, use engineering judgment and the project's conventions
 | Write or audit comments and API docs | [Code comments](../../standards/code-comments.md) and [misleading comments](../../standards/kinds/misleading-comments.md) |
 | Challenge a proposal or grill a plan | [Grilling](../../runtime/interview/grilling.md) and [question filter](../../runtime/interview/question-filter.md) |
 | Clarify terminology or record a decision | [Glossary](../../runtime/domain/glossary.md) or [ADR](../../runtime/domain/adr.md) |
-| Break work into tickets and define acceptance | [Slicing](../../runtime/board/slicing.md) and [verification](../../runtime/board/verification.md) |
+| Break work into tickets and define acceptance | [Slicing](../../runtime/board/slicing.md) and [feature contracts](../../runtime/checks/feature-contracts.md) |
 | Design a module or compare service architectures | [Module design](../../standards/design.md) or [system design](../system-design/SKILL.md) |
 | Investigate a failure, find external evidence or test an idea | [Diagnose](../diagnose/SKILL.md), [research](../research/SKILL.md) or [prototype](../prototype/SKILL.md) |
 | Change behavior test-first or assess test quality | [TDD](../tdd/SKILL.md), [test-first standard](../../standards/tdd.md) and [tautological tests](../../standards/kinds/tautological-tests.md) |

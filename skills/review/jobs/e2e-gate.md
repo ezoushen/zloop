@@ -29,29 +29,17 @@ without new evidence need host recovery, not another full measurement batch.
 
 Before executing or accepting checks, apply [plan and accept checks](../../../runtime/checks/accept.md)
 to the supplied evidence. Record each reuse/execute decision and its reason in the
-existing report. Reconcile a blanket freshness instruction with the actual project
-requirements; a phase change alone does not justify rerunning every gate.
-Execute applicable project gates using existing boot/wait/teardown scripts. Respect
-documented scope exclusions and operator-only boundaries; an unavailable required
-check remains incomplete. Follow check [planning](../../../runtime/checks/plan.md) and [execution](../../../runtime/checks/run.md) for local
-resource coordination, remote runner discovery, snapshot identity and execution
-proof. Verify transported scripts/artifacts; missing-input pipelines and zero tests
-cannot pass. Use required-output checks when the runner supplies authoritative markers.
-Cached build outputs alone do not prove an E2E check executed.
-Reuse valid check evidence; otherwise execute the missing check, without forcing
-a rebuild of unchanged inputs merely to avoid a cache hit.
+existing report. Execute the applicable project gates using existing boot/wait/teardown
+scripts. Follow check [planning](../../../runtime/checks/plan.md) and [execution](../../../runtime/checks/run.md) for local
+resource coordination, remote runner discovery, snapshot identity and execution proof.
 
 For each check, return expected versus observed activity, invalid-run conditions,
 and what the evidence proves. For run_check logs the orchestrator hands you, read the command and its output
 and confirm what they prove without running them again. Report an uncovered required outcome to the
 orchestrator rather than passing the check or silently widening scope.
 For live operations, identify each verified target, execution user, relevant
-configuration and deployed script/artifact revision or checksum. Read back the
-intended post-state; successful exit, flag availability and service health prove
-different things. Bind remote checks to their exact run ID and revision, not the
+configuration and deployed script/artifact revision or checksum. Bind remote checks to their exact run ID and revision, not the
 latest run by name. An old deployed artifact cannot verify an unreleased change.
-For optimization, compare the same metric under comparable workload conditions;
-record noise and limitations before claiming benefit or increased capacity.
 
 ## Return
 
