@@ -96,6 +96,16 @@ class RelayedMessage(fixtures.ExternalAuthorization):
         self.assertEqual((entry['status'], entry['message']['messageId'], entry['message']['text']),
                          ('consumed', 'm1', GRANT))
 
+    def test_the_approval_card_for_a_confirmation_names_what_its_grant_grants(self):
+        # Rule: the owner's approval card names the actions, scope and expiry the confirmation pre-authorizes.
+        self.local_card()
+        grant = {'grant': 'take-over, local-delivery', 'grant-scope': 'local', 'grant-until': '2999-01-01T00:00:00Z'}
+        self.card.write_text(self.card.read_text() + ''.join(f'{key}: {value}\n' for key, value in grant.items()))
+        self.ask(autopilot_card, 'confirm', self.card, '--authorize')
+        entry = next(iter(self.requests().values()))
+        self.assertEqual(entry['fields']['target'], {'grant': 'take-over, local-delivery', 'grant_scope': 'local',
+                                                     'grant_until': '2999-01-01T00:00:00Z'})
+
     def test_a_message_the_owner_did_not_send_is_refused(self):
         self.local_card()
         confirm = (autopilot_card, 'confirm', self.card)

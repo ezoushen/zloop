@@ -19,6 +19,10 @@ A decision is reserved when the mandate reserves it, or when it is one of two ki
   leaves ungranted). An assumable decision with no option that keeps what exists is
   grant-only.
 
+The owner's one confirmation of a run card can grant ahead what its `grant:` lists, among confirming the
+unchanged card again, taking the run over, local delivery and one merge, within the grant's scope until its expiry.
+Outside the grant each is asked as it would be without one. Deploy and publish are never granted ahead: each is asked at the exact head.
+
 Research can replace a question; it cannot create authority:
 
 | | In an interview or an ordinary command | In a hands-off run |

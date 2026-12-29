@@ -17,8 +17,8 @@ transition and delivery evidence intact.
 Inspect managed state with `run_control.py status <card>`. Before launch and after
 completion or resume, follow [dispatch inspection](dispatch.md). Both inspections
 use the control record when its Markdown projection is missing or matches the exact
-view left by an interrupted publication. Inspection is read-only. Retrying the
-control command republishes the Markdown and finishes the original decision.
+view left by an interrupted publication. Inspection is read-only; a retried
+control command republishes the Markdown and finishes the decision.
 
 The control record owns the run's grants and phase. For other mismatches, inspect
 the saved record and the observed edits before reconciliation. Keep the control
@@ -56,24 +56,24 @@ filesystem access still prevents that record being a cryptographic authority.
 
 ## Verify human intent
 
-What the user types here is proven one of two ways; a message of theirs that a relay brings has its own proof, **Relayed** below.
+What the user types here is proven one of two ways; a relayed message of theirs has its own, **Relayed** below.
 `autopilot_card.py intent-probe [--native <record> --runtime <host>]` prints which this session has and
 the form of a confirmation's ask, or why it has none (exit 1). Ask once, in that form: a question tool's answer
-passes neither.
+never passes.
 
 **Where the session holds T3's credential,** a legacy take-over is the `autopilot --take-over` the user typed
 in the T3 app to start the current turn, after the card last changed: run the take-over in that turn and ask
-nothing more. On a refusal, show its reason and wait for them to type the command again.
+nothing more. On a refusal, show its reason and wait for them to type it again.
 For a full-card confirmation, run the gate with the intended card. When it returns a scoped request, show the
 card and any proposed provider sessions to the user. Ask them to
 send the exact text from the gate, including the `zloop-intent:` line, in the
-bound T3 conversation. Retry the same gate in the turn that handles their reply
-and continue after the retry succeeds. A refusal that prints no text to send names why the session
+bound T3 conversation. Retry the same gate on their reply
+and continue once it succeeds. A refusal that prints no text to send names why the session
 cannot read its conversation; no message passes until that is fixed.
 
 The gate verifies the loopback listener against the runtime record in the OS
-account's protected T3 directory and reads with the inherited MCP credential.
-It follows the T3 messages view across pages for the same active run. The confirmation gate requires
+account's protected T3 directory, reads with the inherited MCP credential and follows the same run's messages
+across pages. The confirmation gate requires
 one fresh user item from the web or mobile app and binds its text to the card,
 thread, action and revision. Copied transcripts and CLI projections
 lack this authority. An unavailable binding, transport or complete read reports
@@ -115,18 +115,18 @@ Confirm a fresh run card in T3 before a legacy or managed take-over from a sessi
 
 For legacy take-over, run `python3 "<plugin_root>/scripts/autopilot_card.py"
 take-over <card> [--effort <level>] [--dispatch-effort <level>]
-[--review-effort <level>]`. It keeps the card's levels unless a level flag is
+[--review-effort <level>]`; inside the card's grant it needs no proof. It keeps the card's levels unless a level flag is
 given. It moves the terminal state to `history:`, clears `terminal:` and its
 previous merge authorization, and retains the phase. It rewrites `session:` to the host sessions exported
-here and the T3 thread, and refuses a shell that exports no host session unless external
-authorization (`--authorize`) authorizes it;
-run it even when the card is
-active and its goal is unchanged, so the card names the host session that runs it.
+here and the T3 thread, and refuses a shell that exports no host session unless `--authorize` authorizes it;
+run it even on an active card with an unchanged goal, so the card names the host session that runs it.
 
 ## Take over a managed run
 
-The authority is the command the user typed, `autopilot --take-over` with `--auto-merge` for a merge grant, or their
-relayed message ([Verify human intent](#verify-human-intent)): `--message <file>` in place of `--runtime` and `--native`.
+The authority is the card's grant while it holds, the user's typed command,
+`autopilot --take-over` with `--auto-merge` for a merge, or their relayed message
+([Verify human intent](#verify-human-intent)): `--message <file>` replacing `--runtime` and `--native`. Inside it,
+`resume --grant` needs no command (not after a user pause or unrecorded merge), `merge` no recorded grant.
 
 ```sh
 python3 <plugin_root>/scripts/run_control.py resume <card> \
@@ -141,27 +141,26 @@ Where the session holds T3's credential, the script also requires that a person 
 the current turn of the bound T3 conversation from the T3 app with that command. Elsewhere
 the native record is the proof; the message an agent launched a T3 thread with does not count there, and it
 grants no merge on a card a relay confirmed.
-A session the card does not bind cannot take the run over: the user types the command in one it binds.
+A session the card does not bind cannot take the run over; the user types it in one it binds.
 
 `--auto-merge` typed with the command is the merge grant, for this run's own workstream
 branch. Pass its target in the same `resume`: `--merge-pr <number>` for the existing PR from
 that branch, or `--merge-base <planned-base>` with that branch checked out. On a run that has
 not ended, the command that started it carries the flag, typed before or after the goal:
-adopt the confirmed card, then record the grant. The script verifies
-required checks for the scoped base and rechecks the PR's destination before it records the
-grant. A take-over can add the current provider session
+adopt the confirmed card, then record the grant. It first verifies
+required checks for the scoped base and rechecks the PR's destination. A take-over can add the current provider session
 while retaining the original routing session. Host decisions cannot override a
 user pause. `autopilot_card.py phase` records validated phase changes through the
 control record.
 
 Host decisions use `end <card> --terminal <state> --source <evidence-reference>`
 with the same expected revision, request ID and reason. A user pause still requires
-the native command. Use existing delivery gates to establish delivery. A card with
+the native command; delivery passes the existing gates. A card with
 `delivery: pr-only` refuses the `delivered-local` transition.
 
 Submit through `merge <card> --expect <revision> --merge-pr <number>
 --head <reviewed-sha> --method <approved-method>`. The grant binds the
-origin repository, base, and PR or planned workstream branch. The command
+origin repository, base, and PR or planned workstream branch; under the card's grant the head is the `review_head`. The command
 rechecks the target and required checks, then requires one GitHub answer that shows the
 PR open at the granted base and reviewed head and in GitHub's own `clean` merge state. It records the one-use submission under the control
 lock, then makes one merge call to GitHub with the reviewed SHA and approved
@@ -174,8 +173,7 @@ the head at submission, while the base is verified by readbacks on either side o
 call. On an uncertain result, use readback to reconcile the existing submission. A new
 submission requires a fresh grant.
 
-While paused, collect already running work and preserve its evidence. Productive
-continuation and acceptance wait for authorized resume.
+While paused, collect running work and keep its evidence; continuation waits for resume.
 
 For a due unattended continuation, use the [external supervisor](supervisor.md).
 For evidence recovery use authorize_recovery on the bound owner command, then

@@ -12,6 +12,14 @@ change.
 
 A phase needs no one's approval, so it takes neither `--authorize` nor `--message`.
 
+A card whose State lists `grant:`, `grant-scope:` and `grant-until:` is pre-authorized by the owner's own confirmation,
+which writes `grant-binding:` over the run, the goal, criteria, granted actions, pause list, confirmation, mode, board,
+delivery, bound sessions and grant lines (see `pre_grant.py`). While that grant has not expired and those are unchanged,
+`confirm` with no `--words` and a `take-over` it lists need no proof from a session or T3 conversation the card binds,
+except the take-over of a run the user paused; otherwise they ask as below. `--words`, `--native`, `--authorize` and
+`--message` bring an answer of the owner's, so `confirm` proves and records that one. `confirm` refuses grant lines that
+list deploy or publish, expire already, or come with a by-rule, assume or unproven relayed confirmation.
+
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
 `local` board needs ticket files that pass `next_tickets.py --check`.
 
@@ -53,6 +61,7 @@ import external_authorization  # noqa: E402
 import human_intent  # noqa: E402
 import state_files  # noqa: E402
 import plugin_lag  # noqa: E402
+import pre_grant  # noqa: E402
 import run_control  # noqa: E402
 import run_criteria  # noqa: E402
 from worker_lifecycle import SESSION_VARIABLES, card_sessions, host_sessions, state_fields  # noqa: E402
@@ -272,6 +281,35 @@ def confirm(card, text, words, sessions, today, confirmed_by=None):
     return text[:state.start()] + lines + text[state.end():]
 
 
+def grant_problem(values, unproven):
+    """Exit naming why the grant lines of a card whose State reads as `values` cannot be confirmed: they do not parse,
+    have already expired, or the confirmation is not the owner's own word (`unproven`)."""
+    try:
+        until = pre_grant.parse(values)[2]
+    except ValueError as error:
+        sys.exit(str(error))
+    if until <= pre_grant.now():
+        sys.exit(f'`grant-until:` {values["grant-until"]} has passed: set a later expiry, then confirm')
+    if unproven:
+        sys.exit("a pre-authorization needs the owner's own confirmation, typed or proven with --authorize: by-rule, "
+                 'assume and unproven relayed confirmations grant nothing; remove the grant lines or take the full path')
+
+
+def grant_target(values):
+    """What the owner's approval card names beside the confirmation: the actions it grants, their scope and expiry, or
+    None for a card that grants nothing."""
+    if not pre_grant.declared(values):
+        return None
+    return {'grant': values['grant'], 'grant_scope': values['grant-scope'], 'grant_until': values['grant-until']}
+
+
+def reconfirm(text, sessions):
+    """The card's text re-confirmed inside its grant: the owner's recorded confirmation and binding stand, and the
+    host sessions are those exported here. It writes no local-delivery receipt: only the owner's own proof does."""
+    state = state_section(text)
+    return text[:state.start()] + set_field(state[0], 'session', ', '.join(sessions)) + text[state.end():]
+
+
 def take_over(text, dispatch_effort, review_effort, today, sessions):
     """The card's text after a take-over by the host sessions exported here; only the lines of its `## State` section
     change."""
@@ -452,11 +490,21 @@ def main():
             if any(session.splitlines() != [session] for session in sessions):
                 raise ValueError('Host session IDs must fit one line')
             consumed = (values.get('confirmation-item'), values.get('take-over-item'))
-            if args.command == 'confirm':
+            held = {*card_sessions(values), values.get('intent-thread')} - {None, ''}
+            bound = bool(held & {*provider_sessions, thread})  # The grant passes only where the card is decided.
+            answered = (args.authorize or args.words is not None or args.native is not None
+                        or args.confirmed_by is not None)  # The owner's word to check, or a claim about it.
+            if (args.command == 'confirm' and not answered and bound
+                    and pre_grant.covers(args.card, original, 'confirm') is None):
+                proposed = reconfirm(original, sessions)
+                proposed = run_control.fields(proposed, pre_grant.rebound(args.card, original, proposed))
+            elif args.command == 'confirm':
                 by_rule = values.get('mode') in BY_RULE and source is None and not args.authorize
                 if values.get('delivery') == 'local' and (by_rule or relayed or values.get('mode') == 'assume'):
                     sys.exit("delivery: local needs the owner's own confirmation, typed or proven with --authorize; "
                              'by-rule and assume confirmations and an unproven relay deliver pr-only')
+                if pre_grant.declared(values):
+                    grant_problem(values, by_rule or relayed or values.get('mode') == 'assume')
                 initial = re.match(r'no\b|$', values.get('confirmed', ''), re.I)
                 candidate_thread = bound_thread or (thread if initial else None)
                 # A proven message is quoted as sent; the approval card approves on one reply, `核准`.
@@ -470,7 +518,8 @@ def main():
                     proposed = run_control.fields(proposed, {'delivery': 'pr-only'})
                 if args.authorize:
                     proof = external_authorization.authorized(args.card, 'confirm', state_files.digest(view),
-                                                              run=args.card.parent.name, message=message)
+                                                              run=args.card.parent.name, message=message,
+                                                              target=grant_target(values))
                     proposed = run_control.fields(proposed, {'confirmed-by': external_authorization.source(proof)})
                     item, challenge, hosted = external_authorization.source(proof), proof['statement'], True
                 elif not (relayed or by_rule):
@@ -503,11 +552,17 @@ def main():
                 if candidate_thread:
                     proposed = run_control.fields(proposed, {'intent-thread': candidate_thread})
                 proposed = run_control.fields(proposed, {'auto-merge': 'no'})
+                if pre_grant.declared(values):  # `grant_problem` left only the owner's own word here.
+                    proposed = run_control.fields(proposed, {'grant-binding': pre_grant.binding(args.card, proposed)})
             else:
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
+                proposed = run_control.fields(proposed, pre_grant.rebound(args.card, original, proposed))
                 target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
-                if args.authorize:
+                if (not args.authorize and bound and values.get('terminal') != 'paused-by-user'
+                        and pre_grant.covers(args.card, original, 'take-over') is None):
+                    item = 'grant:' + values['grant-binding']
+                elif args.authorize:
                     proof = external_authorization.authorized(args.card, 'take-over', state_files.digest(view),
                                                               run=args.card.parent.name, target=target, message=message)
                     item = external_authorization.source(proof)

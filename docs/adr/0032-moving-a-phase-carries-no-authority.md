@@ -1,3 +1,6 @@
+---
+status: superseded by ADR-0033
+---
 # Moving a phase carries no authority
 
 A run moves from align to refine, dispatch and pr without asking anyone: no approval card, relayed message, typed command or other proof from the owner. Only irreversible actions, and the decisions that open the way to them, carry authority: confirming a card, taking a run over, local delivery, merging, deploying and publishing. We chose this because a phase is progress inside a mandate the owner already gave, and asking again stops the run for a decision that decides nothing.

@@ -247,7 +247,8 @@
     "scripts/dispatch_state.py",
     "scripts/acceptance_freeze.py",
     "scripts/source_identity.py",
-    "scripts/state_files.py"
+    "scripts/state_files.py",
+    "scripts/pre_grant.py"
    ]
   },
   "explain": {

@@ -87,7 +87,7 @@ option fits the principles and criteria, or when its split tickets also fail twi
 
 <!-- rule-ref: ask.reserved-decisions -->
 The pause list is never decided: each grant-only
-[reserved decision](../../runtime/ask/reserved.md), with merging without `--auto-merge` and a missing
+[reserved decision](../../runtime/ask/reserved.md), with merging without `--auto-merge` or a covering grant and a missing
 approval under the [approval path](../../runtime/board/approval-path.md) among them. An unproven relay's mandate reserves expansion of its goal, scope, criteria
 or grants for the user's own word. End `waiting-on-user`, leave the native prompt pending and
 record what is needed and the resume command on the card.
@@ -95,7 +95,7 @@ record what is needed and the resume command on the card.
 ## While paused
 
 After `--pause`, start no worker. Workers already running finish, and their results wait unaccepted in the
-workstream's reports: stopping them loses their work, and accepting them would race the user's own changes.
+workstream's reports: stopping them loses their work, and accepting them races the user's changes.
 Integrate, push and publish nothing, and ask the user what the next decision needs. The card grants nothing
 until `--take-over`.
 

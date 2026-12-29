@@ -41,7 +41,7 @@ Use the skill's [pause list](SKILL.md#decide-without-asking) and
 [terminal-state rule](SKILL.md#stop). Record mandate-specific restrictions on the card.
 Set `delivery: pr-only` when the mandate requires a PR. For network restrictions,
 use the [routing policy](../../runtime/routing/choose.md#local-capacity).
-Record any merge grant through managed control under the
+Record a typed or relayed merge grant through managed control under the
 [approval path](../../runtime/board/approval-path.md).
 
 ```markdown
@@ -58,7 +58,8 @@ The user's goal, in their words, with its ledger IDs. The approval card quotes t
 The applicable autopilot terminal state and its evidence.
 
 ## Granted actions
-The phases and external actions granted for this run, including any authorized resume timer or merge.
+The phases and external actions granted for this run, including any authorized resume timer or merge, and what the
+grant lines in State pre-authorize.
 
 ## Pause list
 The applicable autopilot pause list and this mandate's reserved actions.
@@ -81,6 +82,31 @@ evidence: <commit, report, PR URL>
 timer: <resume time and the timer's handle, while `paused-allowance` waits on one>
 resume: `autopilot --take-over` after <what the user must do>
 ```
+
+## Pre-authorization
+
+The owner's confirmation of the card is the one ask for the actions its `grant:` lists. Draft the three grant lines
+before confirmation, so the owner sees them; leave them out for no grant:
+
+```markdown
+grant: <actions from confirm, take-over, local-delivery, merge>
+grant-scope: <owner/repo> <base> | local   (the merge's repository and base, or local delivery)
+grant-until: <the UTC time the grant ends, YYYY-MM-DDTHH:MM:SSZ>
+```
+
+A confirmation in the owner's own word, typed or proven, writes `grant-binding:` over the run's slug, the goal, criteria,
+Granted actions, Pause list, the confirmation, `mode:`, `board:`, `delivery:`, the bound sessions and those lines; a
+take-over renews it for the sessions it binds. `confirm` refuses
+grant lines on a by-rule, assume or unproven relayed confirmation, an expiry already past, and `deploy` or `publish`,
+which are asked each time at the exact head. While the binding holds and the grant has not expired, `confirm` of the
+unchanged card (with no `--words` or `--confirmed-by`: those are a new answer to prove), `take-over`, `run_control.py resume --grant`, local
+delivery and one `run_control.py merge` proceed with no ask from a session or T3 conversation the card binds, except a
+take-over of a run the user paused or whose submitted merge is not recorded yet. A grant that
+does not list `local-delivery` leaves local delivery to the confirmation receipt, which any session can deliver on; one that
+lists it refuses a session the card does not bind. Outside the grant each other action asks as it would without one. Before adoption, renew it
+by changing `grant-until:` and having the owner confirm the card again; an adopted run past its grant asks as it would
+without one (a typed `--take-over [--auto-merge]` or a proven message), except a local delivery its grant listed,
+which then needs a fresh card the owner confirms.
 
 Entering dispatch saves the acceptance criteria. One added later joins them at the next review; a saved one stays
 owed until a reviewer records where the user [withdrew it](../review/report.md#the-criteria-record).
@@ -119,6 +145,7 @@ names on a `confirmed:` value `confirm` could not have written and, while the ru
 terminal state, on `dispatch` or `pr` without a passing publish probe.
 
 The user's typed `--auto-merge`, or their proven relayed message, is the merge grant: record it with the
-[managed take-over](../../runtime/workers/control.md#take-over-a-managed-run).
+[managed take-over](../../runtime/workers/control.md#take-over-a-managed-run). A grant that lists `merge` needs no
+recording: `merge` uses it at one submission.
 
 On transfer verify alignment against the [handoff](../../runtime/workers/control.md), restore missing originals and refresh the board before resuming. A recovery probe grants no phase advance.

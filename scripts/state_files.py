@@ -15,7 +15,11 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # Hooks load this file by path.
+import pre_grant  # noqa: E402
 
 
 CONTROL_NAME = 'autopilot-control.json'
@@ -42,7 +46,7 @@ def state_fields(text, *, validate_authority=True):
     """Read State lines, validating authority fields unless diagnosing the rejected view."""
     heading = re.search(r'^## State[ \t]*$', text, re.M)
     fields = {}
-    authority = {'confirmed-by': [], 'delivery': []}
+    authority = {'confirmed-by': [], 'delivery': [], **{key: [] for key in (*pre_grant.LINES, 'grant-binding')}}
     for line in re.split(r'^## ', text[heading.end():], maxsplit=1, flags=re.M)[0].splitlines() if heading else []:
         key, colon, value = line.partition(':')
         if colon and re.fullmatch(r'[a-z-]+', key):
@@ -58,7 +62,7 @@ def state_fields(text, *, validate_authority=True):
         value = values[0]
         if key == 'confirmed-by':
             validate_confirmation_source(value)
-        elif value not in ('pr-only', 'local'):
+        elif key == 'delivery' and value not in ('pr-only', 'local'):
             raise ValueError('Invalid delivery: expected pr-only or local')
     return fields
 
@@ -98,6 +102,34 @@ def confirmation_binding(card, fields):
     return {'card': str(Path(card).resolve()), **{key: fields.get(key, '') for key in keys}}
 
 
+def local_grant_problem(card, fields):
+    """Why the card's grant, which lists local delivery, no longer covers it, or None: no grant, one that does not list
+    local delivery (the confirmation receipt decides), or one that covers it. The delivery check (`--local-evidence`)
+    judges it now, before the end is recorded; an ended delivery is judged at its passing publish probe, so it stays
+    delivered once the grant expires."""
+    if not pre_grant.declared(fields):
+        return None
+    try:
+        at = None
+        if fields.get('terminal') == 'delivered-local':
+            at = datetime.datetime.strptime(fields.get('publish-probe', ''), 'ok %Y-%m-%dT%H:%M:%SZ local').replace(
+                tzinfo=datetime.timezone.utc)
+        if 'local-delivery' not in pre_grant.parse(fields)[0]:
+            return None
+        return pre_grant.covers(card, Path(card).read_text(), 'local-delivery', scope=('local',), at=at)
+    except (OSError, ValueError) as error:
+        return f'the grant cannot be read: {error}'
+
+
+def local_grant_refusal(card, fields):
+    """The refusal for a local delivery its grant no longer covers, naming the owner's next step, or None."""
+    if problem := local_grant_problem(card, fields):
+        # Renewal comes before adoption, so past its grant only a fresh card the owner confirms delivers locally.
+        return (f'{problem}: local delivery needs a fresh card the owner confirms, or a renewed `grant-until:` '
+                'confirmed again before adoption')
+    return None
+
+
 def local_eligible(card, fields):
     """Recheck the verified decision without requiring the original T3 turn to still be active."""
     confirmed = fields.get('confirmed', '')
@@ -112,6 +144,8 @@ def local_eligible(card, fields):
         datetime.date.fromisoformat(confirmed[:10])
         receipt = json.loads(Path(card).with_name('local-confirmation.json').read_text())
     except (OSError, ValueError):
+        return False
+    if local_grant_problem(card, fields):
         return False
     return (isinstance(receipt, dict) and receipt.get('binding') == confirmation_binding(card, fields)
             and bool(re.fullmatch('[a-f0-9]{64}', str(receipt.get('challenge')))) and local_checkout(card)
@@ -142,6 +176,8 @@ def local_problem(card, fields, terminal=''):
         stamp = datetime.datetime.strptime(probe, 'ok %Y-%m-%dT%H:%M:%SZ local')
     except ValueError:
         return 'malformed local publish probe'
+    if stamp.strftime('ok %Y-%m-%dT%H:%M:%SZ local') == probe and (refusal := local_grant_refusal(card, fields)):
+        return refusal
     if stamp.strftime('ok %Y-%m-%dT%H:%M:%SZ local') != probe or not local_eligible(card, fields):
         return 'local publish probe no longer valid for this card or checkout'
     if terminal in ('delivered', 'merged'):

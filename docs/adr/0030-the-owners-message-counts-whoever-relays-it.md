@@ -1,4 +1,5 @@
 ---
+status: superseded by ADR-0033
 supersedes: ADR-0026, ADR-0028
 ---
 # The owner's message counts, whoever relays it

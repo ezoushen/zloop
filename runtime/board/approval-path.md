@@ -20,7 +20,8 @@ requirement. Recheck the path if author or branch rules change.
 <!-- rule: board.relayed-card-delivers-pr-only -->
 Require an explicit user grant on a managed run: the `--auto-merge` the user typed with
 the autopilot command is that grant, and so is a message of theirs that a relay brings and the gate proves
-([managed run control](../workers/control.md)). A `relayed(...)` card without that proof delivers
+([managed run control](../workers/control.md)), or a run card's grant that lists `merge`, while it has not expired,
+for a PR at its `grant-scope:`; under it the merged head is the reviewed one, so a head a fix moved needs no new ask. A `relayed(...)` card without that proof delivers
 PR-only, and its relay's word grants no merge. Before recording a grant, verify that the PR's base in origin enforces
 required checks. Before the PR exists, verify the explicit planned base. Submit an
 automated merge through the normal GitHub path after the check watch and approvals

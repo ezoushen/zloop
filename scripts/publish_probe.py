@@ -51,7 +51,8 @@ def probe(card):
     if fields.get('delivery') == 'local':
         if state_files.local_eligible(card, fields):
             return True, 'local'
-        return False, 'delivery: local needs a human-confirmed local board in its main checkout'
+        return False, (state_files.local_grant_refusal(card, fields)
+                       or 'delivery: local needs a human-confirmed local board in its main checkout')
     try:
         remote = pr_safety.repository(cwd=repo)
     except human_intent.WaitingOnUser as error:
@@ -60,7 +61,8 @@ def probe(card):
             return False, 'origin is not a GitHub repository'
         if state_files.local_eligible(card, fields):
             return True, 'local'
-        return False, 'origin is not a GitHub repository'
+        # The local route failed: an expired grant that listed it names the owner's next step.
+        return False, state_files.local_grant_refusal(card, fields) or 'origin is not a GitHub repository'
     if not ssh_is_configured(repo):
         os.environ['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
     try:
