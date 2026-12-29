@@ -74,7 +74,8 @@ class Huh(unittest.TestCase):
     def test_explaining_a_branch_or_pr_shows_saved_proof_and_never_runs_checks_or_starts_a_review(self):
         section = prose(EXPLAIN).split('## Explain a branch or PR', 1)[1].split(' ## ', 1)[0]
         for rule in ('--resolve', 'why, what, then how', "the author's stated rationale", 'tradeoffs, alternatives and scope limits',
-                     'proven', 'not proven', 'at another head', 'Run no checks', 'Do not start the review'):
+                     'what is proven', 'what is not proven', 'evidence that already exists', '`incomplete` or `not-run` proves nothing',
+                     'at another head', 'Run no checks', 'do not start the review'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
 

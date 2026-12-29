@@ -34,7 +34,7 @@ For a change you want to understand before assessing it, use
 says what is proven; a later review reuses what you settled. It is optional.
 For a progress snapshot of the active task or a named workstream, use
 [/zloop:brief](SKILL.md); `/zloop:brief map` shows this map. When an
-explanation loses you, its alias `/zloop:huh` backs up to what you missed and re-pitches it.
+explanation loses you, `/zloop:huh`, an alias of explain, backs up to what you missed and re-pitches it.
 
 Configuration is optional and outside the delivery phases; native work needs none.
 [/zloop:setup](../setup/SKILL.md) explains the setup and edits it at user, project or
@@ -117,7 +117,7 @@ folder; commands read the shared interview and board procedures and the other ru
 - [Prototype](../prototype/SKILL.md): a verdict from throwaway code, for the user and align's prototype job.
 - [System design](../system-design/SKILL.md) compares service architectures and supplies a workload or failure case for verification.
 - [TDD](../tdd/SKILL.md): test-first work with the user in place of a ticket.
-- [Explain](../explain/SKILL.md): telling in layers and the views, shared by briefings, the setup tour and its alias `/zloop:huh`, a sibling command this map names without a link.
+- [Explain](../explain/SKILL.md): telling in layers and the views, shared by briefings, the setup tour and `/zloop:huh`, its alias and a sibling command this map names without a link.
 - [Ask with context](../../runtime/ask/ask.md): the context and the re-pitch every question to the user carries.
 
 ## Our methods underneath

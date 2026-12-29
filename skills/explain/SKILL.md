@@ -115,18 +115,22 @@ Markdown page, and confirm it renders there.
    `python3 "<plugin_root>/scripts/review_target.py" --resolve --repo "<checkout>" <target> [--base <ref>]`,
    passing literal arguments; it starts no review. Fetch missing objects only from the
    verified repository, and leave the user's checkout as it is. Read the diff, the
-   callers it affects, the PR or issue discussion and the accepted decisions.
+   callers it affects, the PR or issue discussion, the project standards and the accepted
+   decisions.
 2. **Tell it in layers:** why, what, then how, with material tradeoffs, alternatives and
    scope limits. Keep observed behavior, the author's stated rationale, accepted
    requirements and your own hypotheses apart.
 3. **Say what is proven and what is not proven,** from evidence that already exists: the
-   PR's checks and the review report in the main checkout
-   (`.scratch/<slug>/reports/spec-review.md`, or the `.scratch/reviews/*/review.md` that
-   records this target). Compare each result's commit with the resolved head, and label
-   one at another head as such. With no evidence, say so. Run no checks.
+   PR's checks and the review report in the main checkout, whichever
+   `.scratch/*/reports/spec-review.md` or `.scratch/reviews/*/review.md` records this
+   branch or PR, under any form of its name. A report proves only what its
+   `review_status`, `e2e_status` and findings say; `incomplete` or `not-run` proves
+   nothing. Compare each result's commit with the resolved head, and label one at another
+   head as such. With no evidence, say so. Run no checks.
 4. **Close** with the intended behavior, accepted tradeoffs, open questions and what a
    review should look at first. The user's agreement is not proof that the change is
-   correct. Do not start the review: when the user wants one, name the review skill for
+   correct. A calling procedure then takes its own next step. Invoked directly, do not
+   start the review: when the user wants one, name the review skill for
    them to type (`/zloop:review <target>` in Claude Code, `$zloop:review` in Codex,
    `/skill:review` in Pi).
 
