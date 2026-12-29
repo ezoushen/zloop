@@ -22,7 +22,7 @@ can veto. Each row records the number, decision, hinge and rejected alternatives
 | Refinement | [`/zloop:refine`](../refine/SKILL.md) | ticket slicing by the board's [slicing rules](../../runtime/board/slicing.md) from the brief or a plan agreed in chat, edges, sizing and their rejected alternatives | configured tracker issues, or local Markdown tickets | dispatch-ready tickets |
 | Execution | [`/zloop:dispatch`](../dispatch/SKILL.md) | scheduling on `blocked_by`, capacity and area locks; how each ticket runs (inline or a builder worktree) and integration; builder evidence and merge-conflict jobs; handoff to shared review | `reports/*.md`, `feat/<slug>` (or `main` when the user says so) | implementation status and review report |
 | Review | [`/zloop:review`](../review/SKILL.md) | direction → blast radius → implementation, complete layer batches, scoped invalidation, reproduction, optional autofix with applicable E2E, local comment drafts and follow-ups | review and verification report | reviewed commit, gate outcomes and unresolved findings |
-| Delivery | [`/zloop:pr`](../pr/SKILL.md) (optional) | the description assembled from the artefacts above | `pr.md`, the PR | a URL |
+| Delivery | [`/zloop:pr`](../pr/SKILL.md) (optional) | the description assembled from the loop's artefacts | `pr.md`, the PR | a URL |
 
 ## Guides and configuration
 
