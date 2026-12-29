@@ -90,7 +90,7 @@ new value and cites the same row. A workstream without the file is accepted with
 
 ## E2E steps
 
-For repeatedly used scenarios, retain a [feature contract](../checks/feature-contracts.md)
+For repeatedly used scenarios, retain a [feature verification contract](verification.md)
 around the existing project driver and its observable outcomes.
 
 Identify the project's applicable E2E checks for the affected behaviors and areas:

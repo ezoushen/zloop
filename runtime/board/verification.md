@@ -1,4 +1,4 @@
-# Reusable feature contracts
+# Reusable feature verification
 
 Use the project's existing driver first. When repeated verification requires
 rediscovering setup or disposable scripts, record a feature contract beside that
