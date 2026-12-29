@@ -1,5 +1,5 @@
 interface:
-  short_description: "Review or walk through a branch/PR; draft or post comments"
-  default_prompt: "Use $zloop:review <branch|PR-number|PR-URL> to assess the change within scope and prepare local comment drafts, or $zloop:review walkthrough <target> to understand it first."
+  short_description: "Review a branch/PR; draft or post comments"
+  default_prompt: "Use $zloop:review <branch|PR-number|PR-URL> to assess the change within scope and prepare local comment drafts."
 policy:
   allow_implicit_invocation: false

@@ -511,7 +511,7 @@ class ReviewTarget(unittest.TestCase):
                              PI_SUBAGENT_PARENT_SESSION='pi-parent')
         self.assertEqual(json.loads(Path(result['binding']).read_text())['sessions'], ['pi-child', 'pi-parent'])
 
-    def test_resolve_for_walkthrough_needs_no_host_or_route_and_creates_no_hold(self):
+    def test_resolve_only_needs_no_host_or_route_and_creates_no_hold(self):
         config = self.repo / '.zloop/executors.json'
         config.parent.mkdir()
         config.write_text('{broken')

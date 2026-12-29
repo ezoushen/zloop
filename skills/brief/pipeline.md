@@ -30,12 +30,11 @@ can veto. Each row records the number, decision, hinge and rejected alternatives
 ## Guides and configuration
 
 For a change you want to understand before assessing it, use
-[/zloop:review walkthrough](../review/walkthrough.md). It teaches and discusses the PR,
-then can hand agreed criteria into the same review procedure when requested.
-It is optional; direct review starts assessment without it.
+[/zloop:explain](../explain/SKILL.md#explain-a-branch-or-pr). It teaches the branch or PR and
+says what is proven; a later review reuses what you settled. It is optional.
 For a progress snapshot of the active task or a named workstream, use
 [/zloop:brief](SKILL.md); `/zloop:brief map` shows this map. When an
-explanation loses you, `/zloop:huh` backs up to what you missed and re-pitches it.
+explanation loses you, `/zloop:huh`, an alias of explain, backs up to what you missed and re-pitches it.
 
 Configuration is optional and outside the delivery phases; native work needs none.
 [/zloop:setup](../setup/SKILL.md) explains the setup and edits it at user, project or
@@ -83,7 +82,7 @@ human-authorized merge by the orchestrator.
 | Overfitting tests | suite green, behaviour wrong | verify the accepted behavior and affected entry points; satisfy the project's applicable compile, suite and E2E gates |
 | Context drift | work on stale assumptions | fresh context per delegated ticket, inline only where the session already holds it; canonical board refreshed each iteration; reviewer verifies its range first; a resumed agent is told what survived |
 | Unsafe autonomy | over-reach or destruction | subagents never push, merge or touch `main`; native permissions; runtime capacity; human-authorized merge by the orchestrator |
-| Comprehension debt | the human stops reading | consequential ledger rows and a concise alignment brief; only material questions; on-demand briefings and walkthroughs; a proportional PR description |
+| Comprehension debt | the human stops reading | consequential ledger rows and a concise alignment brief; only material questions; on-demand briefings and explanations; a proportional PR description |
 
 ## Re-entry
 
@@ -105,7 +104,7 @@ folder; commands read the shared interview and board procedures and the other ru
 - [Align](../align/SKILL.md): the mandate, then the WHAT / WHY / HOW brief, and the prototype job.
 - [Refine](../refine/SKILL.md): ticket slicing and the ticket template.
 - [Dispatch](../dispatch/SKILL.md) covers scheduling, the [iteration](../dispatch/iteration.md) and its [worker jobs](../dispatch/jobs/), and the [review handoff](../dispatch/handoff.md).
-- [Review](../review/SKILL.md): the shared review procedure, its walkthrough and its jobs.
+- [Review](../review/SKILL.md): the shared review procedure and its jobs.
 - [PR](../pr/SKILL.md): the description and publication.
 - [Remediate](../remediate/SKILL.md): the audit procedure and job.
 - [Setup](../setup/SKILL.md): the configuration procedure and its tour.
@@ -118,7 +117,7 @@ folder; commands read the shared interview and board procedures and the other ru
 - [Prototype](../prototype/SKILL.md): a verdict from throwaway code, for the user and align's prototype job.
 - [System design](../system-design/SKILL.md) compares service architectures and supplies a workload or failure case for verification.
 - [TDD](../tdd/SKILL.md): test-first work with the user in place of a ticket.
-- [Explain](../explain/SKILL.md): telling in layers and the views, shared by briefings, the walkthrough, the setup tour and `/zloop:huh`, a sibling command this map names without a link.
+- [Explain](../explain/SKILL.md): telling in layers and the views, shared by briefings, the setup tour and `/zloop:huh`, its alias and a sibling command this map names without a link.
 - [Ask with context](../../runtime/ask/ask.md): the context and the re-pitch every question to the user carries.
 
 ## Our methods underneath

@@ -151,7 +151,7 @@ frontmatter this package uses.
 
 **Still requires a live installed session in each host:** worker spawning and context
 loading, review/fix/E2E, and interruption/resume. These are not claimed as passing.
-Use the [review behavior rehearsal](rehearsals/review.md) for walkthrough discussion,
+Use the [review behavior rehearsal](rehearsals/review.md) for explaining a change,
 review handoff and finding adjudication, the
 [dispatch recovery rehearsal](rehearsals/dispatch.md) for executor completion, failed
 waits, state reconciliation and automatic review continuation, and the

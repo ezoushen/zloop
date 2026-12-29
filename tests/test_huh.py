@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""huh re-pitches what lost the user; the explain skill replaces the show-me addon, and the re-pitch it uses lives
+"""explain is the one way to ask for an explanation and huh its alias for "you lost me"; the re-pitch they use lives
 with asking in runtime, where every question to the user applies it."""
 import subprocess
 import unittest
@@ -14,8 +14,9 @@ ASK = ROOT / 'runtime/ask/ask.md'
 
 
 class Huh(unittest.TestCase):
-    def test_huh_is_a_short_manual_command_over_the_explain_skill(self):
+    def test_huh_is_a_short_manual_alias_of_explain(self):
         text = prose(HUH)
+        self.assertIn('Alias of [explain](../explain/SKILL.md)', text)
         self.assertIn('disable-model-invocation: true', text)
         first_read = next(line for line in HUH.read_text().splitlines() if line.startswith('First read:'))
         self.assertIn('](../explain/SKILL.md)', first_read)
@@ -53,7 +54,6 @@ class Huh(unittest.TestCase):
 
     def test_the_callers_tell_by_the_explain_doc_instead_of_restating_it(self):
         restated = {'skills/brief/SKILL.md': 'Lead with the goal',
-                    'skills/review/walkthrough.md': 'Introduce technical names as their responsibilities',
                     'skills/setup/tour.md': 'Follow the user\'s question rather than a questionnaire'}
         for name, phrase in restated.items():
             text = prose(ROOT / name)
@@ -63,12 +63,29 @@ class Huh(unittest.TestCase):
         # what each caller still covers itself
         kept = {'skills/brief/SKILL.md': ('What is complete, with its meaningful result', 'no invented percentages',
                                           'Match an explicitly requested depth or focus'),
-                'skills/review/walkthrough.md': ('WHY, WHAT, then HOW', 'Explain material tradeoffs, alternatives and scope limits',
-                                                 'documented author rationale'),
                 'skills/setup/tour.md': ('Explain responsibilities before field names', 'Give the next useful topic its tradeoff')}
         for name, phrases in kept.items():
             for phrase in phrases:
                 self.assertIn(phrase, prose(ROOT / name), name)
+
+    def test_explain_fires_when_the_user_is_lost(self):
+        self.assertIn('says they are lost', EXPLAIN.read_text().split('---', 2)[1])
+
+    def test_explaining_a_branch_or_pr_shows_saved_proof_and_never_runs_checks_or_starts_a_review(self):
+        section = prose(EXPLAIN).split('## Explain a branch or PR', 1)[1].split(' ## ', 1)[0]
+        for rule in ('--resolve', 'why, what, then how', "the author's stated rationale", 'tradeoffs, alternatives and scope limits',
+                     'what is proven', 'what is not proven', 'evidence that already exists', '`incomplete` or `not-run` proves nothing',
+                     'at another head', 'Run no checks', 'do not start the review'):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, section)
+
+    def test_review_has_no_explaining_mode(self):
+        self.assertNotIn('walkthrough', [path.stem for path in (ROOT / 'skills/review').iterdir()])
+        for name in ('skills/review/SKILL.md', 'skills/review/agents/openai.yaml', 'skills/dispatch/handoff.md',
+                     'skills/brief/pipeline.md', 'README.md', 'docs/installation.md'):
+            with self.subTest(doc=name):
+                self.assertNotIn('walkthrough', (ROOT / name).read_text().lower())
+        self.assertIn('[explain](../explain/SKILL.md#explain-a-branch-or-pr)', prose(ROOT / 'skills/dispatch/handoff.md'))
 
     def test_the_pipeline_map_names_huh(self):
         self.assertIn('`/zloop:huh`', (ROOT / 'skills/brief/pipeline.md').read_text())

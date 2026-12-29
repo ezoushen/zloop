@@ -53,7 +53,7 @@ assert.equal(await complete("autopilot", "--x"), null);
 const labels = async (name, typed) => (await complete(name, typed))?.map((item) => item.label) ?? null;
 assert.deepEqual(await complete("review", "PR-12 --comments "), ["draft", "confirm", "post"].map((label) => ({
   value: `PR-12 --comments ${label} `, label,
-  description: "[walkthrough] <branch|PR-number|PR-URL> [--effort low|medium|high|xhigh|max] [--autofix] [--comments draft|confirm|post] [--base <ref>]",
+  description: "<branch|PR-number|PR-URL> [--effort low|medium|high|xhigh|max] [--autofix] [--comments draft|confirm|post] [--base <ref>]",
 })));
 assert.deepEqual(await labels("review", "--effort "), ["low", "medium", "high", "xhigh", "max"]);
 assert.equal(await labels("review", "--base "), null);
@@ -89,8 +89,8 @@ assert.deepEqual(await labels("setup", "--config-profile calibration "), ["show"
   "host=opencode", "--candidate", "thinking="]);
 assert.equal(await labels("setup", "thinking=high th"), null);
 // A mode word comes before the free text after it in the hint; flags may come anywhere.
-assert.equal(await labels("review", "main w"), null);
-assert.deepEqual(await labels("review", "w"), ["walkthrough"]);
+assert.equal(await labels("brief", "main m"), null);
+assert.deepEqual(await labels("brief", "m"), ["map"]);
 // A quoted argument is one complete value: the next word fills the next placeholder.
 assert.equal(await labels("remediate", '"make tests clearer" tests/ '), null);
 assert.deepEqual(await labels("remediate", '"make tests clearer" '), ["--base", "--project"]);
@@ -107,7 +107,7 @@ const START = {
   dispatch: ["--effort", "--dispatch-effort", "--review-effort", "--autofix"], explain: null, huh: null, pr: ["--auto-merge"], prototype: null, refine: null,
   "refresh-executors": ["--scope"],
   remediate: ["tautological-tests", "misleading-comments", "stale-docs", "--base", "--project"], research: null,
-  review: ["walkthrough", "--effort", "--autofix", "--comments", "--base"],
+  review: ["--effort", "--autofix", "--comments", "--base"],
   setup: ["show", "set", "reset", "calibrate", "calibration", "check", "retro", "replay", "--scope",
     "--config-profile", "host=claude", "host=codex", "host=pi", "host=opencode", "--candidate",
     "thinking="],

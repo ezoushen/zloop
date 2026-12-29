@@ -32,9 +32,8 @@ e2e_by: none
 ## Scope and priorities
 Repository, target/PR URL, worktree, local repair branch if any, entry point, initial head.
 Problem, current/proposed behavior, approach and tradeoffs, allowed changes and non-goals.
-For a walkthrough handoff: the explanation shown, consequential discussion and user
-direction, remaining questions/next step, and the user's readiness to start review
-or prior authorization to continue once a named question was settled.
+When the change was explained first: the consequential discussion, user direction and
+remaining questions.
 User decisions and priority rules, each with its source; unresolved decisions.
 Which priorities are accepted versus provisional. Do not invent approval.
 Comment policy: draft/confirm/post, initiating request/source, and whether posting

@@ -1,6 +1,6 @@
 ---
 name: explain
-description: "Explain code, a change or a design so the user follows it: the headline first, then the story in layers, with one small text picture (call tree, file tree, sequence, diff, table) where a shape helps. Use when the user asks to explain, walk through or show how something works."
+description: "Explain code, a change or a design so the user follows it: the headline first, then the story in layers, with one small text picture (call tree, file tree, sequence, diff, table) where a shape helps. For a branch or PR, also what is proven and what is not. Use when the user asks to explain, walk through or show how something works, or says they are lost."
 argument-hint: "[<what to explain>] [<depth or focus>]"
 ---
 
@@ -10,14 +10,15 @@ First read: this procedure alone. Skip the runtime bootstrap and the host sessio
 explaining launches nothing.
 
 How to explain something so the user follows it: tell it in layers, re-pitch when they
-are lost, and show a shape with the smallest view. The user's request, briefings,
-walkthroughs, the setup tour and `huh` use it; each caller supplies what to cover.
+are lost, and show a shape with the smallest view. The user's request, briefings, the
+setup tour and `huh` use it; each caller supplies what to cover.
 Questions to the user [ask with context](../../runtime/ask/ask.md).
 
 Contents:
 - [Tell it in layers](#tell-it-in-layers)
 - [Re-pitch what lost the reader](#re-pitch-what-lost-the-reader)
 - [Choose the smallest view](#choose-the-smallest-view)
+- [Explain a branch or PR](#explain-a-branch-or-pr)
 - [Keep to the caller's scope](#keep-to-the-callers-scope)
 - [Invoked directly](#invoked-directly)
 
@@ -107,6 +108,31 @@ sometimes right; all of them never are.
 Draw with text pictures by default: they read the same in every terminal. Use a rendered
 diagram format only where the reader's surface renders it, such as a PR body or a
 Markdown page, and confirm it renders there.
+
+## Explain a branch or PR
+
+1. **Establish the change.** Resolve it with
+   `python3 "<plugin_root>/scripts/review_target.py" --resolve --repo "<checkout>" <target> [--base <ref>]`,
+   passing literal arguments; it starts no review. Fetch missing objects only from the
+   verified repository, and leave the user's checkout as it is. Read the diff, the
+   callers it affects, the PR or issue discussion, the project standards and the accepted
+   decisions.
+2. **Tell it in layers:** why, what, then how, with material tradeoffs, alternatives and
+   scope limits. Keep observed behavior, the author's stated rationale, accepted
+   requirements and your own hypotheses apart.
+3. **Say what is proven and what is not proven,** from evidence that already exists: the
+   PR's checks and the review report in the main checkout, whichever
+   `.scratch/*/reports/spec-review.md` or `.scratch/reviews/*/review.md` records this
+   branch or PR, under any form of its name. A report proves only what its
+   `review_status`, `e2e_status` and findings say; `incomplete` or `not-run` proves
+   nothing. Compare each result's commit with the resolved head, and label one at another
+   head as such. With no evidence, say so. Run no checks.
+4. **Close** with the intended behavior, accepted tradeoffs, open questions and what a
+   review should look at first. The user's agreement is not proof that the change is
+   correct. A calling procedure then takes its own next step. Invoked directly, do not
+   start the review: when the user wants one, name the review skill for
+   them to type (`/zloop:review <target>` in Claude Code, `$zloop:review` in Codex,
+   `/skill:review` in Pi).
 
 ## Keep to the caller's scope
 
