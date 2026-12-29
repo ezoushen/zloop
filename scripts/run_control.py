@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import front_matter  # noqa: E402
 import external_authorization  # noqa: E402
 import human_intent  # noqa: E402
+import native_settings  # noqa: E402
 import pr_safety  # noqa: E402
 import pre_grant  # noqa: E402
 import state_files  # noqa: E402
@@ -32,7 +33,8 @@ HANDOFF_NAME = 'handoff.json'
 HANDOFF_PATH = re.compile(r'autopilot\.md|alignment\.md|ledger\.md|issues/[^/]+\.md|reports/(?:[^/]+/)*[^/]+')
 HANDOFF_TRANSIENT = re.compile(r'[^/]*\.lock|[^/]*-shm|\.[^/]*\.tmp')  # Lock, SQLite shared-memory, write_atomic staging.
 CONTROL_NAME = state_files.CONTROL_NAME
-SESSION_VARIABLES = ('CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'PI_SESSION_ID', 'OPENCODE_SESSION_ID')
+NATIVE_RUNTIMES = tuple(native_settings.HOST_SESSIONS)
+SESSION_VARIABLES = tuple(native_settings.HOST_SESSIONS.values())
 
 
 def location(card):
@@ -386,6 +388,9 @@ TAGGED_COMMAND = re.compile(r'<command-message>zloop:autopilot</command-message>
                             r'</command-name>\s*<command-args>(?P<args>[^<>]*)</command-args>')
 # Pi stores a typed skill command as the skill's own text in a block, then what the user typed after its name.
 EXPANDED_COMMAND = re.compile(r'<skill name="autopilot" location="[^"\n]*">\n.*?\n</skill>\n\n(?P<args>.*)', re.S)
+AGY_REQUEST = re.compile(r'<USER_REQUEST>\n(.*?)\n</USER_REQUEST>'
+                         r'(?:\n<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>)?'
+                         r'(?:\n<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>)?', re.S)
 # What Claude's record sets on a user row the host wrote itself, beside an `origin` of any kind but a human's, and how
 # T3 opens a message it delivered for an agent or a tool: neither is the user typing.
 CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
@@ -413,8 +418,8 @@ def user_messages(path, runtime, sessions):
     """The rows a host's own conversation record files under the user, newest first: each with its session, row id,
     the reference that locates it, stripped text and time. The record is one of a session among `sessions`; a
     sub-agent's rows and another session's are left out, and so is a row the host flags as not typed by the user,
-    such as a hook's feedback, a task notification or a compaction summary: only Claude's record flags them. A row
-    of another role is skipped unread. Neither is the message an agent launched this session's T3 thread with: T3 does
+    such as a hook's feedback, a task notification or a compaction summary. A row of another role is skipped
+    unread. Neither is the message an agent launched this session's T3 thread with: T3 does
     not mark it, but gives such a thread an ID that starts with `mcp:`."""
     launched = os.environ.get('T3CODE_THREAD_ID', '').startswith('mcp:')
     oldest = None
@@ -426,9 +431,44 @@ def user_messages(path, runtime, sessions):
         yield oldest
 
 
+def antigravity_messages(path, sessions):
+    """Antigravity identifies the conversation by the full transcript's path, not in its JSONL rows."""
+    session = os.environ.get('ANTIGRAVITY_CONVERSATION_ID')
+    home = os.environ.get('ANTIGRAVITY_APP_DATA_DIR')
+    if (not home or not session or session not in sessions
+            or os.environ.get('ANTIGRAVITY_ROOT_CONVERSATION_ID', session) != session
+            or path != Path(home).resolve() / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'):
+        raise ValueError('Control source is not the bound Antigravity conversation')
+    # Without a T3 thread ID the initial ACP prompt could have come from an agent's launch.
+    unknown_launch = os.environ.get('T3CODE_CLI_PATH') and not os.environ.get('T3CODE_THREAD_ID')
+    for line in reversed(path.read_text().split('\n')):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get('type') != 'USER_INPUT' or row.get('source') != 'USER_EXPLICIT':
+            continue
+        if unknown_launch and row['step_index'] == 0:
+            return
+        # An unreadable newer request could supersede an older grant. Do not look past it.
+        if row.get('status') != 'DONE' or row.get('truncated_fields'):
+            return
+        content = row.get('content', '')
+        request = AGY_REQUEST.fullmatch(content)
+        if not request or content.count('</USER_REQUEST>') != 1:
+            return
+        stamp = datetime.datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
+        if stamp.tzinfo is None:
+            return
+        yield dict(session=session, id=row['step_index'], reference=f"{path}#{row['step_index']}",
+                   text=request[1].strip(), at=stamp.timestamp())
+
+
 def recorded_messages(path, runtime, sessions):
     """`user_messages` by the record alone."""
     path = Path(path).resolve()
+    if runtime == 'antigravity':
+        yield from antigravity_messages(path, sessions)
+        return
     raw = path.read_text()
     document = json.loads(raw) if runtime in ('opencode', 't3') else None
     # A record line ends at a newline only: a message may hold other characters that `splitlines` breaks at.
@@ -1182,7 +1222,7 @@ def main():
     parser.add_argument('--source', help='confirmation or host evidence reference')
     parser.add_argument('--allow-resume', action='store_true', help='record an existing unattended-resume grant')
     parser.add_argument('--native', type=Path)
-    parser.add_argument('--runtime', choices=['codex', 'claude', 'pi', 'opencode', 't3'])
+    parser.add_argument('--runtime', choices=(*NATIVE_RUNTIMES, 't3'))
     parser.add_argument('--expect', type=int)
     parser.add_argument('--request-id')
     parser.add_argument('--reason')

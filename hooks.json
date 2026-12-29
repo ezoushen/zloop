@@ -6,6 +6,13 @@
         "command": "python3 hooks/session_start.py antigravity",
         "timeout": 5
       }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 hooks/yield_gate.py antigravity",
+        "timeout": 20
+      }
     ]
   }
 }

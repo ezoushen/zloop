@@ -2,7 +2,7 @@
 
 # zloop
 
-One workflow for Claude Code, Codex, Pi and OpenCode: **align → refine → dispatch → review → PR**.
+One workflow for Claude Code, Codex, Pi, OpenCode and Antigravity: **align → refine → dispatch → review → PR**.
 The plugin holds the procedures, agents, jobs and scripts; each workstream's state lives in
 the target repository under `.scratch/<slug>/`.
 
@@ -31,7 +31,8 @@ Use `brief map` to explore the commands or `autopilot` to run the delivery workf
 ## Commands
 
 Type `/zloop:<name>` in Claude Code and Pi, `$zloop:<name>` in Codex, or
-select `@<name>` in OpenCode. For `opencode run`, see the
+select `@<name>` in OpenCode. In [Antigravity](docs/installation.md#antigravity), use the shared
+skills with T3 workers. For `opencode run`, see the
 [explicit invocation example](docs/installation.md#opencode).
 Each command's procedure lives in `skills/<name>/SKILL.md`.
 
@@ -85,7 +86,7 @@ You can invoke all 19 skills directly. For the last seven, from `diagnose` throu
   stay local drafts unless `--comments confirm` or `post` is given. Code comments and
   API docs are contracts, so their correctness is a hard gate, and every added test
   is checked for being [tautological](standards/kinds/tautological-tests.md).
-- **Workers and routing.** No configuration is needed. `setup` chooses each agent's
+- **Workers and routing.** Antigravity needs configured T3 routes. `setup` chooses each agent's
   executor (native sub-agent, Herdr, or T3 Code), model, thinking level, pools, roles,
   and routers; see [configuring workers](docs/configuration.md).
 - **Hooks.** SessionStart loads `bootstrap.md` and the host's session part. In Claude,
@@ -94,7 +95,7 @@ You can invoke all 19 skills directly. For the last seven, from `diagnose` throu
   (`hooks/pr_body.py`) and keep a read-only subagent's writes in the checkouts to its
   reports and assigned worktree (`hooks/read_only_writes.py`); a Stop check keeps the session alive while a worker could
   finish unseen or a Herdr worker it launched is unregistered (`hooks/yield_gate.py`, fed
-  by `hooks/herdr_launch.py`, which logs each `herdr agent start`; Pi and Codex apply the
+  by `hooks/herdr_launch.py`, which logs each `herdr agent start`; Pi, Codex and Antigravity apply the
   same gate; OpenCode's plugin, `hosts/opencode/plugin.js`, sends the hold as a prompt once the turn ends). There is
   no Git command blocklist; native permissions apply.
 
@@ -106,8 +107,8 @@ You can invoke all 19 skills directly. For the last seven, from `diagnose` throu
 | `bootstrap.md` | Session rules every host reads first, with the triggers table for rules that fire outside their owner |
 | `agents/` | The builder, reviewer, verifier and researcher agents; Claude loads them natively |
 | `standards/` | What good looks like: engineering judgment, test-first development, module design, PR descriptions, code comments, documentation and the remediation kinds |
-| `hosts/claude/`, `hosts/codex/`, `hosts/pi/`, `hosts/opencode/`, `hosts/antigravity/` | Each host's session part and worker part; OpenCode covers model settings and the yield gate's plugin; Antigravity launches no workers |
-| `hooks.json` | The hook Antigravity runs: it reads this file only at the plugin root. Claude reads `hooks/hooks.json` |
+| `hosts/claude/`, `hosts/codex/`, `hosts/pi/`, `hosts/opencode/`, `hosts/antigravity/` | Each host's session part and worker part, including OpenCode's plugin and Antigravity's T3 routing |
+| `hooks.json` | Antigravity's SessionStart and Stop hooks at the plugin root. Claude reads `hooks/hooks.json` |
 | `hosts/herdr.md`, `hosts/executors/` | Herdr guidance and native sub-agent executor |
 | `runtime/interview/`, `board/`, `workers/`, `checks/`, `routing/`, `resources/`, `decisions/`, `config/`, `ask/`, `domain/` | Shared docs commands and agents read, each small enough for one read: the interview (authority, question filter, ledger record) and board procedures no command owns, then worker, check, routing, resource and decision rules; `config/` holds the configuration format; `ask/` how to ask the user and re-pitch what lost them; `domain/` the glossary and ADR rules |
 | `scripts/`, `hooks/`, `schemas/` | Scheduler, resolution, checks and hooks; configuration and decision contracts |

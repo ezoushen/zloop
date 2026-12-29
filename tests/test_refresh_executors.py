@@ -349,6 +349,12 @@ class Apply(Fixture):
         self.assertFalse(answer['written'])
         self.assertEqual(self.user.read_bytes(), before)
 
+    def test_antigravity_can_validate_t3_routes_without_a_native_worker_runtime(self):
+        self.assertEqual(self.apply(self.VALID, '--host', 'antigravity').returncode, 1)
+        configured = dict(self.VALID, transports={'claude': ['t3']})
+        result = self.apply(configured, '--host', 'antigravity')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_write_replaces_the_target_only_against_the_shown_sha256(self):
         # Rule: a write names the sha256 it was shown; a file changed since then is refused untouched.
         self.write(self.user, {})

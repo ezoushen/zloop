@@ -77,7 +77,6 @@ PUBLISH_PROBE = Path(__file__).resolve().parent / 'publish_probe.py'
 MODES = ('full', 'direct', 'assume')
 BY_RULE = ('direct', 'assume')  # Default when no explicit source is supplied.
 DIRECT_TICKETS = 2  # A direct run finishes at most this many tickets; more is the full path.
-RUNTIMES = ('claude', 'codex', 'pi', 'opencode')  # The hosts whose own conversation record `--native` reads.
 NO_HOST_SESSION = f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)})'
 NO_RECORD = ('this session holds no T3 credential, so its own conversation record is the proof: pass it as --native with '
              'its --runtime')
@@ -428,7 +427,7 @@ def main():
                         'opened: a JSON file of its messageId, replyTo and text')
     parser.add_argument('--native', type=Path,
                         help="this session's own conversation record, the proof where it holds no T3 credential")
-    parser.add_argument('--runtime', choices=RUNTIMES, help='the host that wrote --native')
+    parser.add_argument('--runtime', choices=run_control.NATIVE_RUNTIMES, help='the host that wrote --native')
     parser.add_argument('--auto-merge', action='store_true', help='merge authorization requires managed control')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')

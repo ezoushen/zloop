@@ -2,6 +2,7 @@
 """A T3 Code worker lives in a thread of its own: registration asks T3 where it is; the wait reads its state;
 retirement leaves the thread idle. The `t3` CLI is stubbed like the Herdr fixture stubs `herdr`."""
 
+from contextlib import closing
 import json
 import os
 import subprocess
@@ -951,6 +952,23 @@ class HostedOrchestrator(T3Threads):
     """T3 hosts the orchestrator. Its session then carries T3CODE_CLI_PATH on every provider, and its own thread id
     in T3CODE_THREAD_ID on Claude and Codex (probed on T3 Code v0.1.9)."""
     HOST = {'T3CODE_CLI_PATH': '/t3/bin/t3'}
+
+    def test_antigravity_owns_its_t3_child_and_cannot_register_a_native_worker(self):
+        self.t3_route()
+        route = dict(json.loads(self.execution.read_text()), host='antigravity')
+        self.execution.write_text(json.dumps(route))
+        self.t3_fixture(host=self.HOST, parent='orch-1')
+        self.native_env = support.without_host_sessions(self.native_env)
+        self.assertIn('Antigravity conversation', self.register(worker='th-1', t3={'thread': 'th-1'}, code=2))
+        self.native_env['ANTIGRAVITY_CONVERSATION_ID'] = 'agy-1'
+        self.assertIn('T3 worker', self.register(code=2))
+        self.register(worker='th-1', t3={'thread': 'th-1'})
+        self.ready()
+        self.collect()
+        with closing(worker_lifecycle_module.connect(self.state)) as db:
+            [saved] = worker_lifecycle_module.attempts(db)
+        self.assertEqual((saved['sessions'], saved['native_session']), (['agy-1'], 'th-1'))
+        self.assertEqual(saved['result']['status'], 'completed')
 
     def test_a_hosted_orchestrator_registers_only_a_child_thread(self):
         # Rule: a worker of an orchestrator T3 hosts is a child thread. `t3 thread start` makes a top-level one, so

@@ -102,6 +102,28 @@ class ExplicitGate(unittest.TestCase):
         self.assertEqual(result, with_t3)
         self.assertFalse(result['native_dispatch'])
 
+    def test_antigravity_dispatch_uses_only_t3_and_keeps_the_worker_provider(self):
+        config = json.loads(self.user.read_text())
+        config['models']['sol']['roles'] = ['builder', 'verifier']
+        config['models']['direct'] = {'description': 'Reviewer', 'bindings': [
+            {'transport': 't3', 'provider': 'antigravity', 'id': 'gemini-4-neon'}]}
+        config['agents']['reviewer']['model'] = 'direct'
+        config['transports']['pi'] = ['herdr', 'subagent', 't3']
+        self.user.write_text(json.dumps(config))
+        with patch.dict(os.environ, {'HERDR_ENV': '1'}):
+            self.assertEqual(self.resolve('antigravity')['t3_provider'], 'antigravity')
+            for agent, job in (('builder', 'ticket'), ('verifier', 'e2e-gate')):
+                route = models.resolve_execution(self.root, self.user, 'antigravity', agent, {},
+                                                 job=job, candidate='sol')
+                self.assertEqual((route['host'], route['executor_type'], route['target_runtime']),
+                                 ('antigravity', 't3', 'pi'))
+            config['transports']['pi'].remove('t3')
+            self.user.write_text(json.dumps(config))
+            with self.assertRaisesRegex(ValueError, 'No eligible candidates'):
+                models.resolve_execution(self.root, self.user, 'antigravity', 'builder', {}, job='ticket')
+            with self.assertRaisesRegex(ValueError, 'Unknown target runtime'):
+                models.resolve_execution(self.root, self.user, 'pi', 'reviewer', {}, target_runtime='antigravity')
+
     def test_no_t3_transport_means_no_t3_even_inside_herdr(self):
         self.user.write_text(json.dumps({
             'models': {'sol': {'description': 'Implementation and repair.',

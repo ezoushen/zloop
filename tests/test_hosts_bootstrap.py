@@ -133,7 +133,7 @@ class AntigravityPackage(unittest.TestCase):
         self.assertTrue(text.startswith('zloop host: antigravity. '), text)
         for path in ('bootstrap.md', 'hosts/antigravity/session.md'):
             self.assertIn(f'{ROOT}/{path}', text)
-        self.assertNotIn('herdr.md', text)  # It launches no workers, in Herdr either.
+        self.assertNotIn('herdr.md', text)  # Antigravity routes workers through T3 even inside Herdr.
 
 
 if __name__ == '__main__':

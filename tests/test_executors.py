@@ -114,7 +114,7 @@ class Executors(unittest.TestCase):
             }))
             before = user.read_bytes()
 
-            for host in models.HOSTS:
+            for host in models.WORKER_RUNTIMES:
                 result = resolve(host, adaptive_thinking='xhigh')
                 assert result['settings'] == {'model': 'chosen-model', 'effort': 'xhigh'}
                 assert result['thinking_baseline'] == 'high'

@@ -36,6 +36,10 @@ class NativeFallbackAndValidation(unittest.TestCase):
     def test_reads_without_configuration_use_native_and_write_nothing(self):
         for host in models.HOSTS:
             for agent in models.AGENTS:
+                if host == 'antigravity':
+                    with self.assertRaisesRegex(models.NoRoute, 'T3'):
+                        self.resolve(host, agent)
+                    continue
                 if host == 'opencode':
                     with self.assertRaisesRegex(ValueError, 'native OpenCode dispatch is not supported'):
                         self.resolve(host, agent)

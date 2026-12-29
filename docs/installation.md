@@ -154,17 +154,28 @@ dispatch requires the installed `subagent` tool (pi-subagents). See the
 
 ## Antigravity
 
-Antigravity gets the shared skills and the host line, and launches no workers
-([workers](../hosts/antigravity/workers.md)). Link the repository root:
+Antigravity (`agy`) can orchestrate review and autopilot with [T3 workers](../hosts/antigravity/workers.md).
+Link the repository root in the active profile. For the standalone CLI, run:
 
 ```sh
 ln -s /absolute/path/to/zloop ~/.gemini/config/plugins/zloop
 agy plugin list
 ```
 
-The list should show zloop with 19 skills and 1 hook. There is no hook trust step: the hook runs in the next new
-session. `agy plugin validate` exits 1 and names the four files in `agents/`, which are Claude's and which Antigravity
-skips, and warns about `hooks/hooks.json`, which is Claude's too. Neither affects the skills or the hook.
+For T3's Antigravity provider, use the profile's own `config/plugins/zloop` link.
+The list should show zloop with 19 skills and 1 hook group. Start a new conversation to load both
+SessionStart and Stop. `agy plugin validate` exits 1 for the four Claude agent files in `agents/` and
+warns about Claude's `hooks/hooks.json`. Antigravity skips those files and loads the skills and root hooks.
+
+Register the project in T3 and [configure](configuration.md) T3 transports or direct T3 bindings for the
+jobs the run needs. Check the review route from the project root without starting a worker:
+
+```sh
+"<plugin_root>/.venv/bin/python" "<plugin_root>/scripts/agent_models.py" --repo "$PWD" --host antigravity --job diff-review
+```
+
+The selected route must have `executor_type: t3`. Resolve a candidate selection if requested. A missing
+route stops review before it creates a report. In T3, invoke `$review <branch>` or `$autopilot <goal>`.
 
 ## Runtime references
 

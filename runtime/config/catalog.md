@@ -86,8 +86,8 @@ Each entry in `models.<name>.bindings` uses one of two shapes:
   launches a native child worker. Without `callers`, a `subagent` entry applies only
   when caller and `<target>` are the same runtime. `subagent` transport is refused on
   `opencode` because OpenCode workers must run inside an OS sandbox (`herdr` or `t3`).
-- `"herdr"` or `{"type": "herdr"}` runs under Herdr when `HERDR_ENV=1` (built in as a
-  fallback whenever `HERDR_ENV=1`).
+- `"herdr"` or `{"type": "herdr"}` runs under Herdr when `HERDR_ENV=1`. This fallback
+  is available to all orchestrators except Antigravity, which uses T3 exclusively.
 - `{"type": "t3", "provider"?: "<provider-id>", "environment"?: "<env-id>", "thinking_option"?: "<option>"}`
   routes `<target>` through T3 Code.
 

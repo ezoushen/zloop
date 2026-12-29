@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+HOST_SESSIONS = dict(claude='CLAUDE_CODE_SESSION_ID', codex='CODEX_SESSION_ID', pi='PI_SESSION_ID',
+                     opencode='OPENCODE_SESSION_ID', antigravity='ANTIGRAVITY_CONVERSATION_ID')
 DEFAULT_T3_PROVIDERS = dict(codex='codex', claude='claudeAgent', pi='pi', opencode='opencode')
 T3_OPTIONS = dict(codex='reasoningEffort', claude='effort', claudeAgent='effort',
                   pi='thinking', opencode='variant',

@@ -512,7 +512,7 @@ class Confirm(unittest.TestCase):
         agent = '[T3 Code: the agent in T3 thread "mcp:1" sent this message, not the user.]\n\nConfirm the card'
         tool = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nConfirm the card"
         never = 'no message the user typed in this session is exactly those words'
-        hosts = 'CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID'
+        hosts = 'CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID'
         needs = 'this session holds no T3 credential, so its own conversation record is the proof: pass it as --native with its --runtime'
         for name, words, rows, options, reason in (
                 ('other words', said, ('draft the card', 'Confirm the card, but first rename it'), {}, never),
@@ -755,6 +755,101 @@ class Confirm(unittest.TestCase):
         self.confirm('--words', 'go', sessions=session, scratch={'run/alignment.md': brief})
 
 
+class Antigravity(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.path = root / '.scratch/run/autopilot.md'
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(DRAFT)
+        os.utime(self.path, (1, 1))
+        self.record = root / 'brain/agy-1/.system_generated/logs/transcript_full.jsonl'
+        self.record.parent.mkdir(parents=True)
+        self.env = support.without_host_sessions()
+        self.env.pop('T3CODE_THREAD_ID', None)
+        self.env.update(ANTIGRAVITY_APP_DATA_DIR=str(root), ANTIGRAVITY_CONVERSATION_ID='agy-1')
+
+    def message(self, text, **changes):
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        row = dict(type='USER_INPUT', source='USER_EXPLICIT', status='DONE', step_index=3, created_at=stamp,
+                   content=f'<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nwhen\n</ADDITIONAL_METADATA>')
+        self.record.write_text(json.dumps(dict(row, **changes)) + '\n')
+
+    def invoke(self, command, *args, code=0):
+        result = support.run_cli(COMMAND, command, *([] if command == 'intent-probe' else [str(self.path)]),
+                                 '--native', str(self.record), '--runtime', 'antigravity', *args, env=self.env)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result
+
+    def test_confirm_and_take_over_from_the_current_conversation(self):
+        self.message('go ahead')
+        self.assertEqual(json.loads(self.invoke('intent-probe').stdout)['proof'], 'native')
+        self.invoke('confirm', '--words', 'go ahead')
+        self.assertIn('session: agy-1\n', self.path.read_text())
+        self.assertIn('confirmation-item: native:', self.path.read_text())
+        self.message('$autopilot --take-over')
+        self.invoke('take-over')
+        self.assertIn('take-over-item: native:', self.path.read_text())
+
+    def test_managed_pause_and_resume_use_the_same_session_and_reject_a_replay(self):
+        self.message('confirm')
+        self.invoke('confirm', '--words', 'confirm')
+        control = support.script('run_control.py')
+        support.run_cli(control, 'adopt', str(self.path), '--source', 'confirmation', env=self.env, check=True)
+        for revision, action, command in ((1, 'pause', '--pause'), (2, 'resume', '--take-over')):
+            self.message(f'$autopilot {command}')
+            support.run_cli(control, action, str(self.path), '--expect', str(revision), '--request-id', action,
+                            '--reason', 'user control', '--runtime', 'antigravity', '--native', str(self.record),
+                            env=self.env, check=True)
+            terminal = 'paused-by-user' if action == 'pause' else ''
+            self.assertEqual(card.state_fields(self.path.read_text())['terminal'], terminal)
+        replay = support.run_cli(control, 'resume', str(self.path), '--expect', '3', '--request-id', 'again',
+                                 '--reason', 'retry', '--runtime', 'antigravity', '--native', str(self.record),
+                                 env=self.env)
+        self.assertNotEqual(replay.returncode, 0)
+        self.assertIn('waiting-on-user', replay.stderr)
+
+    def test_only_a_complete_explicit_user_message_in_the_bound_record_confirms(self):
+        for changes in (dict(source='MODEL'), dict(type='SYSTEM_MESSAGE'), dict(status='RUNNING'),
+                        dict(truncated_fields=['content']), dict(created_at='1970-01-01T00:00:00Z'),
+                        dict(content='<USER_REQUEST>\ngo\n</USER_REQUEST>\nno'), dict(content='go')):
+            with self.subTest(changes=changes):
+                self.message('go', **changes)
+                self.invoke('confirm', '--words', 'go', code=2)
+        self.message('go')
+        self.env['ANTIGRAVITY_CONVERSATION_ID'] = 'other'
+        self.invoke('confirm', '--words', 'go', code=2)
+        self.assertEqual(self.path.read_text(), DRAFT)
+
+    def test_a_forwarded_message_or_an_unattributed_t3_launch_cannot_confirm(self):
+        forwarded = '[T3 Code: an agent sent this message.] go'
+        self.message(forwarded)
+        self.invoke('confirm', '--words', forwarded, code=2)
+        self.env['T3CODE_CLI_PATH'] = '/t3/bin/t3'
+        self.message('go', step_index=0)
+        self.invoke('confirm', '--words', 'go', code=2)
+        self.assertEqual(self.path.read_text(), DRAFT)
+        self.message('go', step_index=5)
+        self.invoke('confirm', '--words', 'go')
+
+    def test_a_copy_of_the_conversation_cannot_supply_native_proof(self):
+        self.message('go')
+        self.record = self.record.rename(self.record.with_name('copy.jsonl'))
+        self.invoke('confirm', '--words', 'go', code=2)
+        self.assertEqual(self.path.read_text(), DRAFT)
+
+    def test_an_incomplete_newer_request_cannot_revive_an_older_take_over(self):
+        self.message('go')
+        self.invoke('confirm', '--words', 'go')
+        self.message('$autopilot --take-over', step_index=5)
+        earlier = self.record.read_text()
+        self.message('$autopilot', step_index=7, truncated_fields=['content'])
+        self.record.write_text(earlier + self.record.read_text())
+        self.invoke('take-over', code=2)
+        self.assertNotIn('take-over-item: native:', self.path.read_text())
+
+
 class IntentProbe(unittest.TestCase):
     NATIVE_ASK = ("the user types the confirmation as a message in this session after the card's last change (a "
                   "question tool's answer is not one); pass that message as --words and this session's own "
@@ -793,7 +888,7 @@ class IntentProbe(unittest.TestCase):
 
     def test_a_session_that_cannot_prove_a_human_decision_is_told_why_at_the_start(self):
         # Rule: a session with no usable proof learns it from the probe, with the reason, and exits non-zero.
-        hosts = 'CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID'
+        hosts = 'CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID'
         for name, args, options, reason in (
                 ('no record passed', (), {},
                  'this session holds no T3 credential, so its own conversation record is the proof: pass it as '
