@@ -10,6 +10,7 @@ import secrets
 import ssl
 import threading
 import time
+import unicodedata
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -17,6 +18,15 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 FIELDS = ('zloop_run', 'action', 'card', 'revision', 'target')
+
+
+def shown(arguments):
+    """Whether every text of an `open` with a question keeps the service's rules: 1-256 characters, none hidden."""
+    target = arguments['target']
+    values = [arguments[key] for key in ('ask', *FIELDS) if key != 'target']
+    values += [value for value in (target.values() if isinstance(target, dict) else [target]) if isinstance(value, str)]
+    return all(1 <= len(value) <= 256 and not any(unicodedata.category(character) in ('Cc', 'Cf', 'Cs', 'Zl', 'Zp')
+                                                  for character in value) for value in values)
 
 
 def certificate(name, key, issuer, issuer_key, *, ca):
@@ -151,7 +161,9 @@ class FakeAuthorizer:
             return self.result(handler, ident, failure[1], error=True)
         if isinstance(failure, tuple) and failure[0] == 'raw':
             return self.send(handler, 200, {'jsonrpc': '2.0', 'id': ident, 'result': failure[1]})
-        if name == 'open' and set(arguments) == set(FIELDS) | {'ttl'}:
+        if name == 'open' and set(arguments) - {'ask'} == set(FIELDS) | {'ttl'}:
+            if 'ask' in arguments and not shown(arguments):
+                return self.result(handler, ident, 'invalid_arguments', error=True)
             return self.result(handler, ident, self.open(arguments))
         if name == 'decision' and set(arguments) == set(FIELDS) | {'request'}:
             answer = self.decide(arguments)
