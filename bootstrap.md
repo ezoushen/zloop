@@ -31,12 +31,12 @@ adapters and selected executors own runtime operations.
 Orchestrators and workers follow shared [assignment focus](runtime/workers/focus.md)
 for priority, scope and concise updates.
 
-`/zloop:setup` explains configuration and handles direct settings requests, only for user-requested changes;
-workflow execution reads configuration without invoking that explicit-only command.
+`/zloop:setup` explains configuration and handles direct settings requests, only when asked;
+workflow runs read config without invoking it.
 
 ## Triggers
 
-Each rule below fires outside its owner's document: when the trigger occurs, read the owner, whatever skill is running.
+When a trigger fires, read its owner whatever skill is running.
 
 <!-- rule-ref: autopilot.confirm-before-phases -->
 | When | Read |

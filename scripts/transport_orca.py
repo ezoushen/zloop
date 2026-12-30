@@ -16,11 +16,17 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from worker_transport import (LOOKUP_SECONDS, TransportCapabilities, TransportUnavailable,  # noqa: E402
-                              has_attempt, require, text)
+from worker_transport import (LOOKUP_SECONDS, TransportCapabilities, TransportRefused,  # noqa: E402
+                              TransportUnavailable, has_attempt, require, text)
 
 DEFAULT_ORCA_AGENTS = dict(claude='claude', codex='codex', pi='pi')
-REFUSED_ORCA_AGENTS = ('opencode', 'opencode2')
+OPENCODE_ORCA_REFUSAL = ('OpenCode workers never run on Orca: they need the OS sandbox only the Herdr route '
+                         'provides (ADRs 0021 and 0022); see hosts/opencode/workers.md (top-level workers)')
+
+
+def opencode_agent(agent: str | None) -> bool:
+    """Whether an Orca agent id names OpenCode: `opencode`, `opencode2`, or an `opencode_` variant."""
+    return agent in ('opencode', 'opencode2') or (bool(agent) and agent.startswith('opencode_'))
 ORCA_UNSETTLED = ('starting', 'ready', 'stopping', 'start_unknown')
 ORCA_ACTIVE_ACTIVITY = ('working', 'starting', 'running')
 ORCA_GONE_STATES = ('stopped', 'abandoned')
@@ -738,16 +744,24 @@ class OrcaTransport:
         return any(argv[i:i + 2] == ['orchestration', 'send'] for i in range(1, len(argv) - 1))
 
     def validate_config(self, data: dict[str, Any], location: str) -> None:
-        return None
+        for runtime, entries in data.get('transports', {}).items():
+            for entry in entries:
+                entry = {'type': entry} if isinstance(entry, str) else entry
+                if entry['type'] == 'orca' and (runtime == 'opencode' or opencode_agent(entry.get('agent'))):
+                    raise ValueError(f'{location}: transports.{runtime}: {OPENCODE_ORCA_REFUSAL}')
+        for name, definition in data.get('models', {}).items():
+            for index, binding in enumerate(definition['bindings']):
+                if binding.get('transport') == 'orca' and opencode_agent(binding.get('agent')):
+                    raise ValueError(f'{location}: models.{name}.bindings[{index}]: {OPENCODE_ORCA_REFUSAL}')
 
     def expand_binding(self, binding: dict[str, Any], definition: dict[str, Any],
                        models_policy: dict[str, Any], sources: dict[str, str],
                        *, target_provider: str | None = None) -> tuple[dict[str, Any], dict[str, Any]] | None:
         agent = binding['agent']
-        if agent in REFUSED_ORCA_AGENTS:
-            return None
         if target_provider is not None and agent != target_provider:
             return None
+        if opencode_agent(agent):
+            raise TransportRefused(OPENCODE_ORCA_REFUSAL)
         executor = {'type': 'orca', **({'environment': binding['environment']} if binding.get('environment') else {})}
         instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
         return instance, {'executor_context': 'orca', 'target_runtime': agent, 'orca_agent': agent, **sources}
@@ -756,13 +770,13 @@ class OrcaTransport:
                      models_policy: dict[str, Any], sources: dict[str, str],
                      *, host: str, env: Mapping[str, str],
                      target_provider: str | None = None) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        if host == 'antigravity' or runtime == 'opencode':
+        if host == 'antigravity':
             return None
         agent = entry.get('agent') or DEFAULT_ORCA_AGENTS.get(runtime, runtime)
-        if agent in REFUSED_ORCA_AGENTS:
-            return None
         if target_provider is not None and agent != target_provider:
             return None
+        if runtime == 'opencode' or opencode_agent(agent):
+            raise TransportRefused(OPENCODE_ORCA_REFUSAL)
         executor = {'type': 'orca', **({'environment': entry['environment']} if entry.get('environment') else {})}
         instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
         return instance, {'executor_context': 'orca', 'target_runtime': runtime, 'orca_agent': agent, **sources}
@@ -774,9 +788,8 @@ class OrcaTransport:
         environment = executor.get('environment')
         runtime = metadata.get('target_runtime')
         agent = metadata.get('orca_agent') or (DEFAULT_ORCA_AGENTS.get(runtime, runtime) if text(runtime) else None)
-        if runtime == 'opencode' or agent in REFUSED_ORCA_AGENTS:
-            raise TransportUnavailable(
-                'OpenCode workers require an OS sandbox (ADR 0021/0022); Orca cannot apply Seatbelt containment')
+        if runtime == 'opencode' or opencode_agent(agent):
+            raise TransportRefused(OPENCODE_ORCA_REFUSAL)
         verdict = verify(environment=environment, agent=agent)
         if not verdict['ok']:
             raise TransportUnavailable(

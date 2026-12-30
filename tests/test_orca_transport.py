@@ -396,7 +396,20 @@ class OrcaTransportRules(WorkerLifecycleCase):
                     self.root, ag_cfg, 'antigravity', 'builder', {}, job='ticket',
                     worktree=self.root, reports=self.root / 'reports')
 
-        # 3. OpenCode workers are refused on Orca (both ambient and direct binding) to preserve ADR 0021/0022 sandboxing.
+        # 3. OpenCode workers are refused on Orca (config validation, ambient sessions, and direct bindings)
+        # to preserve ADR 0021/0022 OS sandbox containment.
+        with self.assertRaisesRegex(ValueError, 'OpenCode workers never run on Orca'):
+            executor_config.validate_execution_config({
+                'transports': {'opencode': ['orca']},
+                'models': {'oc': {'description': 'OpenCode', 'bindings': [{'runtime': 'opencode', 'id': 'openai/gpt-5'}]}},
+                'agents': {'builder': {'model': 'oc'}},
+            }, 'test')
+        with self.assertRaisesRegex(ValueError, 'OpenCode workers never run on Orca'):
+            executor_config.validate_execution_config({
+                'models': {'oc': {'description': 'Direct Orca OpenCode',
+                                  'bindings': [{'transport': 'orca', 'agent': 'opencode', 'id': 'openai/gpt-5'}]}},
+                'agents': {'builder': {'model': 'oc'}},
+            }, 'test')
         oc_cfg = self.root / 'opencode-orca.json'
         oc_cfg.write_text(json.dumps({
             'models': {
@@ -404,20 +417,16 @@ class OrcaTransportRules(WorkerLifecycleCase):
                     'description': 'OpenCode model',
                     'bindings': [{'runtime': 'opencode', 'id': 'openai/gpt-5'}],
                 },
-                'oc-direct': {
-                    'description': 'Direct Orca OpenCode binding',
-                    'bindings': [{'transport': 'orca', 'agent': 'opencode', 'id': 'openai/gpt-5'}],
-                },
             },
-            'agents': {'builder': {'model': 'oc-ambient'}, 'reviewer': {'model': 'oc-direct'}},
+            'agents': {'builder': {'model': 'oc-ambient'}},
         }))
         with patch.dict(os.environ, env, clear=True):
-            for caller, agent_role, job in (('claude', 'builder', 'ticket'), ('opencode', 'builder', 'ticket'),
-                                            ('claude', 'reviewer', 'diff-review')):
+            for caller in ('claude', 'opencode', 'codex', 'pi'):
                 with self.assertRaises(ValueError) as ctx:
                     agent_models.resolve_execution(
-                        self.root, oc_cfg, caller, agent_role, {}, job=job,
+                        self.root, oc_cfg, caller, 'builder', {}, job='ticket',
                         worktree=self.root, reports=self.root / 'reports')
+                self.assertIn('OpenCode', str(ctx.exception))
                 self.assertNotIn('not installed', str(ctx.exception))
 
     def test_preflight_refuses_offline_unreachable_uninstalled_agent_and_unknown_environment(self):
