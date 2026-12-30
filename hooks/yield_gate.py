@@ -110,13 +110,16 @@ def pointed(root):
 def one_stop():
     """Share what Git says of the checkouts' layout and branches across the checks of one stop."""
     global STOP
-    STOP = {'common': {}, 'branches': {}}
+    previous = STOP
+    current = {'common': {}, 'branches': {}}
+    STOP = current
     try:
         yield
     finally:
-        if 'board' in STOP:
-            STOP['board'].BRANCH_NAMES = None
-        STOP = None
+        if 'board' in current:
+            current['board'].BRANCH_NAMES = (previous['branches'] if previous is not None and 'board' in previous
+                                             else None)
+        STOP = previous
 
 
 @functools.cache
@@ -477,15 +480,21 @@ def delivery_gap(root, slug, lead, tail, *, local_evidence=None, phase='publicat
 def diagnostic_states(path):
     """Read canonical and visible State for attributing holds only, even when the projection is invalid."""
     control, files = script('run_control'), script('state_files')
+    state, saved = None, {}
     try:
-        saved = files.state_fields(control.canonical(path)['card_text'])
+        state, saved = control.diagnostic_canonical(path)
     except (OSError, ValueError):
-        saved = {}
+        pass
     try:
-        view = files.state_fields(control.observed(path, errors='replace') or '', validate_authority=False)
+        raw = control.observed(path, errors='surrogateescape')
     except OSError:
-        view = {}
-    return saved, view
+        return saved, {}
+    if state is not None and control.projects(state, raw):
+        return saved, saved
+    if raw is None:
+        return saved, {}
+    text = raw.encode(errors='surrogateescape').decode(errors='replace')
+    return saved, files.state_fields(text, validate_authority=False)
 
 
 def owns_run(session, state, path):
@@ -509,11 +518,13 @@ def unfinished_runs(root, session, named, *, nested=False):
         except (OSError, ValueError) as error:
             saved, view = diagnostic_states(path)
             owned = owns_run(session, saved, path)
+            authority_error = isinstance(error, control_api.state_files.InvalidAuthority)
             if owned or owns_run(session, view, path):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
                 local = script('state_files').local_probe(saved or view, path)
-                # Without a control record the card alone can say only that its user paused it, not that it was delivered.
-                ended = saved.get('terminal') if saved else view.get('terminal') in life.PAUSED
+                # Without a valid control record the card alone can say only that its user paused it, not that it was delivered.
+                ended = ((saved.get('terminal') in life.PAUSED if authority_error else saved.get('terminal'))
+                         if saved else view.get('terminal') in life.PAUSED)
                 live = (owned or not saved) and not ended
                 gap_type = Required if local else Unverified if live else Unchecked
                 missing.append(gap_type(f'{path}: {error}'))

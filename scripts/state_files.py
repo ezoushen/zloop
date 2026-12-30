@@ -32,14 +32,18 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class InvalidAuthority(ValueError):
+    """A card State authority field is malformed or duplicated."""
+
+
 def validate_confirmation_source(value):
     """Validate the recorded direct, relayed or externally authorized provenance format."""
     if isinstance(value, str) and value.startswith('authorized('):
         if not AUTHORIZED_SOURCE.fullmatch(value):
-            raise ValueError('Invalid confirmed-by: expected authorized(request:statement:account-only:'
-                             'human-presence-unproved)')
+            raise InvalidAuthority('Invalid confirmed-by: expected authorized(request:statement:account-only:'
+                                   'human-presence-unproved)')
     elif value != 'human' and not re.fullmatch(r'relayed\([^()\s]+(?: +[^()\s]+)*\)', value):
-        raise ValueError('Invalid confirmed-by: expected human or relayed(agent)')
+        raise InvalidAuthority('Invalid confirmed-by: expected human or relayed(agent)')
 
 
 def state_fields(text, *, validate_authority=True):
@@ -58,12 +62,12 @@ def state_fields(text, *, validate_authority=True):
         if not values:
             continue
         if len(values) > 1:
-            raise ValueError(f'Duplicate {key} in card State')
+            raise InvalidAuthority(f'Duplicate {key} in card State')
         value = values[0]
         if key == 'confirmed-by':
             validate_confirmation_source(value)
         elif key == 'delivery' and value not in ('pr-only', 'local'):
-            raise ValueError('Invalid delivery: expected pr-only or local')
+            raise InvalidAuthority('Invalid delivery: expected pr-only or local')
     return fields
 
 
