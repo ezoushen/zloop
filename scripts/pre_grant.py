@@ -35,11 +35,12 @@ def fields_of(text):
 
 
 def section(text, name):
-    heading = rf'^[ ]{{0,3}}##[ \t]+{re.escape(name)}(?:[ \t]+#+)?[ \t]*'
-    matches = list(re.finditer(rf'{heading}(?:\r?\n(.*?)(?=^[ ]{{0,3}}##[ \t]+|\Z)|\r?\Z)', text, re.M | re.S | re.I))
+    words = r'[ \t]+'.join(re.escape(word) for word in name.split())
+    heading = rf'^ {{0,3}}##[ \t]+{words}(?:[ \t]+#+)?[ \t]*\r?$'
+    matches = list(re.finditer(heading, text, re.M | re.I))
     if len(matches) > 1:
         raise ValueError(f'Duplicate ## {name} section in card')
-    return (matches[0][1] or '').strip() if matches else ''
+    return re.split(r'^## ', text[matches[0].end():], maxsplit=1, flags=re.M)[0].strip() if matches else ''
 
 
 def declared(fields):

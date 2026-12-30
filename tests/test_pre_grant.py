@@ -579,11 +579,20 @@ class OutsideGrant(CardCase):
                 self.assertNotEqual(code, 0)
                 self.assertIn(f'Duplicate ## {heading} section', error)
                 self.assertEqual(after, draft)
-        # Rule: near-duplicate ATX headings (extra spaces, leading space, closing hashes, different case) are refused too.
-        for variant in ('##  Pause list', '## Pause list ##', ' ## Pause list', '## pause list'):
+        # Rule: near-duplicate ATX headings (extra/tab spaces, leading space, closing hashes, case) are refused too.
+        for variant in ('##  Pause list', '##\tPause list', '## Pause  list', '## Pause list ##',
+                        ' ## Pause list', '## pause list'):
             with self.subTest(variant=variant):
                 text = confirmed(DRAFT, 'merge') + f'\n{variant}\nExtra.\n'
                 self.assertIn('Duplicate ## Pause list section', covers(text, 'merge'))
+        # Rule: indented `##` lines or `##<tab>` inside a bound section do not truncate what the binding covers.
+        fenced = DRAFT.replace(
+            '- [ ] Given x, then y.\n      Verify (agent): read it',
+            '- [ ] first\n      Verify (agent): run\n      ```sh\n  ## build\n      make\n      ```\n'
+            '- [ ] second strict\n      Verify (agent): check')
+        kept = confirmed(fenced, 'merge')
+        self.assertIsNone(covers(kept, 'merge'))
+        self.assertIn('as it now reads', covers(kept.replace('second strict', 'second weakened'), 'merge'))
         # Rule: an owner's typed take-over still resumes a card with a duplicate section and leaves its grant broken.
         dup = confirmed(DRAFT, 'take-over', terminal='waiting-on-user') + '\n## Pause list\nExtra.\n'
         code, after, error = self.run_card('take-over', dup, record=['/zloop:autopilot --take-over'])
