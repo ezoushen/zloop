@@ -8,7 +8,9 @@ Which side wins when two good things conflict in zloop. The owner accepts and ch
 2. **A small whole over full coverage.** A real but rare problem is declined if fixing it needs new machinery.
 3. **Evidence from past runs over a plausible improvement.** A new check or instruction ships only if it beats today's
    behaviour on real past work.
-4. **Finished work over complete proof.** Missing proof is reported, and doesn't hold the work back.
+4. **Finished work over complete proof.** Missing proof is reported, and never holds back the pull request. `delivered`,
+   and a merge granted before the PR opened, still need every criterion proven
+   ([ADR 0031](adr/0031-reviewers-prove-criteria-the-pr-lists-gaps.md)).
 5. **Refusal over a weakened run.** If permission or isolation can't be shown, stop. This beats principle 4.
 6. **The same behaviour on every host over the best on one.**
 7. **Targeted re-checks over repeating everything.** After a late fix, rerun only what it could affect.
