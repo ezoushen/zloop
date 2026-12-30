@@ -34,24 +34,133 @@ def fields_of(text):
     return state_files.state_fields(text, validate_authority=False)
 
 
+FENCE = re.compile(r'^(?P<indent> {0,3})(?P<marks>`{3,}|~{3,})(?P<info>.*)$')
+LIST_FENCE = re.compile(r'^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+(?P<marks>`{3,}|~{3,})(?P<info>.*)$')
+HTML_TYPE1_START = re.compile(r'^(?P<indent> {0,3})<(?:pre|script|style|textarea)(?:[ \t>]|$)', re.I)
+HTML_TYPE1_END = re.compile(r'</(?:pre|script|style|textarea)>', re.I)
+HTML_TYPE6_START = re.compile(
+    r'^(?P<indent> {0,3})</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|'
+    r'details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|'
+    r'header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|'
+    r'summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|/>|$)',
+    re.I,
+)
+HTML_TYPE7_START = re.compile(
+    r'^(?P<indent> {0,3})(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*'
+    r'(?:[ \t]*=[ \t]*(?:[^\s"\'=<>`]+|\'[^\']*\'|"[^"]*"))?)*[ \t]*/?>|</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$'
+)
+HTML_SIMPLE_BLOCKS = (
+    ('type2', re.compile(r'^(?P<indent> {0,3})<!--'), '-->'),
+    ('type3', re.compile(r'^(?P<indent> {0,3})<\?'), '?>'),
+    ('type4', re.compile(r'^(?P<indent> {0,3})<![A-Za-z]'), '>'),
+    ('type5', re.compile(r'^(?P<indent> {0,3})<!\[CDATA\['), ']]>'),
+)
+
+
 def _opens_fence(match):
-    return bool(match) and not (match.group(1)[0] == '`' and '`' in match.group(2))
+    return bool(match) and not (match.group('marks')[0] == '`' and '`' in match.group('info'))
+
+
+def _indent(line):
+    col = 0
+    for ch in line:
+        if ch == ' ':
+            col += 1
+        elif ch == '\t':
+            col += 4 - (col % 4)
+        else:
+            break
+    return col
+
+
+def _html_block(line):
+    """CommonMark HTML block opener as (kind, indent, closed_on_same_line), or None."""
+    if match := HTML_TYPE1_START.match(line):
+        return 'type1', len(match.group('indent')), bool(HTML_TYPE1_END.search(line))
+    for kind, pattern, closer in HTML_SIMPLE_BLOCKS:
+        if match := pattern.match(line):
+            return kind, len(match.group('indent')), closer in line
+    if match := HTML_TYPE6_START.match(line):
+        return 'type6', len(match.group('indent')), False
+    if match := HTML_TYPE7_START.match(line):
+        return 'type7', len(match.group('indent')), False
+    return None
+
+
+def _closes_html(kind, line):
+    if kind == 'type1':
+        return bool(HTML_TYPE1_END.search(line))
+    for block_kind, _, closer in HTML_SIMPLE_BLOCKS:
+        if kind == block_kind:
+            return closer in line
+    return False
+
+
+def _heading_pattern(name):
+    words = r'[ \t]+'.join(re.escape(word) for word in name.split())
+    return re.compile(rf'^ {{0,3}}##[ \t]+{words}(?:[ \t]+#+)?[ \t]*$', re.I)
+
+
+BOUND_HEADINGS = tuple((section_name, _heading_pattern(section_name)) for section_name in SECTIONS)
 
 
 def section(text, name):
-    words = r'[ \t]+'.join(re.escape(word) for word in name.split())
-    heading = re.compile(rf'^ {{0,3}}##[ \t]+{words}(?:[ \t]+#+)?[ \t]*$', re.I)
-    fenced, count, in_fence, body, collecting = None, 0, False, [], False
-    for raw in re.findall(r'[^\n]*\n|[^\n]+', text):
+    heading = _heading_pattern(name)
+    fenced, html_block = None, None
+    count, in_fence, in_html = 0, False, False
+    fenced_bound, html_bound = None, None
+    bad_indented_fence, bad_indented_html, nested_block_in_html = False, False, False
+    body, collecting = [], False
+    for raw in re.findall(r'[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+', text):
         line = raw.rstrip('\r\n')
-        fence = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
-        if fenced is None:
-            if not fence and _opens_fence(re.match(r' {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(`{3,}|~{3,})(.*)$', line)):
+        fence = FENCE.match(line)
+        if fenced is not None:
+            marks, fence_indent = fenced
+            if collecting:
+                body.append(line)
+            if fence_indent > 0 and line.strip(' \t') and _indent(line) < fence_indent:
+                bad_indented_fence = True
+            if heading.fullmatch(line):
+                in_fence = True
+            elif fenced_bound is None:
+                fenced_bound = next((bound for bound, pattern in BOUND_HEADINGS if pattern.fullmatch(line)), None)
+            if (fence and fence.group('marks')[0] == marks[0] and len(fence.group('marks')) >= len(marks)
+                    and not fence.group('info').strip(' \t')):
+                fenced = None
+        elif html_block is not None:
+            kind, html_indent = html_block
+            if collecting:
+                body.append(line)
+            if kind in ('type6', 'type7') and not line.strip(' \t'):
+                html_block = None
+            else:
+                if html_indent > 0 and line.strip(' \t') and _indent(line) < html_indent:
+                    bad_indented_html = True
+                if heading.fullmatch(line):
+                    in_html = True
+                elif html_bound is None:
+                    html_bound = next((bound for bound, pattern in BOUND_HEADINGS if pattern.fullmatch(line)), None)
+                if kind == 'type7' and (_opens_fence(fence) or _opens_fence(LIST_FENCE.match(line))):
+                    nested_block_in_html = True
+                if kind in ('type6', 'type7') and (
+                        '<!--' in line or ((nested := _html_block(line)) and nested[0] not in ('type6', 'type7'))):
+                    nested_block_in_html = True
+                if kind not in ('type6', 'type7') and _closes_html(kind, line):
+                    html_block = None
+        else:
+            if not fence and _opens_fence(LIST_FENCE.match(line)):
                 raise ValueError('Code fence opened on a list-item line is not supported in card')
             if _opens_fence(fence):
-                fenced = fence.group(1)
+                fenced = (fence.group('marks'), len(fence.group('indent')))
                 if collecting:
                     body.append(line)
+            elif opened := _html_block(line):
+                if collecting:
+                    body.append(line)
+                if opened[0] in ('type6', 'type7') and '<!--' in line:
+                    nested_block_in_html = True
+                if not opened[2]:
+                    html_block = (opened[0], opened[1])
             else:
                 if collecting and line.startswith('## '):
                     collecting = False
@@ -60,20 +169,26 @@ def section(text, name):
                     collecting = count == 1
                 elif collecting:
                     body.append(line)
-        else:
-            if collecting:
-                body.append(line)
-            if heading.fullmatch(line):
-                in_fence = True
-            if (fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced)
-                    and not fence.group(2).strip()):
-                fenced = None
+    if nested_block_in_html:
+        raise ValueError('Code fence or nested HTML block inside an HTML block is not supported in card')
     if fenced is not None:
         raise ValueError('Unclosed code fence in card')
+    if html_block is not None and html_block[0] not in ('type6', 'type7'):
+        raise ValueError('Unclosed HTML block in card')
     if count > 1:
         raise ValueError(f'Duplicate ## {name} section in card')
     if in_fence:
         raise ValueError(f'## {name} section appears inside a code fence')
+    if in_html:
+        raise ValueError(f'## {name} section appears inside an HTML block')
+    if bad_indented_fence:
+        if fenced_bound is not None:
+            raise ValueError(f'## {fenced_bound} section appears inside a code fence')
+        raise ValueError('Indented code fence with less-indented content or closer is not supported in card')
+    if bad_indented_html:
+        if html_bound is not None:
+            raise ValueError(f'## {html_bound} section appears inside an HTML block')
+        raise ValueError('Indented HTML block with less-indented content is not supported in card')
     return '\n'.join(body).strip()
 
 
