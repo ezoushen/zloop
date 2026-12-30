@@ -55,6 +55,10 @@ HTML_SIMPLE_BLOCKS = (
     ('type4', re.compile(r'^(?P<indent> {0,3})<![A-Za-z]'), '>'),
     ('type5', re.compile(r'^(?P<indent> {0,3})<!\[CDATA\['), ']]>'),
 )
+HTML_NESTED_OPENER = re.compile(
+    r'<(?:pre|script|style|textarea)(?:[ \t/>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[',
+    re.I,
+)
 
 
 def _opens_fence(match):
@@ -142,8 +146,7 @@ def section(text, name):
                     html_bound = next((bound for bound, pattern in BOUND_HEADINGS if pattern.fullmatch(line)), None)
                 if kind == 'type7' and (_opens_fence(fence) or _opens_fence(LIST_FENCE.match(line))):
                     nested_block_in_html = True
-                if kind in ('type6', 'type7') and (
-                        '<!--' in line or ((nested := _html_block(line)) and nested[0] not in ('type6', 'type7'))):
+                if kind in ('type6', 'type7') and HTML_NESTED_OPENER.search(line):
                     nested_block_in_html = True
                 if kind not in ('type6', 'type7') and _closes_html(kind, line):
                     html_block = None
@@ -157,7 +160,7 @@ def section(text, name):
             elif opened := _html_block(line):
                 if collecting:
                     body.append(line)
-                if opened[0] in ('type6', 'type7') and '<!--' in line:
+                if opened[0] in ('type6', 'type7') and HTML_NESTED_OPENER.search(line):
                     nested_block_in_html = True
                 if not opened[2]:
                     html_block = (opened[0], opened[1])
