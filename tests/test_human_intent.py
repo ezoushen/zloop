@@ -167,6 +167,7 @@ class HumanIntent(unittest.TestCase):
         self.control(copied).write_bytes(self.control(card).read_bytes())
         self.assert_waiting(self.merge(copied, 2), 'new merge grant')
         self.assertNotIn(SUBMIT.split(), self.github_calls())
+        self.github.structure_delivered(card)
         self.github.mergeable()
         submitted = self.merge(card, 2)
         self.assertEqual(submitted.returncode, 0, submitted.stderr)

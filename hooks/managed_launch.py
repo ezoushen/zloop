@@ -5,6 +5,7 @@ A launch is a native worker tool, T3's `delegate_task` or `t3_thread_launch`, or
 argument it answers Claude's and Codex's PreToolUse, `antigravity` reads that host's payload, and `check` prints the
 verdict as JSON for Pi and OpenCode.
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,11 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+# Hooks run under the host's `python3`, which may lack jsonschema; re-exec the plugin venv when present.
+_VENV_PYTHON = ROOT / '.venv/bin/python'
+if __name__ == '__main__' and importlib.util.find_spec('jsonschema') is None and _VENV_PYTHON.is_file():
+    if Path(sys.executable) != _VENV_PYTHON:
+        os.execv(str(_VENV_PYTHON), [str(_VENV_PYTHON), '-B', *sys.argv])
 sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'hooks'))
 import dispatch_state  # noqa: E402
