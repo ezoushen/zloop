@@ -96,6 +96,59 @@ class RunControl(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not reconciled'):
                 self.control.transition(self.card, '', {'kind': 'timed', 'reference': 'timed'}, 'wake', 2, 'w')
 
+    def test_only_an_active_or_allowance_paused_run_pauses_for_allowance(self):
+        # Rule: a run waiting on the user or blocked is never relabelled into one a resume timer reopens.
+        self.control.adopt(self.card, 'confirmed run')
+        host = {'kind': 'host', 'reference': 'gate'}
+
+        def end(terminal, timer=None):
+            state = self.control.read(self.card)
+            return self.control.transition(self.card, terminal, host, 'gate', state['revision'],
+                                           f'end-{state["revision"]}', {'timer': timer} if timer else None)
+
+        end('paused-allowance', 'job-1')
+        end('paused-allowance', 'job-2')
+        self.assertIn('\ntimer: job-2\n', self.card.read_text())
+        for terminal in ('waiting-on-user', 'blocked'):
+            end(terminal)
+            before = self.card.read_bytes()
+            with self.assertRaisesRegex(ValueError, f'Run is {terminal}; only an active or allowance-paused run'):
+                end('paused-allowance', 'job-3')
+            self.assertEqual(self.card.read_bytes(), before)
+
+    def test_level_options_on_a_typed_or_timed_resume_never_replace_the_typed_levels(self):
+        # Rule: a typed take-over takes only the levels its command gave; a timer and an ending take none.
+        self.card = support.run_card(self.root / 'levels' / 'autopilot.md', phase='align',
+                                     **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
+        self.control.adopt(self.card, 'confirmed run')
+        env = support.without_host_sessions()
+        env.pop('T3CODE_THREAD_ID', None)
+
+        def run(command, *args):
+            revision = self.control.read(self.card)['revision']
+            return subprocess.run([sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), command,
+                                   str(self.card), '--expect', str(revision), '--request-id', 'levels',
+                                   '--reason', 'levels', *args], capture_output=True, text=True, timeout=30, env=env)
+
+        native = str(self.typed('autopilot --take-over --effort high'))
+        before = self.card.read_bytes()
+        for command, args, message in (
+                ('resume', ('--runtime', 'codex', '--native', native, '--effort', 'low'), "not the typed command's"),
+                ('resume', ('--runtime', 'codex', '--native', native, '--review-effort', 'high'),
+                 "not the typed command's"),
+                ('resume', ('--timed', '--effort', 'high'), 'level options are only supported'),
+                ('resume', ('--wake', 'queue', '--event-id', 'e', '--dispatch-effort', 'high'),
+                 'level options are only supported'),
+                ('end', ('--terminal', 'blocked', '--source', 'gate', '--review-effort', 'high'),
+                 'level options are only supported')):
+            with self.subTest(command=command, args=args):
+                result = run(command, *args)
+                self.assertEqual((result.returncode, self.card.read_bytes()), (2, before), result.stderr)
+                self.assertIn(message, result.stderr)
+        result = run('resume', '--runtime', 'codex', '--native', native, '--effort', 'high')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('\ndispatch-effort: high\nreview-effort: high\n', self.card.read_text())
+
     def test_a_wake_the_pi_timer_typed_neither_proves_nor_withdraws_a_take_over(self):
         stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
         row = lambda ident, parent, args: {

@@ -22,7 +22,7 @@ import external_authorization
 import test_local_delivery
 import test_pr_safety
 from t3_intent_fixture import T3Read
-from test_external_authorization import FakeService
+from test_external_authorization import APPROVED, FakeService
 from test_pr_safety import BASE, PULL, REPO, SHA, SUBMIT
 
 COMMAND = support.script('autopilot_card.py')
@@ -213,6 +213,44 @@ class InsideGrant(CardCase):
             state = run_control.transition(card, '', {'kind': 'grant'}, 'resume on the grant', 1, 'resume-1')
         self.assertEqual(state_files.state_fields(state['card_text'])['session'], 'claude-1, claude-2')
         self.assertIsNone(pre_grant.covers(card, state['card_text'], 'take-over'))
+
+    def test_a_managed_resume_on_the_grant_applies_the_level_options(self):
+        # Rule: a level option on a granted take-over sets that step's level, a split option winning over `--effort`.
+        card = managed(self, confirmed(DRAFT, 'take-over', terminal='waiting-on-user'))
+        argv = [str(support.script('run_control.py')), 'resume', str(card), '--grant', '--expect', '1',
+                '--request-id', 'resume', '--reason', 'continue', '--effort', 'low', '--review-effort', 'max']
+        with bound('claude-1'), patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()):
+            run_control.main()
+        values = run_control.card_fields(card)
+        self.assertEqual((values['dispatch-effort'], values['review-effort']), ('low', 'max'))
+
+    def test_a_managed_resume_the_owner_approves_applies_the_levels_the_request_names(self):
+        # Rule: the levels are part of what the owner approves, and only an approved request applies them.
+        card = managed(self, confirmed(DRAFT, 'take-over', terminal='waiting-on-user'))
+        argv = [str(support.script('run_control.py')), 'resume', str(card), '--authorize', '--expect', '1',
+                '--request-id', 'resume', '--reason', 'continue', '--dispatch-effort', 'xhigh']
+        service = FakeService()
+
+        def run():
+            error = io.StringIO()
+            with bound('claude-1'), patch.object(external_authorization, 'client', return_value=service), \
+                    patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(error):
+                try:
+                    run_control.main()
+                except SystemExit as stopped:
+                    return stopped.code, error.getvalue()
+            return 0, error.getvalue()
+
+        code, error = run()
+        self.assertEqual(code, 2, error)
+        self.assertEqual(service.opened[-1][0]['target'], {'dispatch_effort': 'xhigh'})
+        self.assertEqual(run_control.card_fields(card)['dispatch-effort'], 'medium')
+        service.answer = dict(APPROVED, statement='5' * 64)
+        code, error = run()
+        self.assertEqual(code, 0, error)
+        values = run_control.card_fields(card)
+        self.assertEqual((values['dispatch-effort'], values['review-effort']), ('xhigh', 'high'))
 
     def test_an_answer_the_owner_gives_inside_the_grant_is_recorded_not_dropped(self):
         # Rule: the grant answers only a bare confirm; words the owner typed are proven and replace the confirmation.

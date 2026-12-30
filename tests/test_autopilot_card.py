@@ -306,11 +306,11 @@ class TakeOver(unittest.TestCase):
         self.assertEqual(self.take_over(card=without, code=1), without)
 
     def native_take_over(self, *commands, card=CARD, session='claude-1', thread=None, age=60, code=0, flags=None,
-                         moment=None):
+                         moment=None, extra=()):
         """Take over a copy of `card`, last changed `age` seconds ago, from Claude session `session` holding no T3
         credential, hosted by T3 conversation `thread` if given, passing its record in which the user typed each of
         `commands` just now, in order. `moment` is instead the one time, in whole seconds, of both the card's last
-        change and the typing. `flags` replaces the `--native <record> --runtime claude` arguments. Returns the
+        change and the typing. `flags` replaces the `--native <record> --runtime claude` arguments, `extra` follows them. Returns the
         card's text after it and what it printed to stderr."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -332,7 +332,7 @@ class TakeOver(unittest.TestCase):
         if thread:
             env['T3CODE_THREAD_ID'] = thread
         flags = ('--native', str(record), '--runtime', 'claude') if flags is None else flags
-        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'take-over', str(path), *flags],
+        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'take-over', str(path), *flags, *extra],
                                 capture_output=True, text=True, timeout=20, env=env)
         self.assertEqual(result.returncode, code, result.stderr)
         return path.read_text(), result.stderr
@@ -352,6 +352,21 @@ class TakeOver(unittest.TestCase):
         # A new host session in the T3 conversation the card binds takes it over and replaces the old one.
         text, _ = self.native_take_over('/zloop:autopilot --take-over', thread='host-1')
         self.assertIn('\nsession: claude-1, host-1\n', text)
+
+    def test_the_level_flags_are_the_ones_the_sessions_record_shows_typed(self):
+        # Rule: a take-over proven by the session's record sets the levels the typed command gave, no others.
+        for typed, flags, accepted in (('--effort high', ('--effort', 'high'), True),
+                                       ('--effort high', ('--effort', 'low'), False),
+                                       ('--effort high', (), False),
+                                       ('', ('--review-effort', 'low'), False)):
+            with self.subTest(typed=typed, flags=flags):
+                text, error = self.native_take_over(f'/zloop:autopilot --take-over {typed}'.strip(), thread='host-1',
+                                                    code=0 if accepted else 2, extra=flags)
+                if accepted:
+                    self.assertIn('\ndispatch-effort: high\nreview-effort: high\n', text)
+                else:
+                    self.assertEqual(text, CARD)
+                    self.assertIn("the level flags passed here are not the typed command's", error)
 
     def test_a_take_over_nobody_typed_here_after_the_card_changed_takes_nothing_over(self):
         # Rule: the latest autopilot command the user typed in a bound session decides, and only one typed after

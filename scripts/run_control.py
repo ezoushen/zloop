@@ -699,9 +699,10 @@ def typed_take_over(card, state, source, ended, grant_merge):
 
 
 def transition(card, terminal, source, reason, expected, request_id, updates=None, *, merge_base=None, merge_pr=None,
-               authorize=False, message=None):
+               authorize=False, message=None, levels=(None, None)):
     """Commit a transition at the expected revision. Native requests are idempotent; external
-    authorizations are single-use."""
+    authorizations are single-use. `levels` are a take-over's dispatch and review levels, None keeping the card's: a
+    typed take-over refuses any that differ from its command's, and an authorized one names them in its request."""
     if terminal not in ('', *TERMINAL_STATES) or not reason.strip() or not request_id:
         raise ValueError('Transition requires a known state, reason and request ID')
     card = Path(card)
@@ -713,6 +714,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             raise ValueError('external authorization can only authorize take-over here')
     if grant_merge:
         request['merge_target'] = {'base': merge_base, 'pr': merge_pr}
+    if any(levels):
+        request['levels'] = list(levels)
     if set(updates or {}) - {'timer', 'resume', 'phase'}:
         raise ValueError('Control updates cannot change grants, criteria or bound sessions')
     with state_files.locked(card):
@@ -735,6 +738,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         provider_sessions = []
         if old == 'paused-by-user' and terminal not in ('', 'paused-by-user'):
             raise ValueError('Run is paused-by-user; a new user resume is required')
+        if terminal == 'paused-allowance' and old not in ('', 'paused-allowance'):
+            raise ValueError(f'Run is {old}; only an active or allowance-paused run pauses for allowance')
         if terminal == 'merged':
             if problem := state_files.local_problem(card, values, terminal):
                 raise ValueError(problem)
@@ -809,13 +814,16 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                         'resume --authorize from the shell of the host session that runs this autopilot')
                 if target is not None:
                     target = pr_safety.verify_target(target)[0]  # Before the owner's decision is spent on it.
+                asked = dict(target, merge=True) if target else {}
+                asked.update(dispatch_effort=levels[0], review_effort=levels[1])
                 proof = external_authorization.authorized(
-                    card, 'take-over', f'rev-{expected:04d}', run=state['run_id'], message=message,
-                    target=dict(target, merge=True) if target else None)
+                    card, 'take-over', f'rev-{expected:04d}', run=state['run_id'], message=message, target=asked)
                 source = dict(kind='authorized', reference=external_authorization.source(proof), card=str(card))
                 recover(card, state)
             else:
                 proof = typed_take_over(card, state, source, bool(old), grant_merge)
+                if any(levels) and effort_levels(proof['flags']) != levels:
+                    raise human_intent.WaitingOnUser("the level flags passed here are not the typed command's")
                 origin = human_intent.human_turn(values.get('intent-thread'),
                                                  lambda text: take_over_flags(text.strip()) == proof['flags'])
                 source = dict(proof, origin=origin or 'unverified', card=str(card.resolve()))
@@ -850,8 +858,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             ended = f'{old} {datetime.date.today().isoformat()}' if old else ''
             changes['history'] = '; '.join(filter(None, [history, ended]))
             changes['timer'] = ''
-            levels = zip(('dispatch-effort', 'review-effort'), effort_levels(source.get('flags', ())))
-            changes.update({key: level for key, level in levels if level})
+            applied = levels if source['kind'] in ('grant', 'authorized') else effort_levels(source.get('flags', ()))
+            changes.update({key: level for key, level in zip(('dispatch-effort', 'review-effort'), applied) if level})
         before = state['card_text']
         state['card_text'] = fields(before, changes)
         if provider_sessions:
@@ -1336,6 +1344,9 @@ def main():
                         help="resume: take the run over on the owner's pre-authorization, with no typed command")
     parser.add_argument('--message', type=Path, help="resume: the owner's relayed message that answers the request "
                         '--authorize opened, a JSON file of its messageId, replyTo and text')
+    parser.add_argument('--effort', choices=LEVELS, help='resume: set both steps to this level')
+    parser.add_argument('--dispatch-effort', choices=LEVELS, help="resume: set the dispatch's verification level")
+    parser.add_argument('--review-effort', choices=LEVELS, help="resume: set the review's level")
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')
     target.add_argument('--merge-pr', type=int, help='open PR for an auto-merge request')
@@ -1358,6 +1369,9 @@ def main():
                          '--runtime, --wake, --merge-base or --merge-pr')
         if args.grant and (args.command != 'resume' or args.authorize or args.native or args.runtime or args.wake):
             parser.error('--grant is only supported by resume, without --authorize, --message, --native, --runtime or --wake')
+        levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
+        if any(levels) and (args.command != 'resume' or args.timed or args.wake):
+            parser.error('level options are only supported by resume, without --timed or --wake')
         if args.command == 'merge':
             print(merge(args.card, args.expect, args.merge_pr, args.head, args.method), end='')
             return
@@ -1399,7 +1413,7 @@ def main():
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
             state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id, updates,
                                merge_base=args.merge_base, merge_pr=args.merge_pr,
-                               authorize=args.authorize,
+                               authorize=args.authorize, levels=levels,
                                message=external_authorization.read_message(args.message) if args.message else None)
         result = {'managed': state is not None}
         if state:

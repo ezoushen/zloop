@@ -124,7 +124,7 @@ and never fails the route.
 
 ## Allowance
 
-`"<plugin_root>/scripts/allowance.py" status` reports the Claude Code and Codex subscription windows:
+`python3 "<plugin_root>/scripts/allowance.py" status` reports the Claude Code and Codex subscription windows:
 used share, reset time, elapsed share, use projected at reset (once a quarter of the
 window has passed, from a reading under 15 minutes old) and a pressure level. An
 older reading is marked `stale` and counts only what was already used, since use
