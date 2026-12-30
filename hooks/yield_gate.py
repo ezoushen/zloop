@@ -1089,7 +1089,10 @@ def main():
         print(json.dumps({'decision': 'continue' if antigravity else 'block',
                           'reason': message + ('\n' + notice if notice else '')}))
     elif antigravity:
-        print('{}')
+        # Its output shows text only by continuing. A notice without a gap repeats at every stop, so it is told only at
+        # a turn's first one.
+        tell = notice and (workers + own or not payload.get('executionNum'))
+        print(json.dumps({'decision': 'continue', 'reason': 'Tell the user this, then stop:\n' + notice} if tell else {}))
     elif notice:
         print(json.dumps({'systemMessage': notice}))
     return 0

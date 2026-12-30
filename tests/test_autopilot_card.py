@@ -810,6 +810,42 @@ class Antigravity(unittest.TestCase):
         self.assertNotEqual(replay.returncode, 0)
         self.assertIn('waiting-on-user', replay.stderr)
 
+    def grant(self, actions='confirm, take-over'):
+        """The draft with grant lines its confirmation would bind."""
+        until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+        self.path.write_text(DRAFT + f'grant: {actions}\ngrant-scope: local\ngrant-until: {until:%Y-%m-%dT%H:%M:%SZ}\n')
+        os.utime(self.path, (1, 1))
+
+    def test_the_users_confirmation_binds_a_grant_only_its_own_conversation_can_use(self):
+        self.grant()
+        forwarded = '[T3 Code: an agent sent this message.] go'
+        self.message(forwarded)
+        self.invoke('confirm', '--words', forwarded, code=2)
+        self.assertNotIn('grant-binding: ', self.path.read_text())
+        self.message('go')
+        self.invoke('confirm', '--words', 'go')
+        granted = self.path.read_text()
+        self.assertRegex(granted, r'(?m)^grant-binding: \S+$')
+        for session, code in (('agy-1', 0), ('agy-2', 1)):
+            with self.subTest(session=session):
+                self.path.write_text(granted)
+                self.env['ANTIGRAVITY_CONVERSATION_ID'] = session
+                again = support.run_cli(COMMAND, 'confirm', str(self.path), env=self.env)
+                self.assertEqual(again.returncode, code, again.stderr)
+                self.assertEqual(self.path.read_text(), granted)
+
+    def test_a_managed_run_resumes_on_the_grant_only_from_its_own_conversation(self):
+        self.grant()
+        self.message('go')
+        self.invoke('confirm', '--words', 'go')
+        control = support.script('run_control.py')
+        support.run_cli(control, 'adopt', str(self.path), '--source', 'confirmation', env=self.env, check=True)
+        for session, code in (('agy-2', 2), ('agy-1', 0)):
+            self.env['ANTIGRAVITY_CONVERSATION_ID'] = session
+            resumed = support.run_cli(control, 'resume', str(self.path), '--expect', '1', '--request-id', session,
+                                      '--reason', 'continue', '--grant', env=self.env)
+            self.assertEqual(resumed.returncode, code, (session, resumed.stderr))
+
     def test_only_a_complete_explicit_user_message_in_the_bound_record_confirms(self):
         for changes in (dict(source='MODEL'), dict(type='SYSTEM_MESSAGE'), dict(status='RUNNING'),
                         dict(truncated_fields=['content']), dict(created_at='1970-01-01T00:00:00Z'),

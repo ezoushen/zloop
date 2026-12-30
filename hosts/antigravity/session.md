@@ -10,6 +10,7 @@ and stop that action.
 
 The shell's `ANTIGRAVITY_CONVERSATION_ID` binds reviews, workers and run cards. The Stop hook checks
 that conversation in the project's directory and continues a normal stop while the yield gate holds.
+When the gate gives up or cannot save its count, the hook continues once with that notice: tell the user, then stop.
 If the ID is missing, start a fresh Antigravity session with the plugin enabled.
 
 For [run controls](../../runtime/workers/control.md#verify-human-intent), use the current conversation's

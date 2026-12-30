@@ -96,6 +96,37 @@ class ReviewHold(GateRepo):
         support.run_card(self.repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
         self.assertEqual(stop()['decision'], 'continue')
 
+    def antigravity_stop(self, execution, **env):
+        payload = dict(hookEventName='Stop', conversationId='host-1', rootConversationId='host-1', cwd=str(self.repo),
+                       terminationReason='NO_TOOL_CALL', executionNum=execution, continuationActive=bool(execution))
+        result = support.run_cli(HOOK, 'antigravity', input=json.dumps(payload), env=self.env(None, **env))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_antigravity_tells_the_user_once_that_the_gate_gave_up(self):
+        # Its Stop output has only `decision` and `reason`, and shows the reason only when the session continues.
+        self.review(review_by='review/1', review_status='clean', documentation_status='passed')
+        self.collected()
+        self.launch('herdr agent start builder-1 --kind codex --pane w1:p5', session='host-1')
+        stops = [self.antigravity_stop(execution) for execution in range(5)]
+        self.assertEqual([stop.get('decision') for stop in stops], ['continue'] * 4 + [None])
+        self.assertNotIn('gave up', stops[2]['reason'])
+        self.assertTrue(stops[3]['reason'].startswith('Tell the user this, then stop:\n'), stops[3])
+        self.assertIn('gave up holding the stop after 3 holds of the same gaps', stops[3]['reason'])
+
+    def test_antigravity_reports_an_unwritable_count_once_a_turn_and_never_loops_on_it(self):
+        self.review(review_by='review/1', review_status='clean', documentation_status='passed')
+        self.collected()
+        state = Path(os.environ['XDG_STATE_HOME'])
+        shutil.rmtree(state / 'zloop', ignore_errors=True)
+        (state / 'elsewhere').mkdir(parents=True)
+        (state / 'zloop').symlink_to(state / 'elsewhere')
+        self.addCleanup((state / 'zloop').unlink)
+        first, second = self.antigravity_stop(0), self.antigravity_stop(1)
+        self.assertEqual(first.get('decision'), 'continue')
+        self.assertIn('could not persist the stop count', first['reason'])
+        self.assertEqual(second, {})
+
     def test_a_completed_collected_reviewer_at_the_report_head_releases_even_with_findings(self):
         self.review(review_by='review/1', review_status='findings', documentation_status='findings')
         self.collected()
