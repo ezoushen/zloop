@@ -699,6 +699,29 @@ class FindingRecord(WorkerLifecycleCase):
                       self.review('review/2', front=clean, head=second, code=2))
         self.review('review/2', row('F-1', disposition='fixed', anchor=moved), front=clean, head=second)
 
+    def test_a_clean_review_without_a_saved_angle_is_refused_rather_than_skipping_whole_range_checks(self):
+        clean = '---\nreview_status: clean\n---\n'
+        findings = '---\nreview_status: findings\n---\n'
+        self.review('review/1', row('F-1'), front=findings)
+        second = self.commit('import os\n' + SOURCE)
+        packet = self.packet('review/2').rename(self.root / 'review-2.txt')
+        packet.write_text(packet.read_text().replace('/fixture/angle', 'all'))
+        self.register('review/2', 'review/2', session='native-review-2', worker='pane-review-2',
+                      worktree=str(self.checkout), packet=str(packet))
+        self.ready('review/2')
+        with sqlite3.connect(self.state) as db:
+            saved = worker_lifecycle.get(db, 'review/2')
+            saved.pop('angle', None)
+            worker_lifecycle.save(db, saved)
+        db.close()
+        refused = self.review('review/2', front=clean, head=second, code=2)
+        self.assertIn('review/2', refused)
+        self.assertIn('no saved angle', refused)
+        self.assertNotIn('correct the record in', refused)
+        # Cancelling the attempt as instructed succeeds without hitting whole-range checks.
+        report = self.root / 'review-2.md'
+        self.completed('review/2', status='cancelled', head=second, report=str(report), evidence=['cancelled'])
+
     def test_a_rebased_or_amended_round_in_one_state_still_carries_earlier_open_findings(self):
         clean = '---\nreview_status: clean\n---\n'
         findings = '---\nreview_status: findings\n---\n'
