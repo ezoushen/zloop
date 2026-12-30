@@ -42,7 +42,7 @@ A check that could not run on what this session answers for (its workers, review
 when the checkout's records name it) does not expire either. Any other failed check holds one stop, as do reminders when
 nothing else stands: Herdr not answering, or a failure no record ties to the session. Both come with retry advice.
 If the count cannot be stored, pending gaps keep blocking until storage is writable again. `claude` and `codex` speak their shared Stop
-hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
+hook protocol; `antigravity` reads that host's input and answers `continue` to hold; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
 ZLOOP_YIELD_HOOK=off to disable the check.
 """

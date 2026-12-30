@@ -391,8 +391,13 @@ EXPANDED_COMMAND = re.compile(r'<skill name="autopilot" location="[^"\n]*">\n.*?
 AGY_REQUEST = re.compile(r'<USER_REQUEST>\n(.*?)\n</USER_REQUEST>'
                          r'(?:\n<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>)?'
                          r'(?:\n<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>)?', re.S)
+# What T3 may put around a message it sends to Antigravity: its instructions before it, the project's folders after it.
+T3_FOLDERS = r'(?:\n\n<workspace_folders>\n.*?\n</workspace_folders>)?'
+T3_WRAPPED = re.compile(r'<t3_code_instructions>\n.*?\n</t3_code_instructions>\n\n<user_request>\n(.*?)\n</user_request>'
+                        r'<runtime_info>.*?</runtime_info>' + T3_FOLDERS, re.S)
+T3_PLAIN = re.compile(r'(?!.*<t3_code_instructions>)(.*?)' + T3_FOLDERS, re.S)
 # What Claude's record sets on a user row the host wrote itself, beside an `origin` of any kind but a human's, and how
-# T3 opens a message it delivered for an agent or a tool: neither is the user typing.
+# T3 marks a message it delivered for an agent or a tool: neither is the user typing.
 CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
 T3_DELIVERED = '[T3 Code: '
 AUTOPILOT = re.compile(PREFIX + r'?autopilot(?:\s.*)?', re.S)
@@ -420,8 +425,10 @@ def user_messages(path, runtime, sessions):
     sub-agent's rows and another session's are left out, and so is a row the host flags as not typed by the user,
     such as a hook's feedback, a task notification or a compaction summary. A row of another role is skipped
     unread. Neither is the message an agent launched this session's T3 thread with: T3 does
-    not mark it, but gives such a thread an ID that starts with `mcp:`."""
-    launched = os.environ.get('T3CODE_THREAD_ID', '').startswith('mcp:')
+    not mark it, but gives such a thread an ID that starts with `mcp:`, and gives Antigravity's shell no ID, so there
+    any T3 launch counts as an agent's."""
+    thread = os.environ.get('T3CODE_THREAD_ID', '')
+    launched = thread.startswith('mcp:') or (runtime == 'antigravity' and not thread and os.environ.get('T3CODE_CLI_PATH'))
     oldest = None
     for row in recorded_messages(path, runtime, sessions):
         if oldest:
@@ -439,16 +446,12 @@ def antigravity_messages(path, sessions):
             or os.environ.get('ANTIGRAVITY_ROOT_CONVERSATION_ID', session) != session
             or path != Path(home).resolve() / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'):
         raise ValueError('Control source is not the bound Antigravity conversation')
-    # Without a T3 thread ID the initial ACP prompt could have come from an agent's launch.
-    unknown_launch = os.environ.get('T3CODE_CLI_PATH') and not os.environ.get('T3CODE_THREAD_ID')
     for line in reversed(path.read_text().split('\n')):
         if not line.strip():
             continue
         row = json.loads(line)
         if row.get('type') != 'USER_INPUT' or row.get('source') != 'USER_EXPLICIT':
             continue
-        if unknown_launch and row['step_index'] == 0:
-            return
         # An unreadable newer request could supersede an older grant. Do not look past it.
         if row.get('status') != 'DONE' or row.get('truncated_fields'):
             return
@@ -456,11 +459,14 @@ def antigravity_messages(path, sessions):
         request = AGY_REQUEST.fullmatch(content)
         if not request or content.count('</USER_REQUEST>') != 1:
             return
+        message = T3_WRAPPED.fullmatch(request[1].strip()) or T3_PLAIN.fullmatch(request[1].strip())
+        if not message:
+            return
         stamp = datetime.datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
         if stamp.tzinfo is None:
             return
         yield dict(session=session, id=row['step_index'], reference=f"{path}#{row['step_index']}",
-                   text=request[1].strip(), at=stamp.timestamp())
+                   text=message[1].strip(), at=stamp.timestamp())
 
 
 def recorded_messages(path, runtime, sessions):
@@ -567,10 +573,11 @@ def pause_source(path, runtime, sessions, after):
 
 def typed_words(path, runtime, sessions, words, after):
     """The user's newest message that is exactly `words`, whitespace folded, typed after `after`, in the conversation
-    record of a session among `sessions`. A message T3 marks as delivered for an agent or a tool is not the user's."""
+    record of a session among `sessions`. A message T3 marks as delivered for an agent or a tool is not the user's,
+    wherever the mark stands: a host may record its own text before it."""
     stale = False
     for row in user_messages(path, runtime, sessions):
-        if row['text'].startswith(T3_DELIVERED) or ' '.join(row['text'].split()) != words:
+        if T3_DELIVERED in row['text'] or ' '.join(row['text'].split()) != words:
             continue
         if row['at'] > after:
             key = digest(json.dumps([row['session'], row['id'], words, row['at']]))
