@@ -72,7 +72,7 @@ Both runners accept named
 `tests/test_*.py` scripts and reject other paths. The default suite needs
 an installed `claude` for `test_claude_effort.py`, which runs it against a local fake
 API. Collection and test units each get a private temporary directory and fresh home,
-Codex and XDG directories. They start without host session IDs, Herdr and T3 variables.
+Codex and XDG directories. They start without host session IDs, Herdr, T3 and Orca variables.
 Git discovery stops at the unit's private directory and finds fixture repositories
 created within it. The runner refuses a temporary path inside a Git worktree,
 including a symlink to one, and reports passed and failed script and unit counts.
