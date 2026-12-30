@@ -21,7 +21,7 @@ A decision is reserved when the mandate reserves it, or when it is one of two ki
 
 The owner's one confirmation of a run card can grant ahead what its `grant:` lists, among confirming the
 unchanged card again, taking the run over, local delivery and one merge, within the grant's scope until its expiry.
-Outside the grant each is asked as it would be without one. Deploy and publish are never granted ahead: each is asked at the exact head.
+Outside the grant each other action is asked as it would be without one; a local delivery the grant lists is refused instead. Deploy and publish are never granted ahead: each is asked at the exact head.
 
 Research can replace a question; it cannot create authority:
 

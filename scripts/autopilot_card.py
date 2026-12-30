@@ -280,11 +280,14 @@ def confirm(card, text, words, sessions, today, confirmed_by=None):
     return text[:state.start()] + lines + text[state.end():]
 
 
-def grant_problem(values, unproven):
+def grant_problem(values, unproven, text=None):
     """Exit naming why the grant lines of a card whose State reads as `values` cannot be confirmed: they do not parse,
-    have already expired, or the confirmation is not the owner's own word (`unproven`)."""
+    duplicate a bound section, have already expired, or the confirmation is not the owner's own word (`unproven`)."""
     try:
         until = pre_grant.parse(values)[2]
+        if text is not None:
+            for name in pre_grant.SECTIONS:
+                pre_grant.section(text, name)
     except ValueError as error:
         sys.exit(str(error))
     if until <= pre_grant.now():
@@ -506,7 +509,7 @@ def main():
                     sys.exit("delivery: local needs the owner's own confirmation, typed or proven with --authorize; "
                              'by-rule and assume confirmations and an unproven relay deliver pr-only')
                 if pre_grant.declared(values):
-                    grant_problem(values, by_rule or relayed or values.get('mode') == 'assume')
+                    grant_problem(values, by_rule or relayed or values.get('mode') == 'assume', original)
                 initial = re.match(r'no\b|$', values.get('confirmed', ''), re.I)
                 candidate_thread = bound_thread or (thread if initial else None)
                 # A proven message is quoted as sent; the approval card approves on one reply, `核准`.

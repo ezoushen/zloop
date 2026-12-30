@@ -314,9 +314,11 @@ def unbound_local_end(values):
     a grant that does not list local delivery leaves it to the confirmation receipt."""
     listed = 'local-delivery' in [action.strip() for action in values.get('grant', '').split(',')]
     if listed and values.get('terminal') != 'delivered-local' and not binds_here(values):
+        reopen = ('after `resume --grant` or a typed `autopilot --take-over` there'
+                  if values.get('control') else 'after a typed `autopilot --take-over` there')
         return ('a session the card does not bind cannot deliver locally on its grant: deliver from a session it binds '
-                '(if the run has ended, after `resume --grant` or a typed `autopilot --take-over` there), or bind this '
-                'one with a take-over the owner approves through `--authorize`')
+                f'(if the run has ended, {reopen}), or bind this one with a take-over the owner approves through '
+                '`--authorize`')
 
 
 def local_delivery_problem(card, values, terminal, evidence):
@@ -750,6 +752,10 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             if on_grant:
                 source = dict(kind='grant', reference='grant:' + values['grant-binding'], card=str(card.resolve()))
             elif authorize:
+                if os.environ.get('T3CODE_THREAD_ID') and not binds_here(values) and not provider_sessions:
+                    raise ValueError(
+                        f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): run '
+                        'resume --authorize from the shell of the host session that runs this autopilot')
                 if target is not None:
                     target = pr_safety.verify_target(target)[0]  # Before the owner's decision is spent on it.
                 proof = external_authorization.authorized(

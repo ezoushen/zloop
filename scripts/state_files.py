@@ -99,7 +99,8 @@ def remote_free(card):
 def confirmation_binding(card, fields):
     """Bind the local intent receipt to the card and the human decision that confirm verified."""
     keys = ('confirmed', 'confirmed-by', 'confirmation-item', 'intent-thread', 'mode', 'board', 'delivery')
-    return {'card': str(Path(card).resolve()), **{key: fields.get(key, '') for key in keys}}
+    grant = {key: fields.get(key, '') for key in pre_grant.LINES} if pre_grant.declared(fields) else {}
+    return {'card': str(Path(card).resolve()), **{key: fields.get(key, '') for key in keys}, **grant}
 
 
 def local_grant_problem(card, fields):
