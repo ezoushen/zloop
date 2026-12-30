@@ -136,7 +136,7 @@ class LayeredGate(Home):
         with patch.dict(os.environ, self.stub.env):
             result = self.verify(home, self.stub)
             self.assertEqual(result['ok'], False)
-            diagnostics = preflight.diagnose(self.project, home=home)
+            diagnostics = preflight.diagnose(self.project)
         self.assertNotIn('REPAIRED', str(diagnostics))
         self.assertTrue(any('doctor' in line and '--dry-run' in line for line in self.stub.calls()),
                         self.stub.calls())
