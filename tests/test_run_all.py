@@ -546,15 +546,19 @@ if __name__ == '__main__':
         self.assertNotIn('import chatter', quiet.stdout + quiet.stderr)
 
     def test_a_failed_collector_bounds_oversized_unterminated_output(self):
-        crash = (f"import os, sys\nif __name__ != '__main__':\n"
-                 f"    sys.stdout.write('head-marker' + 'x' * {run_all.TAIL_BYTES * 8} + 'tail-marker')\n"
-                 f"    os._exit(3)\nimport unittest\nunittest.main()\n")
-        result = self.suite({'test_huge.py': crash})
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('test collection failed: test_huge.py\n', result.stderr)
-        self.assertIn('tail-marker\n', result.stderr)
-        self.assertNotIn('head-marker', result.stderr)
-        self.assertLessEqual(len(result.stderr.encode()), run_all.TAIL_BYTES + 200)
+        for payload in (f"b'head-marker' + b'x' * {run_all.TAIL_BYTES * 8} + b'tail-marker'",
+                        f"b'head-marker' + b'\\xff' * {run_all.TAIL_BYTES * 2} + b'tail-marker'"):
+            with self.subTest(payload=payload[:28]):
+                crash = (f"import os, sys\nif __name__ != '__main__':\n"
+                         f"    sys.stdout.buffer.write({payload})\n"
+                         f"    os._exit(3)\nimport unittest\nunittest.main()\n")
+                result = self.suite({'test_huge.py': crash})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('test collection failed: test_huge.py\n', result.stderr)
+                self.assertIn('tail-marker\n', result.stderr)
+                self.assertNotIn('head-marker', result.stderr)
+                diagnostic = result.stderr.split('test collection failed: test_huge.py\n', 1)[1]
+                self.assertLessEqual(len(diagnostic.encode('utf-8')), run_all.TAIL_BYTES + 1)
 
     def test_collection_closes_each_log_descriptor_after_launching(self):
         root = Path(tempfile.mkdtemp(prefix='run all fd '))

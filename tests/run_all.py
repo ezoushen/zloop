@@ -164,13 +164,24 @@ def units(stem, ids):
 
 
 def tail(path, *, lines=TAIL_LINES, max_bytes=TAIL_BYTES):
-    """At most the last `lines` lines from the final `max_bytes` bytes of `path`."""
+    """At most the last `lines` lines and `max_bytes` UTF-8 bytes of `path`."""
+    if lines <= 0 or max_bytes <= 0:
+        return ''
     with open(path, 'rb') as stream:
         stream.seek(0, os.SEEK_END)
         size = stream.tell()
         stream.seek(max(0, size - max_bytes))
         data = stream.read(max_bytes)
-    return ''.join(data.decode('utf-8', errors='replace').splitlines(keepends=True)[-lines:])
+    text = ''.join(data.decode('utf-8', errors='replace').splitlines(keepends=True)[-lines:])
+    encoded = text.encode('utf-8')
+    if len(encoded) <= max_bytes:
+        return text
+    # Trim from the front and drop leading UTF-8 continuation bytes so the suffix stays valid UTF-8.
+    trimmed = encoded[len(encoded) - max_bytes:]
+    index = 0
+    while index < len(trimmed) and (trimmed[index] & 0xC0) == 0x80:
+        index += 1
+    return trimmed[index:].decode('utf-8')
 
 
 def partition(pending, count):
