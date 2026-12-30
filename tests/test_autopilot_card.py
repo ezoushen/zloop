@@ -910,6 +910,7 @@ class Antigravity(unittest.TestCase):
                                           env=self.env)
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertIn('hosts this Antigravity session', refused.stderr)
+                self.assertIn('as --source in place of --native and --runtime', refused.stderr)
                 self.assertEqual(self.path.read_text(), before)
 
     def test_a_pause_reported_under_t3_holds_until_the_user_resumes_and_no_other_session_can_report_one(self):
@@ -925,9 +926,11 @@ class Antigravity(unittest.TestCase):
             return support.run_cli(control, action, str(self.path), '--expect', str(revision), '--request-id',
                                    f'{action}-{revision}', '--reason', 'user control', *args, env=dict(self.env, **env))
         report, t3 = ('--source', 'the user wrote:\nterminal: stop here'), {'T3CODE_CLI_PATH': '/t3/bin/t3'}
-        for name, env in (('standalone', {}), ('unbound', dict(t3, ANTIGRAVITY_CONVERSATION_ID='agy-2'))):
+        for name, env, why in (
+                ('standalone', {}, 'needs --native and --runtime'),
+                ('unbound', dict(t3, ANTIGRAVITY_CONVERSATION_ID='agy-2'), 'the card does not bind this conversation')):
             with self.subTest(name):
-                self.assertNotEqual(run('pause', 1, *report, **env).returncode, 0)
+                self.assertIn(why, run('pause', 1, *report, **env).stderr)
         self.assertIn('pass their words as --source', run('pause', 1, **t3).stderr)
         paused = run('pause', 1, *report, **t3)
         self.assertEqual(paused.returncode, 0, paused.stderr)
@@ -944,7 +947,11 @@ class Antigravity(unittest.TestCase):
         self.env.update(t3)
         self.assertIn('--authorize', self.invoke('take-over', code=2).stderr)
 
-    def test_a_reported_pause_is_rechecked_when_it_is_recorded_and_never_replaces_an_ended_run(self):
+    def test_a_reported_pause_is_rechecked_when_it_is_recorded_and_holds_a_delivered_run(self):
+        # Rule: the grant can still merge or reopen a delivered run, so a pause holds it; a recorded merge stays.
+        self.grant()
+        self.path.write_text(re.sub(r'(?m)^phase:.*', 'phase: pr', self.path.read_text()))
+        os.utime(self.path, (1, 1))
         self.message('go')
         self.invoke('confirm', '--words', 'go')
         control, t3 = support.load_script('run_control.py'), dict(self.env, T3CODE_CLI_PATH='/t3/bin/t3')
@@ -957,9 +964,23 @@ class Antigravity(unittest.TestCase):
                     control.transition(self.path, 'paused-by-user', given, 'pause', 1, name)
         with patch.object(control, 'local_delivery_problem', return_value=None):
             control.transition(self.path, 'delivered', {'kind': 'host', 'reference': 'PR 1'}, 'done', 1, 'end')
-        with patch.dict(os.environ, t3, clear=True), self.assertRaisesRegex(ValueError, 'already ended'):
+        submit = lambda revision: control.merge(self.path, revision, 1, 'a' * 40, 'squash')
+        with patch.dict(os.environ, t3, clear=True), patch.object(control, 'local_delivery_problem', return_value=None), \
+                patch.object(control, 'pre_granted', side_effect=ValueError('reached the grant')):
+            with self.assertRaisesRegex(ValueError, 'reached the grant'):
+                submit(2)
             control.transition(self.path, 'paused-by-user', source, 'pause', 2, 'late')
-        self.assertEqual(card.state_fields(self.path.read_text())['terminal'], 'delivered')
+            with self.assertRaisesRegex(ValueError, 'lacks an active merge grant'):
+                submit(3)
+            with self.assertRaisesRegex(ValueError, 'the user paused this run'):
+                control.transition(self.path, '', {'kind': 'grant'}, 'continue', 3, 'again')
+            state = control.read(self.path)
+            before = state['card_text']
+            state['card_text'] = control.fields(before, {'terminal': 'merged'})
+            control.save(self.path, state, before)
+            with self.assertRaisesRegex(ValueError, 'already merged'):
+                control.transition(self.path, 'paused-by-user', source, 'pause', 3, 'merged')
+        self.assertEqual(card.state_fields(self.path.read_text())['terminal'], 'merged')
 
     def test_a_record_another_client_keeps_proves_nothing_without_t3s_variables(self):
         # T3's conversations live in `antigravity-acp`: dropping its variables from the shell does not make them the CLI's.
