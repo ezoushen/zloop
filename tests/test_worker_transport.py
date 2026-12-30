@@ -589,7 +589,8 @@ class _SyntheticRemoteTransport:
     """In-memory transport modeling a future CLI-driven local+remote transport (e.g. Orca).
 
     Exercises executor_config, agent_models, native_settings, native_wait, and worker_lifecycle
-    (including collect_check, retire, and reap) through the WorkerTransport registry alone.
+    (including collect_check, retire, and reap) through the WorkerTransport registry; schema
+    entries in schemas/executors.schema.json are deferred to each real transport and stubbed here.
     """
 
     name = 'synth'
@@ -613,6 +614,9 @@ class _SyntheticRemoteTransport:
         self.stopped = []
         self.validated_configs = 0
         self.notify_checked = 0
+        self.watch_env_calls = 0
+        self.option_hint_calls = 0
+        self.observed_calls = []
 
     def detect_session(self, env=None):
         return bool((os.environ if env is None else env).get('SYNTH_SESSION'))
@@ -675,6 +679,7 @@ class _SyntheticRemoteTransport:
         return dict(request, argv=[sys.executable, '-c', 'print("sent")'])
 
     def watch_env(self, saved, env=None):
+        self.watch_env_calls += 1
         base = os.environ if env is None else env
         return dict(base, ZLOOP_SYNTH_ENV=saved[self.name].get('environment') or '')
 
@@ -694,9 +699,11 @@ class _SyntheticRemoteTransport:
         return int(state != 'idle' or raw.get('status') != 'completed')
 
     def option_hint(self, execution):
+        self.option_hint_calls += 1
         return execution.get('synth_option')
 
     def observe_record(self, path, session, worktree, *, option_hint=None):
+        self.observed_calls.append((worktree, option_hint))
         doc = json.loads(path.read_bytes())
         if doc.get('session') != session:
             raise ValueError('synth record session mismatch')
@@ -738,7 +745,7 @@ class _SyntheticRemoteTransport:
 
 
 class SyntheticTransportExtensibility(WorkerLifecycleCase):
-    """A new CLI-driven remote transport integrates end-to-end through the registry alone."""
+    """A new CLI-driven remote transport integrates end-to-end through the registry (with schema validation stubbed)."""
 
     def setUp(self):
         super().setUp()
@@ -747,7 +754,7 @@ class SyntheticTransportExtensibility(WorkerLifecycleCase):
         self.addCleanup(worker_transport.unregister, self.synth.name)
 
     def test_new_transport_works_across_config_routing_lifecycle_native_settings_and_wait(self):
-        # 1. Config validation hooks into executor_config without edits (including rejecting invalid synth config).
+        # 1. Config validation hooks into executor_config via the registry (schema entry for a new transport is stubbed here).
         executor_config.validate_execution_config({}, 'test')
         self.assertGreaterEqual(self.synth.validated_configs, 1)
         with patch.object(executor_config, 'validate_schema', return_value=None):
@@ -877,6 +884,70 @@ class SyntheticTransportExtensibility(WorkerLifecycleCase):
             self.synth.state = 'gone'
             self.assertEqual([row['attempt'] for row in worker_lifecycle.reap(db, self.state)['closed']],
                              ['ticket-2/1'])
+
+    def test_capability_flags_gate_lifecycle_hooks(self):
+        # Lifecycle calls notify_hint/watch_env only when supports_remote_env is True, option_hint only when
+        # supports_effort_readback is True, and passes worktree only when controls_worktree_path is True.
+        execution = {
+            'agent': 'builder', 'job': 'ticket', 'mode': 'override',
+            'executor_type': 'synth', 'executor_context': 'synth', 'environment': 'remote-1',
+            'synth_option': 'thinkingEffort',
+            'settings': {'model': 'sonnet', 'provider': 'claude'},
+        }
+        self.execution.write_text(json.dumps(execution))
+        packet = self.packet('ticket-cap/1')
+        native_file = self.root / 'synth-cap.json'
+        native_file.write_text(json.dumps({
+            'session': 's-cap', 'model': 'sonnet', 'provider': 'claude',
+            'messages': [{'role': 'user', 'text': packet.read_text()}, {'role': 'assistant', 'text': 'done'}],
+        }))
+
+        # With all three capability flags disabled, none of the gated hooks run and worktree is omitted.
+        self.synth.capabilities = TransportCapabilities(
+            controls_worktree_path=False, owns_session_record=True,
+            supports_effort_readback=False, supports_remote_env=False,
+        )
+        with closing(worker_lifecycle.connect(self.state)) as db, db:
+            worker_lifecycle.record(db, dict(kind='register', attempt='ticket-cap/1', **self.registration(
+                attempt='ticket-cap/1', assignment='ticket-cap', worker='s-cap', runtime='synth', session='s-cap',
+                synth={'session': 's-cap'}, packet=str(packet),
+            )))
+            saved = worker_lifecycle.get(db, 'ticket-cap/1')
+            worker_lifecycle.linked_wake(saved, {'argv': ['echo', '{receipt}'], 'timeout': 5})
+            self.assertEqual(self.synth.notify_checked, 0)
+            receipt, code = worker_lifecycle.submit(db, self.state, 'ticket-cap/1', {
+                'argv': ['synth', 'send', 's-cap'], 'timeout': 10, 'native': str(native_file),
+            })
+            self.assertEqual((code, receipt['reason']), (0, 'settled'))
+            self.assertEqual((self.synth.watch_env_calls, self.synth.option_hint_calls), (0, 0))
+            self.assertEqual(self.synth.observed_calls, [(None, None)])
+
+        # With all three capability flags enabled, linked_wake, watch_env, option_hint, and worktree all run.
+        self.synth.capabilities = TransportCapabilities(
+            controls_worktree_path=True, owns_session_record=True,
+            supports_effort_readback=True, supports_remote_env=True,
+        )
+        self.synth.observed_calls.clear()
+        packet2 = self.packet('ticket-cap/2')
+        native_file2 = self.root / 'synth-cap-2.json'
+        native_file2.write_text(json.dumps({
+            'session': 's-cap-2', 'model': 'sonnet', 'provider': 'claude',
+            'messages': [{'role': 'user', 'text': packet2.read_text()}, {'role': 'assistant', 'text': 'done'}],
+        }))
+        with closing(worker_lifecycle.connect(self.state)) as db, db:
+            worker_lifecycle.record(db, dict(kind='register', attempt='ticket-cap/2', **self.registration(
+                attempt='ticket-cap/2', assignment='ticket-cap', worker='s-cap-2', runtime='synth', session='s-cap-2',
+                synth={'session': 's-cap-2'}, packet=str(packet2),
+            )))
+            saved = worker_lifecycle.get(db, 'ticket-cap/2')
+            worker_lifecycle.linked_wake(saved, {'argv': ['echo', '{receipt}'], 'timeout': 5})
+            self.assertEqual(self.synth.notify_checked, 1)
+            receipt, code = worker_lifecycle.submit(db, self.state, 'ticket-cap/2', {
+                'argv': ['synth', 'send', 's-cap-2'], 'timeout': 10, 'native': str(native_file2),
+            })
+            self.assertEqual((code, receipt['reason']), (0, 'settled'))
+            self.assertEqual((self.synth.watch_env_calls, self.synth.option_hint_calls), (1, 1))
+            self.assertEqual(self.synth.observed_calls, [(saved['worktree'], 'thinkingEffort')])
 
 
 if __name__ == '__main__':

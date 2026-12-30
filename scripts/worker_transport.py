@@ -65,7 +65,7 @@ class WorkerTransport(Protocol):
         ...
 
     def session_start_hint(self, host: str, root: Path) -> str | None:
-        """Optional SessionStart context appended when this transport is ambiently detected."""
+        """Optional SessionStart context appended when `capabilities.ambient_session` is True and `detect_session` matches."""
         ...
 
     def matches_route(self, route: Mapping[str, Any]) -> bool:
@@ -111,12 +111,12 @@ class WorkerTransport(Protocol):
         ...
 
     def watch_env(self, saved: dict[str, Any], env: Mapping[str, str] | None = None) -> dict[str, str] | None:
-        """Environment mapping for the `watch` subprocess, or None to inherit the caller's environment."""
+        """Environment mapping for `watch`, called only when `capabilities.supports_remote_env` is True; None inherits."""
         ...
 
     def notify_hint(self, saved: dict[str, Any], notify: dict[str, Any],
                     env: Mapping[str, str] | None = None) -> None:
-        """Validate notification settings for this worker, raising ValueError with guidance if invalid."""
+        """Validate notification settings for this worker, called only when `capabilities.supports_remote_env` is True."""
         ...
 
     def poll_state(self, saved: dict[str, Any], budget: float | None = None) -> tuple[str, str, dict[str, Any]]:
@@ -135,17 +135,17 @@ class WorkerTransport(Protocol):
         ...
 
     def option_hint(self, execution: Mapping[str, Any]) -> str | None:
-        """Transport-specific thinking option key recorded in a resolved execution snapshot, if any."""
+        """Thinking option key from a resolved execution snapshot, called only when `capabilities.supports_effort_readback` is True."""
         ...
 
     def observe_record(self, path: Path, session: str, worktree: str | None,
                        *, option_hint: str | None = None) -> dict[str, Any]:
-        """Parse a transport-owned session record when `capabilities.owns_session_record` is True."""
+        """Parse a transport-owned session record, called only when `capabilities.owns_session_record` is True."""
         ...
 
     def packet_reply(self, path: Path, session: str, attempt: str,
                      *, packet: str = '') -> tuple[bool, bool]:
-        """Verify packet and assistant reply in a transport-owned session record."""
+        """Verify packet and assistant reply in a transport-owned session record, called only when `capabilities.owns_session_record` is True."""
         ...
 
     def collect_check(self, saved: dict[str, Any]) -> list[str]:
