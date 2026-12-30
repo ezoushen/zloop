@@ -423,7 +423,10 @@ export default function (pi) {
     || ctx.sessionManager.getSessionId();
 
   pi.on("tool_call", (event, ctx) => {
-    if (!/(?:^|__|\.)(?:subagent|spawn_agent|followup_task|delegate_task)$/.test(event.toolName)) return undefined;
+    const command = event.input?.command;
+    // A shell call launches a T3 worker only with `t3 thread start`.
+    const starts = ["bash", "bg_run"].includes(event.toolName) && typeof command === "string" && /\bthread\s+start\b/.test(command);
+    if (!starts && !/(?:^|__|\.)(?:subagent|spawn_agent|followup_task|delegate_task|t3_thread_launch)$/.test(event.toolName)) return undefined;
     try {
       const verdict = JSON.parse(execFileSync("python3", [`${root}/hooks/managed_launch.py`, "check"], {
         input: JSON.stringify({ tool_name: event.toolName, tool_input: event.input,

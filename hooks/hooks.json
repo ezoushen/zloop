@@ -48,7 +48,7 @@
         ]
       },
       {
-        "matcher": "^(?:Agent|Task|(?:.*(?:__|\\.))?(?:spawn_agent|followup_task|delegate_task|subagent))$",
+        "matcher": "^(?:Bash|Agent|Task|(?:.*(?:__|\\.))?(?:spawn_agent|followup_task|delegate_task|t3_thread_launch|subagent))$",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/managed_launch.py\"", "timeout": 10 }]
       }
     ],
