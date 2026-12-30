@@ -432,21 +432,23 @@ def user_messages(path, runtime, sessions):
 
 
 def antigravity_client():
-    """Whether T3 or another client hosts this Antigravity session. The standalone CLI keeps its conversations in a
-    directory of its own."""
+    """Whether this is an Antigravity session that T3 or another client hosts. The standalone CLI keeps its
+    conversations in a directory of its own."""
     home = os.environ.get('ANTIGRAVITY_APP_DATA_DIR')
-    return bool(os.environ.get('T3CODE_CLI_PATH') or os.environ.get('T3CODE_THREAD_ID')
-                or home and Path(home).name != 'antigravity-cli')
+    hosted = os.environ.get('T3CODE_CLI_PATH') or os.environ.get('T3CODE_THREAD_ID')
+    return bool(home and Path(home).name != 'antigravity-cli'
+                or hosted and (home or os.environ.get('ANTIGRAVITY_CONVERSATION_ID')))
 
 
-def reported_pause(reference, bound):
+def reported_pause(reference, values):
     """The pause a client-hosted Antigravity session of this run passes on: its record cannot prove who sent it, and
-    stopping needs no proof. Resuming still does."""
-    session = os.environ.get('ANTIGRAVITY_CONVERSATION_ID')
-    if not antigravity_client() or not session:
+    stopping needs no proof. Resuming still does. Whichever session can act on the card's grant can report one."""
+    if not antigravity_client():
         raise ValueError('User transition needs --native and --runtime')
-    if session not in bound:
-        raise ValueError('the card does not bind this conversation: pause the run from one it binds')
+    if not binds_here(values):
+        session = os.environ.get('ANTIGRAVITY_CONVERSATION_ID') or 'ANTIGRAVITY_CONVERSATION_ID is missing'
+        raise ValueError(f'the card binds neither this conversation ({session}) nor its T3 thread: pause the run from '
+                         'a session it binds')
     if not reference:
         raise ValueError("this session's record cannot prove the user's pause: pass their words as --source, without "
                          '--native and --runtime')
@@ -765,7 +767,7 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                 source['merge_target'] = grant
                 state['merge_grant'] = dict(grant, authorization=request_id)
         elif terminal == 'paused-by-user' and source.get('kind') == 'reported':
-            if source != reported_pause(source.get('words'), sessions(state['card_text'])):
+            if source != reported_pause(source.get('words'), values):
                 raise ValueError('Transition requires the bound user command')
             if old == 'merged':
                 raise ValueError('the run is already merged: nothing is left to pause')
@@ -1318,9 +1320,9 @@ def main():
                 source = {'kind': 'user', 'command': 'resume', 'runtime': args.runtime,
                           'native': args.native and str(args.native.resolve())}
             elif args.command == 'pause':
-                bound = sessions(state['card_text'])
-                source = (pause_source(args.native, args.runtime, bound, state['created_at'])
-                          if args.native and args.runtime else reported_pause(args.source, bound))
+                source = (pause_source(args.native, args.runtime, sessions(state['card_text']), state['created_at'])
+                          if args.native and args.runtime
+                          else reported_pause(args.source, state_files.state_fields(state['card_text'])))
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
             state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
                                merge_base=args.merge_base, merge_pr=args.merge_pr,

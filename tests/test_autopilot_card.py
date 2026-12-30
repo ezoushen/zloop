@@ -928,7 +928,10 @@ class Antigravity(unittest.TestCase):
         report, t3 = ('--source', 'the user wrote:\nterminal: stop here'), {'T3CODE_CLI_PATH': '/t3/bin/t3'}
         for name, env, why in (
                 ('standalone', {}, 'needs --native and --runtime'),
-                ('unbound', dict(t3, ANTIGRAVITY_CONVERSATION_ID='agy-2'), 'the card does not bind this conversation')):
+                ('unbound', dict(t3, ANTIGRAVITY_CONVERSATION_ID='agy-2'), 'binds neither this conversation (agy-2)'),
+                ('no ID', dict(t3, ANTIGRAVITY_CONVERSATION_ID=''), 'ANTIGRAVITY_CONVERSATION_ID is missing'),
+                ('another host', dict(t3, ANTIGRAVITY_CONVERSATION_ID='', ANTIGRAVITY_APP_DATA_DIR='',
+                                      CLAUDE_CODE_SESSION_ID='agy-1'), 'needs --native and --runtime')):
             with self.subTest(name):
                 self.assertIn(why, run('pause', 1, *report, **env).stderr)
         self.assertIn('pass their words as --source', run('pause', 1, **t3).stderr)
@@ -957,7 +960,7 @@ class Antigravity(unittest.TestCase):
         control, t3 = support.load_script('run_control.py'), dict(self.env, T3CODE_CLI_PATH='/t3/bin/t3')
         control.adopt(self.path, 'confirmation')
         with patch.dict(os.environ, t3, clear=True):
-            source = control.reported_pause('stop', ['agy-1'])
+            source = control.reported_pause('stop', card.state_fields(self.path.read_text()))
         for name, env, given in (('standalone', self.env, source), ('forged', t3, dict(source, reference='proven'))):
             with self.subTest(name), patch.dict(os.environ, env, clear=True):
                 with self.assertRaisesRegex(ValueError, 'User transition needs|bound user command'):
@@ -974,12 +977,26 @@ class Antigravity(unittest.TestCase):
                 submit(3)
             with self.assertRaisesRegex(ValueError, 'the user paused this run'):
                 control.transition(self.path, '', {'kind': 'grant'}, 'continue', 3, 'again')
+
+            def ended(terminal):
+                state = control.read(self.path)
+                before = state['card_text']
+                state['card_text'] = control.fields(before, {'terminal': terminal})
+                control.save(self.path, state, before)
+            ended('delivered-local')
+            # The run's own T3 thread can merge and resume on the grant from a new conversation, so it can pause too.
+            thread = {'ANTIGRAVITY_CONVERSATION_ID': 'agy-2', 'T3CODE_THREAD_ID': 'thread-A'}
             state = control.read(self.path)
             before = state['card_text']
-            state['card_text'] = control.fields(before, {'terminal': 'merged'})
+            state['card_text'] = control.fields(before, {'session': 'agy-1, thread-A'})
             control.save(self.path, state, before)
+            with patch.dict(os.environ, thread):
+                control.transition(self.path, 'paused-by-user', source, 'pause', 3, 'thread')
+                with self.assertRaisesRegex(ValueError, 'the user paused this run'):
+                    control.transition(self.path, '', {'kind': 'grant'}, 'continue', 4, 'again-2')
+            ended('merged')
             with self.assertRaisesRegex(ValueError, 'already merged'):
-                control.transition(self.path, 'paused-by-user', source, 'pause', 3, 'merged')
+                control.transition(self.path, 'paused-by-user', source, 'pause', 4, 'merged')
         self.assertEqual(card.state_fields(self.path.read_text())['terminal'], 'merged')
 
     def test_a_record_another_client_keeps_proves_nothing_without_t3s_variables(self):
