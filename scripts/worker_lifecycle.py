@@ -2289,7 +2289,8 @@ def recorded_sessions(data):
 def reap(db, state, include=lambda saved: True, budget=REAP_SECONDS):
     """Close, through `record`, each included attempt whose status is already decided: a collected worker whose Herdr
     pane and recorded tab its server confirms gone, or whose pane it shows holding another conversation, one whose T3
-    thread T3 reports settled and archived, and a retained native subagent (no Herdr placement, no T3 thread) of a run
+    thread T3 reports settled and archived, one whose Orca worker Orca reports released or gone, and a retained native
+    subagent (no Herdr placement, no T3 thread, no Orca worker) of a run
     whose card ended (delivered, delivered-local or merged). Returns what it closed, what it left open for want of its transport's confirmation, and
     what the lifecycle refused to close, with its refusal. It spends `budget` seconds in all, on the transports'
     answers; a locked state or an attempt it did not reach is left for the next stop."""

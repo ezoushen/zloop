@@ -242,6 +242,7 @@
     "scripts/t3_mcp.py",
     "scripts/worker_transport.py",
     "scripts/transport_herdr.py",
+    "scripts/transport_orca.py",
     "scripts/transport_t3.py",
     "scripts/pr_safety.py",
     "scripts/publish_probe.py",

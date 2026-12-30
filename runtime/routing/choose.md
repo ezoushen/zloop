@@ -12,7 +12,7 @@ The orchestrator chooses; the resolver validates; the selected executor applies 
 and confirms what actually ran.
 
 1. Inspect with `--list-candidates` under [local capacity](#local-capacity). Use
-   `candidate_routes` for reachable bindings, transports (`subagent`, `herdr`, `t3`),
+   `candidate_routes` for reachable bindings, transports (`subagent`, `herdr`, `t3`, `orca`),
    `target_runtime` and `target_provider`. Filter by task fit, tools, context,
    permissions and known availability.
 2. Resolve with the filtered `--eligible-candidates` and, when preflight restricts

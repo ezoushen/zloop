@@ -43,7 +43,7 @@ model or profile references cleanly.
 A one-run request stays in the assignment, not a saved file.
 
 For default native workers, prepare generated profiles only when requested controls
-require them, preserving existing restrictions. Named sub-agents, Herdr, and T3
+require them, preserving existing restrictions. Named sub-agents, Herdr, T3, and Orca
 workers use their own supported controls; never replace a named delegate with a
 zloop profile. Changes apply to new workers; do not restart live workers or
 change the main model. Clean up only generated profiles proven unused by active or

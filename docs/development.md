@@ -72,7 +72,7 @@ Both runners accept named
 `tests/test_*.py` scripts and reject other paths. The default suite needs
 an installed `claude` for `test_claude_effort.py`, which runs it against a local fake
 API. Collection and test units each get a private temporary directory and fresh home,
-Codex and XDG directories. They start without host session IDs, Herdr and T3 variables.
+Codex and XDG directories. They start without host session IDs, Herdr, T3 and Orca variables.
 Git discovery stops at the unit's private directory and finds fixture repositories
 created within it. The runner refuses a temporary path inside a Git worktree,
 including a symlink to one, and reports passed and failed script and unit counts.
@@ -94,7 +94,7 @@ test count, so N machines cover the suite once. A run ends with its ten slowest 
 Hosted CI runs on PRs and pushes to `main`. New pushes cancel older runs. `fast` runs the whole-repository doc check, workflow contract and `test_ruff.py` (unused code). `suite` runs the
 parity lane as 4 shards on `ubuntu-latest`; re-pick from the slowest units. `macos`
 runs the parity lane on the scripts that branch on `darwin` or reach `sandbox-exec`, even indirectly; `tests/test_ci_workflow.py` lists them.
-`minimum` installs dependencies and tests the authorization transport on Python 3.9 and 3.10.
+`minimum` installs dependencies and runs the authorization and worker-transport suites on Python 3.9 and 3.10.
 `ci-ok` passes only when all jobs succeed.
 
 Enable the Git hooks once per clone with `git config core.hooksPath .githooks`:

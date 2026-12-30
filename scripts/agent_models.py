@@ -379,6 +379,8 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
         models_policy = {'model': binding['id'],
                          **({'thinking': effective_thinking} if effective_thinking is not None else {})}
         if 'transport' in binding:
+            if host == 'antigravity' and binding['transport'] != 't3':
+                continue
             transport = worker_transport.get(binding['transport'])
             if transport is None:
                 continue
@@ -893,13 +895,14 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
                          'choose an eligible setting or verify registration before retrying')
     runtime = metadata.get('target_runtime', host if native else None)
     if native and runtime == 'claude' and settings.get('effort') is not None:
-        herdr = worker_transport.get('herdr')
-        if not (herdr and herdr.detect_session(os.environ)):
+        ambient = worker_transport.detect_sessions(os.environ, ambient_only=True)
+        if not ambient:
             raise ValueError('Claude native subagents inherit session effort; '
-                             'start the orchestrator in Herdr and resolve again to launch at the route effort, '
+                             'start the orchestrator in Herdr and resolve again (or in Orca) to launch at the route effort, '
                              f'or remove the effort that {sources.get("effort")} sets to run natively at the session effort')
-        kind, config, native = herdr.name, {}, False
-        metadata.update(target_runtime='claude', executor_context=herdr.name, executor_source='built-in')
+        chosen = ambient[0]
+        kind, config, native = chosen.name, {}, False
+        metadata.update(target_runtime='claude', executor_context=chosen.name, executor_source='built-in')
     # A native child takes no flags; a worker started as its own runtime process gets them explicitly
     # when its transport controls argv (ADR 0023).
     transport = worker_transport.get(kind)

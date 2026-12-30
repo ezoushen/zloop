@@ -18,4 +18,13 @@ for (const hint of [prompted, Object.values(sections).join("")]) {
   assert.ok(hint.includes("zloop host: pi. "), hint);
   assert.ok(hint.includes(`${root}/bootstrap.md`) && hint.includes(`${root}/hosts/pi/session.md`), hint);
 }
+const prevOrca = process.env.ORCA_TERMINAL_HANDLE;
+process.env.ORCA_TERMINAL_HANDLE = "term_test";
+try {
+  const withOrca = (await handlers[0]({ systemPrompt: "existing instructions" })).systemPrompt;
+  assert.ok(withOrca.includes(`${root}/hosts/orca.md`), withOrca);
+} finally {
+  if (prevOrca === undefined) delete process.env.ORCA_TERMINAL_HANDLE;
+  else process.env.ORCA_TERMINAL_HANDLE = prevOrca;
+}
 console.log("Pi startup hint: names the host as `zloop host: pi`: ok");

@@ -10,7 +10,7 @@ Contents:
 Define each model once under `models.<name>` with a task-fit `description`, ordered
 `bindings`, optional shared `thinking`, and optional `roles`.
 
-- `bindings` is an ordered preference list of runtime or direct T3 bindings.
+- `bindings` is an ordered preference list of runtime or direct T3/Orca bindings.
 - `roles` lists agent (`builder`, `reviewer`, `verifier`, `researcher`) or job names
   whose derived pool should include the model when not explicitly overridden in
   `agents` or `jobs`. A job without a role-derived or explicit `jobs.<job>` entry
@@ -73,14 +73,15 @@ Each entry in `models.<name>.bindings` uses one of two shapes:
 
 1. **Host-runtime binding:** `{"runtime": "claude|codex|pi|opencode", "id": "<model-id>", "thinking"?: ... | null}`
    reaches the worker runtime through top-level `transports.<runtime>`.
-2. **Direct T3 binding:** `{"transport": "t3", "provider": "<provider-id>", "id": "<model-id>", "thinking_option"?: "<option>", "environment"?: "<env-id>", "thinking"?: ... | null}`
-   launches directly in a T3 Code thread for that provider instance without requiring
-   an entry under `transports`. Known providers (`codex`, `claudeAgent`, `pi`, `antigravity`, `cursor`)
+2. **Direct transport binding:** `{"transport": "t3", "provider": "<provider-id>", "id": "<model-id>", "thinking_option"?: "<option>", "environment"?: "<env-id>", "thinking"?: ... | null}`
+   or `{"transport": "orca", "agent": "<agent-id>", "id": "<model-id>", "environment"?: "<env-id>", "thinking"?: ... | null}`
+   launches directly through T3 Code or Orca without requiring an entry under `transports`.
+   Known T3 providers (`codex`, `claudeAgent`, `pi`, `antigravity`, `cursor`)
    supply default `thinking_option` keys; other T3 providers must specify
    `thinking_option` whenever `thinking` is configured.
 
 `transports.<target>` is an ordered array of launch mechanisms (`"subagent"`, `"herdr"`,
-`"t3"`, or object forms) tried in order for host runtime `<target>`:
+`"t3"`, `"orca"`, or object forms) tried in order for host runtime `<target>`:
 
 - `"subagent"` or `{"type": "subagent", "agent"?: "<delegate>", "callers"?: [...]}`
   launches a native child worker. Without `callers`, a `subagent` entry applies only
@@ -89,15 +90,18 @@ Each entry in `models.<name>.bindings` uses one of two shapes:
   is available to all orchestrators except Antigravity, which uses T3 exclusively.
 - `{"type": "t3", "provider"?: "<provider-id>", "environment"?: "<env-id>", "thinking_option"?: "<option>"}`
   routes `<target>` through T3 Code.
+- `"orca"` or `{"type": "orca", "agent"?: "<agent-id>", "environment"?: "<env-id>"}`
+  routes `<target>` through Orca orchestration (available ambiently inside Orca sessions
+  or explicitly on any non-Antigravity host).
 
-OpenCode workers use `herdr` only: `subagent` and `t3` transports for `opencode`, and any T3 entry or direct
-binding whose provider is `opencode` or an `opencode_` instance, are refused, because only the Herdr route runs
+OpenCode workers use `herdr` only: `subagent`, `t3`, and `orca` transports for `opencode`, and any T3 or Orca entry or direct
+binding naming `opencode`, `opencode2`, or an `opencode_` instance, are refused, because only the Herdr route runs
 them inside an OS sandbox (ADRs 0021 and 0022).
 
 Bindings try same-host `runtime` entries first when reachable, then remaining
 bindings in declaration order unless narrowed by `--target-runtime`,
 `--target-provider`, or caller reachability. One model may combine host-runtime and
-direct T3 bindings with runtime-specific IDs and thinking overrides; thinking policy
+direct transport bindings with runtime-specific IDs and thinking overrides; thinking policy
 always belongs to the destination runtime and never borrows another runtime's labels.
 
 ### Caller-specific routes

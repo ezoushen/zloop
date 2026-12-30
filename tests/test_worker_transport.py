@@ -39,7 +39,7 @@ class RegistryAndProtocolConformance(unittest.TestCase):
 
     def test_builtin_transports_are_registered_and_satisfy_protocol(self):
         names = worker_transport.names()
-        self.assertEqual(set(names), {'herdr', 't3'})
+        self.assertEqual(set(names), {'herdr', 'orca', 't3'})
         for transport in worker_transport.all_transports():
             with self.subTest(transport=transport.name):
                 self.assertIsInstance(transport, WorkerTransport)
@@ -56,6 +56,7 @@ class RegistryAndProtocolConformance(unittest.TestCase):
         # Rule: capability flags declare where a transport has or lacks the means for each framework rule.
         herdr = worker_transport.get('herdr')
         t3 = worker_transport.get('t3')
+        orca = worker_transport.get('orca')
         self.assertEqual(herdr.capabilities, TransportCapabilities(
             controls_argv=True,
             controls_worktree_path=True,
@@ -74,22 +75,39 @@ class RegistryAndProtocolConformance(unittest.TestCase):
             ambient_session=False,
             stamps_packet_attempt=False,
         ))
+        self.assertEqual(orca.capabilities, TransportCapabilities(
+            controls_argv=False,
+            controls_worktree_path=True,
+            owns_session_record=True,
+            supports_effort_readback=True,
+            supports_remote_env=True,
+            ambient_session=True,
+            stamps_packet_attempt=False,
+        ))
 
     def test_session_detection_and_ambient_gating(self):
-        # Rule: Herdr is ambient when HERDR_ENV=1; T3 is explicit even when T3CODE_CLI_PATH is present.
+        # Rule: Herdr and Orca are ambient when their session markers are set; T3 is explicit even when T3CODE_CLI_PATH is present.
         herdr = worker_transport.get('herdr')
         t3 = worker_transport.get('t3')
+        orca = worker_transport.get('orca')
         for transport in worker_transport.all_transports():
             self.assertFalse(transport.detect_session({}))
         self.assertTrue(herdr.detect_session({'HERDR_ENV': '1'}))
         self.assertFalse(herdr.detect_session({'HERDR_ENV': '0'}))
         self.assertTrue(t3.detect_session({'T3CODE_CLI_PATH': '/usr/local/bin/t3'}))
+        self.assertTrue(orca.detect_session({'ORCA_TERMINAL_HANDLE': 'term_1'}))
+        self.assertTrue(orca.detect_session({'ORCA_AGENT_SESSION_ID': 'sess-1'}))
         self.assertEqual(worker_transport.detect_sessions({'HERDR_ENV': '1', 'T3CODE_CLI_PATH': '/t3'},
                                                           ambient_only=True), (herdr,))
+        self.assertEqual(set(worker_transport.detect_sessions({'HERDR_ENV': '1', 'ORCA_TERMINAL_HANDLE': 'term_1',
+                                                               'T3CODE_CLI_PATH': '/t3'},
+                                                              ambient_only=True)), {herdr, orca})
         self.assertEqual(set(worker_transport.detect_sessions({'HERDR_ENV': '1', 'T3CODE_CLI_PATH': '/t3'},
                                                               ambient_only=False)), {herdr, t3})
         self.assertIsNotNone(herdr.session_start_hint('claude', support.ROOT))
         self.assertIsNone(herdr.session_start_hint('antigravity', support.ROOT))
+        self.assertIsNotNone(orca.session_start_hint('claude', support.ROOT))
+        self.assertIsNone(orca.session_start_hint('antigravity', support.ROOT))
         self.assertIsNone(t3.session_start_hint('claude', support.ROOT))
 
     def test_register_rejects_invalid_objects_and_for_registration_rejects_conflicts(self):
@@ -314,7 +332,174 @@ sys.exit(3)
         return {'T3CODE_HOME': str(case.root / 'missing-t3-home'), 'HERDR_ENV': ''}
 
 
-TRANSPORT_FIXTURES = {'herdr': _HerdrFixture(), 't3': _T3Fixture()}
+class _OrcaFixture:
+    """Test fixture driving Orca through a stub `orca` CLI."""
+
+    name = 'orca'
+
+    def write_orca_stub(self, case: WorkerLifecycleCase, *, worker_state: str = 'succeeded',
+                        release_state: str = 'not_requested', agent_wait: dict | None = None,
+                        says: str | None = None, last_report: str | None = 'assignment done') -> Path:
+        directory = case.root / 'orca-bin'
+        directory.mkdir(exist_ok=True)
+        stub = directory / 'orca'
+        workspace_id = f'repo-1::{case.root}'
+        show_payload = {
+            'ok': True,
+            'result': {
+                'dispatch': {'id': 'dsp-1', 'taskId': 'tsk-1', 'runId': 'run-1',
+                             'status': 'completed' if worker_state == 'succeeded' else 'dispatched',
+                             'followUpOf': None, 'followedBy': None},
+                'worker': {'dispatchId': 'dsp-1', 'state': worker_state, 'stage': 'settled',
+                           'startOptions': {'launch': {'effective': {'agent': 'claude', 'model': 'sonnet'}}},
+                           'agentTerminalHandle': 'term_1', 'worktreeId': workspace_id},
+                'projection': {'runId': 'run-1', 'provider': {'id': 'claude', 'model': 'sonnet'},
+                               'host': {'id': 'local'}, 'workspace': {'id': workspace_id},
+                               'liveness': {'verdict': 'exited' if release_state == 'released' else 'live'},
+                               'stage': {'activity': 'idle' if worker_state == 'succeeded' else 'working'},
+                               'nextAction': {'argv': []}},
+                'terminalResource': {'releaseState': release_state, 'terminalHandle': 'term_1'},
+                'handedOnTo': None,
+                'observation': {'agentWait': agent_wait},
+                'lastReport': last_report,
+            },
+        }
+        status_payload = {'ok': True, 'result': {'runtime': {'reachable': True, 'state': 'ready'},
+                                                 'graph': {'state': 'ready'}}}
+        agents_payload = {'ok': True, 'result': {'agents': [{'id': 'claude', 'name': 'Claude'}]}}
+        read_payload = {'ok': True, 'result': {'dispatchId': 'dsp-2', 'source': 'transcript',
+                                               'transcript': {'messages': [], 'nextCursor': 'cur-1',
+                                                              'limited': False, 'returnedMessageCount': 0},
+                                               'cursor': 'cur-1'}}
+        release_payload = {'ok': True, 'result': {'dispatchId': 'dsp-1', 'state': 'released',
+                                                  'processAction': 'closed_agent_terminal'}}
+        send_payload = {'ok': True, 'result': {'dispatchId': 'dsp-2', 'followUpOf': 'dsp-1', 'delivery': 'follow_up'}}
+        stub.write_text('#!' + sys.executable + '\n' + f'''
+import json, sys
+args = sys.argv[1:]
+if {says!r}:
+    print({says!r}, file=sys.stderr)
+    sys.exit(1)
+if args and args[0] == 'status':
+    print(json.dumps({status_payload!r}))
+    sys.exit(0)
+if args[:2] == ['agent', 'installed']:
+    print(json.dumps({agents_payload!r}))
+    sys.exit(0)
+if args[:2] == ['orchestration', 'worker-show']:
+    print(json.dumps({show_payload!r}))
+    sys.exit(0)
+if args[:2] == ['orchestration', 'worker-read']:
+    print(json.dumps({read_payload!r}))
+    sys.exit(0)
+if args[:2] == ['orchestration', 'send']:
+    print(json.dumps({send_payload!r}))
+    sys.exit(0)
+if args[:2] == ['orchestration', 'worker-release']:
+    print(json.dumps({release_payload!r}))
+    sys.exit(0)
+sys.exit(3)
+''')
+        stub.chmod(stat.S_IRWXU)
+        base_env = getattr(case, 'native_env', None) or os.environ
+        env = dict(base_env, PATH=str(directory) + os.pathsep + base_env['PATH'], ORCA_CLI_COMMAND=str(stub))
+        for marker in ('ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID', 'ZLOOP_ORCA_ENVIRONMENT'):
+            env.pop(marker, None)
+        case.native_env = env
+        return stub
+
+    def setup_route(self, case: WorkerLifecycleCase) -> dict:
+        self.write_orca_stub(case)
+        execution = {
+            'host': 'claude',
+            'target_runtime': 'claude',
+            'executor': 'orca',
+            'executor_context': 'orca',
+            'executor_type': 'orca',
+            'executor_config': {},
+            'native_dispatch': False,
+            'agent': 'builder',
+            'job': 'ticket',
+            'settings': {'model': 'sonnet', 'provider': 'claude'},
+        }
+        case.execution.write_text(json.dumps(execution))
+        return execution
+
+    def register_fields(self, case: WorkerLifecycleCase, *, owned: bool = True) -> dict:
+        return dict(worker='dsp-1', runtime='orca', session='dsp-1',
+                    owned=owned, orca={'dispatch': 'dsp-1'})
+
+    def write_native(self, case: WorkerLifecycleCase, attempt: str = 'ticket-1/1') -> Path:
+        path = case.root / (attempt.replace('/', '-') + '-orca.json')
+        path.write_text(json.dumps({
+            'show': {'ok': True, 'result': {
+                'dispatch': {'id': 'dsp-1', 'taskId': 'tsk-1', 'runId': 'run-1', 'status': 'completed'},
+                'worker': {'dispatchId': 'dsp-1', 'state': 'succeeded',
+                           'startOptions': {'launch': {'effective': {'agent': 'claude', 'model': 'sonnet'}}}},
+                'projection': {'provider': {'id': 'claude', 'model': 'sonnet'}},
+                'lastReport': 'READY',
+            }},
+            'read': {'ok': True, 'result': {
+                'dispatchId': 'dsp-1', 'source': 'transcript',
+                'transcript': {'messages': []},
+            }},
+        }))
+        return path
+
+    def complete_native(self, case: WorkerLifecycleCase, attempt: str = 'ticket-1/1') -> dict:
+        path = case.native_paths[attempt]
+        record = json.loads(path.read_text())
+        packet_text = case.packet(attempt).read_text()
+        record['read']['result']['transcript']['messages'] += [
+            {'role': 'user', 'blocks': [{'type': 'text', 'text': f'=== TASK ===\n{packet_text}\n=== END ==='}]},
+            {'role': 'assistant', 'blocks': [{'type': 'text', 'text': 'assignment done'}]},
+        ]
+        path.write_text(json.dumps(record))
+        return {'native': str(path)}
+
+    def valid_submit_argv(self, case: WorkerLifecycleCase, packet: Path) -> list[str]:
+        return ['orca', 'orchestration', 'send', '--to', 'dispatch:dsp-1', '--subject', 'work',
+                '--body-file', str(packet), '--json']
+
+    def bad_wait_submit_argv(self, case: WorkerLifecycleCase, packet: Path) -> list[str]:
+        return ['orca', 'orchestration', 'send', '--to', 'dispatch:dsp-1', '--subject', 'work',
+                '--body-file', str(packet), '--delivery', 'immediate', '--json']
+
+    def retire_request(self, case: WorkerLifecycleCase) -> Path:
+        path = case.root / 'orca-retire.json'
+        path.write_text(json.dumps({'evidence': ['orca worker-show dsp-1: succeeded'],
+                                    'acceptance': {'decision': 'deferred', 'reason': 'review pending'}}))
+        return path
+
+    def set_poll_state(self, case: WorkerLifecycleCase, state: str) -> None:
+        if state == 'gone':
+            self.write_orca_stub(case, worker_state='succeeded', release_state='released')
+        elif state == 'idle':
+            self.write_orca_stub(case, worker_state='succeeded', release_state='not_requested')
+        elif state == 'busy':
+            self.write_orca_stub(case, worker_state='ready', release_state='not_requested')
+        elif state == 'waiting':
+            self.write_orca_stub(case, worker_state='ready',
+                                 agent_wait={'source': 'hook', 'reason': 'approval prompt'})
+        elif state == 'silent':
+            self.write_orca_stub(case, says='Orca runtime unavailable.')
+        else:
+            raise AssertionError(f'Unknown poll state {state}')
+
+    def route_config(self, case: WorkerLifecycleCase) -> tuple[dict, dict[str, str]]:
+        stub = self.write_orca_stub(case)
+        return ({
+            'models': {'sol': {'description': 'Test model',
+                               'bindings': [{'runtime': 'claude', 'id': 'sonnet'}]}},
+            'transports': {'claude': ['orca']},
+            'agents': {'builder': {'model': 'sol'}},
+        }, {'PATH': case.native_env['PATH'], 'ORCA_CLI_COMMAND': str(stub), 'HERDR_ENV': ''})
+
+    def unavailable_env(self, case: WorkerLifecycleCase) -> dict[str, str]:
+        return {'PATH': '', 'ORCA_CLI_COMMAND': '', 'HERDR_ENV': ''}
+
+
+TRANSPORT_FIXTURES = {'herdr': _HerdrFixture(), 't3': _T3Fixture(), 'orca': _OrcaFixture()}
 
 
 class SharedTransportLifecycleConformance(WorkerLifecycleCase):
@@ -322,7 +507,8 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
 
     def setUp(self):
         super().setUp()
-        for marker in ('T3CODE_CLI_PATH', 'T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'HERDR_ENV'):
+        for marker in ('T3CODE_CLI_PATH', 'T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'HERDR_ENV',
+                       'ORCA_CLI_COMMAND', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID', 'ZLOOP_ORCA_ENVIRONMENT'):
             os.environ.pop(marker, None)
 
     def _register_and_ready(self, fixture, *, owned: bool = True):

@@ -65,13 +65,13 @@ clear (`"thinking": null`) on individual bindings whose runtime keeps native def
 
 ## Transports
 
-Supported transport mechanisms are `"subagent"`, `"herdr"`, and `"t3"`:
+Supported transport mechanisms are `"subagent"`, `"herdr"`, `"t3"`, and `"orca"`:
 
 - **Subagent (`subagent`):** uses the active host's native delegation tool. Provide
   `agent` for a named delegate (`{"type": "subagent", "agent": "<plugin>:<agent>"}`)
   and optional `callers` when bridging from another host (for example,
   [caller-specific routes](catalog.md#caller-specific-routes)). OpenCode workers use
-  `herdr` only, never `subagent` or `t3`: only that route runs them inside an OS sandbox.
+  `herdr` only, never `subagent`, `t3`, or `orca`: only that route runs them inside an OS sandbox.
 - **Herdr (`herdr`):** built-in transport active when `HERDR_ENV=1` outside Antigravity. Each worker
   runtime falls back to `herdr` inside a Herdr session even if not listed, though
   listing `subagent` first prefers native children when same-host.
@@ -80,6 +80,11 @@ Supported transport mechanisms are `"subagent"`, `"herdr"`, and `"t3"`:
   Direct T3 model bindings set `"transport": "t3"` and `"provider"` on the binding itself;
   host-runtime transports can also list `{"type": "t3", "provider": "...", "environment"?: "..."}`.
   Check runtime reachability offline with `t3_preflight.py --project <repo> [--diagnose]`.
+- **Orca (`orca`):** starts each worker through `orca orchestration` (`executor_type: "orca"`),
+  active ambiently when `ORCA_TERMINAL_HANDLE` or `ORCA_AGENT_SESSION_ID` is present
+  outside Antigravity, or explicitly via `transports.<runtime>` (`"orca"` or
+  `{"type": "orca", "agent"?: "...", "environment"?: "..."}`) and direct
+  `{"transport": "orca", "agent": "...", "id": "...", "environment"?: "..."}` bindings.
 
 ## Manual setup and inspection
 

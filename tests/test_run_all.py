@@ -708,6 +708,7 @@ from pathlib import Path
 
 names = ('HOME', 'CODEX_HOME', 'XDG_STATE_HOME', 'TMPDIR', 'GIT_CEILING_DIRECTORIES',
          'ZLOOP_NATIVE', 'CODEX_SESSION_ID', 'OTHER_SESSION_ID', 'HERDR_ENV', 'T3_SAMPLE',
+         'ORCA_TERMINAL_HANDLE', 'ZLOOP_ORCA_ENVIRONMENT',
          'ZLOOP_SESSION', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID')
 private = Path(os.environ['TMPDIR']).parent
 if Path(os.environ['HOME']) == private / 'home':
@@ -737,6 +738,7 @@ if __name__ == '__main__':
 '''
             host = {key: scratch for key in ('HOME', 'CODEX_HOME', 'XDG_STATE_HOME', 'TMPDIR',
                                              'CODEX_SESSION_ID', 'OTHER_SESSION_ID', 'HERDR_ENV', 'T3_SAMPLE',
+                                             'ORCA_TERMINAL_HANDLE', 'ZLOOP_ORCA_ENVIRONMENT',
                                              'ZLOOP_SESSION', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID')}
             result = self.suite({'test_isolation.py': body}, dict(host, ZLOOP_NATIVE='1'))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -752,6 +754,7 @@ if __name__ == '__main__':
                     self.assertEqual(values['GIT_CEILING_DIRECTORIES'], str(tmp.parent))
                     self.assertEqual(values['ZLOOP_NATIVE'], '1')
                     for key in ('CODEX_SESSION_ID', 'OTHER_SESSION_ID', 'HERDR_ENV', 'T3_SAMPLE',
+                                'ORCA_TERMINAL_HANDLE', 'ZLOOP_ORCA_ENVIRONMENT',
                                 'ZLOOP_SESSION', 'CODEX_THREAD_ID', 'ANTIGRAVITY_CONVERSATION_ID'):
                         self.assertIsNone(values[key], key)
                     self.assertFalse(tmp.parent.exists())

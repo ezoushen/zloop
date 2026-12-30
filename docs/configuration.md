@@ -48,7 +48,8 @@ Define each model once under `models` with a task-fit `description`, ordered
 `bindings`, optional shared bounded `thinking` (`{"default":"medium","allowed":["medium","high"]}`),
 and optional `roles`. Each host-runtime binding declares `runtime` (`claude`, `codex`,
 `pi`, or `opencode`) and its registered `id` (routed through `transports.<runtime>`),
-while direct T3 bindings declare `transport: "t3"`, `provider`, and `id`. Individual
+while direct T3 bindings declare `transport: "t3"`, `provider`, and `id` (and direct
+Orca bindings declare `transport: "orca"`, `agent`, and `id`). Individual
 bindings inherit the model's `thinking`, override it, or set `"thinking": null` to
 keep runtime defaults. Models listing an agent or job in `roles` automatically build its
 pool unless overridden under `agents.<agent>` or `jobs.<job>` with explicit `candidates`,
@@ -77,6 +78,10 @@ manual setup, and [reset and troubleshooting](../runtime/config/troubleshooting.
   waits and cleanup.
 - **T3 Code (`t3`):** starts each worker in its own T3 thread via `transports.<runtime>`
   entries or direct `transport: "t3"` model bindings.
+- **Orca (`orca`):** starts supervised workers through `orca orchestration` via
+  `transports.<runtime>` entries, direct `transport: "orca"` bindings, or ambiently
+  inside an Orca session (`ORCA_TERMINAL_HANDLE` or `ORCA_AGENT_SESSION_ID`); see the
+  [Orca guidance](../hosts/orca.md).
 
 The resolver refuses native OpenCode dispatch; OpenCode workers use the
 [Herdr top-level route](../hosts/opencode/workers.md#top-level-workers), each inside an OS sandbox, so only on macOS

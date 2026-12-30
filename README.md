@@ -87,7 +87,7 @@ You can invoke all 19 skills directly. For the last seven, from `diagnose` throu
   API docs are contracts, so their correctness is a hard gate, and every added test
   is checked for being [tautological](standards/kinds/tautological-tests.md).
 - **Workers and routing.** Antigravity needs configured T3 routes. `setup` chooses each agent's
-  executor (native sub-agent, Herdr, or T3 Code), model, thinking level, pools, roles,
+  executor (native sub-agent, Herdr, T3 Code, or Orca), model, thinking level, pools, roles,
   and routers; see [configuring workers](docs/configuration.md).
 - **Hooks.** SessionStart loads `bootstrap.md` and the host's session part. In Claude,
   PreToolUse checks require each Agent call to name a model and carry its job's inputs
@@ -109,7 +109,7 @@ You can invoke all 19 skills directly. For the last seven, from `diagnose` throu
 | `standards/` | What good looks like: engineering judgment, test-first development, module design, PR descriptions, code comments, documentation and the remediation kinds |
 | `hosts/claude/`, `hosts/codex/`, `hosts/pi/`, `hosts/opencode/`, `hosts/antigravity/` | Each host's session part and worker part, including OpenCode's plugin and Antigravity's T3 routing |
 | `hooks.json` | Antigravity's SessionStart and Stop hooks at the plugin root. Claude reads `hooks/hooks.json` |
-| `hosts/herdr.md`, `hosts/executors/` | Herdr guidance and native sub-agent executor |
+| `hosts/herdr.md`, `hosts/t3.md`, `hosts/orca.md`, `hosts/executors/` | Herdr, T3 Code, and Orca guidance and native sub-agent executor |
 | `runtime/interview/`, `board/`, `workers/`, `checks/`, `routing/`, `resources/`, `decisions/`, `config/`, `ask/`, `domain/` | Shared docs commands and agents read, each small enough for one read: the interview (authority, question filter, ledger record) and board procedures no command owns, then worker, check, routing, resource and decision rules; `config/` holds the configuration format; `ask/` how to ask the user and re-pitch what lost them; `domain/` the glossary and ADR rules |
 | `scripts/`, `hooks/`, `schemas/` | Scheduler, resolution, checks and hooks; configuration and decision contracts |
 | `benchmarks/` | Synthetic decision calibration examples and the [test cost benchmark](benchmarks/README.md) |

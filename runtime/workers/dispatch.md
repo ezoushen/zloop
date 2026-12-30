@@ -60,9 +60,7 @@ claimed test in a new file the criterion names. Check one yourself with
 `dispatch_state.py verify-freeze --card <card> --attempt <attempt> --head <sha>` (exit 1 lists the findings).
 
 Launch selected siblings through the active adapter without waiting for one another.
-The launcher records a claim for each assignment and packet digest before starting it: for a native worker tool,
-T3's `delegate_task` or `t3_thread_launch`, or a shell `t3 thread start`. The hook reads a shell command unexpanded,
-so write the startup probe or packet in it, not `"$(cat …)"` or `-`.
+The launcher records a claim for each assignment and packet digest before starting it: the `managed_launch.py` hook covers a native worker tool, T3's `delegate_task` or `t3_thread_launch`, and a shell `t3 thread start`; `herdr_launch.py` and `transport_orca.py start` record claims directly. The hook reads a shell command unexpanded, so write the startup probe or packet in it, not `"$(cat …)"` or `-`.
 Registration keeps the matching claim; a missing or mismatched claim records
 `unclaimed-launch` and holds the owner's stop pending [reconciliation](collect.md#accept-and-record-outcomes).
 Older call-ID-only claims prevent duplicate launches but cannot prove the packet in a

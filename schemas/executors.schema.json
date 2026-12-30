@@ -203,7 +203,8 @@
           "enum": [
             "subagent",
             "herdr",
-            "t3"
+            "t3",
+            "orca"
           ]
         },
         {
@@ -256,6 +257,26 @@
             },
             "thinking_option": {
               "$ref": "#/$defs/identifier"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "orca"
+            },
+            "agent": {
+              "description": "The Orca agent id to launch (defaults to the runtime name).",
+              "$ref": "#/$defs/identifier"
+            },
+            "environment": {
+              "description": "A saved paired Orca server (id or name from `orca environment list`), or `local`.",
+              "$ref": "#/$defs/nonBlankString"
             }
           },
           "required": [
@@ -328,6 +349,41 @@
           "required": [
             "transport",
             "provider",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "transport": {
+              "const": "orca"
+            },
+            "agent": {
+              "description": "The Orca agent id this binding launches under.",
+              "$ref": "#/$defs/identifier"
+            },
+            "id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "environment": {
+              "description": "A saved paired Orca server (id or name from `orca environment list`), or `local`.",
+              "$ref": "#/$defs/nonBlankString"
+            },
+            "thinking": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/thinking"
+                }
+              ]
+            }
+          },
+          "required": [
+            "transport",
+            "agent",
             "id"
           ],
           "additionalProperties": false

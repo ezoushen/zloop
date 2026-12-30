@@ -14,11 +14,12 @@ Contents:
 Core owns assignments, scope, capacity, worktrees and acceptance gates. A transport
 owns invocation: it starts the worker in the assigned worktree with the resolved
 launch controls, leaves a native record the worker lifecycle reads, ends in the
-lifecycle's wait and closes when retired; the lifecycle checks each step. Three
+lifecycle's wait and closes when retired; the lifecycle checks each step. Four
 transports exist: native `subagent` (host child agent), built-in `herdr` (available
-in supported `HERDR_ENV=1` sessions), and built-in `t3` (T3 Code threads, preflighted
-before launch). Definitions are configuration data: resolution never loads
-user-supplied code or custom schemas.
+in supported `HERDR_ENV=1` sessions), built-in `t3` (T3 Code threads, preflighted
+before launch), and built-in `orca` (Orca orchestration workers, available ambiently
+inside Orca sessions or via explicit routes). Definitions are configuration data:
+resolution never loads user-supplied code or custom schemas.
 
 ## Host selection
 
@@ -40,11 +41,13 @@ skill and profile routers keep their own policy.
 The routing profile is `--config-profile <name>`, else `ZLOOP_PROFILE`, else the
 configured router; no router means host judgment. A profile name neither establishes
 Herdr nor selects the host. Ordered `transports.<runtime>` entries pick the transport:
-`subagent` wins for same-host work when listed before `herdr` (or a caller-specific
-`subagent` entry lists `callers`), while inside `HERDR_ENV=1`, `herdr` is available as
-a transport (and a configured native Claude route with explicit effort switches to Herdr
-so it can set reasoning independently). Herdr routes need `HERDR_ENV=1` and runtime
-preflight; direct `transport: "t3"` model bindings resolve directly to T3 Code. One
+`subagent` wins for same-host work when listed before `herdr` or `orca` (or a caller-specific
+`subagent` entry lists `callers`), while inside `HERDR_ENV=1` or an Orca session, `herdr`
+or `orca` is available ambiently as a transport (and a configured native Claude route with
+explicit effort switches to the active ambient transport so it can set reasoning
+independently). Herdr routes need `HERDR_ENV=1` and runtime preflight; Orca routes
+preflight the Orca runtime and target agent; direct `transport: "t3"` or
+`transport: "orca"` model bindings resolve directly to that transport. One
 flat profile (`profiles.<name>.<agentOrJob>`) works across transports without duplicating
 pools. The separate `--profile` flag renders a native Claude worker settings file after
 selection.

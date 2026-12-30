@@ -31,12 +31,12 @@ adapters and selected executors own runtime operations.
 Orchestrators and workers follow shared [assignment focus](runtime/workers/focus.md)
 for priority, scope and concise updates.
 
-`/zloop:setup` explains configuration and handles direct settings requests, only for user-requested changes;
-workflow execution reads configuration without invoking that explicit-only command.
+`/zloop:setup` explains configuration and handles direct settings requests, only when asked;
+workflow runs read config without invoking it.
 
 ## Triggers
 
-Each rule below fires outside its owner's document: when the trigger occurs, read the owner, whatever skill is running.
+When a trigger fires, read its owner whatever skill is running.
 
 <!-- rule-ref: autopilot.confirm-before-phases -->
 | When | Read |
@@ -47,7 +47,7 @@ Each rule below fires outside its owner's document: when the trigger occurs, rea
 | Before each worker launch, including helper workers | [launch](runtime/workers/launch.md), [before launch](runtime/workers/before-launch.md), then the host's worker part, which its session part names; register the worker before its first prompt ([prepare](runtime/workers/prepare.md)) and arm its [wait](runtime/workers/wait.md) |
 | Worker blockers and review/check failures, before the next attempt | [escalation checkpoints](runtime/workers/escalation.md); ordinary resumes reuse the saved choice |
 | Before the first phase checkpoint, when `decisions.enabled` has a family | [phase checkpoints](runtime/decisions/checkpoint.md#phase-checkpoints) |
-| `HERDR_ENV=1`, before cross-runtime dispatch, even when no hook supplied it | `hosts/herdr.md` |
+| `HERDR_ENV=1`, or `ORCA_TERMINAL_HANDLE` / `ORCA_AGENT_SESSION_ID`, before cross-runtime dispatch, even when no hook supplied it | `hosts/herdr.md` or `hosts/orca.md` |
 | Choosing or updating a tracker, board or destination; project workflow | [tracker and project conventions](runtime/board/conventions.md), [board operations](runtime/board/board.md) |
 | An autopilot run card with no terminal state (`.scratch/<slug>/autopilot.md`) that this conversation created or took over, on resume, after compacting, per phase | re-read it, its ledger, [autopilot](skills/autopilot/SKILL.md): an unconfirmed card starts no phase; a confirmed one asks nothing it did not reserve |
 | After a compaction or resume | re-read this bootstrap and the host session part before the next worker launch or phase checkpoint; [long sessions](runtime/workers/long-sessions.md) |

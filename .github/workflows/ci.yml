@@ -120,6 +120,10 @@ jobs:
       - run: python -m pip install -r tests/requirements.txt
       - run: python -m pip check
       - run: python tests/test_authorizer_transport.py
+      - run: python tests/test_worker_transport.py
+      - run: python tests/test_orca_transport.py
+      - run: python tests/test_t3_preflight.py
+      - run: python tests/test_t3_lifecycle.py
 
   ci-ok:
     name: ci-ok

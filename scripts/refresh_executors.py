@@ -254,6 +254,8 @@ def lookup(sources, binding):
         provider = sources['t3']['providers'].get(binding['provider'])
         name = f't3:{binding["provider"]}'
         return (provider['models'], provider['complete'], name) if provider else (None, False, name)
+    if binding.get('transport') == 'orca':
+        return None, False, f'orca:{binding["agent"]}'
     source = sources[binding['runtime']]
     return source.get('models'), source.get('complete', False), binding['runtime']
 
