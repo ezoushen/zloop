@@ -65,7 +65,8 @@ def without_host_sessions(env=None):
     """A copy of env (default: the current environment) with no host session ID and no T3 credential, as in a shell
     no host started."""
     return {key: value for key, value in (os.environ if env is None else env).items()
-            if key not in (*worker_lifecycle.SESSION_VARIABLES, 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN')}
+            if key not in (*worker_lifecycle.SESSION_VARIABLES, 'ANTIGRAVITY_ROOT_CONVERSATION_ID',
+                           'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'T3_ACP_MCP_ENDPOINT', 'T3_ACP_MCP_AUTHORIZATION')}
 
 
 def research_fixture(root, tickets):

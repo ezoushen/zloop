@@ -484,6 +484,10 @@ def antigravity_messages(path, sessions):
     session = os.environ.get('ANTIGRAVITY_CONVERSATION_ID')
     home = os.environ.get('ANTIGRAVITY_APP_DATA_DIR')
     if antigravity_client():
+        if human_intent.t3_credential():
+            raise human_intent.WaitingOnUser(
+                "T3 hosts this Antigravity session, so omit --native and --runtime and let T3's own "
+                "readback prove the user's decision (or for a pause pass their words as --source)")
         raise human_intent.WaitingOnUser(
             "T3 or another client hosts this Antigravity session, and its record does not say who sent a message, so "
             "none here proves the user's decision: use --authorize, or for a pause pass their "
@@ -677,6 +681,30 @@ def typed_take_over(card, state, source, ended, grant_merge):
     return proof
 
 
+def t3_take_over(card, state, values, ended, grant_merge):
+    """The user's own typed command for this take-over, proven directly from the bound T3 conversation's active turn
+    when this session holds T3's credential and supplies no native record."""
+    user = [event['source'].get('at', event['at']) for event in state['events']
+            if event.get('source', {}).get('kind') in ('user', 'authorized')]
+    after = user_boundary(state, 'resume') if ended else max([0, *user])
+    asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
+    matched = {}
+
+    def is_command(text):
+        flags = take_over_flags(text.strip())
+        if not flags or '--take-over' not in flags or (grant_merge and '--auto-merge' not in flags):
+            return False
+        matched['flags'] = flags
+        return True
+
+    origin = human_intent.human_turn(values.get('intent-thread'), is_command, after=after)
+    key = digest(json.dumps([origin['thread'], origin['item']]))
+    if key in used_commands(card) or any(e.get('source', {}).get('key') == key for e in state['events']):
+        raise human_intent.WaitingOnUser(f'that typed command already changed a run; the user types `{asks}` again')
+    return dict(kind='user', command='resume', session=origin['thread'], at=origin['at'], key=key,
+                reference=origin['item'], flags=matched['flags'], origin=origin, card=str(card.resolve()))
+
+
 def transition(card, terminal, source, reason, expected, request_id, updates=None, *, merge_base=None, merge_pr=None,
                authorize=False, message=None):
     """Commit a transition at the expected revision. Native requests are idempotent; external
@@ -785,6 +813,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                     target=dict(target, merge=True) if target else None)
                 source = dict(kind='authorized', reference=external_authorization.source(proof), card=str(card))
                 recover(card, state)
+            elif not source.get('native') and not source.get('runtime') and human_intent.t3_credential():
+                source = t3_take_over(card, state, values, bool(old), grant_merge)
             else:
                 proof = typed_take_over(card, state, source, bool(old), grant_merge)
                 origin = human_intent.human_turn(values.get('intent-thread'),

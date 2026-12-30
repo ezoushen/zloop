@@ -135,13 +135,11 @@ python3 <plugin_root>/scripts/run_control.py resume <card> \
 ```
 
 The script reads the latest autopilot command the user typed in a session the card
-binds, from that host's native record. The command follows the run's last user decision
-and, for an ended run, the decision that ended it. A command changes one run once.
-Where the session holds T3's credential, the script also requires that a person started
-the current turn of the bound T3 conversation from the T3 app with that command. Elsewhere
-the native record is the proof; the message an agent launched a T3 thread with does not count there, and it
-grants no merge on a card a relay confirmed.
-A session the card does not bind cannot take the run over; the user types it in one it binds.
+binds, from its native record, after the run's last user or terminal decision. A command changes one run once.
+With T3's credential, it also requires that a person started the current turn of the bound T3 conversation
+with that command (omit `--runtime` and `--native` to prove it from T3 alone). Elsewhere
+the record is the proof; the message an agent launched a T3 thread with does not count there, and it
+grants no merge on a relayed card. Unbound sessions cannot take over.
 
 `--auto-merge` typed with the command is the merge grant, for this run's own workstream
 branch. Pass its target in the same `resume`: `--merge-pr <number>` for the existing PR from
