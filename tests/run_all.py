@@ -35,6 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_UNIT_TESTS = 8
 # The summary at the end of a run lists this many of the slowest units.
 SLOWEST_UNITS = 10
+# Each failed collector or unit prints at most this many trailing lines and bytes.
+TAIL_LINES = 20
+TAIL_BYTES = 16384
 # Keep discovery output separate from anything a script prints during import.
 COLLECT = """
 import importlib.util, json, sys, unittest
@@ -160,10 +163,14 @@ def units(stem, ids):
     return sorted(result, key=lambda unit: -unit[2])
 
 
-def tail(log):
-    """The last 20 lines written to an open log."""
-    log.seek(0)
-    return ''.join(log.readlines()[-20:])
+def tail(path, *, lines=TAIL_LINES, max_bytes=TAIL_BYTES):
+    """At most the last `lines` lines from the final `max_bytes` bytes of `path`."""
+    with open(path, 'rb') as stream:
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(max(0, size - max_bytes))
+        data = stream.read(max_bytes)
+    return ''.join(data.decode('utf-8', errors='replace').splitlines(keepends=True)[-lines:])
 
 
 def partition(pending, count):
@@ -260,7 +267,7 @@ def main(argv=()):
                 ended[pair[1]] = time.monotonic()
                 pair[0].close()
 
-        def launch(argv, log):
+        def launch(argv, log_path):
             """Start argv once a slot is free, holding the slot until it exits."""
             while True:
                 release()
@@ -268,8 +275,13 @@ def main(argv=()):
                 if slot:
                     break
                 time.sleep(0.05)
-            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                       env=unit_environment(env, logs))
+            try:
+                with open(log_path, 'wb') as log:
+                    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                               env=unit_environment(env, logs))
+            except OSError:
+                slot.close()
+                raise
             started[process] = time.monotonic()
             held.append((slot, process))
             return process
@@ -280,7 +292,7 @@ def main(argv=()):
         for test in scripts:
             if 'unittest.main(' in test.read_text(errors='replace'):
                 output = Path(logs) / f'{test.stem}.json'
-                log = open(Path(logs) / f'{test.stem}.log', 'w+', errors='replace')
+                log = Path(logs) / f'{test.stem}.log'
                 # Unbuffered, so output printed before an abnormal exit reaches the log.
                 process = launch([python, '-B', '-u', '-c', COLLECT, str(test), str(output)], log)
                 collectors[test] = process, output, log
@@ -290,14 +302,13 @@ def main(argv=()):
             ids = []
             if test in collectors:
                 process, output, log = collectors[test]
-                with log:
-                    if process.wait() or not output.is_file():
-                        print(f'test collection failed: {test.name}', file=sys.stderr)
-                        diagnostic = tail(log)
-                        if diagnostic:
-                            print(diagnostic, end='' if diagnostic.endswith('\n') else '\n', file=sys.stderr)
-                        collection_failed = True
-                        continue
+                if process.wait() or not output.is_file():
+                    print(f'test collection failed: {test.name}', file=sys.stderr)
+                    diagnostic = tail(log)
+                    if diagnostic:
+                        print(diagnostic, end='' if diagnostic.endswith('\n') else '\n', file=sys.stderr)
+                    collection_failed = True
+                    continue
                 ids = json.loads(output.read_text())
             # An import failure or empty discovery runs the whole script.
             pending += units(test.stem, ids) or [(test.stem, [], 1)]
@@ -308,7 +319,7 @@ def main(argv=()):
             pending = partition(pending, shard[1])[shard[0] - 1]
         jobs = []
         for index, (name, names, _) in enumerate(pending):
-            log = open(Path(logs) / f'{index}.log', 'w+', errors='replace')
+            log = Path(logs) / f'{index}.log'
             test = ROOT / 'tests' / f"{name.partition('.')[0]}.py"
             jobs.append((name, log, launch([python, '-B', str(test), *names], log)))
         while held:
@@ -321,8 +332,9 @@ def main(argv=()):
                 failed_scripts.add(name.partition('.')[0])
                 failed_units += 1
                 print(f'FAIL {name}')
-                print(tail(log), end='')
-            log.close()
+                diagnostic = tail(log)
+                if diagnostic:
+                    print(diagnostic, end='' if diagnostic.endswith('\n') else '\n')
     seconds = {name: ended[process] - started[process] for name, _, process in jobs}
     print(f"{f'shard {shard[0]}/{shard[1]}: ' if shard else ''}{len(jobs)} units, {sum(seconds.values()):.0f} unit-seconds; slowest:")
     for name in sorted(seconds, key=lambda unit: -seconds[unit])[:SLOWEST_UNITS]:
