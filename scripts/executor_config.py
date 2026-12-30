@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 
-import native_settings
+import worker_transport
 
 ROOT = Path(__file__).resolve().parents[1]
 EFFORTS = ('none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
@@ -41,10 +41,8 @@ def validate_execution_config(data, location):
             thinking = binding['thinking'] if 'thinking' in binding else model_thinking
             if isinstance(thinking, dict) and thinking['default'] not in thinking['allowed']:
                 raise ValueError(f'{location}: models.{name}.bindings[{index}].thinking default must belong to allowed')
-            if binding.get('transport') == 't3' and thinking is not None:
-                if not (binding.get('thinking_option') or native_settings.t3_option(binding['provider'])):
-                    raise ValueError(f'{location}: models.{name}.bindings[{index}] needs thinking_option for T3 '
-                                     f'provider {binding["provider"]!r}')
+    for transport in worker_transport.all_transports():
+        transport.validate_config(data, location)
 
 
 def validate_schema(data, location, name):

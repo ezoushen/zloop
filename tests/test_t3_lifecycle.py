@@ -14,6 +14,7 @@ from lifecycle_case import WorkerLifecycleCase, SCRIPT
 from journal_store import execution_status
 import dispatch_state
 import support
+import transport_t3
 import worker_lifecycle as worker_lifecycle_module
 
 
@@ -470,7 +471,7 @@ class ResolverSeam(RemoteEnvironment):
         self.addCleanup(os.environ.pop, 'T3_MCP_BEARER_TOKEN', None)
         self.assertNotIn('t3-argv.log', [p.name for p in self.root.iterdir()])
         data = dict(resolved, t3={'thread': 'mcp:peer-1'})
-        code, response = worker_lifecycle_module.t3_show(data, 'mcp:peer-1')
+        code, response = transport_t3.t3_show(data, 'mcp:peer-1')
         self.assertEqual(code, 0)
         calls = self.mcp_recorded['calls']
         reads = [c for c in calls if c['tool'] == 't3_thread_read']
@@ -489,8 +490,8 @@ class RemoteTransport(RemoteEnvironment):
         self.addCleanup(os.environ.pop, 'T3_MCP_URL', None)
         self.addCleanup(os.environ.pop, 'T3_MCP_BEARER_TOKEN', None)
         data = {'environment': 'peer', 'execution': '/unused'}
-        code, response = worker_lifecycle_module.t3_mcp(data, 't3_thread_send',
-                                                        {'threadId': 'mcp:peer-1', 'message': 'packet text'})
+        code, response = transport_t3.t3_mcp(data, 't3_thread_send',
+                                             {'threadId': 'mcp:peer-1', 'message': 'packet text'})
         self.assertEqual(code, 0)
         sent = [c for c in self.mcp_recorded['calls'] if c['tool'] == 't3_thread_send']
         self.assertTrue(sent and sent[0]['args']['threadId'] == 'mcp:peer-1'

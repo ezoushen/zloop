@@ -40,13 +40,15 @@ import capacity  # noqa: E402
 import executor_config  # noqa: E402
 import native_settings  # noqa: E402
 import state_files  # noqa: E402
+import transport_t3  # noqa: E402
+import worker_transport  # noqa: E402
 
 TIMEOUT = 15  # seconds one probe command may run
 HOSTS = ('claude', 'codex', 'pi', 'opencode')
 DISABLED = 'Provider instance is disabled.'
 # T3's own instance of a host runtime runs that runtime, whose own listing the starter uses; only Claude, which has no
 # listing, takes its models from T3. Other instances (Cursor, Antigravity, a second Pi) get direct T3 bindings.
-T3_RUNTIMES = {provider: runtime for runtime, provider in native_settings.DEFAULT_T3_PROVIDERS.items()}
+T3_RUNTIMES = {provider: runtime for runtime, provider in transport_t3.DEFAULT_T3_PROVIDERS.items()}
 
 
 def run(argv):
@@ -88,7 +90,7 @@ def claude_source(t3):
             status, evidence = 'available', f'`claude auth status` reports loggedIn ({answer.get("authMethod")})'
         else:
             status, evidence = 'unavailable', f'`claude auth status` reports loggedIn {answer.get("loggedIn")!r}'
-    listed = (t3.get('providers') or {}).get(native_settings.DEFAULT_T3_PROVIDERS['claude'])
+    listed = (t3.get('providers') or {}).get(transport_t3.DEFAULT_T3_PROVIDERS['claude'])
     if not listed:
         return dict(status=status, evidence=evidence, models=None,
                     models_evidence='Claude Code has no model list command; a T3 catalog lists its models')
@@ -234,7 +236,7 @@ def local_source(layers):
 
 
 def herdr_source():
-    if os.environ.get('HERDR_ENV') == '1':
+    if worker_transport.get('herdr').detect_session(os.environ):
         status, evidence = 'available', 'HERDR_ENV=1: inside a Herdr session'
     else:
         status, evidence = 'unavailable', 'HERDR_ENV is not 1: the Herdr transport works only inside a Herdr session'

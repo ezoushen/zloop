@@ -20,6 +20,7 @@ import front_matter
 import journal_store
 import native_settings
 import outcomes
+import worker_transport
 from executor_config import (read_executors, read_session, reset_session, save_session, session_path,
                              validate_schema, validate_settings)
 
@@ -31,11 +32,6 @@ WORKER_RUNTIMES = ('claude', 'codex', 'pi', 'opencode')
 HOSTS = tuple(native_settings.HOST_SESSIONS)
 OPENCODE_NATIVE_REFUSAL = ('native OpenCode dispatch is not supported; use the Herdr route '
                            'in hosts/opencode/workers.md (top-level workers)')
-# Herdr is zloop's built-in worker provider: in a Herdr session each supported worker runtime is reachable, and a host
-# whose own delegation would come from a third-party extension (Pi) prefers it. Its procedure is hosts/herdr.md. T3 Code
-# is the other built-in provider, selected explicitly in `transports` or a direct T3 model binding; its procedure is
-# hosts/t3.md.
-BUILT_IN_GUIDES = {'herdr': 'hosts/herdr.md', 't3': 'hosts/t3.md'}
 EXTENSION_DELEGATION = ('pi',)
 DEFINITIONS = agent_defs.load()
 AGENTS = tuple(sorted(DEFINITIONS['agents']))
@@ -381,17 +377,17 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
         binding_source = f'{source}.bindings[{index}]'
         models_policy = {'model': binding['id'],
                          **({'thinking': effective_thinking} if effective_thinking is not None else {})}
-        if binding.get('transport') == 't3':
-            provider = binding['provider']
-            if target_provider is not None and provider != target_provider:
+        if 'transport' in binding:
+            transport = worker_transport.get(binding['transport'])
+            if transport is None:
                 continue
-            t3_opt = binding.get('thinking_option') or native_settings.t3_option(provider)
-            executor = {'type': 't3', **({'environment': binding['environment']} if binding.get('environment') else {})}
-            instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
-            return instance, {'executor_context': 't3', 'target_runtime': provider,
-                              't3_provider': provider, **({'t3_option': t3_opt} if t3_opt else {}),
-                              'model_definition_source': source, 'model_binding_source': binding_source,
-                              'thinking_source': thinking_source, 'executor_source': binding_source}
+            sources = {'model_definition_source': source, 'model_binding_source': binding_source,
+                       'thinking_source': thinking_source, 'executor_source': binding_source}
+            expanded = transport.expand_binding(binding, definition, models_policy, sources,
+                                                target_provider=target_provider)
+            if expanded is not None:
+                return expanded
+            continue
         runtime = binding['runtime']
         if runtime == 'opencode' and target_provider is None and host == 'opencode':
             opencode_blocked = True
@@ -399,16 +395,17 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
         raw_list, transport_source = transports.get(runtime, (default_transports, 'built-in'))
         entries = [(dict(type=entry) if isinstance(entry, str) else dict(entry), transport_source)
                    for entry in raw_list]
-        if os.environ.get('HERDR_ENV') == '1' and not any(entry['type'] == 'herdr' for entry, _ in entries):
-            if host in EXTENSION_DELEGATION and runtime == host and transport_source == 'built-in':
-                entries.insert(0, ({'type': 'herdr'}, 'built-in'))
-            else:
-                entries.append(({'type': 'herdr'}, 'built-in'))
+        for ambient in worker_transport.detect_sessions(os.environ, ambient_only=True):
+            if not any(entry['type'] == ambient.name for entry, _ in entries):
+                if host in EXTENSION_DELEGATION and runtime == host and transport_source == 'built-in':
+                    entries.insert(0, ({'type': ambient.name}, 'built-in'))
+                else:
+                    entries.append(({'type': ambient.name}, 'built-in'))
         for entry, entry_source in entries:
             kind = entry['type']
-            if (host == 'antigravity' or target_provider is not None) and kind != 't3':
-                continue
             if kind == 'subagent':
+                if host == 'antigravity' or target_provider is not None:
+                    continue
                 if runtime == 'opencode':
                     opencode_blocked = True
                     continue
@@ -422,27 +419,19 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
                     if host != runtime:
                         continue
                     executor = {'type': 'subagent'}
-                context = host
-                metadata = {}
-            elif kind == 'herdr':
-                if os.environ.get('HERDR_ENV') != '1':
-                    continue
-                executor = {'type': 'herdr'}
-                context = 'herdr'
-                metadata = {}
-            else:  # t3
-                provider = entry.get('provider') or native_settings.DEFAULT_T3_PROVIDERS[runtime]
-                if target_provider is not None and provider != target_provider:
-                    continue
-                t3_opt = entry.get('thinking_option') or native_settings.t3_option(provider, runtime)
-                executor = {'type': 't3',
-                            **({'environment': entry['environment']} if entry.get('environment') else {})}
-                context = 't3'
-                metadata = {'t3_provider': provider, **({'t3_option': t3_opt} if t3_opt else {})}
-            instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
-            return instance, {'executor_context': context, 'target_runtime': runtime,
-                              'model_definition_source': source, 'model_binding_source': binding_source,
-                              'thinking_source': thinking_source, 'executor_source': entry_source, **metadata}
+                instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
+                return instance, {'executor_context': host, 'target_runtime': runtime,
+                                  'model_definition_source': source, 'model_binding_source': binding_source,
+                                  'thinking_source': thinking_source, 'executor_source': entry_source}
+            transport = worker_transport.get(kind)
+            if transport is None:
+                continue
+            sources = {'model_definition_source': source, 'model_binding_source': binding_source,
+                       'thinking_source': thinking_source, 'executor_source': entry_source}
+            expanded = transport.expand_entry(entry, runtime, definition, models_policy, sources,
+                                              host=host, env=os.environ, target_provider=target_provider)
+            if expanded is not None:
+                return expanded
     if opencode_blocked:
         return None, OPENCODE_NATIVE_REFUSAL
     return None, f'No configured route from {host!r} for model {name!r} in this environment'
@@ -893,54 +882,45 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
                          'choose an eligible setting or verify registration before retrying')
     runtime = metadata.get('target_runtime', host if native else None)
     if native and runtime == 'claude' and settings.get('effort') is not None:
-        if os.environ.get('HERDR_ENV') != '1':
+        herdr = worker_transport.get('herdr')
+        if not (herdr and herdr.detect_session(os.environ)):
             raise ValueError('Claude native subagents inherit session effort; '
                              'start the orchestrator in Herdr and resolve again to launch at the route effort, '
                              f'or remove the effort that {sources.get("effort")} sets to run natively at the session effort')
-        kind, config, native = 'herdr', {}, False
-        metadata.update(target_runtime='claude', executor_context='herdr', executor_source='built-in')
-    # A native child takes no flags; a worker started as its own runtime process gets them explicitly.
+        kind, config, native = herdr.name, {}, False
+        metadata.update(target_runtime='claude', executor_context=herdr.name, executor_source='built-in')
+    # A native child takes no flags; a worker started as its own runtime process gets them explicitly
+    # when its transport controls argv (ADR 0023).
+    transport = worker_transport.get(kind)
+    controls_argv = True if transport is None else transport.capabilities.controls_argv
     launch = (launch_controls(runtime, agent, settings, repo.resolve(), worktree, reports)
-              if not native and kind != 't3' and runtime in WORKER_RUNTIMES else None)
+              if not native and controls_argv and runtime in WORKER_RUNTIMES else None)
     if 'backend' in metadata and not (launch or {}).get('missing'):
         full = check_backend(metadata['backend'])
         if full:
             if pooled:
                 raise ValueError(f'candidate {selected!r} is not eligible; {full}')
             raise ValueError(f'Model {name!r}: {full}')
-    environment = None
-    if kind == 't3':
-        if offline:
-            raise ValueError('T3 environment availability is unchecked in offline routing')
-        # The explicit t3 gate includes the environment: the layered preflight runs at resolution, before any
-        # launch, and its layer's reason (home/server/project/environment) refuses the route. A route naming a
-        # linked environment also needs that environment linked, answering and at or above the agent's writes
-        # need; its refusal names the environment layer and its problem (unlinked/unreachable/ceiling).
-        import t3_preflight
-        verdict = t3_preflight.verify(repo.resolve())
-        if not verdict['ok']:
-            raise NoRoute(f'T3 environment preflight failed at {verdict["reason"]}: {verdict.get("detail", "")}')
-        environment = executor.get('environment')
-        if environment is not None:
-            verdict = t3_preflight.verify_environment(environment, DEFINITIONS['agents'][agent]['writes'])
-            if not verdict['ok']:
-                raise NoRoute(f'T3 environment preflight failed at {verdict["reason"]}: '
-                              f'{verdict.get("detail", "")}')
-        provider = metadata.get('t3_provider')
-        if provider:
-            settings = {**settings, 'provider': provider}
-        if 'effort' in settings and not (metadata.get('t3_option') or native_settings.t3_option(provider, runtime)):
-            raise NoRoute(f'T3 route for provider {provider!r} sets thinking without a known thinking_option')
+    extra_route = {}
+    if transport is not None:
+        try:
+            preflight_out = transport.preflight(
+                repo.resolve(), executor, metadata, settings,
+                writes=DEFINITIONS['agents'][agent]['writes'], offline=offline)
+        except worker_transport.TransportUnavailable as error:
+            raise NoRoute(str(error)) from None
+        if 'settings' in preflight_out:
+            settings = preflight_out['settings']
+        extra_route = preflight_out.get('extra', {})
     return {'host': host, 'agent': agent, 'job': job,
             'settings': settings, 'sources': sources, 'files': [],
             'executor': 'native' if native else kind, 'executor_type': kind,
             'executor_config': config, 'native_dispatch': native,
-            **({'environment': verdict['environment']['id'],
-                'environment_access': verdict['environment']} if environment is not None else {}),
+            **extra_route,
             'thinking_baseline': thinking['default'] if bounded else None,
             **({'thinking_allowed': thinking['allowed']} if bounded else {}),
             'route_source': source, **metadata, **({'launch': launch} if launch else {}),
-            'executor_guide': str(ROOT / BUILT_IN_GUIDES.get(kind, f'hosts/executors/{kind}.md'))}
+            'executor_guide': str(ROOT / worker_transport.guide_path(kind))}
 
 
 PI_TOOLS = {'none': ('read', 'grep', 'find', 'ls', 'bash'), 'worktree': ('read', 'bash', 'edit', 'write', 'grep', 'find', 'ls')}
