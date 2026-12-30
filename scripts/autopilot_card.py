@@ -10,7 +10,8 @@ last change. Elsewhere the proof is the session's own conversation record, passe
 <host>`: the user's message equal to the words, or their typed `autopilot --take-over`, newer than the card's last
 change.
 
-A phase needs no one's approval, so it takes neither `--authorize` nor `--message`.
+A phase needs no one's approval, so it takes neither `--authorize` nor `--message`. A paused or ended run takes none
+until a take-over.
 
 A card whose State lists `grant:`, `grant-scope:` and `grant-until:` is pre-authorized by the owner's own confirmation,
 which writes `grant-binding:` over the run, the goal, criteria, granted actions, pause list, confirmation, mode, board,
@@ -409,7 +410,10 @@ def advance(card, value):
     with state_files.locked(card):
         managed = run_control.read(card)
         if managed is None:
-            state_files.write_atomic(card, phase(card, card.read_text(), value))
+            text = card.read_text()
+            if terminal := field(state_section(text)[0], 'terminal'):
+                sys.exit(f'Run is {terminal}; an authorized resume is required')
+            state_files.write_atomic(card, phase(card, text, value))
         else:
             proposed = phase(card, managed['card_text'], value)
     if managed is not None:

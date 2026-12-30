@@ -1280,6 +1280,19 @@ class Phase(unittest.TestCase):
         text, _ = self.phase('align', phase_line=False)
         self.assertIn('\nreview-effort: high\nterminal:\nhistory:\nevidence:\ntimer:\nresume: `autopilot --take-over`\nphase: align\n', text)
 
+    def test_paused_legacy_card_refuses_phase_change(self):
+        # Rule: a card the user paused, or whose run ended, takes no phase until a take-over clears `terminal:`.
+        for terminal in ('paused-by-user', 'blocked'):
+            text = DRAFT.replace('confirmed: no', 'confirmed: 2026-11-06 "go"').replace('terminal:\n',
+                                                                                      f'terminal: {terminal}\n')
+            self.card.write_text(text)
+            for phase in ('align', 'refine'):
+                result = subprocess.run([sys.executable, '-B', str(COMMAND), 'phase', str(self.card), phase],
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual((result.returncode, result.stderr.strip()),
+                                 (1, f'Run is {terminal}; an authorized resume is required'), phase)
+                self.assertEqual(self.card.read_text(), text, phase)
+
     def test_empty_tracker_only_allows_pre_cut_refine(self):
         board = 'https://tracker.example/run'
         with unittest.mock.patch.dict(os.environ,ZLOOP_NATIVE_BOARD=json.dumps(dict(board=board,tickets={}))):
