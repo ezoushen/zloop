@@ -1,8 +1,8 @@
 """The record a review report ends with: one JSON row per candidate under its last `## Findings` heading.
 
 read(report) returns the rows; check(rows, schema, commit, lines) refuses, naming the row, what a script cannot trust;
-distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean) holds a later round to the
-rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that block a
+distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean, settled) holds a later round to
+the rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that block a
 clean status; left_out(row, report) names the instances a repair's report leaves out.
 """
 import json
@@ -157,11 +157,11 @@ def distinct(rows, others, lines):
                     'keep that class and file if this is the same finding, else give it an ID of its own')
 
 
-def follow(rows, earlier, clean=False):
+def follow(rows, earlier, clean=False, settled=()):
     """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, one
     that brings a closed finding back under another ID or with a trace already used in an earlier round (comparing
     trace text only, not whether it proves the claim), and (when `clean`) a later clean round that omits an earlier
-    unresolved CONFIRMED finding."""
+    unresolved CONFIRMED finding not already settled at the same commit."""
     latest, seen_traces = {}, {}
     for record in earlier:
         for old in record:
@@ -169,7 +169,8 @@ def follow(rows, earlier, clean=False):
             seen_traces.setdefault(old['id'], set()).add(old['trace'].strip())
     listed = {row['id'] for row in rows}  # Closed or not, these stand at places of their own in this report.
     if clean and earlier:
-        omitted = [name for name in unresolved(latest.values()) if name not in listed]
+        covered = listed | set(settled)
+        omitted = [name for name in unresolved(latest.values()) if name not in covered]
         require(not omitted, 'review_status is clean, but earlier open CONFIRMED findings are left out: '
                              + ', '.join(omitted) + '; report each as fixed, dismissed or follow-up')
     for row in rows:

@@ -252,6 +252,18 @@ def require_settled(held, settled, started, rows, report):
                       'the finding as open')
 
 
+def decode_text(raw):
+    """Decode bytes with universal newlines so CRLF/CR reports parse the same as Path.read_text()."""
+    return raw.decode(errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _git_rev(directory, commit):
+    """The full commit hash for `commit` in `directory`, or None when Git cannot resolve it there."""
+    found = subprocess.run(['git', '-C', directory, 'rev-parse', '--verify', '-q', f'{commit}^{{commit}}'],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+
+
 def resolve_commit(worktree, commit, *fallbacks):
     """The full commit hash for `commit` in `worktree` (or the first fallback directory that knows it), or `commit`
     unchanged if Git cannot resolve it."""
@@ -259,10 +271,9 @@ def resolve_commit(worktree, commit, *fallbacks):
         return commit
     for directory in (worktree, *fallbacks):
         if text(directory) and Path(directory).is_dir():
-            found = subprocess.run(['git', '-C', directory, 'rev-parse', '--verify', '-q', f'{commit}^{{commit}}'],
-                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
-            if found.returncode == 0 and found.stdout.strip():
-                return found.stdout.strip()
+            resolved = _git_rev(directory, commit)
+            if resolved:
+                return resolved
     return commit
 
 
@@ -273,8 +284,8 @@ def is_ancestor(directory, older, newer):
 
 
 def review_after_repair(review_row, review_event, repair_row, repair_event, repair_registered, cache):
-    """Whether a review's planned findings supersede a repair's settlement: by Git ancestry of their reviewed commits
-    when both resolve in Git, else by event collection order."""
+    """Whether a review's planned findings supersede a repair's `repaired` settlement: by Git ancestry of their
+    reviewed commits when both resolve in Git, else by event collection order."""
     review_head = (review_row.get('result') or {}).get('head')
     repair_head = (repair_row.get('result') or {}).get('head')
     if text(review_head) and text(repair_head):
@@ -284,13 +295,9 @@ def review_after_repair(review_row, review_event, repair_row, repair_event, repa
                 continue
             r_key, f_key = ('rev', directory, review_head), ('rev', directory, repair_head)
             if r_key not in cache:
-                found = subprocess.run(['git', '-C', directory, 'rev-parse', '--verify', '-q', f'{review_head}^{{commit}}'],
-                                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
-                cache[r_key] = found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+                cache[r_key] = _git_rev(directory, review_head)
             if f_key not in cache:
-                found = subprocess.run(['git', '-C', directory, 'rev-parse', '--verify', '-q', f'{repair_head}^{{commit}}'],
-                                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
-                cache[f_key] = found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+                cache[f_key] = _git_rev(directory, repair_head)
             r_sha, f_sha = cache[r_key], cache[f_key]
             if r_sha and f_sha:
                 if r_sha == f_sha:
@@ -311,8 +318,8 @@ def review_after_repair(review_row, review_event, repair_row, repair_event, repa
 
 def finding_states(db, rows):
     """Each finding an attempt of rows holds or a review planned: as the latest registered attempt with a result settles
-    it, else pending. A non-declined review of the repair's commit or a later one (or collected later when commits
-    cannot be compared in Git) reopens it: it is unassigned until a repair holds it."""
+    it, else pending. A non-declined review of a repaired finding's commit or a later one (or collected later for
+    non-repaired settlements or when commits cannot be compared in Git) reopens it until a repair holds it."""
     rows, found, settled_by, held = {row['attempt']: row for row in rows}, {}, {}, set()
     collected = dict(db.execute("SELECT attempt, id FROM events WHERE kind = 'result'"))
     for reg_id, name in db.execute("SELECT id, attempt FROM events WHERE kind = 'register' ORDER BY id"):
@@ -320,7 +327,7 @@ def finding_states(db, rows):
             settled = ((rows[name].get('result') or {}).get('findings') or {}).get(finding)
             found[finding] = settled or found.get(finding, 'pending')
             if settled:
-                settled_by[finding] = (collected[name], reg_id, rows[name])
+                settled_by[finding] = (collected[name], reg_id, rows[name], settled)
             else:
                 held.add(finding)
     cache = {}
@@ -329,7 +336,8 @@ def finding_states(db, rows):
             continue
         for finding in (row.get('result') or {}).get('planned', []):
             prior = settled_by.get(finding)
-            if prior is None or review_after_repair(row, collected[name], prior[2], prior[0], prior[1], cache):
+            if prior is None or (review_after_repair(row, collected[name], prior[2], prior[0], prior[1], cache)
+                                 if prior[3] == 'repaired' else collected[name] > prior[0]):
                 found[finding] = 'pending' if finding in held else 'unassigned'
     return found
 
@@ -836,30 +844,45 @@ def require_unchanged_main_checkout(saved):
                 f"Main checkout Git status changed since registration: {baseline['path']}; reconcile it before collection")
 
 
-def finding_instances(records):
+def finding_instances(records, worktree=None):
     """For each finding ID, a row holding the combined unique instances across all rows for that ID at its latest
-    reviewed commit."""
+    reviewed commit (never moving back to an ancestor commit collected later)."""
     by_commit, latest = {}, {}
-    for _job, commit, record, _declined in records:
+    for _job, commit, record, _declined, rec_worktree in records:
         for row in record:
             fid = row['id']
-            latest[fid] = commit
+            current = latest.get(fid)
+            older = False
+            if current is not None and commit != current[0]:
+                for directory in (rec_worktree, current[1], worktree):
+                    if text(directory) and Path(directory).is_dir() and is_ancestor(directory, commit, current[0]):
+                        older = True
+                        break
+            if current is None or (commit != current[0] and not older):
+                latest[fid] = (commit, rec_worktree)
             places = by_commit.setdefault((fid, commit), [])
             for place in row['instances']:
                 if place not in places:
                     places.append(place)
-    return {fid: {'instances': by_commit[(fid, commit)]} for fid, commit in latest.items()}
+    return {fid: {'instances': by_commit[(fid, commit)]} for fid, (commit, _) in latest.items()}
 
 
 def collected_records(db, *, include_declined=False, worktree=None):
-    """The job, resolved reviewed commit, rows and declined flag of each collected report that ends with a record, in
-    collection order; declined attempts are left out unless `include_declined` is true."""
+    """The job, resolved reviewed commit, rows, declined flag and worktree of each collected report that ends with a
+    record, in collection order; declined attempts are left out unless `include_declined` is true."""
     rows = [get(db, name) for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
-    return [(row['job'], resolve_commit(row['worktree'], row['result']['head'], worktree, row.get('repo')),
-             finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace')),
-             bool(row.get('declined'))) for row in rows
-            if DEFINITIONS['jobs'].get(row['job'], {}).get('record') and row['result']['status'] == 'completed'
-            and (include_declined or not row.get('declined')) and 'report_copy' in row['result']]
+    records = []
+    for row in rows:
+        if not (DEFINITIONS['jobs'].get(row['job'], {}).get('record') and row['result']['status'] == 'completed'
+                and (include_declined or not row.get('declined')) and 'report_copy' in row['result']):
+            continue
+        copy = Path(row['result']['report_copy'])
+        if row.get('declined') and not copy.is_file():
+            continue
+        records.append((row['job'], resolve_commit(row['worktree'], row['result']['head'], worktree, row.get('repo')),
+                        finding_record.read(copy.read_text(errors='replace')), bool(row.get('declined')),
+                        row['worktree']))
+    return records
 
 
 def check_record(db, saved, data, content=None):
@@ -875,17 +898,21 @@ def check_record(db, saved, data, content=None):
         shown = subprocess.run(['git', '-C', saved['worktree'], 'cat-file', 'blob', f'{head}:{file}'], capture_output=True)
         return None if shown.returncode else shown.stdout.decode(errors='replace').split('\n')
 
-    others = [(record, commit == resolved_head, declined)
-              for job, commit, record, declined in collected_records(db, include_declined=True, worktree=saved['worktree'])
+    others = [(commit, record, commit == resolved_head, declined)
+              for job, commit, record, declined, _ in collected_records(
+                  db, include_declined=True, worktree=saved['worktree'])
               if job == saved['job']]
     try:
         raw = report.read_text(errors='replace') if content is None else content
         rows = finding_record.read(raw)
         finding_record.check(rows, agent_defs.ROOT / schema, head, lines)
-        finding_record.distinct(rows, [(row, same) for record, same, _ in others for row in record], lines)
+        finding_record.distinct(rows, [(row, same) for _, record, same, _ in others for row in record], lines)
         verdict = report_verdict(report, raw)
-        finding_record.follow(rows, [record for record, same, declined in others if not same and not declined],
-                              clean=verdict.get('review_status') == 'clean')
+        settled_here = {row['id'] for _, record, same, declined in others if same and not declined
+                        for row in record if not finding_record.unresolved([row])}
+        earlier = [record for commit, record, same, declined in others
+                   if not same and not declined and not is_ancestor(saved['worktree'], resolved_head, commit)]
+        finding_record.follow(rows, earlier, clean=verdict.get('review_status') == 'clean', settled=settled_here)
         require(verdict.get('review_status') != 'findings'
                 or not all(map(finding_record.closed, rows)),
                 f'review_status is findings, but no row under `{finding_record.HEADING}` is open: give each finding its row')
@@ -1267,7 +1294,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         report_path = Path(data.get('report') or '')
         if text(data.get('report')) and report_path.is_absolute() and report_path.is_file():
             report_bytes = report_path.read_bytes()
-            report_text = report_bytes.decode(errors='replace')
+            report_text = decode_text(report_bytes)
     if kind == 'result' and data.get('status') == 'completed' and text(data.get('head')):
         findings = check_record(db, get(db, attempt), data, content=report_text)
         judged = check_criteria(db, get(db, attempt), data, content=report_text)
@@ -1569,11 +1596,12 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                             'Under --autofix the readiness verifier starts with the first builders: launch and register '
                             'its readiness attempt, then record this result again (dispatch Setup)')
                 require(not saved.get('result'), 'Result already collected; use a new attempt for further work')
-                collected = report_bytes if report_bytes is not None else report.read_bytes()
-                collected_text = report_text if report_text is not None else collected.decode(errors='replace')
+                require(report_bytes is not None, 'Result report must be an existing absolute file')
+                collected, collected_text = report_bytes, report_text
                 if saved.get('findings'):
                     settled = data.get('findings')
-                    rows = (finding_instances(collected_records(db, worktree=saved['worktree']))
+                    rows = (finding_instances(collected_records(db, worktree=saved['worktree']),
+                                              worktree=saved['worktree'])
                             if isinstance(settled, dict) and saved.get('startup_evidence')
                             and any(settled.get(finding) == 'repaired' for finding in saved['findings']) else {})
                     require_settled(saved['findings'], settled, saved.get('startup_evidence'), rows, collected_text)

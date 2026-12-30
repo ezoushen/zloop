@@ -219,12 +219,26 @@ class FindingRecord(WorkerLifecycleCase):
         # A second reader of the same commit adds more places; a third closing it with empty instances erases none.
         self.review('review/1b', row('F-1', instances=['src/extra.py:9']))
         self.review('review/1c', row('F-1', disposition='fixed', instances=[]))
+        # A declined reader's extra instances do not enter the required set.
+        self.review('review/1d', row('F-1', instances=['src/declined.py:7']))
+        self.record('declined', 'review/1d', reason='wrong scope', evidence=['checked'])
         self.hold('fix/1', 'F-1')
         refused = self.settle('fix/1', 'F-1', 'Repaired', code=2)
         self.assertIn("F-1 is repaired, but the report's last `## Fixed round` leaves out "
                       'src/load.py:3, src/save.py:1, src/extra.py:9:', refused)
         self.settle('fix/1', 'F-1', 'src/load.py:3, src/save.py:1, src/extra.py:9')
         self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
+        # A slow reader of an older commit collected after a newer commit's review does not replace the newer instances.
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        self.review('review/2', row('F-2', cause='missed', anchor=moved, instances=['src/load.py:4', 'src/save.py:9'],
+                                    **{'class': 'b'}), head=second)
+        self.review('review/1e', row('F-2', instances=['src/load.py:3'], **{'class': 'b'}), head=self.first)
+        self.hold('fix/2', 'F-2')
+        refused_stale = self.settle('fix/2', 'F-2', 'src/load.py:3 closed', code=2)
+        self.assertIn('leaves out src/load.py:4, src/save.py:9:', refused_stale)
+        self.settle('fix/2', 'F-2', 'src/load.py:4, src/save.py:9 closed')
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 2)
 
     def test_one_repair_settling_two_findings_names_every_refused_finding(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
@@ -261,12 +275,19 @@ class FindingRecord(WorkerLifecycleCase):
                 ('false positive with fixed', row(verdict='FALSE-POSITIVE', disposition='fixed'),
                  "'dismissed' was expected"),
                 ('one-character anchor quote', row(anchor=dict(anchor, text='d')), 'too short'),
+                ('three-character partial anchor quote', row(anchor=dict(anchor, text='ope')), 'too short'),
                 ('padded one-character anchor quote', row(anchor=dict(anchor, text='   (   ')), 'too short'),
                 ('non-canonical dot-slash file', row(anchor=dict(anchor, file='./src/load.py')),
                  'canonical repository-relative path'),
                 ('non-canonical double-slash file', row(anchor=dict(anchor, file='src//load.py')),
                  'canonical repository-relative path'),
                 ('non-canonical instance path', row(instances=['./src/load.py:2']),
+                 'canonical repository-relative path'),
+                ('escaping instance path', row(instances=['../load.py:2']),
+                 'canonical repository-relative path'),
+                ('backslash instance path', row(instances=['src\\load.py:2']),
+                 'canonical repository-relative path'),
+                ('absolute instance path', row(instances=['/src/load.py:2']),
                  'canonical repository-relative path'),
                 ('id ending in newline', row(finding='F-1\n'), 'F-1'),
                 ('instance ending in newline', row(instances=['src/load.py:2\n']), 'instances')):
@@ -312,26 +333,47 @@ class FindingRecord(WorkerLifecycleCase):
         self.assertIn('leaves out src/load.py:3', self.settle('fix/1', 'F-1', 'Repaired', code=2))
 
     def test_collection_checks_and_stores_the_same_report_bytes(self):
+        run = self.root / '.scratch/run'
+        (run / 'reports').mkdir(parents=True)
+        (run / 'autopilot.md').write_text('# run\n')
+        self.state = run / 'reports/workers.sqlite'
         packet = self.packet('review/1').rename(self.root / 'review-1.txt')
         self.register('review/1', 'review/1', session='native-review-1', worker='pane-review-1',
                       worktree=str(self.checkout), packet=str(packet))
         self.ready('review/1')
         report = self.root / 'review-1.md'
-        original = '## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n## Findings\n' + json.dumps(row()) + '\n'
+        original = ('---\nreview_status: clean\n---\n## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n'
+                    '## Findings\n' + json.dumps(row(disposition='fixed')) + '\n')
         report.write_text(original)
         payload = dict(kind='result', attempt='review/1', status='completed', head=self.first, report=str(report),
                        evidence=['read'], **self.completion_evidence('review/1'))
-        real_tokens = worker_lifecycle.result_tokens
+        real_follow = worker_lifecycle.finding_record.follow
 
         def tamper_mid_collect(*args, **kwargs):
-            report.write_text(original + 'TAMPERED AFTER CHECK\n')
-            return real_tokens(*args, **kwargs)
+            report.write_text('---\nreview_status: findings\n---\nNo headings.\n\n## Criteria\n{not json\n\n'
+                              '## Findings\nTAMPERED AFTER CHECK\n')
+            return real_follow(*args, **kwargs)
 
-        with sqlite3.connect(self.state) as db, patch.object(worker_lifecycle, 'result_tokens', side_effect=tamper_mid_collect):
+        with sqlite3.connect(self.state) as db, \
+                patch.object(worker_lifecycle.finding_record, 'follow', side_effect=tamper_mid_collect):
             worker_lifecycle.record(db, payload)
         db.close()
         stored = self.cli('status', '--attempt', 'review/1')['attempts'][0]['result']
         self.assertEqual(Path(stored['report_copy']).read_text(), original)
+        self.assertEqual(stored['verdict']['review_status'], 'clean')
+        self.assertNotIn('missing_returns', stored)
+        # Reports with CRLF line endings are accepted and retain their exact raw bytes.
+        packet2 = self.packet('review/2').rename(self.root / 'review-2.txt')
+        self.register('review/2', 'review/2', session='native-review-2', worker='pane-review-2',
+                      worktree=str(self.checkout), packet=str(packet2))
+        self.ready('review/2')
+        crlf_report = self.root / 'review-2.md'
+        crlf_bytes = original.replace('\n', '\r\n').encode()
+        crlf_report.write_bytes(crlf_bytes)
+        self.completed('review/2', status='completed', head=self.first, report=str(crlf_report), evidence=['read'])
+        stored2 = self.cli('status', '--attempt', 'review/2')['attempts'][0]['result']
+        self.assertEqual(Path(stored2['report_copy']).read_bytes(), crlf_bytes)
+        self.assertEqual(stored2['verdict']['review_status'], 'clean')
 
     def test_a_declined_review_neither_reopens_a_repaired_finding_nor_frees_its_id(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
@@ -359,25 +401,38 @@ class FindingRecord(WorkerLifecycleCase):
 
     def test_reopening_follows_reviewed_commits_rather_than_collection_order(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
-        self.review('review/1', row('F-1', **{'class': 'a'}), row('F-2', **{'class': 'b'}))
+        self.review('review/1', row('F-1', **{'class': 'a'}), row('F-2', **{'class': 'b'}),
+                    row('F-3', **{'class': 'c'}), row('F-4', **{'class': 'd'}))
         second = self.commit('import os\n' + SOURCE)
         # Fix F-1 at commit `second`; a slow second reader of `self.first` collected afterward must not reopen it.
         self.repair('fix/1', 'F-1', head=second)
         self.review('review/1b', row('F-1', **{'class': 'a'}), head=self.first)
         self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
-        self.assertEqual(self.cli('findings')['unassigned'], ['F-2'])
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-2', 'F-3', 'F-4'])
         # Fix F-2 at commit `third`, but review/2 on `third` is collected before fix/2 settles: F-2 must stay unassigned.
         self.hold('fix/2', 'F-2')
         third = self.commit('import sys\nimport os\n' + SOURCE)
         moved3 = dict(row()['anchor'], line=4)
         self.review('review/2', row('F-2', cause='incomplete-repair', anchor=moved3, **{'class': 'b'}), head=third)
         self.settle('fix/2', 'F-2', head=third)
-        self.assertEqual(self.cli('findings')['unassigned'], ['F-2'])
-        # A subsequent repair at a later commit `fourth` settles F-2 as repaired.
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-2', 'F-3', 'F-4'])
+        # Fix F-3 at `third`, while review/3 of a strict descendant `fourth` is collected before fix/3 settles.
+        self.hold('fix/3', 'F-3')
         fourth = self.commit('import math\nimport sys\nimport os\n' + SOURCE)
-        self.hold('fix/3', 'F-2')
-        self.settle('fix/3', 'F-2', head=fourth)
-        self.assertEqual(self.cli('findings')['counts']['repaired'], 2)
+        moved4 = dict(row()['anchor'], line=5)
+        self.review('review/3', row('F-3', cause='incomplete-repair', anchor=moved4, **{'class': 'c'}), head=fourth)
+        self.settle('fix/3', 'F-3', head=third)
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-2', 'F-3', 'F-4'])
+        # A subsequent repair at a later commit `fifth` settles F-2 and F-3 as repaired.
+        fifth = self.commit('import json\nimport math\nimport sys\nimport os\n' + SOURCE)
+        self.hold('fix/4', 'F-2 F-3')
+        self.settle('fix/4', {'F-2': 'repaired', 'F-3': 'repaired'}, head=fifth)
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 3)
+        # Non-repaired settlements (open, runtime-bug) follow collection order, not commit equality at the same head.
+        self.hold('fix/5', 'F-4')
+        self.review('review/1c', row('F-4', **{'class': 'd'}), head=self.first)
+        self.settle('fix/5', 'F-4', value='runtime-bug', head=self.first)
+        self.assertEqual(self.cli('findings')['runtime-bug'], ['F-4'])
         self.assertEqual(self.cli('findings')['unassigned'], [])
 
     def test_a_confirmed_row_collected_after_a_repair_makes_its_finding_outstanding_again(self):
@@ -472,9 +527,16 @@ class FindingRecord(WorkerLifecycleCase):
                     row('F-3', disposition='follow-up', cause='changed-scope', anchor=moved, **{'class': 'c'}),
                     row('F-7', disposition='fixed', anchor=moved, **{'class': 'g'}),
                     front=clean, head=second)
+        # A fresh clean final pass or sibling angle at the same commit sees findings already settled at that commit.
+        self.review('review/2-final', front=clean, head=second)
         # Once settled in round 2, round 3 needs none of them to be clean.
         third = self.commit('import sys\nimport os\n' + SOURCE)
         self.review('review/3', front=clean, head=third)
+        # A slow clean reader of an earlier commit is not held to findings introduced at a descendant commit.
+        moved3 = dict(row()['anchor'], line=1, text='import sys')
+        self.review('review/3-new', row('F-9', cause='introduced', anchor=moved3, **{'class': 'h'}),
+                    front=findings, head=third)
+        self.review('review/1c', front=clean, head=self.first)
 
     def test_a_new_place_is_not_a_closed_finding_that_the_report_still_lists(self):
         closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it')
