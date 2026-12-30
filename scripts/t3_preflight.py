@@ -118,7 +118,7 @@ def _environment_problem(problem, target, detail):
             'detail': f'{problem}: linked environment {target!r}: {detail}'}
 
 
-def diagnose(project, home=None):
+def diagnose(project):
     """Read-only diagnostics for a failing gate: doctor --dry-run only, never a repair or a restart."""
     try:
         process = subprocess.run(['t3', 'doctor', '--dry-run'], capture_output=True, text=True,
@@ -170,7 +170,7 @@ def main():
         if execution:
             result['launch_arguments'] = launch_arguments(execution)
         if args.diagnose:
-            result['diagnostics'] = diagnose(args.project, args.home)
+            result['diagnostics'] = diagnose(args.project)
         print(json.dumps(result, indent=2))
         return int(not result['ok'])
     except (OSError, ValueError, KeyError, TypeError) as error:

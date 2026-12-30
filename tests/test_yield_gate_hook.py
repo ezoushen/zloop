@@ -1805,6 +1805,65 @@ class DeliveryHold(GateRepo):
             gate.main_checkout(self.repo)
             self.assertEqual(run.call_count, 2)
 
+    def test_nested_one_stop_restores_previous_stop_and_board_cache(self):
+        # Issue #51: nesting one_stop() must not wipe the outer STOP or raise TypeError in the outer finally, and must
+        # restore the outer board target (ROOT, ISSUES, BRANCH_NAMES) across arbitrary nesting depths.
+        gate = support.load_script(HOOK)
+        inner_repo = Path(self.tmp.name).resolve() / 'inner'
+        inner_repo.mkdir()
+        self.assertIsNone(gate.STOP)
+        with gate.one_stop():
+            outer_stop = gate.STOP
+            gate.main_checkout(self.repo)
+            board = gate.pointed(self.repo)
+            self.assertEqual((board.ROOT, board.ISSUES), (self.repo, self.repo / '.scratch'))
+            self.assertIs(board.BRANCH_NAMES, outer_stop['branches'])
+            with gate.one_stop():
+                inner_stop = gate.STOP
+                self.assertIsNot(inner_stop, outer_stop)
+                gate.pointed(inner_repo)
+                self.assertEqual((board.ROOT, board.ISSUES), (inner_repo, inner_repo / '.scratch'))
+                self.assertIs(board.BRANCH_NAMES, inner_stop['branches'])
+            self.assertIs(gate.STOP, outer_stop)
+            self.assertEqual((board.ROOT, board.ISSUES), (self.repo, self.repo / '.scratch'))
+            self.assertIs(board.BRANCH_NAMES, outer_stop['branches'])
+
+            # Three-level nesting where the middle stop never points the board still restores outer board state.
+            with gate.one_stop():
+                middle_stop = gate.STOP
+                with gate.one_stop():
+                    gate.pointed(inner_repo)
+                    self.assertEqual((board.ROOT, board.ISSUES), (inner_repo, inner_repo / '.scratch'))
+                self.assertIs(gate.STOP, middle_stop)
+                self.assertEqual((board.ROOT, board.ISSUES), (self.repo, self.repo / '.scratch'))
+                self.assertIs(board.BRANCH_NAMES, outer_stop['branches'])
+            self.assertIs(gate.STOP, outer_stop)
+            self.assertEqual((board.ROOT, board.ISSUES), (self.repo, self.repo / '.scratch'))
+            self.assertIs(board.BRANCH_NAMES, outer_stop['branches'])
+        self.assertIsNone(gate.STOP)
+        self.assertIsNone(board.BRANCH_NAMES)
+
+        # When only the inner stop points the board, exiting it clears BRANCH_NAMES so outer exit leaves none behind.
+        with gate.one_stop():
+            outer_stop = gate.STOP
+            with gate.one_stop():
+                gate.pointed(inner_repo)
+                self.assertIsNotNone(board.BRANCH_NAMES)
+            self.assertIs(gate.STOP, outer_stop)
+            self.assertIsNone(board.BRANCH_NAMES)
+        self.assertIsNone(gate.STOP)
+        self.assertIsNone(board.BRANCH_NAMES)
+
+        # An exception raised inside a nested stop still propagates without being masked by TypeError.
+        with self.assertRaisesRegex(RuntimeError, 'inner failure'):
+            with gate.one_stop():
+                gate.pointed(self.repo)
+                with gate.one_stop():
+                    gate.pointed(inner_repo)
+                    raise RuntimeError('inner failure')
+        self.assertIsNone(gate.STOP)
+        self.assertIsNone(board.BRANCH_NAMES)
+
     def test_the_autofix_hold_names_the_problems_the_board_finds_in_its_workstream(self):
         self.bind(pane='w1:p1')
         self.review(delivered=True)
@@ -3195,6 +3254,131 @@ console.log(JSON.stringify(settles));
         self.assertEqual(self.check(session='host-1'),
                          [f'{path}: Invalid confirmed-by: expected human or relayed(agent)'])
         self.assertEqual(self.check(session='another-host'), [])
+
+    def test_malformed_authority_keeps_canonical_attribution_in_any_field_order(self):
+        # Issue #63: canonical diagnostic attribution must hold active and delivered managed runs across interrupted
+        # projections regardless of which authority field fails or the order authority fields appear in the card,
+        # while preserving structural checks and strict operational validation.
+        control = support.load_script('run_control.py')
+        gate = support.load_script(HOOK)
+        path = self.card(phase='pr', board='https://tracker.example/project')
+        state = control.adopt(path, 'confirmed run')
+        original = state['card_text']
+        paused = control.fields(original, {'terminal': 'blocked', 'evidence': 'waiting'})
+        other_paused = control.fields(paused, {'session': 'host-2'})
+        cases = (
+            ('delivery-then-confirmed-by', ('delivery: other', 'confirmed-by: other')),
+            ('confirmed-by-then-delivery', ('confirmed-by: other', 'delivery: other')),
+            ('delivery-then-dup-grant', ('delivery: other', 'grant: confirm', 'grant: merge')),
+            ('dup-grant-then-delivery', ('grant: confirm', 'grant: merge', 'delivery: other')),
+            ('delivery-only', ('delivery: other',)),
+            ('confirmed-by-only', ('confirmed-by: other',)),
+        )
+        for terminal in ('', 'delivered'):
+            base = control.fields(original, {'terminal': terminal, 'evidence': 'PR 1' if terminal else ''})
+            for label, lines in cases:
+                text = base + ''.join(f'{line}\n' for line in lines)
+                for projection, previous in (('absent', None), ('paused', paused), ('active', original),
+                                             ('other-owner', other_paused), ('matching', text)):
+                    with self.subTest(terminal=terminal, case=label, projection=projection):
+                        shutil.rmtree(Path(self.tmp.name) / 'state', ignore_errors=True)
+                        record = dict(state, card_text=text)
+                        if previous is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            path.write_text(previous)
+                            if previous != text:
+                                record['pending_view'] = control.digest(previous)
+                        control.write_control(path, record)
+                        with self.assertRaises(control.state_files.InvalidAuthority):
+                            control.read(path)
+                        with self.assertRaises(control.state_files.InvalidAuthority):
+                            control.card_fields(path)
+                        stops = [self.stop(session='host-1') for _ in range(4)]
+                        self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 4)
+                        self.assertIsNone(self.stop(session='host-2'))
+                        self.assertRegex(stops[-1]['reason'], r'Invalid (?:confirmed-by|delivery)|Duplicate ')
+
+        # Operational delivery checks (publication and completion) still reject both field orders.
+        for lines in (('delivery: other', 'confirmed-by: other'), ('confirmed-by: other', 'delivery: other')):
+            text = control.fields(original, {'terminal': 'delivered', 'evidence': 'PR 1'}) + ''.join(f'{line}\n' for line in lines)
+            path.write_text(text)
+            control.write_control(path, dict(state, card_text=text))
+            for flags in (['--delivery'], ['--delivery', '--completion']):
+                with self.subTest(operational=lines, flags=flags):
+                    result = support.run_cli(TICKETS, '--repo', str(self.repo), 'run', *flags, env=self.env(), timeout=20)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertRegex(result.stderr, r'Invalid (?:confirmed-by|delivery)')
+
+        # A diverged manual edit by another session is still attributed to both sessions (canonical BBBB, manual BAAA),
+        # even when the canonical owner's run is a local delivery (the view-only owner must not inherit a local hold).
+        for canonical_lines in ('delivery: other\nconfirmed-by: other\n', 'delivery: local\nconfirmed-by: other\n'):
+            with self.subTest(diverged_canonical=canonical_lines):
+                shutil.rmtree(Path(self.tmp.name) / 'state', ignore_errors=True)
+                path.write_text(other_paused)
+                control.write_control(path, dict(state, card_text=original + canonical_lines))
+                self.assertEqual([(self.stop(session='host-1') or {}).get('decision') for _ in range(4)], ['block'] * 4)
+                self.assertEqual([(self.stop(session='host-2') or {}).get('decision') for _ in range(2)], ['block', None])
+
+        # Conflicting duplicate delivery values hold permanently and match local_run_root() regardless of line order.
+        for order in (('delivery: local', 'delivery: pr-only'), ('delivery: pr-only', 'delivery: local')):
+            with self.subTest(duplicate_delivery=order):
+                shutil.rmtree(Path(self.tmp.name) / 'state', ignore_errors=True)
+                path.unlink(missing_ok=True)
+                control.write_control(path, dict(state, card_text=paused + ''.join(f'{line}\n' for line in order)))
+                with self.assertRaisesRegex(control.state_files.InvalidAuthority, 'Duplicate delivery'):
+                    control.read(path)
+                self.assertEqual([(self.stop(session='host-1') or {}).get('decision') for _ in range(4)], ['block'] * 4)
+                control.write_control(path, dict(state, card_text=original + ''.join(f'{line}\n' for line in order)))
+                self.assertEqual(gate.local_run_root(self.repo, 'host-1'), self.repo)
+
+        # Diagnostic delivery normalization does not relax pre_grant binding checks on conflicting delivery lines.
+        pre_grant = support.load_script('pre_grant.py')
+        granted = (original + 'delivery: local\ngrant: local-delivery\ngrant-scope: local\n'
+                   'grant-until: 2099-01-01T00:00:00Z\n')
+        granted += f'grant-binding: {pre_grant.binding(path, granted)}\n'
+        self.assertIsNone(pre_grant.covers(path, granted, 'local-delivery', scope=('local',)))
+        tampered = granted.replace('delivery: local\n', 'delivery: pr-only\ndelivery: local\n', 1)
+        self.assertIn('does not cover', pre_grant.covers(path, tampered, 'local-delivery', scope=('local',)))
+        self.assertEqual(pre_grant.rebound(path, tampered, tampered.replace('host-1', 'host-1, host-2')), {})
+
+        # Isolated duplicate authority fields (including all grant lines) raise InvalidAuthority and keep attribution.
+        for key, lines in (
+            ('confirmed-by', ('confirmed-by: human', 'confirmed-by: human')),
+            ('grant', ('grant: confirm', 'grant: merge')),
+            ('grant-scope', ('grant-scope: local', 'grant-scope: acme/widgets main')),
+            ('grant-until', ('grant-until: 2027-01-01T00:00:00Z', 'grant-until: 2027-01-02T00:00:00Z')),
+            ('grant-binding', ('grant-binding: a', 'grant-binding: b')),
+        ):
+            with self.subTest(duplicate_key=key):
+                shutil.rmtree(Path(self.tmp.name) / 'state', ignore_errors=True)
+                path.unlink(missing_ok=True)
+                control.write_control(path, dict(state, card_text=original + ''.join(f'{line}\n' for line in lines)))
+                with self.assertRaisesRegex(control.state_files.InvalidAuthority, f'Duplicate {key}'):
+                    control.read(path)
+                stops = [self.stop(session='host-1') for _ in range(4)]
+                self.assertEqual([(stop or {}).get('decision') for stop in stops], ['block'] * 4)
+                self.assertIn(f'Duplicate {key}', stops[-1]['reason'])
+
+        # A paused canonical run with malformed authority holds once (Unchecked), not forever.
+        shutil.rmtree(Path(self.tmp.name) / 'state', ignore_errors=True)
+        paused_bad = paused + 'delivery: other\nconfirmed-by: other\n'
+        path.unlink(missing_ok=True)
+        control.write_control(path, dict(state, card_text=paused_bad))
+        self.assertEqual([(self.stop(session='host-1') or {}).get('decision') for _ in range(2)], ['block', None])
+
+        # Structural checks on the control record stay enforced even when authority fields are also malformed.
+        for name, corrupt in (
+            ('control-mismatch', dict(state, card_text=original.replace(state['run_id'], 'wrong-id') + 'delivery: other\n')),
+            ('bad-pending-view', dict(state, card_text=original + 'delivery: other\n', pending_view='not-a-digest')),
+            ('bad-schema', dict(state, schema=2, card_text=original + 'delivery: other\n')),
+        ):
+            with self.subTest(structural=name):
+                path.unlink(missing_ok=True)
+                control.write_control(path, corrupt)
+                self.assertEqual(gate.diagnostic_states(path), ({}, {}))
+                with self.assertRaisesRegex(ValueError, 'Unreadable'):
+                    control.read(path)
 
     def test_a_run_in_no_known_phase_or_working_without_its_boards_tickets_holds_the_stop(self):
         # A phase written by hand is held to what `autopilot_card.py phase` checks.
