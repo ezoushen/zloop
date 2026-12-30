@@ -662,7 +662,9 @@ class OutsideGrant(CardCase):
                 ('four-backtick fence holding triple backticks',
                  '````markdown\n```\n## Goal\n````\nKeep shipping.'),
                 ('tilde fence holding triple backticks',
-                 '~~~\n```\n## Pause list\n~~~\nKeep shipping.')):
+                 '~~~\n```\n## Pause list\n~~~\nKeep shipping.'),
+                ('fence with info-string line that must not close it',
+                 '```markdown\n```bash\n## Goal\n```\nKeep shipping.')):
             with self.subTest(fence=name):
                 with_fence = DRAFT.replace('Ship it.', f'Ship it.\n{block}')
                 kept = confirmed(with_fence, 'merge')
@@ -673,6 +675,39 @@ class OutsideGrant(CardCase):
         kept_inline = confirmed(inline, 'merge')
         self.assertIsNone(covers(kept_inline, 'merge'))
         self.assertIn('Duplicate ## Pause list section', covers(kept_inline + '\n## Pause list\nExtra.\n', 'merge'))
+        # Rule: four-space indented ``` lines are not Markdown fences, so headings between them stay bound and
+        # duplicates between them are refused.
+        four_space = DRAFT.replace('## Pause list\nAny deploy.', '    ```\n## Pause list\nAny deploy.\n    ```')
+        kept_four = confirmed(four_space, 'merge')
+        self.assertIsNone(covers(kept_four, 'merge'))
+        self.assertIn('as it now reads', covers(kept_four.replace('Any deploy.', 'Nothing.'), 'merge'))
+        self.assertIn('Duplicate ## Pause list section',
+                      covers(confirmed(DRAFT, 'merge') + '\n    ```\n## Pause list\nExtra.\n    ```\n', 'merge'))
+        # Rule: a mispaired fence (e.g. a stray ``` closed only after a later ```bash block, or a list-item fence)
+        # cannot hide a bound section; confirm and covers refuse it with the exact fenced-only error.
+        mispaired_cases = (
+            ('stray fence before Granted actions and Pause list',
+             lambda text: text.replace(
+                 '## Granted actions\n', '## Stop condition\n```\n## Granted actions\n').replace(
+                 '## State\n', '```bash\necho hi\n```\n## State\n'),
+             '## Granted actions section appears only inside a code fence'),
+            ('list-item fence closed after Pause list',
+             lambda text: text.replace(
+                 'Verify (agent): read it', 'Verify (agent): read it\n  ```').replace(
+                 '## State\n', '```bash\necho hi\n```\n## State\n'),
+             '## Granted actions section appears only inside a code fence'),
+        )
+        for name, mutate, expected in mispaired_cases:
+            with self.subTest(mispaired=name):
+                draft = mutate(granted(DRAFT, 'confirm, take-over, merge'))
+                code, after, error = self.run_card('confirm', draft, '--words', 'go', record=['go'])
+                self.assertNotEqual(code, 0)
+                self.assertIn(expected, error)
+                self.assertEqual(after, draft)
+                broken = mutate(confirmed(DRAFT, 'confirm, take-over, merge'))
+                refusal = covers(broken, 'merge')
+                self.assertIsNotNone(refusal)
+                self.assertIn(expected, refusal)
         # Rule: an unclosed code fence anywhere in the card is refused by confirm and covers so later bound sections
         # cannot be swallowed silently.
         unclosed_cases = (

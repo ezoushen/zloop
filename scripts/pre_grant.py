@@ -37,10 +37,10 @@ def fields_of(text):
 def section(text, name):
     words = r'[ \t]+'.join(re.escape(word) for word in name.split())
     heading = re.compile(rf'^ {{0,3}}##[ \t]+{words}(?:[ \t]+#+)?[ \t]*$', re.I)
-    fenced, count, body, collecting = None, 0, [], False
+    fenced, count, in_fence, body, collecting = None, 0, False, [], False
     for raw in re.findall(r'[^\n]*\n|[^\n]+', text):
         line = raw.rstrip('\r\n')
-        fence = re.match(r' *(`{3,}|~{3,})(.*)$', line)
+        fence = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
         if fenced is None and fence and not (fence.group(1)[0] == '`' and '`' in fence.group(2)):
             fenced = fence.group(1)
             if collecting:
@@ -56,6 +56,8 @@ def section(text, name):
         else:
             if collecting:
                 body.append(line)
+            if heading.fullmatch(line):
+                in_fence = True
             if (fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced)
                     and not fence.group(2).strip()):
                 fenced = None
@@ -63,6 +65,8 @@ def section(text, name):
         raise ValueError('Unclosed code fence in card')
     if count > 1:
         raise ValueError(f'Duplicate ## {name} section in card')
+    if count == 0 and in_fence:
+        raise ValueError(f'## {name} section appears only inside a code fence')
     return '\n'.join(body).strip()
 
 
