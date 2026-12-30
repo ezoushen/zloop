@@ -928,7 +928,7 @@ class Antigravity(unittest.TestCase):
         for name, env in (('standalone', {}), ('unbound', dict(t3, ANTIGRAVITY_CONVERSATION_ID='agy-2'))):
             with self.subTest(name):
                 self.assertNotEqual(run('pause', 1, *report, **env).returncode, 0)
-        self.assertNotEqual(run('pause', 1, **t3).returncode, 0)
+        self.assertIn('pass their words as --source', run('pause', 1, **t3).stderr)
         paused = run('pause', 1, *report, **t3)
         self.assertEqual(paused.returncode, 0, paused.stderr)
         state = card.state_fields(self.path.read_text())
@@ -943,6 +943,23 @@ class Antigravity(unittest.TestCase):
         self.path.write_text(unadopted.replace('terminal:', 'terminal: paused-by-user', 1))
         self.env.update(t3)
         self.assertIn('--authorize', self.invoke('take-over', code=2).stderr)
+
+    def test_a_reported_pause_is_rechecked_when_it_is_recorded_and_never_replaces_an_ended_run(self):
+        self.message('go')
+        self.invoke('confirm', '--words', 'go')
+        control, t3 = support.load_script('run_control.py'), dict(self.env, T3CODE_CLI_PATH='/t3/bin/t3')
+        control.adopt(self.path, 'confirmation')
+        with patch.dict(os.environ, t3, clear=True):
+            source = control.reported_pause('stop', ['agy-1'])
+        for name, env, given in (('standalone', self.env, source), ('forged', t3, dict(source, reference='proven'))):
+            with self.subTest(name), patch.dict(os.environ, env, clear=True):
+                with self.assertRaisesRegex(ValueError, 'User transition needs|bound user command'):
+                    control.transition(self.path, 'paused-by-user', given, 'pause', 1, name)
+        with patch.object(control, 'local_delivery_problem', return_value=None):
+            control.transition(self.path, 'delivered', {'kind': 'host', 'reference': 'PR 1'}, 'done', 1, 'end')
+        with patch.dict(os.environ, t3, clear=True), self.assertRaisesRegex(ValueError, 'already ended'):
+            control.transition(self.path, 'paused-by-user', source, 'pause', 2, 'late')
+        self.assertEqual(card.state_fields(self.path.read_text())['terminal'], 'delivered')
 
     def test_a_record_another_client_keeps_proves_nothing_without_t3s_variables(self):
         # T3's conversations live in `antigravity-acp`: dropping its variables from the shell does not make them the CLI's.

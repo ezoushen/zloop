@@ -442,8 +442,11 @@ def antigravity_client():
 def reported_pause(reference, bound):
     """The pause a client-hosted Antigravity session of this run passes on: its record cannot prove who sent it, and
     stopping needs no proof. Resuming still does."""
-    if not reference or not antigravity_client() or os.environ.get('ANTIGRAVITY_CONVERSATION_ID') not in bound:
+    if not antigravity_client() or os.environ.get('ANTIGRAVITY_CONVERSATION_ID') not in bound:
         raise ValueError('User transition needs --native and --runtime')
+    if not reference:
+        raise ValueError("this session's record cannot prove the user's pause: pass their words as --source, without "
+                         '--native and --runtime')
     words = ' '.join(reference.split())  # The card keeps it on one line.
     return {'kind': 'reported', 'words': words, 'reference': f'unproven, reported by the session: {words}'}
 
@@ -457,7 +460,7 @@ def antigravity_messages(path, sessions):
     if antigravity_client():
         raise human_intent.WaitingOnUser(
             "T3 or another client hosts this Antigravity session, and its record does not say who sent a message, so "
-            "none here proves the user's decision: use --authorize where the command takes it")
+            "none here proves the user's decision: use --authorize, or for a pause --source with their words")
     if (not home or not session or session not in sessions
             or os.environ.get('ANTIGRAVITY_ROOT_CONVERSATION_ID', session) != session
             or path != Path(home).resolve() / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'):
@@ -760,6 +763,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         elif terminal == 'paused-by-user' and source.get('kind') == 'reported':
             if source != reported_pause(source.get('words'), sessions(state['card_text'])):
                 raise ValueError('Transition requires the bound user command')
+            if old in ENDED:
+                raise ValueError(f'the run already ended as {old}: nothing is left to pause')
         elif terminal == 'paused-by-user':
             if source.get('kind') != 'user' or source.get('command') != 'pause':
                 raise ValueError('Transition requires the bound user command')
