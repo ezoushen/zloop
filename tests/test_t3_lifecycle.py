@@ -638,7 +638,7 @@ class Registration(T3Threads):
 
 
 class ResolvedRegistration(T3Threads):
-    PROVIDERS = {'claude': 'claudeAgent', 'codex': 'codex', 'pi': 'pi', 'opencode': 'opencode'}
+    PROVIDERS = {'claude': 'claudeAgent', 'codex': 'codex', 'pi': 'pi'}
 
     def setUp(self):
         super().setUp()
@@ -817,7 +817,7 @@ else:
         self.assertFalse(saved['verified'])
 
     def test_t3_configuration_proves_requested_thinking_for_each_provider(self):
-        options = {'claude': 'effort', 'codex': 'reasoningEffort', 'pi': 'thinking', 'opencode': 'variant'}
+        options = {'claude': 'effort', 'codex': 'reasoningEffort', 'pi': 'thinking'}
         for runtime, option in options.items():
             with self.subTest(runtime=runtime):
                 thread = self.resolved_route('pi', runtime, effort='high')

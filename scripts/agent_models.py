@@ -374,7 +374,7 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
                + [pair for pair in indexed if pair[1].get('runtime') != host])
     if target_runtime is not None:
         ordered = [pair for pair in ordered if pair[1].get('runtime') == target_runtime]
-    opencode_blocked = False
+    opencode_blocked = opencode_t3_blocked = False
     for index, binding in ordered:
         effective_thinking = binding['thinking'] if 'thinking' in binding else model_thinking
         thinking_source = f'{source}.bindings[{index}].thinking' if 'thinking' in binding else f'{source}.thinking'
@@ -384,6 +384,9 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
         if binding.get('transport') == 't3':
             provider = binding['provider']
             if target_provider is not None and provider != target_provider:
+                continue
+            if native_settings.opencode_provider(provider):
+                opencode_t3_blocked = True
                 continue
             t3_opt = binding.get('thinking_option') or native_settings.t3_option(provider)
             executor = {'type': 't3', **({'environment': binding['environment']} if binding.get('environment') else {})}
@@ -434,6 +437,9 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
                 provider = entry.get('provider') or native_settings.DEFAULT_T3_PROVIDERS[runtime]
                 if target_provider is not None and provider != target_provider:
                     continue
+                if runtime == 'opencode' or native_settings.opencode_provider(provider):
+                    opencode_t3_blocked = True
+                    continue
                 t3_opt = entry.get('thinking_option') or native_settings.t3_option(provider, runtime)
                 executor = {'type': 't3',
                             **({'environment': entry['environment']} if entry.get('environment') else {})}
@@ -443,6 +449,8 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
             return instance, {'executor_context': context, 'target_runtime': runtime,
                               'model_definition_source': source, 'model_binding_source': binding_source,
                               'thinking_source': thinking_source, 'executor_source': entry_source, **metadata}
+    if opencode_t3_blocked:
+        return None, native_settings.OPENCODE_T3_REFUSAL
     if opencode_blocked:
         return None, OPENCODE_NATIVE_REFUSAL
     return None, f'No configured route from {host!r} for model {name!r} in this environment'

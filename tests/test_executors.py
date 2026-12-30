@@ -37,6 +37,25 @@ class Executors(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_opencode_t3_transport_and_binding_refused(self):
+        # Rule: OpenCode workers launch only through Herdr's sandbox, so no configuration may put one on T3.
+        def binding(provider):
+            return {'models': {'worker': {'description': 'Worker', 'bindings': [
+                {'transport': 't3', 'provider': provider, 'id': 'openai/gpt-new'}]}}}
+
+        refused = [
+            {'transports': {'opencode': ['t3']}},
+            {'transports': {'opencode': ['herdr', {'type': 't3', 'provider': 'custom'}]}},
+            {'transports': {'pi': [{'type': 't3', 'provider': 'opencode'}]}},
+            binding('opencode'),
+            binding('opencode_work'),
+        ]
+        for data in refused:
+            with self.assertRaisesRegex(ValueError, r'OS sandbox.*Herdr.*ADRs 0021 and 0022', msg=data):
+                executor_config.validate_execution_config(data, 'test')
+        executor_config.validate_execution_config({'transports': {'opencode': ['herdr'], 'pi': ['t3']}}, 'test')
+        executor_config.validate_execution_config(binding('cursor'), 'test')
+
     def test_routing_profiles_select_validate_and_reject_unknown(self):
         with tempfile.TemporaryDirectory(prefix='zloop profiles ') as tmp:
             root = Path(tmp)

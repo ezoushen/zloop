@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import support
 
@@ -292,6 +293,16 @@ class Propose(Fixture):
         for definition in config['models'].values():
             self.assertEqual(set(definition), {'description', 'bindings'})
         self.assertFalse(self.user.exists())
+
+    def test_a_starter_offers_no_t3_binding_for_an_opencode_instance(self):
+        # Rule: validation refuses OpenCode on T3, so the starter never proposes it, whatever the instance is named.
+        self.stub_hosts()
+        answer = {'providers': [
+            {'providerInstanceId': name, 'driverKind': 'opencode', 'displayName': name, 'constraints': [],
+             'models': [{'id': 't3-only', 'label': 'T3 Only'}]}
+            for name in ('opencode_work', 'my-zen')]}
+        with patch.dict(T3_ANSWER, answer):
+            self.assertNotIn('t3-only', self.propose()['config']['models'])
 
     def test_a_starter_description_names_each_source_once(self):
         # Rule: two ids of one source under the same name add a binding each, but name that source once.

@@ -75,7 +75,7 @@ Each entry in `models.<name>.bindings` uses one of two shapes:
    reaches the worker runtime through top-level `transports.<runtime>`.
 2. **Direct T3 binding:** `{"transport": "t3", "provider": "<provider-id>", "id": "<model-id>", "thinking_option"?: "<option>", "environment"?: "<env-id>", "thinking"?: ... | null}`
    launches directly in a T3 Code thread for that provider instance without requiring
-   an entry under `transports`. Known providers (`codex`, `claudeAgent`, `pi`, `opencode`, `antigravity`, `cursor`)
+   an entry under `transports`. Known providers (`codex`, `claudeAgent`, `pi`, `antigravity`, `cursor`)
    supply default `thinking_option` keys; other T3 providers must specify
    `thinking_option` whenever `thinking` is configured.
 
@@ -84,12 +84,15 @@ Each entry in `models.<name>.bindings` uses one of two shapes:
 
 - `"subagent"` or `{"type": "subagent", "agent"?: "<delegate>", "callers"?: [...]}`
   launches a native child worker. Without `callers`, a `subagent` entry applies only
-  when caller and `<target>` are the same runtime. `subagent` transport is refused on
-  `opencode` because OpenCode workers must run inside an OS sandbox (`herdr` or `t3`).
+  when caller and `<target>` are the same runtime.
 - `"herdr"` or `{"type": "herdr"}` runs under Herdr when `HERDR_ENV=1`. This fallback
   is available to all orchestrators except Antigravity, which uses T3 exclusively.
 - `{"type": "t3", "provider"?: "<provider-id>", "environment"?: "<env-id>", "thinking_option"?: "<option>"}`
   routes `<target>` through T3 Code.
+
+OpenCode workers use `herdr` only: `subagent` and `t3` transports for `opencode`, and any T3 entry or direct
+binding whose provider is `opencode` or an `opencode_` instance, are refused, because only the Herdr route runs
+them inside an OS sandbox (ADRs 0021 and 0022).
 
 Bindings try same-host `runtime` entries first when reachable, then remaining
 bindings in declaration order unless narrowed by `--target-runtime`,

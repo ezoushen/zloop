@@ -33,11 +33,19 @@ def validate_execution_config(data, location):
         if entry == 'subagent' or (isinstance(entry, dict) and entry['type'] == 'subagent'):
             raise ValueError(f'{location}: transports.opencode: native OpenCode dispatch is not supported; '
                              'use the Herdr route in hosts/opencode/workers.md (top-level workers)')
+    for runtime, entries in data.get('transports', {}).items():
+        for entry in entries:
+            entry = {'type': entry} if isinstance(entry, str) else entry
+            if entry['type'] == 't3' and (runtime == 'opencode'
+                                          or native_settings.opencode_provider(entry.get('provider'))):
+                raise ValueError(f'{location}: transports.{runtime}: {native_settings.OPENCODE_T3_REFUSAL}')
     for name, definition in data.get('models', {}).items():
         model_thinking = definition.get('thinking')
         if isinstance(model_thinking, dict) and model_thinking['default'] not in model_thinking['allowed']:
             raise ValueError(f'{location}: models.{name}.thinking default must belong to allowed')
         for index, binding in enumerate(definition['bindings']):
+            if native_settings.opencode_provider(binding.get('provider')):
+                raise ValueError(f'{location}: models.{name}.bindings[{index}]: {native_settings.OPENCODE_T3_REFUSAL}')
             thinking = binding['thinking'] if 'thinking' in binding else model_thinking
             if isinstance(thinking, dict) and thinking['default'] not in thinking['allowed']:
                 raise ValueError(f'{location}: models.{name}.bindings[{index}].thinking default must belong to allowed')

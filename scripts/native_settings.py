@@ -12,6 +12,14 @@ T3_OPTIONS = dict(codex='reasoningEffort', claude='effort', claudeAgent='effort'
                   pi='thinking', opencode='variant',
                   antigravity='thought_level', cursor='reasoning_effort')
 
+OPENCODE_T3_REFUSAL = ('OpenCode workers never run on T3: they need the OS sandbox only the Herdr route '
+                       'provides (ADRs 0021 and 0022); see hosts/opencode/workers.md (top-level workers)')
+
+
+def opencode_provider(provider):
+    """Whether a T3 provider instance id names OpenCode: `opencode` or an `opencode_` instance of it."""
+    return provider == 'opencode' or bool(provider) and provider.startswith('opencode_')
+
 
 def t3_option(provider=None, runtime=None):
     """The T3 model-option id for a provider instance or runtime, or None when unknown."""
