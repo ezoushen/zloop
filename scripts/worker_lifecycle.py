@@ -37,17 +37,15 @@ import run_control  # noqa: E402
 import run_criteria  # noqa: E402
 import source_identity  # noqa: E402
 from state_files import state_fields  # noqa: E402
+import worker_transport  # noqa: E402
 import workstream_spend  # noqa: E402
 
 DEFINITIONS = agent_defs.load()
-TAB_RECIPE = 'start the worker in a tab of its own with the Herdr guide\'s start command, then register it'
-LOOKUP_SECONDS = 5  # The wait on each Herdr or T3 lookup: registration's, a closure's state check, a T3 read.
-STARTUP_SECONDS = 45
+LOOKUP_SECONDS = worker_transport.LOOKUP_SECONDS
 REAP_SECONDS = 5  # All a stop's reap may spend, inside the hosts' 20 s hook timeout, which the gate's other checks share.
 # The terminal states a run card may record: ENDED after which nothing of the run is used again,
 # PAUSED leaving a resume step on the card's `resume:` line.
 ENDED = run_control.ENDED
-T3_UNSETTLED = ('running', 'queued', 'starting', 'preparing', 'waiting')  # A T3 thread whose turn has not ended.
 PAUSED = run_control.PAUSED
 TERMINAL_STATES = ENDED + PAUSED
 # Native write-scope controls: a launch requests them (its `verify`) and startup observes them.
@@ -222,9 +220,16 @@ def assigned_findings(db, assignment, value):
 
 
 # The fields of a register event, in its own order: every other field of an attempt the lifecycle records itself, from
-# its packet, its host and its later events.
-REGISTERED = ('assignment', 'attempt', 'execution', 'head', 'herdr', 'journal', 'kind', 'local_owner', 'native',
-              'native_session', 'owned', 'packet', 'premise', 'repairs', 'repo', 'runtime', 't3', 'worker', 'worktree')
+# its packet, its host and its later events. Registered worker transports add their own placement field names.
+BASE_REGISTERED = ('assignment', 'attempt', 'execution', 'head', 'journal', 'kind', 'local_owner', 'native',
+                   'native_session', 'owned', 'packet', 'premise', 'repairs', 'repo', 'runtime', 'worker', 'worktree')
+
+
+def registered_fields():
+    return tuple(sorted((*BASE_REGISTERED, *worker_transport.names())))
+
+
+REGISTERED = registered_fields()
 SETTLED = ('repaired', 'open', 'runtime-bug')  # What a repair attempt's result says of each finding it holds.
 
 
@@ -1338,24 +1343,12 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
     now = observed_state(get(db, attempt)) if kind == 'result' and data.get('status') == 'completed' else None
     located = elsewhere = observation = weighed = None
     if kind == 'result' and data.get('status') == 'completed':
-        target_for_t3 = get(db, attempt)
-        if target_for_t3.get('t3'):
-            # The T3 thread itself is the completion evidence: its turn must have settled and answered.
-            thread = target_for_t3['t3']['thread']
-            code, response = t3_show(target_for_t3, thread)
-            placed = response.get('thread') if isinstance(response, dict) and isinstance(response.get('thread'), dict) else response
-            require(code == 0 and isinstance(placed, dict) and placed.get('threadId') == thread,
-                    f'T3 cannot confirm thread {thread} at collection: reconcile it and collect again')
-            status = placed.get('status')
-            require(status not in T3_UNSETTLED or not t3_asks(placed),
-                    f'T3 thread {thread} waits for an answer in the T3 app: answer it or decline the worker there; '
-                    'the choice is not the orchestrator\'s')
-            require(status not in T3_UNSETTLED,
-                    f'T3 thread {thread} is still {status}; let its turn settle, then collect again')
-            messages = response.get('messages') or []
-            reply = next((m.get('text') for m in reversed(messages) if m.get('role') == 'assistant'), None)
-            require(text(reply), f'T3 thread {thread} answered no reply; let the worker answer, then collect again')
-            data.setdefault('evidence', []).append(f't3 thread show --json {thread}: {status}; reply: {reply[:120]}')
+        target_for_transport = get(db, attempt)
+        result_transport = worker_transport.for_attempt(target_for_transport)
+        if result_transport is not None:
+            extra_evidence = result_transport.collect_check(target_for_transport)
+            if extra_evidence:
+                data.setdefault('evidence', []).extend(extra_evidence)
     report_bytes = report_text = resolved_head = None
     settled_rows = {}
     if kind == 'result':
@@ -1383,10 +1376,11 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 'record startup requires native: the absolute path of the worker session record')
         # A native record, and a read-only agent's other checkout, are read before the write lock is taken too.
         target = get(db, attempt)
+        target_transport = worker_transport.for_attempt(target)
         try:
             observation = native_settings.observe(data['native'], target['runtime'], target['native_session'],
                 None if not submitting and target['execution_snapshot'].get('native_dispatch') else target['worktree'],
-                t3_option=target['execution_snapshot'].get('t3_option'))
+                option_hint=target_transport.option_hint(target['execution_snapshot']) if target_transport else None)
             located = observation.get('cwd')
         except (OSError, ValueError) as error:
             raise ValueError(f'{error}; record startup with native: the session record of registered worker '
@@ -1398,6 +1392,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             elsewhere = checkout, worktree_state(checkout)
     if kind == 'result' and data.get('status') == 'completed':
         target = get(db, attempt)
+        target_transport = worker_transport.for_attempt(target)
         require(target.get('verified'), 'Completion requires verified settings; record startup with native: '
                 'the registered worker session record before collecting')
         native = target['startup_evidence']['native']
@@ -1408,13 +1403,14 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         try:
             native_settings.observe(data['native'], target['runtime'], target['native_session'],
                 None if target['execution_snapshot'].get('native_dispatch') else target['worktree'],
-                t3_option=target['execution_snapshot'].get('t3_option'))
+                option_hint=target_transport.option_hint(target['execution_snapshot']) if target_transport else None)
         except (OSError, ValueError) as error:
             raise ValueError(f'{error}; collect with native: {native}, the registered worker session record '
                              '(OpenCode: a fresh opencode session export)') from None
         child = target['runtime'] == 'codex' and target['execution_snapshot'].get('native_dispatch')
+        owns_record = target_transport is not None and target_transport.capabilities.owns_session_record
         packet_text = ''
-        if target['runtime'] == 't3':
+        if owns_record:
             packet_path = target.get('packet') or ''
             require(text(packet_path),
                     'Completion requires the registered packet file, which is missing from this attempt; '
@@ -1435,41 +1431,34 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         require(reply, f'Completion requires the packet reply; let the worker answer it, then collect with native: {native}')
     # The worker's log is read before the write lock is taken too.
     tokens = result_tokens(db, get(db, attempt), data.get('native')) if kind == 'result' else None
-    # Herdr is asked before the write lock is taken too, so a Herdr that does not answer holds no lock. The
-    # execution is read once, here, so the attempt keeps the route that decided whether to ask.
-    placed = execution = None
+    # Transport placement is checked before the write lock is taken too, so an unresponsive transport holds no lock.
+    # The execution is read once, here, so the attempt keeps the route that decided whether to ask.
+    placed = execution = reg_transport = None
     if kind == 'register':
         execution = read_object(data['execution']) if text(data.get('execution')) else None
         route = execution or {}
-        kind_route_is_t3 = 't3' in (route.get('executor_context'), route.get('executor_type')) or 't3' in data
-        # The resolver marks a Herdr route by its context or, under a caller key, by the built-in herdr type; a skill
-        # route may name the Herdr skill with a plugin prefix.
-        skill = str(route.get('executor_config', {}).get('skill', ''))
-        in_herdr = ('herdr' in (route.get('executor_context'), route.get('executor_type'))
-                    or skill.rpartition(':')[2] == 'herdr' or 'herdr' in data)
+        reg_transport = worker_transport.for_registration(data, route)
         if route.get('host') == 'antigravity':
-            require(route.get('executor_type') == 't3' and not in_herdr and data.get('runtime') == 't3',
+            require(reg_transport is not None and reg_transport.name == 't3' and data.get('runtime') == 't3',
                     'Antigravity requires a T3 worker registered with runtime t3')
             require(os.environ.get('ANTIGRAVITY_CONVERSATION_ID'), 'Register from the Antigravity conversation')
         session = data.get('native_session')
         if (data.get('runtime') in ('claude', 'codex', 'pi') and text(session) and Path(session).is_absolute()
-                and (os.path.isfile(session) or not (data['runtime'] == 'codex' and session.startswith('/root/')
-                                                     or in_herdr))):
+                and (os.path.isfile(session) or not (
+                    data['runtime'] == 'codex' and session.startswith('/root/')
+                    or (reg_transport is not None and reg_transport.capabilities.submits_after_register)))):
             # An existing file is a session record, and stands for the session it names; a Codex child's agent_path
-            # (/root/<task>) is no file. Herdr is asked about the session, so this comes first.
+            # (/root/<task>) is no file. Placement checks may inspect the session, so this comes first.
             data['native_session'] = native_settings.session_id(session, data['runtime'])
-        if in_herdr:
-            placed = herdr_placement(data)
-        elif 't3' in (route.get('executor_context'), route.get('executor_type')) or 't3' in data:
-            # T3 Code is never ambient: only an explicit t3 route or registration field asks it. T3 has no pane to
-            # place, so the lookup keeps the thread's state instead.
-            placed = t3_placement(data, execution)
+        if reg_transport is not None:
+            placed = reg_transport.verify_placement(data, execution)
     db.execute('BEGIN IMMEDIATE')
     guarded = kind in ('register', 'submitted', 'accepted') or (data.get('acceptance') or {}).get('decision') == 'accepted'
     with db, run_control.active_guard(Path(state_path(db)).parent.parent / 'autopilot.md', guarded):
         if kind == 'register':
-            extra = sorted(set(data) - set(REGISTERED))
-            require(not extra, f'Registration takes no {", ".join(extra)}: it takes only {", ".join(REGISTERED)}; the '
+            allowed_fields = registered_fields()
+            extra = sorted(set(data) - set(allowed_fields))
+            require(not extra, f'Registration takes no {", ".join(extra)}: it takes only {", ".join(allowed_fields)}; the '
                                'lifecycle records the rest itself, findings from the packet')
             require(not any(row['attempt'] == attempt for row in attempts(db)), 'Attempt already registered')
             if data.get('runtime') == 'pi' and text(data.get('native')):
@@ -1500,7 +1489,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                         f'Codex native attempts need a fresh child; spawn with task_name: {task} '
                         f'and register /root/{task} as native_session')
             settings = execution.get('settings')
-            controls = {'model', 'effort', 'provider'} if kind_route_is_t3 else {'model', 'effort'}
+            controls = {'model', 'effort', *(reg_transport.extra_setting_keys if reg_transport else ())}
             require(isinstance(settings, dict) and not set(settings) - controls
                     and all(text(value) for value in settings.values()), 'Invalid resolved settings')
             require(text(execution.get('agent')) and execution.get('job') in DEFINITIONS['jobs'],
@@ -1517,8 +1506,9 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                     'Registration requires packet: the absolute path of the assignment text sent to the worker')
             packet_text = packet.read_text(errors='replace')
             named = native_settings.has_attempt(packet_text, attempt)
-            # A Herdr worker gets this file by submit, after registration; any other worker already has its text.
-            require(named or in_herdr, f'Registration packet lacks its attempt line; add `attempt: {attempt}` to the packet')
+            # A transport that submits after registration (Herdr) gets this file later; any other already has it.
+            require(named or (reg_transport is not None and reg_transport.capabilities.submits_after_register),
+                    f'Registration packet lacks its attempt line; add `attempt: {attempt}` to the packet')
             missing = agent_defs.missing_inputs(job, packet_text)
             require(not missing, f'The {execution["job"]} assignment lacks {", ".join(missing)}; write each as '
                                  f'`name: value` (see {job["path"]})')
@@ -1535,7 +1525,9 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             problem = 'skills' in job['inputs'] and skills_problems(packet_text, ticket)
             require(not problem, f'The {execution["job"]} assignment {problem}')
             runtime = execution.get('target_runtime') or (execution.get('host') if execution.get('native_dispatch') else None)
-            require(runtime is None or runtime == data['runtime'] or kind_route_is_t3 and data['runtime'] == 't3',
+            owns_record = reg_transport is not None and reg_transport.capabilities.owns_session_record
+            require(runtime is None or runtime == data['runtime']
+                    or (owns_record and data['runtime'] == reg_transport.name),
                     'Runtime conflicts with resolved execution')
             closed = closed_sessions(db)
             require((data['runtime'], data['native_session']) not in closed,
@@ -1562,14 +1554,14 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             # complete executor instance) is judged by the runtime it registers as.
             own_process = execution.get('native_dispatch') is False or (
                 execution.get('target_runtime') in TOP_LEVEL and not execution.get('native_dispatch'))
-            # A t3 route is hosted by T3 Code, not started from zloop's argv: its controls are the T3 project's
-            # runtime mode, not zloop launch flags.
-            require(scope or not own_process or data['runtime'] not in TOP_LEVEL or kind_route_is_t3,
+            # A transport that does not control launch argv (e.g. T3) relies on its own runtime mode, not launch flags.
+            controls_argv = True if reg_transport is None else reg_transport.capabilities.controls_argv
+            require(scope or not own_process or data['runtime'] not in TOP_LEVEL or not controls_argv,
                     f'A route to a {data["runtime"]} worker started as its own process requires its launch controls '
                     '(launch.verify); resolve it again with agent_models.py')
             owner = data.pop('local_owner', None)
             if (owner is not None and data['owned'] and execution.get('backend') and own_process
-                    and execution.get('executor_type') == 'bash' and not in_herdr and not kind_route_is_t3):
+                    and execution.get('executor_type') == 'bash' and reg_transport is None):
                 require(isinstance(owner, dict) and owner.keys() == {'pid', 'stamp'}
                         and type(owner['pid']) is int and 1 < owner['pid'] < 2**31 and text(owner['stamp']),
                         'local_owner requires the local worker pid and its start stamp')
@@ -1596,10 +1588,9 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 assign_test_claims(saved, card)
             if angle is not None:
                 saved['angle'] = angle
-            if placed:
-                # A Herdr placement names the tab the worker occupies; a T3 placement names the thread and its state.
-                # The thread is the worker's session, so the session rules above decide who may register on it.
-                saved['t3' if placed.get('thread') else 'herdr'] = placed
+            if placed and reg_transport is not None:
+                # Each registered transport stores its own verified placement record under its transport name.
+                saved[reg_transport.name] = placed
             if DEFINITIONS['agents'][execution['agent']]['writes'] == 'none':
                 saved['worktree_baseline'] = worktree_state(data['worktree'])  # Not in the event: it can be large.
             decision = linked_decision(execution)
@@ -1883,20 +1874,10 @@ def notification(value):
 
 
 def linked_wake(saved, notify):
-    """Refuse a notify the orchestrator hands over that cannot wake it for its worker on a linked environment."""
-    environment = t3_environment(saved) if saved.get('t3') else None
-    if not environment or not os.environ.get('T3CODE_CLI_PATH'):
-        return
-    # T3 hands a thread's result to its parent only, and a linked environment's thread has none: an orchestrator
-    # T3 hosts gets this receipt as a message to its own thread. T3 names that thread to Claude and Codex sessions;
-    # a Pi or OpenCode session reads it from T3, and no script can check the one it names.
-    own = os.environ.get('T3CODE_THREAD_ID')
-    require(notify['argv'][:3] == ['t3', 'thread', 'send'] and (not own or notify['argv'][3] == own),
-            f'T3 thread {saved["t3"]["thread"]} runs on linked environment {environment}, where it is nobody\'s '
-            'child, so T3 reports its result to no one: wake this orchestrator with notify argv '
-            + (f'`t3 thread send {own} {{receipt}}`' if own else
-               '`t3 thread send <its own thread> {receipt}`, its thread being the `threadId` `t3_thread_configure` '
-               'answers with no arguments'))
+    """Refuse a notify the orchestrator hands over that cannot wake it for this worker's transport."""
+    transport = worker_transport.for_attempt(saved)
+    if transport is not None:
+        transport.notify_hint(saved, notify)
 
 
 def escalate(db, state, attempt, request):
@@ -2104,8 +2085,8 @@ def watch(db, state, attempt, request, *, productive=False):
         event(db, attempt, 'wait-started', dict(token=token, argv=argv, timeout=timeout,
                                                **({'completion': completion} if completion else {})))
     process, code, reason = None, 2, 'launch-error'
-    # `native_wait.py t3` reads a T3 worker's thread where its route says it lives, whatever the caller's environment names.
-    environ = dict(os.environ, ZLOOP_T3_ENVIRONMENT=t3_environment(saved) or '') if saved.get('t3') else None
+    watch_transport = worker_transport.for_attempt(saved)
+    environ = watch_transport.watch_env(saved) if watch_transport is not None else None
     previous_handler = signal.signal(signal.SIGTERM, interrupted)
     try:
         deadline = time.monotonic() + timeout
@@ -2167,357 +2148,22 @@ def watch(db, state, attempt, request, *, productive=False):
     return dict(receipt, event_id=event_id, **({'delivery': delivery} if delivery else {})), code
 
 
-def herdr_prompt(argv):
-    """(The text, the options after it) of a Herdr `agent prompt` argv, or None for any other command."""
-    if (not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv)
-            or Path(argv[0]).name != 'herdr'):
-        return None  # Not literal text: the wait's own validation reports it.
-    # The command follows any global options (--session, --machine, --remote ...) and their values.
-    index = next((index for index in range(1, len(argv) - 1) if argv[index:index + 2] == ['agent', 'prompt']), None)
-    return None if index is None else ((argv[index + 3:index + 4] or [''])[0], argv[index + 4:])
-
-
-def t3_send(argv):
-    """(thread id, message text) of a `t3 thread send <thread> <message>` argv, or None for any other."""
-    if (not isinstance(argv, list) or len(argv) < 5 or argv[0] != 't3'
-            or argv[1:3] != ['thread', 'send']):
-        return None
-    # With --wait the send returns when the worker's turn settles, which would hold the orchestrator for the whole job.
-    require(not any(option.split('=')[0] == '--wait' for option in argv[5:]),
-            f'A T3 submit returns once the thread has the packet: use `t3 thread send {argv[3]} <assignment>` with no '
-            f'`--wait`; once its receipt is reconciled, arm `watch` with `native_wait.py t3 {argv[3]}` for its completion')
-    return argv[3], argv[4]
-
-
 def submit(db, state, attempt, request):
     """Verify native settings and arm a durable wait before invoking productive submission once."""
     run_control.require_active(Path(state).parent.parent / 'autopilot.md')
-    t3_target = t3_send(request.get('argv'))
-    saved_for_route = get(db, attempt)
+    saved = get(db, attempt)
     dispatch_state.check(Path(state).parent.parent / 'autopilot.md', attempt,
-                         saved_for_route['execution_snapshot'], saved_for_route['packet'],
-                         saved_for_route['worktree'], db=db, admitted=True)
-    if t3_target is None and saved_for_route and saved_for_route.get('t3'):
-        require(False, 'A t3 worker submits through `t3 thread send <thread> <assignment>`; this argv is not a t3 '
-                       'thread send')
-    if t3_target is not None:
-        # The acceptance a t3 submit records is the packet's, sent to the registered thread.
-        thread, text = t3_target
-        saved = get(db, attempt)
-        placed = saved.get('t3') or {}
-        require(placed.get('thread') == thread,
-                f'A t3 submit sends the registered thread {placed.get("thread")}, not {thread}')
-        packet = Path(saved.get('packet') or '')
-        require(packet.is_file() and text.strip() == packet.read_text(errors='replace').strip(),
-                f'A t3 submit sends the registered packet: send the text of {packet}; a worker that already has '
-                'it is recorded with `record` of `submitted` and the evidence that it does')
+                         saved['execution_snapshot'], saved['packet'],
+                         saved['worktree'], db=db, admitted=True)
+    transport = worker_transport.for_attempt(saved) or worker_transport.for_submit_argv(request.get('argv'))
+    if transport is not None:
+        request = transport.prepare_submit(saved, request)
+    else:
         require('observed' not in request and 'evidence' not in request,
-                'submit takes the t3 argv, not observed or evidence')
-        record(db, dict(kind='startup', attempt=attempt, native=request.get('native'),
-                        model_alias_evidence=request.get('model_alias_evidence', [])), submitting=True)
-        if t3_environment(saved):
-            # The local CLI answers only this machine's threads: a linked environment takes the packet on its MCP server.
-            request = dict(request, argv=[sys.executable, str(Path(__file__).with_name('t3_send.py')), thread, text])
-        return watch(db, state, attempt, request, productive=True)
-    text, flags = herdr_prompt(request.get('argv')) or (None, None)
-    # Plain --wait returns when the worker's turn settles, which would hold the orchestrator for the whole job.
-    require(flags is None or '--wait' in flags and ('--until=working' in flags or any(
-        pair == ('--until', 'working') for pair in zip(flags, flags[1:]))),
-            'A Herdr submit returns once the worker is working: use `herdr agent prompt <worker> <assignment> '
-            '--wait --until working --until blocked --timeout 45000`; once its receipt is reconciled, arm '
-            '`watch` with `herdr agent wait <worker>` and notify for its completion')
-    if text is not None:
-        # The acceptance a submit records is the packet's: any other text would let a later prompt stand for it.
-        packet = Path(get(db, attempt).get('packet') or '')
-        require(packet.is_file() and text.strip() == packet.read_text(errors='replace').strip(),
-                f'A Herdr submit sends the registered packet: prompt the text of {packet}; a worker that already has '
-                'it is recorded with `record` of `submitted` and the evidence that it does')
-    require('observed' not in request and 'evidence' not in request,
-            'submit takes native: the absolute worker session record, not observed or evidence')
+                'submit takes native: the absolute worker session record, not observed or evidence')
     record(db, dict(kind='startup', attempt=attempt, native=request.get('native'),
                     model_alias_evidence=request.get('model_alias_evidence', [])), submitting=True)
     return watch(db, state, attempt, request, productive=True)
-
-
-DEFAULT_SERVER = 'default'  # What Herdr names the server a shell reaches without `--session`.
-
-
-def socket_server(environ=os.environ):
-    """The Herdr server session HERDR_SOCKET_PATH is the socket of, by Herdr's own layout (`<config>/herdr/herdr.sock`
-    for the default server, `<config>/herdr/sessions/<name>/herdr.sock` for a named one), or None for any other path."""
-    socket = Path(environ.get('HERDR_SOCKET_PATH') or '')
-    if socket.name != 'herdr.sock':
-        return None
-    if socket.parent.name == 'herdr':
-        return DEFAULT_SERVER
-    return socket.parent.name if socket.parent.parent.name == 'sessions' and socket.parent.parent.parent.name == 'herdr' \
-        else None
-
-
-def own_server(environ=os.environ):
-    """The Herdr server a process of this environment talks to without `--session`: its socket's, else the default."""
-    return socket_server(environ) or DEFAULT_SERVER
-
-
-def server_option(session):
-    """Herdr's global option naming a server session, empty for none and for the server the caller's own socket is
-    the socket of: `--session` looks the name up under the caller's config directory, which an isolated one (OpenCode's
-    private server) does not hold, so that server is asked through the socket."""
-    return ['--session', session] if session and session != socket_server() else []
-
-
-def herdr(session, *args, timeout=15):
-    """(exit code, the JSON object Herdr answered with, from stdout else stderr) for `herdr [--session S] <args>` on a
-    Herdr server session (None: the caller's own); ValueError when it does not answer within `timeout` seconds or not
-    with a JSON object."""
-    try:
-        process = subprocess.run(['herdr', *server_option(session), *args], capture_output=True, text=True,
-                                 timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise ValueError(f'Herdr did not answer {" ".join(args)} within {timeout} s') from None
-    response = json.loads(process.stdout if process.stdout.strip() else process.stderr)
-    require(isinstance(response, dict), 'Invalid native lifecycle response')
-    return process.returncode, response
-
-
-def named_session(identity, runtime):
-    """The session a Herdr agent_session names: its ID, or the session its record path names once that record exists."""
-    value = identity.get('value')
-    if not text(value) or identity.get('kind') not in ('id', 'path'):
-        return None
-    if identity['kind'] == 'id':
-        return value
-    try:
-        return native_settings.session_id(value, runtime) if Path(value).is_file() else None
-    except ValueError:
-        return None
-
-
-def t3(*args, timeout=LOOKUP_SECONDS):
-    """(exit code, the JSON object the t3 CLI answered with, from stdout else stderr) for `t3 thread ...` on this machine's
-    environment; ValueError with the reason when the CLI is absent, does not answer within `timeout` seconds, or
-    answers without a JSON document."""
-    try:
-        process = subprocess.run(['t3', *args], capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise ValueError(f't3 did not answer {" ".join(args)} within {timeout} s') from None
-    except FileNotFoundError:
-        raise ValueError(f't3 is not on PATH: the t3 route needs the T3 Code CLI installed') from None
-    document = process.stdout.strip() or process.stderr.strip()
-    try:
-        response = json.loads(document)
-    except ValueError:
-        raise ValueError(f't3 {" ".join(args)} answered no JSON: {document[:200]}') from None
-    return process.returncode, response
-
-
-
-
-def t3_environment(data):
-    """The linked environment a t3 attempt targets, or None for the local environment: the attempt's own
-    `environment` key, else the resolved execution's top-level `environment` (its snapshot, or a registration's
-    execution object), else the route's executor_config.environment."""
-    route = data.get('execution_snapshot') if isinstance(data.get('execution_snapshot'), dict) else None
-    execution = data.get('execution') if isinstance(data.get('execution'), dict) else None
-    for source in (data.get('environment'), (route or {}).get('environment'),
-                   (execution or {}).get('environment'),
-                   ((route or {}).get('executor_config') or {}).get('environment')):
-        if text(source):
-            return source
-    return None
-
-
-def t3_mcp(data, tool, arguments, timeout=LOOKUP_SECONDS):
-    """(0, the tool's structured result) through the T3 MCP server for an environment-targeted thread, or
-    (1, {'error': {...}}) on any failure; ValueError names the fix when the credential is missing or expired."""
-    from t3_mcp import call
-
-    url, token = os.environ.get('T3_MCP_URL', ''), os.environ.get('T3_MCP_BEARER_TOKEN', '')
-    if not url or not token:
-        raise ValueError('a linked-environment thread needs T3_MCP_URL and T3_MCP_BEARER_TOKEN in the '
-                         'environment: run `t3 pair` on that environment and approve the zloop client')
-    return call(url, token, tool, arguments, timeout)
-
-
-def t3_show(data, thread, budget=None):
-    """(exit code, the thread-state object) for a t3 attempt's thread: the local CLI on this machine's
-    environment, the MCP server for a linked one. `budget` is all the seconds a caller can spend on the
-    answer, which the MCP server gives in three requests."""
-    environment = t3_environment(data)
-    if not environment:
-        return t3('thread', 'show', '--json', thread, timeout=budget or LOOKUP_SECONDS)
-    code, response = t3_mcp(data, 't3_thread_read', {'threadId': thread},
-                            timeout=budget / 3 if budget else LOOKUP_SECONDS)
-    if code == 0:
-        # The MCP read carries `items`; fold them into the CLI's thread-state shape (messages beside thread)
-        # so every consumer sees one shape.
-        if isinstance(response, dict) and 'messages' not in response and isinstance(response.get('items'), list):
-            messages = []
-            for item in response['items']:
-                role = {'user_message': 'user', 'assistant_message': 'assistant'}.get(item.get('type'))
-                body = item.get('text')
-                if role and text(body):
-                    messages.append({'role': role, 'text': body})
-            response = dict(response, messages=messages)
-        return 0, response
-    return 1, response
-
-
-
-def t3_placement(data, execution=None):
-    """Where T3 Code itself placed a registration's worker: the state of the thread the registration names."""
-    thread = data['t3'].get('thread') if isinstance(data.get('t3'), dict) else None
-    require(text(thread), 'A T3 worker registers with t3.thread, the thread it runs in')
-    # The thread is a T3 worker's identity: under a provider's runtime, startup and the packet reply would be read
-    # from a session record of that provider, which need not be the thread.
-    require(data.get('runtime') == 't3', f'A T3 worker registers as runtime "t3", not {data.get("runtime")}: its '
-                                         f'identity is the thread {thread}, which is also its native_session')
-    require(data.get('native_session') == thread, f'T3 native_session must name its registered thread {thread}')
-    environment = t3_environment(dict(data, execution_snapshot=execution or {}))
-    code, response = t3_show(dict(data, environment=environment), thread)
-    if code != 0:
-        reason = response.get('error', {}).get('code') if isinstance(response, dict) else response
-        raise ValueError(f'T3 cannot confirm thread {thread}: {reason or "no running server answered"}')
-    # The real CLI nests the thread under `thread` beside `messages`.
-    placed = response.get('thread') if isinstance(response.get('thread'), dict) else response
-    require(isinstance(placed, dict) and placed.get('threadId') == thread,
-            f'T3 thread show named {placed.get("threadId")!r}, not the registered thread {thread!r}')
-    require(not placed.get('archived'), f'T3 thread {thread} is archived, so its worker has left: start a fresh thread')
-    # A turn still running would answer the packet with its own reply.
-    require(placed.get('status') not in T3_UNSETTLED,
-            f'T3 thread {thread} is {placed.get("status")}: register it once its turn has settled')
-    if not environment and os.environ.get('T3CODE_CLI_PATH'):
-        # T3 Code hosts this orchestrator (it puts its CLI's path in every session it starts), so the worker is a
-        # child thread: only delegate_task makes one, `t3 thread start` makes a top-level thread. Claude and Codex
-        # sessions also carry their own thread id, which then must be the parent.
-        parent, own = placed.get('parentThreadId'), os.environ.get('T3CODE_THREAD_ID')
-        require(parent, f'T3 thread {thread} is not a child thread: an orchestrator T3 Code hosts starts its '
-                        'worker with delegate_task, then registers the child thread it returns')
-        require(not own or parent == own, f"T3 thread {thread} is a child of {parent}, not of this orchestrator's "
-                                          f'thread {own}: start the worker with delegate_task from this thread')
-    return dict(thread=thread, status=placed.get('status'),
-                runtime=placed.get('providerInstanceId'), model=placed.get('model'))
-
-
-def t3_asks(placed):
-    """How many answers a T3 thread waits for in the app. T3 counts them; its `waiting` status alone is also every
-    turn's last moment, between its reply and its end (probed on T3 Code v0.1.9)."""
-    return placed.get('pendingRequestCount')
-
-
-def t3_state(saved, budget=None):
-    """(T3's answer as one line, what it shows of the attempt's worker, the thread as T3 reports it); every closure of
-    a T3 worker judges it here, as `herdr_state` does a Herdr worker's. The state: `gone` (the thread is settled and
-    archived, T3 having no stop, or its user deleted it), `idle` (settled, still listed), `busy` (a turn runs or is
-    queued), `waiting` (it waits for an answer in the T3 app) or `silent` (T3 did not confirm the thread)."""
-    thread = saved['t3']['thread']
-    command = f't3 thread show --json {thread}'
-    try:
-        code, response = t3_show(saved, thread, budget)
-    except (OSError, ValueError) as error:
-        # The CLI answers for a deleted thread in these words, with no JSON; no running server reads otherwise.
-        if f'Thread {thread} is no longer available' in str(error):
-            return f'{command}: no longer available', 'gone', {}
-        return f'{command}: no answer ({error})', 'silent', {}
-    # The real CLI nests the thread under `thread` beside `messages`.
-    placed = response.get('thread') if isinstance(response, dict) else None
-    placed = placed if isinstance(placed, dict) else response
-    if code != 0 or not isinstance(placed, dict) or placed.get('threadId') != thread:
-        return f'{command}: not confirmed', 'silent', {}
-    status = placed.get('status')
-    if status in T3_UNSETTLED:
-        asks = t3_asks(placed)
-        return (f'{command}: {status}' + (f', {asks} answer{"s" * (asks != 1)} pending' if asks else ''),
-                'waiting' if asks else 'busy', placed)
-    return (f'{command}: {status}, archived', 'gone', placed) if placed.get('archived') else (
-        f'{command}: {status}', 'idle', placed)
-
-
-def herdr_placement(data):
-    """Confirm a worker's own tab, probe activity and session within bounded waits; fill an omitted native ID."""
-    worker = data.get('worker')
-    require(text(worker), 'Registration requires worker')
-    claimed = dict(data['herdr']) if isinstance(data.get('herdr'), dict) else {}
-    claimed.update({key: data[key] for key in ('runtime', 'native_session') if text(data.get(key))})
-    require(text(claimed.get('session')), 'A Herdr worker registers with herdr.session, the Herdr session it runs in')
-    session = claimed['session']
-    code, response = herdr(session, 'agent', 'get', worker, timeout=LOOKUP_SECONDS)
-    require(code == 0, f'Herdr cannot confirm worker {worker} in session {session}: '
-                       f'{response.get("error", {}).get("code")}')
-    agent = response['result']['agent']
-    placed = dict(session=session, **{key: agent.get(key) for key in ('workspace_id', 'tab_id', 'pane_id', 'name')})
-    if agent.get('agent') == 'codex' and agent.get('agent_status') == 'blocked':
-        screen = subprocess.run(['herdr', *server_option(session), 'agent', 'read', placed['pane_id'],
-                                 '--source', 'visible', '--lines', '200'], capture_output=True, text=True,
-                                timeout=LOOKUP_SECONDS)
-        require(screen.returncode == 0,
-                f'Cannot read blocked Codex worker {worker}; inspect its pane {placed["pane_id"]}, then register again')
-        if 'Trust this folder?' in screen.stdout:
-            raise ValueError(f'Codex worker {placed["name"]} is blocked at folder trust in '
-                             f'Herdr session {session}, pane {placed["pane_id"]}; not started. '
-                             'Ask the user to trust the folder in that pane, then retry startup and registration; '
-                             f'never answer the dialog.\n{screen.stdout}')
-    # Herdr's agent kind is the runtime; only a session it reports as an ID is a native conversation ID.
-    identity = agent.get('agent_session') or {}
-    reported = dict(placed, runtime=agent.get('agent'),
-                    native_session=identity.get('value') if identity.get('kind') == 'id'
-                    and text(identity.get('value')) else None)
-    for key in ('tab_id', 'pane_id', 'name', 'runtime', 'native_session'):
-        require(key not in claimed or reported[key] is None or claimed[key] == reported[key],
-                f'Registration names {key} {claimed.get(key)}, but Herdr reports {reported[key]} for {worker}')
-    code, response = herdr(session, 'tab', 'get', placed['tab_id'], timeout=LOOKUP_SECONDS)
-    require(code == 0, f'Herdr cannot confirm tab {placed["tab_id"]}: {response.get("error", {}).get("code")}')
-    panes = response['result']['tab']['pane_count']
-    require(panes <= 1, f'One worker per tab: {placed["tab_id"]} holds {panes} panes; {TAB_RECIPE}')
-    # HERDR_TAB_ID can be stale; Herdr places the orchestrator's pane now, and an orchestrator outside this session
-    # has no tab here to share.
-    caller = caller_pane(session, 'registration', LOOKUP_SECONDS) or {}
-    require(caller.get('tab_id') != placed['tab_id'],
-            f"One worker per tab: {placed['tab_id']} is the orchestrator's own tab; {TAB_RECIPE}")
-    require(agent.get('agent_status') in ('idle', 'done'),
-            f'Herdr launch probe step requires an idle or done worker; inspect '
-            f'`herdr --session {session} agent read {worker}`, let its current turn settle, then retry registration')
-    code, response = herdr(session, 'agent', 'prompt', worker, 'Startup probe: reply with exactly READY and use no tools.',
-                           '--wait', '--timeout', str(STARTUP_SECONDS * 1000), timeout=STARTUP_SECONDS + LOOKUP_SECONDS)
-    require(code == 0, f'Herdr launch probe step failed for {worker}: {response.get("error", {}).get("code")}; '
-                       f'inspect `herdr --session {session} agent read {worker}` before retrying registration')
-    supplied = claimed.get('native_session')
-    supplied_id = text(supplied) and not Path(supplied).is_absolute()
-    deadline = time.monotonic() + STARTUP_SECONDS
-    while True:
-        remaining = deadline - time.monotonic()
-        require(remaining > 0, f'Herdr launch session step timed out for {worker} after {STARTUP_SECONDS} s; '
-                              f'inspect `herdr --session {session} agent get {worker}` and its integration, then retry registration')
-        code, response = herdr(session, 'agent', 'get', worker, timeout=LOOKUP_SECONDS)
-        require(code == 0, f'Herdr cannot confirm worker {worker} in session {session}: '
-                           f'{response.get("error", {}).get("code")}')
-        agent = response['result']['agent']
-        require(agent.get('agent_status') in ('idle', 'done'),
-                f'Herdr launch probe step did not settle idle or done for {worker}: {agent.get("agent_status")}; '
-                f'inspect `herdr --session {session} agent read {worker}` before retrying registration')
-        identity = agent.get('agent_session') or {}
-        native_session = named_session(identity, agent.get('agent'))
-        if native_session or identity.get('kind') == 'path' and (supplied_id or agent.get('agent') not in ('claude', 'codex', 'pi')):
-            break
-        time.sleep(min(0.25, max(0, deadline - time.monotonic())))
-    require(native_session is None or supplied in (None, native_session, identity.get('value')),
-            f'Registration names native_session {claimed.get("native_session")}, but Herdr reports {native_session} for {worker}')
-    if native_session:
-        data['native_session'] = native_session
-    return placed
-
-
-def caller_pane(session, purpose, timeout=15):
-    """The calling pane where Herdr has it now, which follows a move; None outside Herdr or that session."""
-    if not os.environ.get('HERDR_PANE_ID'):
-        return None
-    code, response = herdr(session, 'pane', 'current', '--current', timeout=timeout)
-    if code == 0:
-        return response['result']['pane']
-    error = response.get('error')
-    require(isinstance(error, dict) and error.get('code') == 'pane_not_found',
-            f'Cannot resolve caller identity before {purpose}')
-    return None
 
 
 RELEASED = 'released: not owned by this orchestrator, its {} is left open'  # Its pane, or its T3 thread.
@@ -2530,168 +2176,31 @@ def retire(db, state, attempt, request):
 
 
 def retire_worker(db, state, attempt, request):
-    """End the attempt's native conversation once it is collected: close its owned Herdr pane and confirm the pane and
-    its tab gone; for an owned T3 worker, confirm its thread settled and record it archived or left idle; for a worker
-    the orchestrator does not own, record its release and leave its pane or thread alone."""
+    """End the attempt's native conversation once it is collected through its registered transport, or record
+    release for a worker the orchestrator does not own."""
     saved = get(db, attempt)
     closure = closed_sessions(db).get((saved['runtime'], saved['native_session']))
     if closure:
         return {'attempt': attempt, 'closed': True, 'native_closed_by': closure['attempt'],
                 'evidence': closure['closed']['evidence']}
     acceptance = request.get('acceptance')
-    placed = saved.get('herdr') or {}
+    transport = worker_transport.for_attempt(saved)
     if not saved['owned']:
         require_closable(db, saved, acceptance)
-        released = RELEASED.format('thread' if saved.get('t3') else 'pane')
+        released = RELEASED.format(transport.resource_noun if transport is not None else 'pane')
         record(db, dict(kind='closed', attempt=attempt, evidence=[released],
                         **({'acceptance': acceptance} if 'acceptance' in request else {})))
         return {'attempt': attempt, 'closed': True, 'evidence': [released]}
-    if saved.get('t3'):
-        # T3 Code has no CLI stop: the thread stays, so retirement records its idle state as the closure evidence.
-        require_closable(db, saved, acceptance)
-        evidence = request.get('evidence')
-        require(isinstance(evidence, list) and evidence and all(text(x) for x in evidence),
-                'T3 retirement requires evidence naming how the thread was confirmed idle (t3 thread show --json)')
-        line, found, placed = t3_state(saved)
-        require(found != 'silent', f'T3 cannot confirm thread {saved["t3"]["thread"]} for retirement ({line}); '
-                                   'reconcile it and retire again')
-        require(found not in ('busy', 'waiting'),
-                f'T3 thread {saved["t3"]["thread"]} is {placed.get("status")}'
-                + ('; it waits for an answer in the T3 app, which is the user\'s decision — answer it or decline '
-                   'the worker there, then retire again' if found == 'waiting'
-                  else '; let its turn settle, then retire again'))
-        if found == 'gone':
-            # Archived, which is T3's only release, or deleted by its user: nothing is left to release.
-            line = f'{line} (no CLI stop)'
-        elif t3_environment(saved):
-            # Panel hygiene is archive, not delete (hosts/t3.md): a remote thread is archived through its
-            # environment's MCP server, reversibly and with history kept. A failed archive refuses retirement
-            # rather than recording closure evidence that would be false.
-            code, archived = t3_mcp(saved, 't3_thread_organize',
-                                    {'threadId': saved['t3']['thread'], 'action': 'archive'})
-            if code != 0:
-                detail = archived.get('error', {}).get('message') if isinstance(archived, dict) else archived
-                raise ValueError(f'T3 cannot archive thread {saved["t3"]["thread"]} on environment '
-                                 f'{t3_environment(saved)}: {detail or "the MCP server refused"}; '
-                                 'reconcile it and retire again')
-            line = (f't3 thread show --json {saved["t3"]["thread"]}: {placed.get("status")}, left idle and '
-                    f'archived through environment {t3_environment(saved)} (no CLI stop)')
-        else:
-            # The t3 CLI cannot archive, so an orchestrator T3 Code hosts archives its worker thread with T3's own
-            # tool first; outside T3 nothing here can, and the thread is left idle.
-            require(not os.environ.get('T3CODE_CLI_PATH'),
-                    f'T3 thread {saved["t3"]["thread"]} is not archived: archive it with t3_thread_organize '
-                    '(action "archive"), then retire again')
-            line = f't3 thread show --json {saved["t3"]["thread"]}: {placed.get("status")}, left idle (no CLI stop)'
-        record(db, dict(kind='closed', attempt=attempt, evidence=[line, *evidence],
-                        **({'acceptance': acceptance} if 'acceptance' in request else {})))
-        return {'attempt': attempt, 'closed': True, 'evidence': [line, *evidence]}
-    session, pane = request.get('session'), request.get('pane')
-    require(text(session) and text(pane), 'Retirement requires explicit Herdr session and pane')
-    require(pane != os.environ.get('HERDR_PANE_ID'), 'Caller pane is not a cleanup target')
-    require((caller_pane(session, 'retirement') or {}).get('pane_id') != pane, 'Caller pane is not a cleanup target')
-    evidence = request.get('jobs_evidence')
-    require(isinstance(evidence, list) and evidence and all(text(x) for x in evidence),
-            'Retirement requires reconciled owned-job evidence')
-    require_closable(db, saved, acceptance)
-    placed = saved.get('herdr') or {}
-    recorded = (session, pane) == (placed.get('session'), placed.get('pane_id'))
-    line, found, held = herdr_state(saved, session, pane, placed.get('tab_id') if recorded else None)
-    script, quoted = shlex.quote(str(Path(__file__).resolve())), shlex.quote(state_path(db))
-    if found == 'replaced' and recorded:
-        # Another worker started in the recorded pane: closing the pane would close that one, and the reap closes this.
-        raise ValueError(f"Pane {pane} now holds another conversation ({held['agent_session'].get('value')}), so this "
-                         f"attempt's worker is gone: close it with `python3 {script} reap --state {quoted}`")
-    require(found not in ('replaced', 'unsure'), 'Native conversation no longer matches the attempt')
-    unconfirmed = 'Native closure is not confirmed (%s): close the remaining panes or the tab, then retire again'
-    require(found not in ('unknown', 'silent'),
-            f'Native closure is not confirmed ({line}): restore its server connection or reconcile the pane and tab, then retire again')
-    require(found == 'mine' or recorded,
-            f"Pane {pane} is not this attempt's recorded Herdr pane, so Herdr's answer for it ({line}) does not end its "
-            + (f"worker: retire again with session: {placed['session']} and pane: {placed['pane_id']} in the request"
-               if placed else 'worker: inspect and close its actual pane, then record its closure with `record`'))
-    if found == 'mine':
-        require(held.get('agent') == saved['runtime'], 'Native pane no longer holds the registered runtime')
-        require(held.get('agent_status') in ('idle', 'done'), 'Native worker is active or blocked; retain it for inspection')
-    if found != 'gone':
-        require_closable(db, get(db, attempt), acceptance)
-        code, response = herdr(session, 'pane', 'close', pane)
-        require(code == 0 and response.get('result', {}).get('type') == 'ok',
-                'Native close failed; retire it again once the pane is reconciled')
-        line, found, _ = herdr_state(saved, session, pane, placed.get('tab_id') if recorded else None)
-    require(found == 'gone', unconfirmed % line)
-    directory = state.parent / (state.name + '.native')
-    directory.mkdir(mode=0o700, exist_ok=True)
-    proof = directory / (uuid.uuid4().hex + '.json')
-    proof.write_text(json.dumps(dict(session=session, pane=pane, confirmation=line, jobs_evidence=evidence), indent=2)
-                     + '\n')
-    record(db, dict(kind='closed', attempt=attempt, evidence=[str(proof), *evidence],
+    active_transport = transport or worker_transport.get('herdr')
+    event_evidence, returned_evidence = active_transport.retire(
+        saved, state, request,
+        require_closable=lambda: require_closable(db, saved, acceptance),
+        recheck_closable=lambda: require_closable(db, get(db, attempt), acceptance),
+        script_path=Path(__file__).resolve(),
+    )
+    record(db, dict(kind='closed', attempt=attempt, evidence=event_evidence,
                     **({'acceptance': acceptance} if 'acceptance' in request else {})))
-    return {'attempt': attempt, 'closed': True, 'evidence': str(proof)}
-
-
-def herdr_get(session, kind, target, timeout):
-    """(Herdr's answer to `<kind> get <target>` as one line, what it lists, whether the answer is a definite absence:
-    the kind not found, or a server not running; None when the server gave no answer)."""
-    command = f'herdr --session {session} {kind} get {target}'
-    try:
-        code, response = herdr(session, kind, 'get', target, timeout=timeout)
-    except (OSError, ValueError) as error:
-        return f'{command}: no answer ({error})', {}, None
-    if code == 0:
-        return f'{command}: listed', (response.get('result') or {}).get(kind) or {}, False
-    error = response.get('error')
-    answer = error.get('code') if isinstance(error, dict) else None
-    return f'{command}: {answer}', {}, answer in (f'{kind}_not_found', 'server_not_running')
-
-
-def herdr_state(saved, session, pane, tab=None, deadline=None):
-    """(Herdr's answer as one line, what it shows of the attempt's worker, the pane Herdr lists) for a pane and, when
-    one is recorded, its tab; every closure of a Herdr worker judges it here. The state: `gone` (the pane and any
-    recorded tab are confirmed absent), `replaced` (the pane holds another conversation), `exited` (the pane is listed with no
-    agent), `mine` (it holds this attempt's conversation), `unsure` (it holds an agent whose conversation this attempt
-    cannot tell from its own), `silent` (a server that did not answer) or `unknown` (any other answer, such as a tab
-    still listed with no such pane). The pane is asked even if the recorded tab is absent or its lookup fails;
-    `deadline` (a monotonic time) bounds the calls."""
-    def budget():
-        return min(LOOKUP_SECONDS, deadline - time.monotonic()) if deadline else LOOKUP_SECONDS
-    line = None
-    tab_absent = not tab
-    if tab:
-        line, _, tab_absent = herdr_get(session, 'tab', tab, budget())
-    if budget() <= 0:
-        return line, 'unknown', {}
-    answer, held, absent = herdr_get(session, 'pane', pane, budget())
-    line = line or answer
-    if absent is None:
-        return answer, 'silent', {}
-    if absent:
-        return (line, 'gone', {}) if tab_absent else (line, 'unknown', {})
-    identity = held.get('agent_session') if isinstance(held.get('agent_session'), dict) else {}
-    named = conversation_named(saved, identity)
-    if not held:
-        return answer, 'unknown', {}
-    if named is False:
-        return f"herdr --session {session} pane get {pane}: holds another conversation ({identity['value']})", \
-            'replaced', held
-    return line, 'exited' if not held.get('agent') else 'mine' if named else 'unsure', held
-
-
-def conversation_named(saved, identity):
-    """Whether Herdr's session identity names the attempt's native conversation (True), another one (False), or none it
-    can tell apart (None): an ID is compared with the attempt's, a record path with the file its startup observed,
-    however either path names it."""
-    value, kind = identity.get('value'), identity.get('kind')
-    source = saved.get('startup_evidence', {}).get('native_observation', {}).get('source')
-    if not value:
-        return None
-    try:
-        same_file = kind == 'path' and source and os.path.samefile(value, source)
-    except OSError:  # A path that names no file is compared by its resolved spelling.
-        same_file = os.path.realpath(value) == os.path.realpath(source)
-    if value == saved['native_session'] or same_file:
-        return True
-    return False if kind == 'id' or kind == 'path' and source else None
+    return {'attempt': attempt, 'closed': True, 'evidence': returned_evidence}
 
 
 def require_closable(db, saved, acceptance):
@@ -2707,40 +2216,16 @@ def require_closable(db, saved, acceptance):
 
 
 def require_ended(db, attempt, acceptance):
-    """Refuse a hand-recorded closure while the worker's transport (Herdr, T3) shows it present or cannot confirm its
-    absence. Retire closes an owned pane, takes an archived thread, or records release of an unowned worker."""
+    """Refuse a hand-recorded closure while the worker's transport shows it present or cannot confirm its absence."""
     saved = get(db, attempt)
-    placed = saved.get('herdr')
-    script, state = shlex.quote(str(Path(__file__).resolve())), shlex.quote(state_path(db))
-    retire = f'`python3 {script} retire --state {state} --attempt {attempt} --input <request>`'
-    if not placed and not saved.get('t3'):
+    transport = worker_transport.for_attempt(saved)
+    if transport is None:
         return
+    script, state = shlex.quote(str(Path(__file__).resolve())), shlex.quote(state_path(db))
+    retire_cmd = f'`python3 {script} retire --state {state} --attempt {attempt} --input <request>`'
     require((saved['runtime'], saved['native_session']) not in closed_sessions(db), 'Native conversation already closed')
     require_closable(db, saved, acceptance)
-    if saved.get('t3'):
-        thread = saved['t3']['thread']
-        line, found, _ = t3_state(saved)
-        require(found != 'silent', f'T3 cannot confirm whether thread {thread} is archived ({line}); record the '
-                                   f'closure once it does, or retire the worker with {retire}')
-        require(found == 'gone', f'T3 still lists thread {thread} ({line}), so its worker has not ended: retire it '
-                                 f'with {retire}')
-        return
-    pane = placed['pane_id']
-    line, found, held = herdr_state(saved, placed['session'], pane, placed.get('tab_id'))
-    identity = held.get('agent_session') if isinstance(held.get('agent_session'), dict) else {}
-    named = ''.join(f'{word} ' for word in server_option(placed['session']))
-    require(found not in ('unknown', 'silent'),
-            f"Herdr cannot confirm whether pane {pane} still holds this attempt's conversation ({line}); record the "
-            f'closure once it does, or retire the worker with {retire}')
-    require(found != 'unsure', f"Herdr pane {pane} in tab {placed['tab_id']} holds a conversation "
-                               f"({identity.get('value') or 'Herdr names none'}) this attempt cannot tell from its own: "
-                               "once you have checked it is this attempt's worker, close it with "
-                               f'`herdr {named}pane close {pane}`, then record the closure')
-    require(found not in ('mine', 'exited'),
-            f"Herdr pane {pane} in tab {placed['tab_id']} " + ("still holds this attempt's conversation, so its worker "
-            "has not ended" if found == 'mine' else 'is open with no worker in it') + f': retire it with {retire}, which '
-            + ('closes that pane and records the closure' if saved['owned'] else
-             'records its release and leaves the pane open'))
+    transport.require_ended(saved, retire_cmd)
 
 
 def card_state(path):
@@ -2794,20 +2279,9 @@ def reap(db, state, include=lambda saved: True, budget=REAP_SECONDS):
         if time.monotonic() >= deadline:
             left.append({'attempt': saved['attempt'], 'reason': 'out of time for this stop; left for the next'})
             continue
-        if saved.get('herdr'):
-            placed = saved['herdr']
-            server = placed['session']
-            if server in silent:  # Asked once: a server that does not answer is not asked for each of its workers.
-                left.append({'attempt': saved['attempt'], 'reason': f'herdr --session {server}: no answer earlier'})
-                continue
-            evidence, found, _ = herdr_state(saved, server, placed['pane_id'], placed.get('tab_id'), deadline)
-            gone = found in ('gone', 'replaced')
-            why = 'its Herdr tab is gone' if found == 'gone' else 'its Herdr pane holds another conversation'
-            if found == 'silent':
-                silent.add(server)
-        elif saved.get('t3'):
-            evidence, found, _ = t3_state(saved, min(LOOKUP_SECONDS, deadline - time.monotonic()))
-            gone, why = found == 'gone', 'its T3 thread is gone'
+        transport = worker_transport.for_attempt(saved)
+        if transport is not None:
+            evidence, gone, why = transport.reap_check(saved, deadline, silent)
         elif saved.get('retained') and terminal in ENDED:
             evidence, gone, why = f'{card}: terminal: {terminal}', True, f'its run card ended {terminal}'
         else:
@@ -2839,8 +2313,9 @@ def collect(db, state, attempt, request):
     require(isinstance(disposition, dict), 'Collection disposition must be an object')
     require(disposition.get('kind') in ('retire', 'retain'), 'Collection requires retirement or explicit retention')
     saved = get(db, attempt)
-    # A T3 worker has no pane either, but T3 reports its thread, so it retires through `retire`.
-    paneless = (disposition['kind'] == 'retire' and saved['owned'] and not saved.get('herdr') and not saved.get('t3')
+    # A transport-placed worker retires through its transport's `retire` path rather than paneless disposition evidence.
+    transport = worker_transport.for_attempt(saved)
+    paneless = (disposition['kind'] == 'retire' and saved['owned'] and transport is None
                 and not any(disposition.get(key) for key in ('session', 'pane')))
     if disposition['kind'] == 'retire':
         require(not paneless or isinstance(disposition.get('evidence'), list) and disposition['evidence']
@@ -2907,10 +2382,11 @@ def status(db, attempt=None):
         if any(row['payload'].get('notify') and row['payload'].get('delivery', {}).get('state') != 'sent'
                for row in pending(db, saved['attempt'])):
             attention.append('inspect parent and recover pending notification')
-        summary = {key: saved[key] for key in ('attempt', 'assignment', 'agent', 'job', 'worker', 'native_session',
-                   'herdr', 't3', 'head', 'requested', 'observed', 'observed_cwd', 'verified', 'monitor', 'result',
-                   'accepted', 'declined', 'acceptance_deferred', 'retained', 'closed',
-                   'premise', 'findings', 'launch_claim', 'accept_unclaimed') if key in saved}
+        summary_keys = ('attempt', 'assignment', 'agent', 'job', 'worker', 'native_session',
+                        *worker_transport.names(), 'head', 'requested', 'observed', 'observed_cwd', 'verified',
+                        'monitor', 'result', 'accepted', 'declined', 'acceptance_deferred', 'retained', 'closed',
+                        'premise', 'findings', 'launch_claim', 'accept_unclaimed')
+        summary = {key: saved[key] for key in summary_keys if key in saved}
         if saved.get('observed_cwd') and native_settings.outside(saved['observed_cwd'], saved['worktree'],
                                                                  saved['runtime']):
             summary['warnings'] = [f"the native record puts the worker in {saved['observed_cwd']}, outside its "

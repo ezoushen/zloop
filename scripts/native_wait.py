@@ -2,18 +2,17 @@
 """Wait until a worker with no wait process of its own has finished a turn: a `watch` argv.
 
 usage: native_wait.py claude <session record> [--timeout SECONDS] [--interval SECONDS]
-       native_wait.py t3 <thread> [--timeout SECONDS] [--interval SECONDS]
+       native_wait.py <transport> <target> [--timeout SECONDS] [--interval SECONDS]
 
 claude, a native subagent: exits 0 once the record's last assistant row ended its turn (`stop_reason` is `end_turn`)
 with no user row after it (tool results are user rows, so a turn in progress always has one); a missing record is
 waited for. Arm it after the assignment is sent: an end_turn already followed by no user row counts as finished.
 
-t3, a worker in a T3 Code thread: exits 0 once T3 reports the thread's turn completed, and 1, printing T3's answer, once
-the turn ended any other way, the agent waits for an answer in the app, or the thread is gone. A turn still running and
-a read T3 does not answer are waited on. Arm it after `submit`: T3 reports the thread running from the moment it accepts
-the send. The thread is read on this machine, or on the linked environment `watch` names in ZLOOP_T3_ENVIRONMENT.
+A registered transport with `supports_native_wait` (such as `t3`): polls `transport.poll_state(...)` and exits 0 once
+its turn completed, or 1 (printing the transport's answer) once the turn ended any other way, waits on a user answer,
+or is gone. A busy turn and a silent read are waited on.
 
-Both exit 124 when the timeout passes first, and 2 for any other runtime.
+All modes exit 124 when the timeout passes first, and 2 for any unsupported runtime/transport.
 """
 import argparse
 import json
@@ -23,7 +22,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from worker_lifecycle import t3_state  # noqa: E402
+import worker_transport  # noqa: E402
 
 
 def turn_ended(path):
@@ -40,27 +39,28 @@ def turn_ended(path):
     return False
 
 
-def t3_turn(thread):
-    """(Exit code once the thread's turn is over, None while it runs or T3 does not answer; T3's answer as one line)."""
-    line, found, placed = t3_state({'t3': {'thread': thread}, 'environment': os.environ.get('ZLOOP_T3_ENVIRONMENT')})
-    if found in ('busy', 'silent'):
-        return None, line
-    return int(found != 'idle' or placed.get('status') != 'completed'), line
+def transport_turn(transport, target):
+    """(Exit code once the worker's turn is over, None while busy or silent; the transport's answer as one line)."""
+    line, state, raw = transport.poll_state(transport.wait_target(target, os.environ))
+    return transport.wait_exit_code(state, raw), line
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('runtime')
-    parser.add_argument('target', help='the claude session record, or the t3 thread id')
+    parser.add_argument('target', help='the claude session record, or the transport target id')
     parser.add_argument('--timeout', type=float, default=3600)
     parser.add_argument('--interval', type=float, default=2)
     args = parser.parse_args()
-    if args.runtime not in ('claude', 't3'):
-        parser.exit(2, f'native_wait.py waits for a claude session record or a t3 thread, not {args.runtime}\n')
+    wait_transports = {t.name: t for t in worker_transport.all_transports() if t.supports_native_wait}
+    supported = ('claude', *wait_transports)
+    if args.runtime not in supported:
+        parser.exit(2, f'native_wait.py waits for {", ".join(supported)}, not {args.runtime}\n')
+    transport = wait_transports.get(args.runtime)
     deadline, last = time.monotonic() + args.timeout, ''
     while time.monotonic() < deadline:
-        if args.runtime == 't3':
-            code, answer = t3_turn(args.target)
+        if transport is not None:
+            code, answer = transport_turn(transport, args.target)
             if code is not None:
                 print(answer)
                 return code

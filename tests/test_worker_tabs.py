@@ -89,10 +89,11 @@ class HerdrTabs(WorkerLifecycleCase):
         event.write_text(json.dumps(dict(kind='register', attempt='ticket-1/1',
                                          **self.registration(worker='builder-1', herdr={'session': 'fixture-session'}))))
         lifecycle = support.load_script('worker_lifecycle.py')
+        import transport_herdr
         error = io.StringIO()
         argv = ['worker_lifecycle.py', 'record', '--state', str(self.state), '--input', str(event)]
         started = time.monotonic()
-        with patch.object(lifecycle, 'STARTUP_SECONDS', 1), patch.object(lifecycle, 'LOOKUP_SECONDS', 3), \
+        with patch.object(transport_herdr, 'STARTUP_SECONDS', 1), patch.object(transport_herdr, 'LOOKUP_SECONDS', 3), \
                 patch.dict(os.environ, self.native_env, clear=True), patch.object(sys, 'argv', argv), \
                 redirect_stderr(error), self.assertRaises(SystemExit) as exit:
             lifecycle.main()

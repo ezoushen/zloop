@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import front_matter  # noqa: E402
 import next_tickets  # noqa: E402
 import run_control  # noqa: E402
-from worker_lifecycle import ENDED, PAUSED, card_sessions, card_state, confirmed, herdr_get, recorded_sessions  # noqa: E402
+from worker_lifecycle import ENDED, PAUSED, card_sessions, card_state, confirmed, recorded_sessions  # noqa: E402
+import worker_transport  # noqa: E402
 from factory_state import CARD, SCRATCH, bound_sessions, live_attempts, workstreams  # noqa: E402
 
 RUN_CAP = 3
@@ -263,12 +264,9 @@ def main_checkout(repo):
 
 
 def is_working(data):
-    """Whether Herdr reports this placed worker working; an unavailable answer leaves its record-based span."""
-    placement = data.get('herdr') or {}
-    if not placement:
-        return False
-    _, agent, _ = herdr_get(placement['session'], 'agent', placement['pane_id'], timeout=0.5)
-    return agent.get('agent_status') == 'working'
+    """Whether this worker's transport reports it working; an unavailable answer leaves its record-based span."""
+    transport = worker_transport.for_attempt(data)
+    return transport.is_working(data, timeout=0.5) if transport is not None else False
 
 
 def snapshot(repo, session_id, now):

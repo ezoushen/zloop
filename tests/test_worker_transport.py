@@ -1,0 +1,771 @@
+#!/usr/bin/env python3
+"""Shared worker-transport conformance suite (ADR 0023).
+
+Verifies that every registered WorkerTransport (herdr, t3, and any transport registered later)
+honors the same protocol, capability declarations, and lifecycle rules across routing, placement,
+submit, unified 5-state polling, observation/collection, retirement, and reap.
+"""
+from __future__ import annotations
+
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import support
+from lifecycle_case import WorkerLifecycleCase
+
+import agent_models
+import executor_config
+import native_settings
+import native_wait
+import worker_lifecycle
+import worker_transport
+from worker_transport import (
+    POLL_STATES,
+    TransportCapabilities,
+    TransportUnavailable,
+    WorkerTransport,
+)
+
+
+class RegistryAndProtocolConformance(unittest.TestCase):
+    """Every registered transport conforms to WorkerTransport and declares its capabilities explicitly."""
+
+    def test_builtin_transports_are_registered_and_satisfy_protocol(self):
+        names = worker_transport.names()
+        self.assertEqual(set(names), {'herdr', 't3'})
+        for transport in worker_transport.all_transports():
+            with self.subTest(transport=transport.name):
+                self.assertIsInstance(transport, WorkerTransport)
+                self.assertIsInstance(transport.capabilities, TransportCapabilities)
+                self.assertTrue(transport.name.strip())
+                self.assertTrue(transport.resource_noun.strip())
+                self.assertIsInstance(transport.extra_setting_keys, tuple)
+                self.assertTrue((support.ROOT / transport.guide_path).is_file(),
+                                f'Guide file missing for {transport.name}: {transport.guide_path}')
+                self.assertEqual(worker_transport.guide_path(transport.name), transport.guide_path)
+        self.assertEqual(worker_transport.guide_path('subagent'), 'hosts/executors/subagent.md')
+
+    def test_capability_declarations_match_adr_0023_rules(self):
+        # Rule: capability flags declare where a transport has or lacks the means for each framework rule.
+        herdr = worker_transport.get('herdr')
+        t3 = worker_transport.get('t3')
+        self.assertEqual(herdr.capabilities, TransportCapabilities(
+            controls_argv=True,
+            controls_worktree_path=True,
+            owns_session_record=False,
+            supports_stop=True,
+            supports_effort_readback=False,
+            supports_remote_env=False,
+            ambient_session=True,
+            submits_after_register=True,
+        ))
+        self.assertEqual(t3.capabilities, TransportCapabilities(
+            controls_argv=False,
+            controls_worktree_path=False,
+            owns_session_record=True,
+            supports_stop=False,
+            supports_effort_readback=True,
+            supports_remote_env=True,
+            ambient_session=False,
+            submits_after_register=False,
+        ))
+
+    def test_session_detection_and_ambient_gating(self):
+        # Rule: Herdr is ambient when HERDR_ENV=1; T3 is explicit even when T3CODE_CLI_PATH is present.
+        herdr = worker_transport.get('herdr')
+        t3 = worker_transport.get('t3')
+        for transport in worker_transport.all_transports():
+            self.assertFalse(transport.detect_session({}))
+        self.assertTrue(herdr.detect_session({'HERDR_ENV': '1'}))
+        self.assertFalse(herdr.detect_session({'HERDR_ENV': '0'}))
+        self.assertTrue(t3.detect_session({'T3CODE_CLI_PATH': '/usr/local/bin/t3'}))
+        self.assertEqual(worker_transport.detect_sessions({'HERDR_ENV': '1', 'T3CODE_CLI_PATH': '/t3'},
+                                                          ambient_only=True), (herdr,))
+        self.assertEqual(set(worker_transport.detect_sessions({'HERDR_ENV': '1', 'T3CODE_CLI_PATH': '/t3'},
+                                                              ambient_only=False)), {herdr, t3})
+        self.assertIsNotNone(herdr.session_start_hint('claude', support.ROOT))
+        self.assertIsNone(herdr.session_start_hint('antigravity', support.ROOT))
+        self.assertIsNone(t3.session_start_hint('claude', support.ROOT))
+
+    def test_register_rejects_invalid_objects_and_for_registration_rejects_conflicts(self):
+        with self.assertRaises(TypeError):
+            worker_transport.register(object())  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, 'multiple transports'):
+            worker_transport.for_registration({'herdr': {'session': 's'}, 't3': {'thread': 'th-1'}}, {})
+
+    def test_every_registered_transport_is_covered_by_the_conformance_matrix(self):
+        # Rule: adding a new transport requires adding its conformance harness here so ADR 0023 is verified.
+        self.assertEqual(set(worker_transport.names()), set(TRANSPORT_HARNESSES))
+
+
+class _HerdrHarness:
+    """Fixture harness driving Herdr through a stub `herdr` CLI."""
+
+    name = 'herdr'
+
+    def setup_route(self, case: WorkerLifecycleCase) -> dict:
+        case.herdr_fixture()
+        execution = {
+            'host': 'claude',
+            'target_runtime': 'claude',
+            'executor': 'herdr',
+            'executor_context': 'herdr',
+            'executor_type': 'herdr',
+            'executor_config': {},
+            'native_dispatch': False,
+            'agent': 'builder',
+            'job': 'ticket',
+            'settings': {'model': 'sonnet', 'effort': 'high'},
+            'launch': {'writes': 'worktree', 'argv': ['--permission-mode', 'dontAsk'],
+                       'verify': {'permission_mode': 'dontAsk'}},
+        }
+        case.execution.write_text(json.dumps(execution))
+        return execution
+
+    def register_fields(self, case: WorkerLifecycleCase, *, owned: bool = True) -> dict:
+        return dict(worker='builder-1', runtime='claude', session='native-1',
+                    owned=owned, herdr={'session': 'fixture-session'})
+
+    def write_native(self, case: WorkerLifecycleCase, attempt: str = 'ticket-1/1') -> Path:
+        return case.native(attempt)
+
+    def complete_native(self, case: WorkerLifecycleCase, attempt: str = 'ticket-1/1') -> dict:
+        return case.completion_evidence(attempt)
+
+    def valid_submit_argv(self, case: WorkerLifecycleCase, packet: Path) -> list[str]:
+        return ['herdr', '--session', 'fixture-session', 'agent', 'prompt', 'builder-1',
+                packet.read_text(), '--wait', '--until', 'working', '--timeout', '5000']
+
+    def bad_wait_submit_argv(self, case: WorkerLifecycleCase, packet: Path) -> list[str]:
+        return ['herdr', '--session', 'fixture-session', 'agent', 'prompt', 'builder-1',
+                packet.read_text(), '--wait']
+
+    def retire_request(self, case: WorkerLifecycleCase) -> Path:
+        path = case.root / 'herdr-retire.json'
+        path.write_text(json.dumps({'session': 'fixture-session', 'pane': 'pane-1',
+                                    'jobs_evidence': ['no owned jobs'],
+                                    'acceptance': {'decision': 'deferred', 'reason': 'review pending'}}))
+        return path
+
+    def set_poll_state(self, case: WorkerLifecycleCase, state: str) -> None:
+        closed_marker = case.root / 'native-closed'
+        closed_marker.unlink(missing_ok=True)
+        if state == 'gone':
+            case.herdr_fixture()
+            closed_marker.write_text('closed\n')
+        elif state == 'idle':
+            case.herdr_fixture(agent_status='idle')
+        elif state == 'busy':
+            case.herdr_fixture(agent_status='working')
+        elif state == 'waiting':
+            case.herdr_fixture(agent_status='blocked')
+        elif state == 'silent':
+            directory = case.root / 'silent-bin'
+            directory.mkdir(exist_ok=True)
+            stub = directory / 'herdr'
+            stub.write_text('#!/bin/sh\necho "not-json" >&2\nexit 1\n')
+            stub.chmod(stat.S_IRWXU)
+            case.native_env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'])
+        else:
+            raise AssertionError(f'Unknown poll state {state}')
+
+    def route_config(self, case: WorkerLifecycleCase) -> tuple[dict, dict[str, str]]:
+        return ({
+            'models': {'sol': {'description': 'Test model',
+                               'bindings': [{'runtime': 'claude', 'id': 'sonnet'}]}},
+            'transports': {'claude': ['herdr']},
+            'agents': {'builder': {'model': 'sol'}},
+        }, {'HERDR_ENV': '1'})
+
+    def unavailable_env(self, case: WorkerLifecycleCase) -> dict[str, str]:
+        return {'HERDR_ENV': ''}
+
+
+class _T3Harness:
+    """Fixture harness driving T3 through a stub `t3` CLI."""
+
+    name = 't3'
+
+    def write_t3_stub(self, case: WorkerLifecycleCase, *, status: str = 'completed',
+                      archived: bool = False, asks: int = 0, says: str | None = None,
+                      messages: list[dict] | None = None) -> None:
+        directory = case.root / 't3-bin'
+        directory.mkdir(exist_ok=True)
+        stub = directory / 't3'
+        payload = {
+            'thread': {'threadId': 'th-1', 'title': 'zloop/ws/ticket-1 builder',
+                       'status': status, 'providerInstanceId': 'claude', 'model': 'sonnet',
+                       'archived': archived, 'pendingRequestCount': asks},
+            'messages': messages if messages is not None else [
+                {'role': 'user', 'text': 'attempt: ticket-1/1'},
+                {'role': 'assistant', 'text': 'assignment done'},
+            ],
+        }
+        stub.write_text('#!' + sys.executable + '\n' + f'''
+import json, sys
+args = sys.argv[1:]
+if args[:2] == ['thread', 'show'] and '--json' in args:
+    if {says!r}:
+        sys.exit({says!r})
+    print(json.dumps({payload!r}))
+    sys.exit(0)
+if args[:2] == ['thread', 'send']:
+    print(json.dumps({{'threadId': args[2], 'status': 'starting'}}))
+    sys.exit(0)
+if args[:2] == ['thread', 'list'] and '--json' in args:
+    print(json.dumps([{{'threadId': 'th-1', 'status': {status!r}}}]))
+    sys.exit(0)
+sys.exit(3)
+''')
+        stub.chmod(stat.S_IRWXU)
+        env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'])
+        for marker in ('T3CODE_CLI_PATH', 'T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
+            env.pop(marker, None)
+        case.native_env = env
+
+    def setup_route(self, case: WorkerLifecycleCase) -> dict:
+        self.write_t3_stub(case)
+        execution = {
+            'host': 'claude',
+            'target_runtime': 'claude',
+            'executor': 't3',
+            'executor_context': 't3',
+            'executor_type': 't3',
+            'executor_config': {},
+            'native_dispatch': False,
+            'agent': 'builder',
+            'job': 'ticket',
+            'settings': {'model': 'sonnet', 'provider': 'claude'},
+        }
+        case.execution.write_text(json.dumps(execution))
+        return execution
+
+    def register_fields(self, case: WorkerLifecycleCase, *, owned: bool = True) -> dict:
+        return dict(worker='th-1', runtime='t3', session='th-1',
+                    owned=owned, t3={'thread': 'th-1'})
+
+    def write_native(self, case: WorkerLifecycleCase, attempt: str = 'ticket-1/1') -> Path:
+        path = case.root / (attempt.replace('/', '-') + '.json')
+        path.write_text(json.dumps({
+            'thread': {'threadId': 'th-1', 'status': 'completed',
+                       'providerInstanceId': 'claude', 'model': 'sonnet'},
+            'messages': [],
+        }))
+        return path
+
+    def complete_native(self, case: WorkerLifecycleCase, attempt: str = 'ticket-1/1') -> dict:
+        path = case.native_paths[attempt]
+        record = json.loads(path.read_text())
+        record['messages'] += [
+            {'role': 'user', 'text': case.packet(attempt).read_text()},
+            {'role': 'assistant', 'text': 'assignment done'},
+        ]
+        path.write_text(json.dumps(record))
+        return {'native': str(path)}
+
+    def valid_submit_argv(self, case: WorkerLifecycleCase, packet: Path) -> list[str]:
+        return ['t3', 'thread', 'send', 'th-1', packet.read_text()]
+
+    def bad_wait_submit_argv(self, case: WorkerLifecycleCase, packet: Path) -> list[str]:
+        return ['t3', 'thread', 'send', 'th-1', packet.read_text(), '--wait']
+
+    def retire_request(self, case: WorkerLifecycleCase) -> Path:
+        path = case.root / 't3-retire.json'
+        path.write_text(json.dumps({'evidence': ['t3 thread show th-1: completed'],
+                                    'acceptance': {'decision': 'deferred', 'reason': 'review pending'}}))
+        return path
+
+    def set_poll_state(self, case: WorkerLifecycleCase, state: str) -> None:
+        if state == 'gone':
+            self.write_t3_stub(case, status='completed', archived=True)
+        elif state == 'idle':
+            self.write_t3_stub(case, status='completed', archived=False)
+        elif state == 'busy':
+            self.write_t3_stub(case, status='running')
+        elif state == 'waiting':
+            self.write_t3_stub(case, status='waiting', asks=1)
+        elif state == 'silent':
+            self.write_t3_stub(case, says='No running T3 Code server.')
+        else:
+            raise AssertionError(f'Unknown poll state {state}')
+
+    def route_config(self, case: WorkerLifecycleCase) -> tuple[dict, dict[str, str]]:
+        home = case.root / 't3home' / 'userdata'
+        home.mkdir(parents=True, exist_ok=True)
+        (home / 'server-runtime.json').write_text('{}')
+        self.write_t3_stub(case)
+        return ({
+            'models': {'sol': {'description': 'Test model',
+                               'bindings': [{'runtime': 'claude', 'id': 'sonnet'}]}},
+            'transports': {'claude': ['t3']},
+            'agents': {'builder': {'model': 'sol'}},
+        }, {'PATH': case.native_env['PATH'], 'T3CODE_HOME': str(case.root / 't3home'), 'HERDR_ENV': ''})
+
+    def unavailable_env(self, case: WorkerLifecycleCase) -> dict[str, str]:
+        return {'T3CODE_HOME': str(case.root / 'missing-t3-home'), 'HERDR_ENV': ''}
+
+
+TRANSPORT_HARNESSES = {'herdr': _HerdrHarness(), 't3': _T3Harness()}
+
+
+class SharedTransportLifecycleConformance(WorkerLifecycleCase):
+    """Run every ADR 0023 lifecycle stage across every registered transport."""
+
+    def setUp(self):
+        super().setUp()
+        for marker in ('T3CODE_CLI_PATH', 'T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'HERDR_ENV'):
+            os.environ.pop(marker, None)
+
+    def _register_and_ready(self, harness, *, owned: bool = True):
+        harness.setup_route(self)
+        self.register(**harness.register_fields(self, owned=owned))
+        native = harness.write_native(self)
+        self.record('startup', native=str(native))
+        self.record('submitted', evidence=['transport: accepted'])
+        return self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]
+
+    def test_routing_and_preflight_follow_transport_capabilities(self):
+        # Rule: resolved routes use each transport's guide and emit launch controls iff controls_argv is True;
+        # unavailable environments fail preflight.
+        for name, harness in TRANSPORT_HARNESSES.items():
+            with self.subTest(transport=name):
+                self.setUp()
+                transport = worker_transport.get(name)
+                config, env = harness.route_config(self)
+                user = self.root / 'executors.json'
+                user.write_text(json.dumps(config))
+                machine = tempfile.TemporaryDirectory(prefix='zloop conformance ')
+                self.addCleanup(machine.cleanup)
+                with patch.dict(os.environ, support.isolated_env(machine.name, ZLOOP_PROFILE='', **env)):
+                    route = agent_models.resolve_execution(
+                        self.root, user, 'claude', 'builder', {}, job='ticket',
+                        worktree=self.root, reports=self.root / 'reports')
+                    self.assertEqual(route['executor_type'], transport.name)
+                    self.assertEqual(route['executor_guide'], str(support.ROOT / transport.guide_path))
+                    self.assertEqual('launch' in route, transport.capabilities.controls_argv)
+                with patch.dict(os.environ, support.isolated_env(machine.name, ZLOOP_PROFILE='',
+                                                                 **harness.unavailable_env(self))):
+                    with self.assertRaises(TransportUnavailable):
+                        transport.preflight(self.root, {'type': name}, {}, {'model': 'sonnet'}, writes='worktree')
+
+    def test_registration_stores_placement_and_enforces_packet_attempt_capability(self):
+        # Rule: submits_after_register=True prepends attempt: to a packet lacking it; False refuses missing attempt:.
+        for name, harness in TRANSPORT_HARNESSES.items():
+            with self.subTest(transport=name):
+                self.setUp()
+                transport = worker_transport.get(name)
+                harness.setup_route(self)
+                full_packet = self.packet('ticket-1/1').read_text()
+                bare_packet = self.root / 'bare-packet.txt'
+                bare_packet.write_text('\n'.join(
+                    line for line in full_packet.splitlines() if not line.startswith('attempt:')) + '\n')
+                fields = dict(harness.register_fields(self), packet=str(bare_packet))
+                if transport.capabilities.submits_after_register:
+                    self.register(**fields)
+                    saved = self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]
+                    self.assertIn(name, saved)
+                    self.assertIn('attempt: ticket-1/1', bare_packet.read_text())
+                else:
+                    error = self.register(code=2, **fields)
+                    self.assertIn('attempt: ticket-1/1', error)
+                    self.register(**harness.register_fields(self))
+                    saved = self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]
+                    self.assertIn(name, saved)
+
+    def test_submit_validates_packet_and_blocking_wait_flags_uniformly(self):
+        # Rule: submit refuses blocking wait flags and mismatched packet text, and accepts the registered packet.
+        for name, harness in TRANSPORT_HARNESSES.items():
+            with self.subTest(transport=name):
+                self.setUp()
+                harness.setup_route(self)
+                self.register(**harness.register_fields(self))
+                native = harness.write_native(self)
+                packet = self.packet()
+
+                # Blocking wait flag is refused before submission.
+                bad_wait = self.root / 'bad-wait.json'
+                bad_wait.write_text(json.dumps({
+                    'argv': harness.bad_wait_submit_argv(self, packet),
+                    'timeout': 10,
+                    'native': str(native),
+                }))
+                self.cli('submit', '--attempt', 'ticket-1/1', '--input', str(bad_wait), code=2)
+
+                # Mismatched packet text is refused before submission.
+                other_packet = self.root / 'other-packet.txt'
+                other_packet.write_text('not the registered packet\n')
+                bad_packet = self.root / 'bad-packet.json'
+                bad_packet.write_text(json.dumps({
+                    'argv': harness.valid_submit_argv(self, other_packet),
+                    'timeout': 10,
+                    'native': str(native),
+                }))
+                self.cli('submit', '--attempt', 'ticket-1/1', '--input', str(bad_packet), code=2)
+
+                # Registered packet succeeds and records submitted.
+                good = self.root / 'good-submit.json'
+                good.write_text(json.dumps({
+                    'argv': harness.valid_submit_argv(self, packet),
+                    'timeout': 10,
+                    'native': str(native),
+                }))
+                receipt = self.cli('submit', '--attempt', 'ticket-1/1', '--input', str(good))
+                self.assertEqual(receipt['reason'], 'settled')
+                self.assertTrue(self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]['verified'])
+
+    def test_poll_state_converges_on_the_five_state_vocabulary(self):
+        # Rule: every registered transport maps live worker status onto (gone | idle | busy | waiting | silent).
+        for name, harness in TRANSPORT_HARNESSES.items():
+            with self.subTest(transport=name):
+                self.setUp()
+                transport = worker_transport.get(name)
+                saved = self._register_and_ready(harness)
+                with closing(worker_lifecycle.connect(self.state)) as db:
+                    full_saved = worker_lifecycle.get(db, 'ticket-1/1')
+                for expected in POLL_STATES:
+                    with self.subTest(transport=name, state=expected):
+                        harness.set_poll_state(self, expected)
+                        with patch.dict(os.environ, self.native_env, clear=True):
+                            line, state, raw = transport.poll_state(full_saved)
+                        self.assertIn(state, POLL_STATES)
+                        self.assertEqual(state, expected, f'{name} returned {state!r} ({line})')
+                        self.assertIsInstance(line, str)
+                        self.assertIsInstance(raw, dict)
+                        exit_code = transport.wait_exit_code(state, raw)
+                        if expected in ('busy', 'silent'):
+                            self.assertIsNone(exit_code)
+                        elif expected == 'idle':
+                            self.assertEqual(exit_code, 0)
+                        else:
+                            self.assertEqual(exit_code, 1)
+                self.assertIn(name, saved)
+
+    def test_record_observation_and_collect_follow_owns_session_record_capability(self):
+        # Rule: transports with owns_session_record=True handle observe_record, packet_reply, and collect_check;
+        # transports with owns_session_record=False leave observation to the agent runtime.
+        for name, harness in TRANSPORT_HARNESSES.items():
+            with self.subTest(transport=name):
+                self.setUp()
+                transport = worker_transport.get(name)
+                self._register_and_ready(harness)
+                evidence = harness.complete_native(self)
+                report = self.root / 'ticket-1-1.md'
+                report.write_text('## Implemented\n\ndone\n')
+                with closing(worker_lifecycle.connect(self.state)) as db:
+                    full_saved = worker_lifecycle.get(db, 'ticket-1/1')
+                if transport.capabilities.owns_session_record:
+                    observed = native_settings.observe(evidence['native'], name, full_saved['native_session'],
+                                                       full_saved['worktree'])
+                    self.assertEqual(observed['observed']['runtime'], name)
+                    self.assertEqual(
+                        native_settings.packet_reply(evidence['native'], name, full_saved['native_session'],
+                                                     'ticket-1/1', packet=self.packet().read_text()),
+                        (True, True),
+                    )
+                    with patch.dict(os.environ, self.native_env, clear=True):
+                        extra = transport.collect_check(full_saved)
+                    self.assertTrue(extra)
+                else:
+                    with self.assertRaises(ValueError):
+                        transport.observe_record(Path(evidence['native']), full_saved['native_session'],
+                                                 full_saved['worktree'])
+                    with self.assertRaises(ValueError):
+                        transport.packet_reply(Path(evidence['native']), full_saved['native_session'], 'ticket-1/1')
+                    self.assertEqual(transport.collect_check(full_saved), [])
+                self.record('result', status='completed', head='head-1', report=str(report),
+                            evidence=['checks.log@head-1'], **evidence)
+                self.assertEqual(self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]['result']['status'],
+                                 'completed')
+
+    def test_retirement_unowned_release_require_ended_and_reap(self):
+        # Rule: unowned workers record release with resource_noun; hand-closed attempts are refused while present;
+        # owned workers retire through the transport; reap closes collected owned workers once gone.
+        for name, harness in TRANSPORT_HARNESSES.items():
+            with self.subTest(transport=name, mode='unowned'):
+                self.setUp()
+                transport = worker_transport.get(name)
+                self._register_and_ready(harness, owned=False)
+                report = self.root / 'ticket-1-1.md'
+                report.write_text('## Implemented\n\ndone\n')
+                self.record('result', status='completed', head='head-1', report=str(report),
+                            evidence=['checks.log@head-1'], **harness.complete_native(self))
+                self.acknowledge()
+                retired = self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(harness.retire_request(self)))
+                self.assertTrue(retired['closed'])
+                self.assertIn(f'its {transport.resource_noun} is left open', retired['evidence'][0])
+
+            with self.subTest(transport=name, mode='require-ended-and-retire'):
+                self.setUp()
+                self._register_and_ready(harness, owned=True)
+                report = self.root / 'ticket-1-1.md'
+                report.write_text('## Implemented\n\ndone\n')
+                self.record('result', status='completed', head='head-1', report=str(report),
+                            evidence=['checks.log@head-1'], **harness.complete_native(self))
+                self.acknowledge()
+                # Hand-recorded closed is refused while worker is still idle/listed.
+                self.record('closed', code=2, evidence=['manual close'],
+                            acceptance={'decision': 'deferred', 'reason': 'later'})
+                retired = self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(harness.retire_request(self)))
+                self.assertTrue(retired['closed'])
+
+            with self.subTest(transport=name, mode='reap'):
+                self.setUp()
+                self._register_and_ready(harness, owned=True)
+                report = self.root / 'ticket-1-1.md'
+                report.write_text('## Implemented\n\ndone\n')
+                self.record('result', status='completed', head='head-1', report=str(report),
+                            evidence=['checks.log@head-1'], **harness.complete_native(self))
+                self.acknowledge()
+                harness.set_poll_state(self, 'idle')
+                self.assertEqual(self.cli('reap')['closed'], [])
+                harness.set_poll_state(self, 'gone')
+                self.assertEqual([row['attempt'] for row in self.cli('reap')['closed']], ['ticket-1/1'])
+
+
+class _SyntheticRemoteTransport:
+    """In-memory transport modeling a future CLI-driven local+remote transport (e.g. Orca).
+
+    Used strictly inside tests to prove that adding a new WorkerTransport requires no edits
+    to executor_config, agent_models, native_settings, native_wait, or worker_lifecycle.
+    """
+
+    name = 'synth'
+    guide_path = 'hosts/t3.md'
+    resource_noun = 'session'
+    extra_setting_keys = ('provider',)
+    supports_native_wait = True
+    capabilities = TransportCapabilities(
+        controls_argv=False,
+        controls_worktree_path=False,
+        owns_session_record=True,
+        supports_stop=True,
+        supports_effort_readback=True,
+        supports_remote_env=True,
+        ambient_session=False,
+        submits_after_register=False,
+    )
+
+    def __init__(self):
+        self.state = 'idle'
+        self.status = 'completed'
+        self.stopped = []
+        self.validated_configs = 0
+        self.notify_checked = 0
+
+    def detect_session(self, env=None):
+        return bool((os.environ if env is None else env).get('SYNTH_SESSION'))
+
+    def session_start_hint(self, host, root):
+        return None
+
+    def matches_route(self, route):
+        return self.name in (route.get('executor_context'), route.get('executor_type'))
+
+    def matches_submit_argv(self, argv):
+        return isinstance(argv, list) and len(argv) >= 3 and argv[0] == 'synth' and argv[1] == 'send'
+
+    def validate_config(self, data, location):
+        self.validated_configs += 1
+        for name, definition in data.get('models', {}).items():
+            for binding in definition.get('bindings', []):
+                if binding.get('transport') == self.name and binding.get('id') == 'forbidden':
+                    raise ValueError(f'{location}: models.{name}: forbidden synth binding')
+
+    def expand_binding(self, binding, definition, models_policy, sources, *, target_provider=None):
+        provider = binding['provider']
+        if target_provider is not None and provider != target_provider:
+            return None
+        executor = {'type': self.name,
+                    **({'environment': binding['environment']} if binding.get('environment') else {})}
+        return ({'executor': executor, 'description': definition['description'], 'models': models_policy},
+                {'executor_context': self.name, 'target_runtime': provider,
+                 'synth_provider': provider, **sources})
+
+    def expand_entry(self, entry, runtime, definition, models_policy, sources, *, host, env, target_provider=None):
+        provider = entry.get('provider') or runtime
+        if target_provider is not None and provider != target_provider:
+            return None
+        executor = {'type': self.name,
+                    **({'environment': entry['environment']} if entry.get('environment') else {})}
+        return ({'executor': executor, 'description': definition['description'], 'models': models_policy},
+                {'executor_context': self.name, 'target_runtime': runtime,
+                 'synth_provider': provider, **sources})
+
+    def preflight(self, repo, executor, metadata, settings, *, writes, offline=False):
+        if offline:
+            raise ValueError('synth availability is unchecked in offline routing')
+        if executor.get('environment') == 'bad-env':
+            raise TransportUnavailable('synth preflight failed: bad-env unreachable')
+        updated = {**settings, 'provider': metadata['synth_provider']} if metadata.get('synth_provider') else settings
+        extra = {'environment': executor['environment']} if executor.get('environment') else {}
+        return {'settings': updated, 'extra': extra}
+
+    def verify_placement(self, data, execution=None):
+        sid = (data.get(self.name) or {}).get('session')
+        if not sid:
+            raise ValueError('synth worker requires synth.session')
+        return {'session': sid, 'environment': (execution or {}).get('environment')}
+
+    def prepare_submit(self, saved, request):
+        argv = request.get('argv')
+        if not self.matches_submit_argv(argv) or argv[2] != saved[self.name]['session']:
+            raise ValueError('synth submit must target the registered synth session')
+        return dict(request, argv=[sys.executable, '-c', 'print("sent")'])
+
+    def watch_env(self, saved, env=None):
+        base = os.environ if env is None else env
+        return dict(base, ZLOOP_SYNTH_ENV=saved[self.name].get('environment') or '')
+
+    def notify_hint(self, saved, notify, env=None):
+        self.notify_checked += 1
+
+    def poll_state(self, saved, budget=None):
+        sid = saved[self.name]['session']
+        return f'synth show {sid}: {self.status}', self.state, {'session': sid, 'status': self.status}
+
+    def wait_target(self, target, env=None):
+        return {self.name: {'session': target}}
+
+    def wait_exit_code(self, state, raw):
+        if state in ('busy', 'silent'):
+            return None
+        return int(state != 'idle' or raw.get('status') != 'completed')
+
+    def option_hint(self, execution):
+        return execution.get('synth_option')
+
+    def observe_record(self, path, session, worktree, *, option_hint=None):
+        doc = json.loads(path.read_bytes())
+        if doc.get('session') != session:
+            raise ValueError('synth record session mismatch')
+        return {'observed': {'runtime': self.name, 'model': doc['model'], 'provider': doc['provider'],
+                             **({'effort': doc['effort']} if doc.get('effort') else {})},
+                'cwd': None, 'source': str(path)}
+
+    def packet_reply(self, path, session, attempt, *, packet=''):
+        doc = json.loads(path.read_bytes())
+        msgs = doc.get('messages') or []
+        has_pkt = any(m.get('role') == 'user' and m.get('text', '').strip() == packet.strip() for m in msgs)
+        has_reply = any(m.get('role') == 'assistant' and m.get('text', '').strip() for m in msgs)
+        return has_pkt, has_pkt and has_reply
+
+    def collect_check(self, saved):
+        if self.state != 'idle':
+            raise ValueError('synth worker has not settled')
+        return [f'synth show {saved[self.name]["session"]}: settled']
+
+    def is_working(self, saved, timeout=0.5):
+        return self.state == 'busy'
+
+    def require_ended(self, saved, retire_cmd):
+        if self.state != 'gone':
+            raise ValueError(f'synth session still active; retire with {retire_cmd}')
+
+    def reap_check(self, saved, deadline, silent):
+        line, state, _ = self.poll_state(saved)
+        return line, state == 'gone', 'its synth session is gone'
+
+    def retire(self, saved, state_file, request, *, require_closable, recheck_closable, script_path):
+        require_closable()
+        recheck_closable()
+        sid = saved[self.name]['session']
+        self.stopped.append(sid)
+        self.state = 'gone'
+        ev = [f'synth stop {sid}: stopped']
+        return ev, ev
+
+
+class SyntheticTransportExtensibility(WorkerLifecycleCase):
+    """A new CLI-driven remote transport integrates end-to-end through the registry alone."""
+
+    def setUp(self):
+        super().setUp()
+        self.synth = _SyntheticRemoteTransport()
+        worker_transport.register(self.synth)
+        self.addCleanup(worker_transport.unregister, self.synth.name)
+
+    def test_new_transport_works_across_config_lifecycle_native_settings_and_wait(self):
+        # 1. Config validation hooks into executor_config without edits.
+        executor_config.validate_execution_config({}, 'test')
+        self.assertGreaterEqual(self.synth.validated_configs, 1)
+
+        # 2. Native wait helper polls any registered transport with supports_native_wait=True.
+        self.synth.state, self.synth.status = 'busy', 'running'
+        self.assertEqual(native_wait.transport_turn(self.synth, 's-1')[0], None)
+        self.synth.state, self.synth.status = 'idle', 'completed'
+        self.assertEqual(native_wait.transport_turn(self.synth, 's-1')[0], 0)
+
+        # 3. Full lifecycle (register -> startup -> submit -> collect -> retire & reap) runs in-process.
+        execution = {
+            'host': 'claude',
+            'target_runtime': 'claude',
+            'executor': 'synth',
+            'executor_context': 'synth',
+            'executor_type': 'synth',
+            'executor_config': {'environment': 'remote-1'},
+            'environment': 'remote-1',
+            'native_dispatch': False,
+            'agent': 'builder',
+            'job': 'ticket',
+            'settings': {'model': 'sonnet', 'effort': 'high', 'provider': 'claude'},
+        }
+        self.execution.write_text(json.dumps(execution))
+        packet = self.packet('ticket-1/1')
+        native_file = self.root / 'synth-record.json'
+        native_file.write_text(json.dumps({
+            'session': 's-1', 'model': 'sonnet', 'provider': 'claude', 'effort': 'high',
+            'messages': [{'role': 'user', 'text': packet.read_text()},
+                         {'role': 'assistant', 'text': 'finished'}],
+        }))
+        report = self.root / 'ticket-1-1.md'
+        report.write_text('## Implemented\n\ndone\n')
+
+        with closing(worker_lifecycle.connect(self.state)) as db, db:
+            worker_lifecycle.record(db, dict(kind='register', attempt='ticket-1/1', **self.registration(
+                worker='s-1', runtime='synth', session='s-1',
+                synth={'session': 's-1'}, packet=str(packet),
+            )))
+            status_row = worker_lifecycle.status(db, 'ticket-1/1')['attempts'][0]
+            self.assertEqual(status_row['synth'], {'session': 's-1', 'environment': 'remote-1'})
+
+            # Submit verifies startup via native_settings -> transport.observe_record and runs watch.
+            receipt, code = worker_lifecycle.submit(db, self.state, 'ticket-1/1', {
+                'argv': ['synth', 'send', 's-1'],
+                'timeout': 10,
+                'native': str(native_file),
+            })
+            self.assertEqual((code, receipt['reason']), (0, 'settled'))
+
+            # Reconcile wait receipt, collect result (runs collect_check + observe_record + packet_reply).
+            with db:
+                db.execute("UPDATE events SET acknowledged = 1 WHERE attempt = 'ticket-1/1'")
+            worker_lifecycle.record(db, {'kind': 'reconciled', 'attempt': 'ticket-1/1', 'evidence': ['settled']})
+            worker_lifecycle.record(db, {
+                'kind': 'result', 'attempt': 'ticket-1/1', 'status': 'completed',
+                'head': 'head-1', 'report': str(report), 'native': str(native_file),
+                'evidence': ['checks.log'],
+            })
+            with db:
+                db.execute("UPDATE events SET acknowledged = 1 WHERE attempt = 'ticket-1/1'")
+
+            # Hand-closed is refused while still idle.
+            with self.assertRaisesRegex(ValueError, 'synth session still active'):
+                worker_lifecycle.require_ended(db, 'ticket-1/1', {'decision': 'deferred', 'reason': 'later'})
+
+            # Retire stops the worker through the transport.
+            retired = worker_lifecycle.retire(db, self.state, 'ticket-1/1', {
+                'acceptance': {'decision': 'deferred', 'reason': 'review pending'},
+            })
+            self.assertTrue(retired['closed'])
+            self.assertEqual(self.synth.stopped, ['s-1'])
+
+
+if __name__ == '__main__':
+    unittest.main()

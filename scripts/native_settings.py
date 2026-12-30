@@ -2,27 +2,13 @@
 
 import hashlib
 import json
-import re
 from pathlib import Path
+
+import worker_transport
+from worker_transport import has_attempt
 
 HOST_SESSIONS = dict(claude='CLAUDE_CODE_SESSION_ID', codex='CODEX_SESSION_ID', pi='PI_SESSION_ID',
                      opencode='OPENCODE_SESSION_ID', antigravity='ANTIGRAVITY_CONVERSATION_ID')
-DEFAULT_T3_PROVIDERS = dict(codex='codex', claude='claudeAgent', pi='pi', opencode='opencode')
-T3_OPTIONS = dict(codex='reasoningEffort', claude='effort', claudeAgent='effort',
-                  pi='thinking', opencode='variant',
-                  antigravity='thought_level', cursor='reasoning_effort')
-
-
-def t3_option(provider=None, runtime=None):
-    """The T3 model-option id for a provider instance or runtime, or None when unknown."""
-    for key in (provider, runtime):
-        if not key:
-            continue
-        if key in T3_OPTIONS:
-            return T3_OPTIONS[key]
-        if key.startswith('antigravity_'):
-            return T3_OPTIONS['antigravity']
-    return None
 
 
 def codex_task_name(attempt):
@@ -30,41 +16,17 @@ def codex_task_name(attempt):
     return 'attempt_' + hashlib.sha256(attempt.encode('utf-8')).hexdigest()[:24]
 
 
-def has_attempt(text, attempt):
-    """Whether packet text contains the exact attempt header, alone or after its assignment."""
-    return bool(re.search(r'(?m)^(?:assignment:[^\r\n]*?[ \t]+)?attempt:[ \t]+'
-                          + re.escape(attempt) + r'[ \t]*$', text))
-
-
-def _packet_reply_t3(messages, attempt, packet):
-    """Packet proof and reply from a T3 thread's messages: the packet is the last user text equal to the registered
-    productive packet, ignoring outer whitespace, and naming the attempt; the reply is a non-empty assistant text
-    after it."""
-    sent = False
-    reply = False
-    for message in messages:
-        role, body = message.get('role'), message.get('text') or ''
-        if role == 'user' and body.strip() == packet.strip() and has_attempt(body, attempt):
-            sent, reply = True, False
-        elif role == 'assistant' and sent and body.strip():
-            reply = True
-    return sent, reply
-
-
 def packet_reply(path, runtime, session, attempt, *, parents=None, packet=''):
     """Return packet proof and its reply, or parent proof and a reply for a Codex native child.
 
-    Only user text establishes a packet; a T3 thread's packet is the registered `packet` text, compared
-    ignoring outer whitespace as T3 trims it from its messages. Codex children
-    have encrypted tasks and use parents from registration.
+    Only user text establishes a packet; transport-owned session records delegate to their registered
+    WorkerTransport. Codex children have encrypted tasks and use parents from registration.
     Pi unwraps its native Task prefix and follows its active branch.
     """
     path = Path(path)
-    if runtime == 't3':
-        # A T3 worker's record is the thread state `t3 thread show --json` wrote: nested thread beside messages
-        # whose text rides a 'text' field.
-        document = json.loads(path.read_bytes())
-        return _packet_reply_t3(document.get('messages') or [], attempt, packet)
+    transport = worker_transport.get(runtime)
+    if transport is not None and transport.capabilities.owns_session_record:
+        return transport.packet_reply(path, session, attempt, packet=packet)
     if runtime == 'opencode':
         rows = json.loads(path.read_bytes())['messages']
     else:
@@ -118,36 +80,16 @@ def packet_reply(path, runtime, session, attempt, *, parents=None, packet=''):
     return packet, False
 
 
-def observe(path, runtime, session, worktree, *, t3_option=None):
+def observe(path, runtime, session, worktree, *, option_hint=None):
     """Return observed controls, cwd and source path; unknown controls stay absent. A `worktree` holds the
     record's directory to it; None (a native child's record names its orchestrator's directory, which moves) checks
     none."""
     path = Path(path)
     if not path.is_absolute():
         raise ValueError('Native evidence path must be absolute')
-    if runtime == 't3':
-        # A T3 worker's session record is the thread state `t3 thread show --json` wrote at startup: the identity,
-        # status and settings come from the thread itself.
-        record = json.loads(path.read_bytes())
-        thread = record.get('thread') if isinstance(record.get('thread'), dict) else record
-        if thread.get('threadId') != session:
-            raise ValueError('Native record does not belong to the registered T3 thread')
-        observed = {'runtime': 't3', 'model': thread.get('model'), 'status': thread.get('status'),
-                    'provider': thread.get('providerInstanceId')}
-        configuration = record.get('configuration')
-        if isinstance(configuration, dict):
-            selection = configuration.get('modelSelection') or {}
-            if (configuration.get('threadId') != session
-                    or selection.get('instanceId') != observed['provider']
-                    or selection.get('model') != observed['model']):
-                raise ValueError('T3 configuration does not belong to the registered thread and model')
-            known_options = set(T3_OPTIONS.values()) | ({t3_option} if t3_option else set())
-            for option in selection.get('options') or []:
-                if option.get('id') in known_options:
-                    observed['effort'] = option.get('value')
-        observed = {key: value for key, value in observed.items()
-                    if isinstance(value, str) and value.strip()}
-        return {'observed': observed, 'cwd': None, 'source': str(path)}
+    transport = worker_transport.get(runtime)
+    if transport is not None and transport.capabilities.owns_session_record:
+        return transport.observe_record(path, session, worktree, option_hint=option_hint)
     if runtime == 'opencode':
         exported = json.loads(path.read_bytes())
         if not isinstance(exported, dict) or not isinstance(exported.get('info'), dict):
