@@ -99,10 +99,10 @@ def lifecycle():
 def pointed(root):
     """The board script, pointed at this checkout; inside a stop it shares the stop's branch listing."""
     board = script('next_tickets')
+    if STOP is not None and 'board' not in STOP:
+        STOP['board'] = (board, board.ROOT, board.ISSUES, board.BRANCH_NAMES)
     board.ROOT, board.ISSUES = root, root / '.scratch'
     board.BRANCH_NAMES = STOP['branches'] if STOP is not None else None
-    if STOP is not None:
-        STOP['board'] = board
     return board
 
 
@@ -117,8 +117,11 @@ def one_stop():
         yield
     finally:
         if 'board' in current:
-            current['board'].BRANCH_NAMES = (previous['branches'] if previous is not None and 'board' in previous
-                                             else None)
+            board, root, issues, branches = current['board']
+            if previous is None:
+                board.BRANCH_NAMES = None
+            else:
+                board.ROOT, board.ISSUES, board.BRANCH_NAMES = root, issues, branches
         STOP = previous
 
 
@@ -521,7 +524,7 @@ def unfinished_runs(root, session, named, *, nested=False):
             authority_error = isinstance(error, control_api.state_files.InvalidAuthority)
             if owned or owns_run(session, view, path):
                 # A diverged projection cannot establish a local delivery, even after a recorded end.
-                local = script('state_files').local_probe(saved or view, path)
+                local = (owned or not saved) and script('state_files').local_probe(saved or view, path)
                 # Without a valid control record the card alone can say only that its user paused it, not that it was delivered.
                 ended = ((saved.get('terminal') in life.PAUSED if authority_error else saved.get('terminal'))
                          if saved else view.get('terminal') in life.PAUSED)

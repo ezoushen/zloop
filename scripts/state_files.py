@@ -55,19 +55,22 @@ def state_fields(text, *, validate_authority=True):
         key, colon, value = line.partition(':')
         if colon and re.fullmatch(r'[a-z-]+', key):
             value = value.strip()
-            if validate_authority and key in authority:
+            if key in authority:
                 authority[key].append(value)
             fields.setdefault(key, '' if value.startswith('<') else value)
-    for key, values in authority.items():
-        if not values:
-            continue
-        if len(values) > 1:
-            raise InvalidAuthority(f'Duplicate {key} in card State')
-        value = values[0]
-        if key == 'confirmed-by':
-            validate_confirmation_source(value)
-        elif key == 'delivery' and value not in ('pr-only', 'local'):
-            raise InvalidAuthority('Invalid delivery: expected pr-only or local')
+    if validate_authority:
+        for key, values in authority.items():
+            if not values:
+                continue
+            if len(values) > 1:
+                raise InvalidAuthority(f'Duplicate {key} in card State')
+            value = values[0]
+            if key == 'confirmed-by':
+                validate_confirmation_source(value)
+            elif key == 'delivery' and value not in ('pr-only', 'local'):
+                raise InvalidAuthority('Invalid delivery: expected pr-only or local')
+    elif 'local' in authority['delivery']:
+        fields['delivery'] = 'local'
     return fields
 
 
