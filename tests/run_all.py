@@ -293,7 +293,9 @@ def main(argv=()):
                 with log:
                     if process.wait() or not output.is_file():
                         print(f'test collection failed: {test.name}', file=sys.stderr)
-                        print(tail(log), end='', file=sys.stderr)
+                        diagnostic = tail(log)
+                        if diagnostic:
+                            print(diagnostic, end='' if diagnostic.endswith('\n') else '\n', file=sys.stderr)
                         collection_failed = True
                         continue
                 ids = json.loads(output.read_text())

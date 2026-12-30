@@ -529,8 +529,8 @@ if __name__ == '__main__':
     def test_a_failed_collector_prints_its_output_tail_and_a_successful_one_stays_quiet(self):
         crash = ("import os, sys\nif __name__ != '__main__':\n    print('early line')\n"
                  "    for number in range(30):\n        print('line', number)\n"
-                 "    print('stderr diagnostic', file=sys.stderr)\n    print('stdout diagnostic')\n    os._exit(3)\n"
-                 "import unittest\nunittest.main()\n")
+                 "    print('stderr diagnostic', file=sys.stderr)\n    sys.stdout.write('stdout diagnostic')\n"
+                 "    os._exit(3)\nimport unittest\nunittest.main()\n")
         fine = ("import unittest\nprint('import chatter')\nclass Passing(unittest.TestCase):\n"
                 "    def test_ok(self): pass\nif __name__ == '__main__':\n    unittest.main()\n")
         result = self.suite({'test_crash.py': crash, 'test_fine.py': fine})
@@ -540,6 +540,10 @@ if __name__ == '__main__':
         self.assertIn('stderr diagnostic\n', result.stderr)
         self.assertNotIn('early line', result.stderr)
         self.assertNotIn('import chatter', result.stdout + result.stderr)
+        quiet = self.suite({'test_fine.py': fine})
+        self.assertEqual(quiet.returncode, 0, quiet.stdout + quiet.stderr)
+        self.assertIn('1 regression scripts passed', quiet.stdout)
+        self.assertNotIn('import chatter', quiet.stdout + quiet.stderr)
 
     def test_discovery_isolates_import_time_process_state(self):
         for change, condition in [('socket.setdefaulttimeout(1)', 'socket.getdefaulttimeout() is None'),
