@@ -65,7 +65,7 @@ class TakeOver(unittest.TestCase):
             return subprocess.run(command, capture_output=True, text=True, timeout=20, env=env)
 
         if host:
-            host.readback(host.item('autopilot --take-over'))
+            host.readback(host.item(' '.join(['autopilot --take-over', *flags])))
         result = run()
         self.assertEqual(result.returncode, code, result.stderr)
         if error is not None:
@@ -81,7 +81,7 @@ class TakeOver(unittest.TestCase):
                          .replace('history: waiting-on-user 2026-10-24',
                                   f'history: waiting-on-user 2026-10-24; merged {today}'))
 
-    def typed_take_over(self, text, *, written_after=False, **item):
+    def typed_take_over(self, text, *flags, written_after=False, **item):
         """Take over a copy of CARD from Pi session host-2 in T3, whose current turn a message `text` started (with
         `item`'s fields); with `written_after` the card last changed after that turn was requested. Returns the result, the
         card's text without its take-over item, and that item."""
@@ -96,7 +96,7 @@ class TakeOver(unittest.TestCase):
         if written_after:
             later = time.time() + 60
             os.utime(path, (later, later))
-        result = subprocess.run(host.command(COMMAND, 'take-over', str(path)), env=env,
+        result = subprocess.run(host.command(COMMAND, 'take-over', str(path), *flags), env=env,
                                 capture_output=True, text=True, timeout=20)
         lines = path.read_text().split('\n')
         items = [line for line in lines if line.startswith('take-over-item:')]
@@ -180,6 +180,20 @@ class TakeOver(unittest.TestCase):
         text = self.take_over('--effort', 'xhigh', '--dispatch-effort', 'low')
         self.assertIn('dispatch-effort: low\n', text)
         self.assertIn('review-effort: xhigh\n', text)
+
+    def test_the_level_flags_are_the_ones_the_user_typed(self):
+        # Rule: a take-over proven by the user's typed command sets the levels that command gave, no others.
+        for typed, flags, accepted in (('--effort high', ('--effort', 'high'), True),
+                                       ('--effort high', ('--dispatch-effort', 'high', '--review-effort', 'high'), True),
+                                       ('--effort high', ('--effort', 'low'), False),
+                                       ('--effort high', (), False),
+                                       ('', ('--review-effort', 'low'), False)):
+            result, text, items = self.typed_take_over(f'autopilot --take-over {typed}'.strip(), *flags)
+            self.assertEqual(result.returncode, 0 if accepted else 2, f'{typed} {flags} {result.stderr}')
+            if accepted:
+                self.assertIn('\ndispatch-effort: high\n', text)
+            else:
+                self.assertEqual((text, items), (CARD, []), f'{typed} {flags}')
 
     def test_a_card_level_line_that_is_not_a_level_is_refused(self):
         # Rule: both card level lines must hold one of the five levels, blank or misspelled alike.

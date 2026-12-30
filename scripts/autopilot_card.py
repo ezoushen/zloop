@@ -42,7 +42,8 @@ recorded: a run that ends keeps the phase it stopped in.
 
 `dispatch-effort:` and `review-effort:` keep the levels the card confirmed unless a level flag is given: `--effort`
 sets both, and a split flag overrides it for its own step. A card without either line, or with a level outside
-`low|medium|high|xhigh|max`, is refused.
+`low|medium|high|xhigh|max`, is refused. Where the typed command is the proof, the level flags passed must give the
+levels that command's flags give.
 """
 import argparse
 import datetime
@@ -53,6 +54,7 @@ import re
 import shlex
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -67,7 +69,7 @@ import run_control  # noqa: E402
 import run_criteria  # noqa: E402
 from worker_lifecycle import SESSION_VARIABLES, card_sessions, host_sessions, state_fields  # noqa: E402
 
-LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
+LEVELS = run_control.LEVELS
 # The lines of the run card format's State, every one written before the user confirms the card.
 STATE_LINES = ('confirmed', 'session', 'auto-merge', 'mode', 'board', 'dispatch-effort', 'review-effort', 'phase', 'terminal',
                'history', 'evidence', 'timer', 'resume')
@@ -393,17 +395,21 @@ def intent_probe(args):
     print(json.dumps({'proof': proof, 'ask': ask}, indent=2))
 
 
-def take_over_command(native, runtime, sessions, changed):
-    """The take-over the user typed in this session after the card last changed: its latest autopilot command."""
+def take_over_command(levels, native, runtime, sessions, changed):
+    """The take-over the user typed in this session after the card last changed: its latest autopilot command, whose
+    level flags give `levels`."""
     proof = run_control.user_source(native, runtime, sessions, 'resume', math.nextafter(changed, math.inf))
     if '--take-over' not in proof['flags']:
         raise ValueError('the latest typed autopilot command does not take a run over')
+    if run_control.effort_levels(proof['flags']) != levels:
+        raise ValueError("the level flags passed here are not the typed command's")
     return proof
 
 
-def typed_take_over(text):
-    """Whether `text` is an autopilot command the user typed to take a run over."""
-    return '--take-over' in (run_control.take_over_flags(text.strip()) or ())
+def typed_take_over(levels, text):
+    """Whether `text` is an autopilot command the user typed to take a run over, whose level flags give `levels`."""
+    flags = run_control.take_over_flags(text.strip()) or ()
+    return '--take-over' in flags and run_control.effort_levels(flags) == levels
 
 
 def advance(card, value):
@@ -575,9 +581,11 @@ def main():
                                                               run=args.card.parent.name, target=target, message=message)
                     item = external_authorization.source(proof)
                 elif human_intent.t3_credential():
-                    item = human_intent.human_turn(bound_thread, typed_take_over, args.card.stat().st_mtime)['item']
+                    item = human_intent.human_turn(bound_thread, partial(typed_take_over, levels),
+                                                   args.card.stat().st_mtime)['item']
                 else:
-                    proof = native_proof(args, 'take-over', values, thread, provider_sessions, take_over_command)
+                    proof = native_proof(args, 'take-over', values, thread, provider_sessions,
+                                         partial(take_over_command, levels))
                     item = 'native:' + proof['key']
                 proposed = run_control.fields(proposed, {'take-over-item': item})
             state_files.write_atomic(args.card, proposed)
