@@ -92,7 +92,7 @@ For all evidence:
 
 **Media:** attach screenshots and clips with
 `gh pr create|edit --body-file <file> --attach <path>`. `gh` rewrites only Markdown
-references such as `![alt](path)`, not HTML `<img>`; make paths relative to the body
+references such as `![alt](<path>)`, not HTML `<img>`; make paths relative to the body
 file, leave a blank line after `</summary>`, and put a clip alone in its paragraph for
 a player. Only if `gh` exits 0, sync the live body into `.scratch/<slug>/pr.md`
 (`gh pr view <n> --json body --jq .body`), so refreshes reuse hosted URLs, and check
