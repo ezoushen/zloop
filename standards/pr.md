@@ -63,42 +63,42 @@ description.
 
 ## Evidence
 
-Show the proof a skeptical reviewer would ask for first, matched to what the change
-claims (combine forms when a PR makes several claims):
+Show the proof a skeptical reviewer would ask for first, for each claim the PR makes:
 
-- **Rendered UI, layout or motion:** side-by-side base vs head screenshots (or a
-  short clip or detail crop for motion or subtle tradeoffs), naming device, viewport
-  and state.
-- **Performance, size, latency, memory or accuracy:** one table showing base, head
-  and change together, keeping absolute values.
-- **Backend, data, schema, concurrency or protocol integrity:** concrete invariant
-  proof — dry-run, idempotency or rollback check, query plan or contract diff, or a
-  repro that failed on base and passes at head.
-- **Behavioral fix or refactor:** the red-before / green-after scenario, or what
-  stayed invariant (API, ABI, snapshot or byte identity).
+- **Rendered UI, layout or motion:** side-by-side base and head screenshots (a short
+  clip or detail crop for motion or subtle tradeoffs), naming device, viewport and state.
+- **Performance, size, latency, memory or accuracy:** one table of base, head and
+  change, keeping absolute values.
+- **Backend, data, schema, concurrency or protocol integrity:** invariant proof, such
+  as a dry-run, idempotency or rollback check, query plan, contract diff, or a repro
+  that failed on base and passes at head.
+- **Behavioral fix or refactor:** the red-before / green-after scenario, or what stayed
+  invariant (API, ABI, snapshot or byte identity).
 
-Apply four rules to every kind of evidence:
+For all evidence:
 
-1. **Compare against the PR's base** (`main` or target branch at merge base, never an
-   intermediate commit, ticket step or sibling PR; add an intermediate column only
-   when needed, never in place of base).
+1. **Compare against the PR's base** (the target branch at the merge base). Add an
+   intermediate commit, ticket or sibling PR column only if needed, never instead.
 2. **Pin to one head and state the method:** short head SHA, environment, inputs,
-   units, run count, aggregation and noise (never present a delta inside noise as a
-   result). Reuse prior evidence only when its inputs are unchanged at the final
-   head; otherwise re-measure, re-capture or label it `at <sha>`.
-3. **Name tradeoffs, surprises and gaps openly.** Explain deltas moving against the
-   goal and visual tradeoffs; cover every affected platform or surface, or say why
-   one is omitted. When expected proof was not captured (no baseline, unavailable
-   device), open the PR and state what is missing and why; never invent a baseline.
+   units, run count, aggregation and noise (a delta inside noise is no result). Reuse
+   prior evidence only if its inputs are unchanged at the final head; otherwise
+   re-measure, re-capture or label it `at <sha>`.
+3. **Name tradeoffs, surprises and gaps.** Explain deltas against the goal and visual
+   tradeoffs; cover every affected platform or surface, or say why one is omitted.
+   If expected proof is missing (no baseline, unavailable device), still open the PR
+   and state what and why; never invent a baseline.
 4. **Keep the first screen scannable:** lead with the deciding proof and fold
    secondary screens, themes or cases into `<details>`.
 
-**Media:** attach screenshots and clips with `gh pr create|edit --body-file <file>
---attach <path>` (referenced by relative path from the body file so `gh` rewrites
-each link), then sync the rewritten body back into `.scratch/<slug>/pr.md`
-(`gh pr view <n> --json body --jq .body`) so later refreshes reuse the hosted URLs
-and `--published` matches. Redact secrets and personal data; never commit PR-only
-media to the branch or push an orphan asset branch unless the repo asks for one.
+**Media:** attach screenshots and clips with
+`gh pr create|edit --body-file <file> --attach <path>`. `gh` rewrites only Markdown
+references such as `![alt](path)`, not HTML `<img>`; make paths relative to the body
+file, leave a blank line after `</summary>`, and put a clip alone in its paragraph for
+a player. Only if `gh` exits 0, sync the live body into `.scratch/<slug>/pr.md`
+(`gh pr view <n> --json body --jq .body`), so refreshes reuse hosted URLs, and check
+it is the new text with no local media path before trusting `--published`. If `gh`
+fails, keep the draft and inspect the live body. Redact secrets and personal data;
+never commit PR-only media or push an orphan asset branch unless the repo asks.
 
 ## Leave out
 
@@ -136,10 +136,9 @@ details in reports and inline only the essentials.
 3. Re-measure, re-capture or relabel stale evidence for the current head
    ([Evidence](#evidence) rule 2). Re-validate every diagram.
 4. Check the title (Title).
-5. Lint, then publish with `gh pr edit <n> --body-file .scratch/<slug>/pr.md`
-   (adding `--attach` for new or changed media, then syncing the live body back to
-   `.scratch/<slug>/pr.md`), then verify the live body equals the file
-   (`--published` in [Self-check before every publish](#self-check-before-every-publish)).
+5. Lint, publish with `gh pr edit <n> --body-file .scratch/<slug>/pr.md` (new or
+   changed media: [Evidence](#evidence), **Media**), then verify the live body equals
+   the file (`--published` in [Self-check](#self-check-before-every-publish)).
 6. After each push or edit, [watch the required checks](#watch-the-required-checks).
 
 ## Self-check before every publish

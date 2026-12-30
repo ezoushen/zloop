@@ -62,9 +62,8 @@ Honor the delivery restriction on any governing run card.
 4. **Push and open.** Record the [approval path](../../runtime/board/approval-path.md). When publication is authorized, run
    `git push -u origin feat/<slug>` directly. Verify the remote branch matches the
    reviewed local tip, then run
-   `gh pr create --base main --head feat/<slug> --title "<type>: <goal in one line>" --body-file .scratch/<slug>/pr.md`,
-   adding `--attach` for screenshots or clips and syncing the rewritten body back to
-   `.scratch/<slug>/pr.md` per [PR evidence](../../standards/pr.md#evidence).
+   `gh pr create --base main --head feat/<slug> --title "<type>: <goal in one line>" --body-file .scratch/<slug>/pr.md`;
+   for screenshots or clips, follow [PR evidence](../../standards/pr.md#evidence).
    The type follows the repo's commit format (`feat`, `fix`, `refactor`, …), chosen
    from the accepted goal. When that format uses `!`, add it for a breaking change
    established by the accepted compatibility obligations and final diff. Report the URL.
@@ -82,9 +81,8 @@ Honor the delivery restriction on any governing run card.
 
 [PR writing standard](../../standards/pr.md) owns the description: structure, title, evidence, what
 to leave out, diagrams, length, refreshing an existing PR, and the self-check.
-It also applies to every later edit of the PR, whether or not this skill was
-invoked. Supply it the accepted brief or issue, the final change range, current
-verification evidence, material decisions and known limitations. Evidence comes
-from recorded artifacts, not recollection. Reports in gitignored `.scratch/` are
-local evidence, not reviewer links; attach only sanitized proof media the PR body
-needs, and publish other artifacts only with authorization.
+It applies to every later PR edit, even without this skill. Supply it the accepted
+brief or issue, final change range, current verification evidence, material decisions
+and known limitations. Evidence comes from recorded artifacts, not recollection.
+Gitignored `.scratch/` reports are not reviewer links; attach only sanitized proof
+media the body needs, and publish other artifacts only with authorization.
