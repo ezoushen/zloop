@@ -8,6 +8,8 @@
     "sessions": {"type": "array", "items": {"type": "string"}},
     "pane": {"type": ["string", "null"]},
     "autofix": {"type": "boolean"},
+    "e2e_planned": {"type": "boolean", "description": "under autofix, whether dispatch planned E2E and so requires a completed readiness attempt"},
+    "no_e2e_reason": {"type": "string", "pattern": "\\S"},
     "heartbeat": {"type": "string", "description": "UTC time of the last bind or renewal, ISO 8601"},
     "revision": {"type": "integer", "minimum": 1, "description": "counts every publication of this file"},
     "transfer": {
