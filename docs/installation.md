@@ -152,6 +152,34 @@ Planning/review can run without delegation where the shared procedure allows it;
 dispatch requires the installed `subagent` tool (pi-subagents). See the
 [Pi session part](../hosts/pi/session.md).
 
+## Antigravity
+
+Antigravity (`agy`) can orchestrate review and autopilot with [T3 workers](../hosts/antigravity/workers.md).
+Link the repository root in the active profile. For the standalone CLI, run:
+
+```sh
+ln -s /absolute/path/to/zloop ~/.gemini/config/plugins/zloop
+agy plugin list
+```
+
+For T3's Antigravity provider, use the profile's own `config/plugins/zloop` link.
+The list should show zloop with 19 skills and 1 hook group. Start a new conversation to load both
+SessionStart and Stop. `agy plugin validate` exits 1 for the four Claude agent files in `agents/` and
+warns about Claude's `hooks/hooks.json`. Antigravity skips those files and loads the skills and root hooks.
+
+Register the project in T3 and [configure](configuration.md) T3 transports or direct T3 bindings for the
+jobs the run needs. Check the review route from the project root without starting a worker:
+
+```sh
+"<plugin_root>/.venv/bin/python" "<plugin_root>/scripts/agent_models.py" --repo "$PWD" --host antigravity --job diff-review
+```
+
+The selected route must have `executor_type: t3`. Resolve a candidate selection if requested. A missing
+route stops review before it creates a report. In T3, invoke `$review <branch>` or `$autopilot <goal>`.
+There a full card's confirmation and take-over need the authorization service
+([Relayed](../runtime/workers/control.md#verify-human-intent)): T3 does not tell this host who sent a message.
+Without that service, run full autopilot from the standalone CLI.
+
 ## Runtime references
 
 [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins),

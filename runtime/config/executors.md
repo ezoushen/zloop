@@ -13,8 +13,8 @@ rather than replacing unrelated model, transport, or agent entries. The
 [configuration schema](../../schemas/executors.schema.json) ships with the plugin; an
 optional `$schema` path supports editor checks without altering runtime validation.
 
-With no configuration (or when an agent/job entry is `null`), zloop delegates through
-the host's native child mechanism and preserves native model and reasoning settings.
+On hosts with native delegation, an absent configuration or a `null` agent or job entry preserves
+native model and reasoning settings. Antigravity requires a configured T3 route.
 
 To configure shared models across agents and jobs, define them under `models` with
 `roles`, `bindings`, and optional `thinking`, and define transport preference order
@@ -73,10 +73,11 @@ Supported transport mechanisms are `"subagent"`, `"herdr"`, and `"t3"`:
   [caller-specific routes](catalog.md#caller-specific-routes)). OpenCode refuses
   `subagent` transport (use `herdr` or `t3`, since OpenCode workers run inside an OS
   sandbox).
-- **Herdr (`herdr`):** built-in transport active whenever `HERDR_ENV=1`. Every host
+- **Herdr (`herdr`):** built-in transport active when `HERDR_ENV=1` outside Antigravity. Each worker
   runtime falls back to `herdr` inside a Herdr session even if not listed, though
   listing `subagent` first prefers native children when same-host.
 - **T3 Code (`t3`):** starts each worker in a T3 thread of its own (`executor_type: "t3"`).
+  Antigravity orchestrators require this transport for every worker.
   Direct T3 model bindings set `"transport": "t3"` and `"provider"` on the binding itself;
   host-runtime transports can also list `{"type": "t3", "provider": "...", "environment"?: "..."}`.
   Check runtime reachability offline with `t3_preflight.py --project <repo> [--diagnose]`.

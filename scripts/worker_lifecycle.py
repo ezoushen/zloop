@@ -53,7 +53,7 @@ TERMINAL_STATES = ENDED + PAUSED
 # Native write-scope controls: a launch requests them (its `verify`) and startup observes them.
 SCOPE = ('permission_mode', 'sandbox', 'approval', 'filesystem', 'tools', 'permissions')
 TOP_LEVEL = ('claude', 'codex', 'opencode', 'pi')  # Runtimes whose own process the resolver gives launch controls.
-# What Claude Code, Codex, Pi and OpenCode export to the orchestrator's shell as its host session ID.
+# The host session IDs exported to the orchestrator's shell.
 SESSION_VARIABLES = run_control.SESSION_VARIABLES
 
 
@@ -1237,6 +1237,10 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         skill = str(route.get('executor_config', {}).get('skill', ''))
         in_herdr = ('herdr' in (route.get('executor_context'), route.get('executor_type'))
                     or skill.rpartition(':')[2] == 'herdr' or 'herdr' in data)
+        if route.get('host') == 'antigravity':
+            require(route.get('executor_type') == 't3' and not in_herdr and data.get('runtime') == 't3',
+                    'Antigravity requires a T3 worker registered with runtime t3')
+            require(os.environ.get('ANTIGRAVITY_CONVERSATION_ID'), 'Register from the Antigravity conversation')
         session = data.get('native_session')
         if (data.get('runtime') in ('claude', 'codex', 'pi') and text(session) and Path(session).is_absolute()
                 and (os.path.isfile(session) or not (data['runtime'] == 'codex' and session.startswith('/root/')

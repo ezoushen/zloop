@@ -18,6 +18,7 @@ from jsonschema import Draft202012Validator
 import agent_models
 import run_control
 import state_files
+import t3_preflight
 import worker_lifecycle
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,7 +47,7 @@ def parser():
     p.add_argument('--comments', choices=('draft', 'confirm', 'post'), default='draft',
                    help='keep local drafts, preview before posting, or authorize direct posting')
     p.add_argument('--base', help='explicit comparison ref')
-    p.add_argument('--host', choices=('claude', 'codex', 'pi', 'opencode'), help='host named by SessionStart')
+    p.add_argument('--host', choices=agent_models.HOSTS, help='host named by SessionStart')
     p.add_argument('--workstream', help='explicit workstream slug; otherwise start a standalone review')
     p.add_argument('--gate-log', type=Path,
                    help='a workstream review: the run_check.py --gate log of the full gate at the integrated head')
@@ -208,6 +209,8 @@ def start(args):
     if not args.host:
         raise ValueError('starting a review requires --host from the SessionStart hint')
     sessions = worker_lifecycle.host_sessions()
+    if args.host == 'antigravity' and not os.environ.get('ANTIGRAVITY_CONVERSATION_ID'):
+        raise ValueError('start the review from Antigravity with ANTIGRAVITY_CONVERSATION_ID')
     pane = os.environ.get('HERDR_PANE_ID')
     if not sessions and not pane:
         raise ValueError('no host session ID or Herdr pane; the review stop hold cannot bind this session')
@@ -224,6 +227,13 @@ def start(args):
     report = directory / ('spec-review.md' if args.workstream else 'review.md')
     state, binding_path = directory / 'workers.sqlite', directory / 'review.json'
     route = agent_models.ask_route(main, args.host, directory, 30, cwd=repo)
+    if args.host == 'antigravity':
+        problem = route.get('reason')
+        if route['status'] == 'selection_required':  # The router checks T3 only once a candidate is chosen.
+            verdict = t3_preflight.verify(main)
+            problem = None if verdict['ok'] else f"T3 preflight failed at {verdict['reason']}: {verdict['detail']}"
+        if problem:
+            raise ValueError(f'Antigravity needs a T3 reviewer: {problem}')
     lifecycle = [sys.executable, str(ROOT / 'scripts/worker_lifecycle.py')]
     commands = {'route': shlex.join(agent_models.route_argv(main, args.host, directory))}
     for action, verb in (('register', 'record'), ('submit', 'submit'), ('collect', 'collect')):

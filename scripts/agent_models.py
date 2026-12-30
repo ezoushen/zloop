@@ -27,10 +27,11 @@ from decisions import systemone_request
 
 
 ROOT = Path(__file__).resolve().parents[1]
-HOSTS = ('claude', 'codex', 'pi', 'opencode')
+WORKER_RUNTIMES = ('claude', 'codex', 'pi', 'opencode')
+HOSTS = tuple(native_settings.HOST_SESSIONS)
 OPENCODE_NATIVE_REFUSAL = ('native OpenCode dispatch is not supported; use the Herdr route '
                            'in hosts/opencode/workers.md (top-level workers)')
-# Herdr is zloop's built-in worker provider: in a Herdr session every host runtime is reachable through it, and a host
+# Herdr is zloop's built-in worker provider: in a Herdr session each supported worker runtime is reachable, and a host
 # whose own delegation would come from a third-party extension (Pi) prefers it. Its procedure is hosts/herdr.md. T3 Code
 # is the other built-in provider, selected explicitly in `transports` or a direct T3 model binding; its procedure is
 # hosts/t3.md.
@@ -405,7 +406,7 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
                 entries.append(({'type': 'herdr'}, 'built-in'))
         for entry, entry_source in entries:
             kind = entry['type']
-            if target_provider is not None and kind != 't3':
+            if (host == 'antigravity' or target_provider is not None) and kind != 't3':
                 continue
             if kind == 'subagent':
                 if runtime == 'opencode':
@@ -607,7 +608,7 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
     if profile is not None and job_pool is not None:
         overrides = metadata['profile_overrides'] = profile_entry(profiles[profile][0], agent, job, job_pool)
     definitions = {}
-    if target_runtime is not None and target_runtime not in HOSTS:
+    if target_runtime is not None and target_runtime not in WORKER_RUNTIMES:
         raise ValueError(f'Unknown target runtime {target_runtime!r}')
     if (target_runtime is not None or target_provider is not None) and instance is None:
         raise ValueError('An explicit target runtime or provider requires a configured model or pool')
@@ -835,6 +836,8 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
     elif any(value is not None for value in (candidate, selection, eligible_candidates)):
         raise ValueError('candidate selection requires a configured candidate pool')
     if instance is None:
+        if host == 'antigravity':
+            raise NoRoute('Antigravity requires a configured T3 worker route')
         if host == 'opencode':
             raise NoRoute(OPENCODE_NATIVE_REFUSAL)
         if not include_critical and pressure.get(host) == 'critical':
@@ -898,7 +901,7 @@ def resolve_execution(repo, user_executors, host, agent, task, config_profile=No
         metadata.update(target_runtime='claude', executor_context='herdr', executor_source='built-in')
     # A native child takes no flags; a worker started as its own runtime process gets them explicitly.
     launch = (launch_controls(runtime, agent, settings, repo.resolve(), worktree, reports)
-              if not native and kind != 't3' and runtime in HOSTS else None)
+              if not native and kind != 't3' and runtime in WORKER_RUNTIMES else None)
     if 'backend' in metadata and not (launch or {}).get('missing'):
         full = check_backend(metadata['backend'])
         if full:
@@ -1079,7 +1082,7 @@ def main():
     parser.add_argument('--adaptive-thinking', help='agent-chosen thinking label; requires bounded thinking')
     parser.add_argument('--profile', action='store_true', help='also render a native profile; no writes')
     parser.add_argument('--config-profile', help='select a named configuration profile')
-    parser.add_argument('--target-runtime', choices=HOSTS,
+    parser.add_argument('--target-runtime', choices=WORKER_RUNTIMES,
                         help='worker host runtime for binding selection')
     parser.add_argument('--target-provider', help='T3 provider instance id for binding selection')
     parser.add_argument('--offline', action='store_true', help='resolve without network checks')

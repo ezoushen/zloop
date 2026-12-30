@@ -77,7 +77,6 @@ PUBLISH_PROBE = Path(__file__).resolve().parent / 'publish_probe.py'
 MODES = ('full', 'direct', 'assume')
 BY_RULE = ('direct', 'assume')  # Default when no explicit source is supplied.
 DIRECT_TICKETS = 2  # A direct run finishes at most this many tickets; more is the full path.
-RUNTIMES = ('claude', 'codex', 'pi', 'opencode')  # The hosts whose own conversation record `--native` reads.
 NO_HOST_SESSION = f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)})'
 NO_RECORD = ('this session holds no T3 credential, so its own conversation record is the proof: pass it as --native with '
              'its --runtime')
@@ -358,6 +357,8 @@ def native_proof(args, action, values, thread, sessions, find):
             raise ValueError('neither this session nor its T3 conversation is one the card binds; confirm a fresh '
                              'run card here')
         return find(native, runtime, sessions, args.card.stat().st_mtime)
+    except human_intent.WaitingOnUser:
+        raise
     except UNREADABLE as error:
         detail = str(error) if type(error) is ValueError else "the session's record is unreadable"
         raise human_intent.WaitingOnUser(f'human intent for {action}: {detail}. To pass, {NATIVE_ASKS[action]}') from None
@@ -382,7 +383,8 @@ def intent_probe(args):
             proof, ask = 'native', NATIVE_ASKS['confirmation']
             next(run_control.user_messages(*native_record(args, sessions), sessions), None)
     except UNREADABLE as error:
-        reason = str(error) if type(error) is ValueError else "this session's record or T3's answer is unreadable"
+        reason = (str(error) if type(error) in (ValueError, human_intent.WaitingOnUser)
+                  else "this session's record or T3's answer is unreadable")
         print(json.dumps({'proof': None, 'reason': reason}, indent=2))
         sys.exit(1)
     print(json.dumps({'proof': proof, 'ask': ask}, indent=2))
@@ -428,7 +430,7 @@ def main():
                         'opened: a JSON file of its messageId, replyTo and text')
     parser.add_argument('--native', type=Path,
                         help="this session's own conversation record, the proof where it holds no T3 credential")
-    parser.add_argument('--runtime', choices=RUNTIMES, help='the host that wrote --native')
+    parser.add_argument('--runtime', choices=run_control.NATIVE_RUNTIMES, help='the host that wrote --native')
     parser.add_argument('--auto-merge', action='store_true', help='merge authorization requires managed control')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')

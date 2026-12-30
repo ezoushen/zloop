@@ -73,6 +73,60 @@ class ReviewHold(GateRepo):
         self.assertEqual(len(gaps), 1)
         self.assertIn(self.command, gaps[0])
 
+    def test_antigravity_continues_only_the_owning_root_conversation_on_a_normal_stop(self):
+        [events] = json.loads((ROOT / 'hooks.json').read_text()).values()
+        [hook] = events['Stop']
+
+        def stop(**extra):
+            payload = dict(hookEventName='Stop', conversationId='host-1', rootConversationId='host-1',
+                           cwd=str(self.repo), terminationReason='NO_TOOL_CALL')
+            result = subprocess.run(shlex.split(hook['command']), cwd=ROOT, env=self.env(None),
+                                    input=json.dumps(dict(payload, **extra)), capture_output=True, text=True, check=True)
+            return json.loads(result.stdout)
+
+        self.assertEqual(stop(conversationId='other', rootConversationId='other'), {})
+        self.assertEqual(stop(rootConversationId='parent'), {})
+        self.assertEqual(stop(terminationReason='USER_CANCELED'), {})
+        held = stop()
+        self.assertEqual(held['decision'], 'continue')
+        self.assertIn(self.command, held['reason'])
+        self.review(review_by='review/1', review_status='clean', documentation_status='passed')
+        self.collected()
+        self.assertEqual(stop(continuationActive=True), {})
+        support.run_card(self.repo / '.scratch/run/autopilot.md', 'run', phase='refine', session='host-1')
+        self.assertEqual(stop()['decision'], 'continue')
+
+    def antigravity_stop(self, execution, **env):
+        payload = dict(hookEventName='Stop', conversationId='host-1', rootConversationId='host-1', cwd=str(self.repo),
+                       terminationReason='NO_TOOL_CALL', executionNum=execution, continuationActive=bool(execution))
+        result = support.run_cli(HOOK, 'antigravity', input=json.dumps(payload), env=self.env(None, **env))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_antigravity_tells_the_user_once_that_the_gate_gave_up(self):
+        # Its Stop output has only `decision` and `reason`, and shows the reason only when the session continues.
+        self.review(review_by='review/1', review_status='clean', documentation_status='passed')
+        self.collected()
+        self.launch('herdr agent start builder-1 --kind codex --pane w1:p5', session='host-1')
+        stops = [self.antigravity_stop(execution) for execution in range(5)]
+        self.assertEqual([stop.get('decision') for stop in stops], ['continue'] * 4 + [None])
+        self.assertNotIn('gave up', stops[2]['reason'])
+        self.assertTrue(stops[3]['reason'].startswith('Tell the user this, then stop:\n'), stops[3])
+        self.assertIn('gave up holding the stop after 3 holds of the same gaps', stops[3]['reason'])
+
+    def test_antigravity_reports_an_unwritable_count_once_a_turn_and_never_loops_on_it(self):
+        self.review(review_by='review/1', review_status='clean', documentation_status='passed')
+        self.collected()
+        state = Path(os.environ['XDG_STATE_HOME'])
+        shutil.rmtree(state / 'zloop', ignore_errors=True)
+        (state / 'elsewhere').mkdir(parents=True)
+        (state / 'zloop').symlink_to(state / 'elsewhere')
+        self.addCleanup((state / 'zloop').unlink)
+        first, second = self.antigravity_stop(0), self.antigravity_stop(1)
+        self.assertEqual(first.get('decision'), 'continue')
+        self.assertIn('could not persist the stop count', first['reason'])
+        self.assertEqual(second, {})
+
     def test_a_completed_collected_reviewer_at_the_report_head_releases_even_with_findings(self):
         self.review(review_by='review/1', review_status='findings', documentation_status='findings')
         self.collected()
@@ -1798,8 +1852,8 @@ class DeliveryHold(GateRepo):
         # binding refuses, saying the stop hold cannot bind, and records nothing.
         refused = self.bind(pane=None, code=1)
         self.assertEqual(refused.stderr, 'no Herdr pane (HERDR_PANE_ID) or host session ID (CLAUDE_CODE_SESSION_ID, '
-                                         'CODEX_SESSION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID) here: the stop hold '
-                                         'cannot bind this session\n')
+                                         'CODEX_SESSION_ID, PI_SESSION_ID, OPENCODE_SESSION_ID, '
+                                         'ANTIGRAVITY_CONVERSATION_ID) here: the stop hold cannot bind this session\n')
         self.assertFalse((self.repo / '.scratch/fix/reports/orchestrator.json').exists())
 
     def test_no_other_session_is_held(self):

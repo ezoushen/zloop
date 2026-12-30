@@ -154,8 +154,8 @@ user pause. `autopilot_card.py phase` records validated phase changes through th
 control record.
 
 Host decisions use `end <card> --terminal <state> --source <evidence-reference>`
-with the same expected revision, request ID and reason. A user pause still requires
-the native command; delivery passes the existing gates. A card with
+with the same expected revision, request ID and reason. A user pause
+needs the `pause` command; delivery passes the existing gates. A card with
 `delivery: pr-only` refuses the `delivered-local` transition.
 
 Submit through `merge <card> --expect <revision> --merge-pr <number>

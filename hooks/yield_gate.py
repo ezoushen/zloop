@@ -42,7 +42,7 @@ A check that could not run on what this session answers for (its workers, review
 when the checkout's records name it) does not expire either. Any other failed check holds one stop, as do reminders when
 nothing else stands: Herdr not answering, or a failure no record ties to the session. Both come with retry advice.
 If the count cannot be stored, pending gaps keep blocking until storage is writable again. `claude` and `codex` speak their shared Stop
-hook protocol; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
+hook protocol; `antigravity` reads that host's input and answers `continue` to hold; `check <cwd> [session]` prints the gaps and the hold's message as JSON, and `stop <cwd> [session]`, which
 other hosts call at each stop, also counts the stop and says whether to hold it. Set
 ZLOOP_YIELD_HOOK=off to disable the check.
 """
@@ -1052,7 +1052,10 @@ def stop_gaps(cwd, session, closing=True):
 
 
 def main():
+    antigravity = sys.argv[1:] == ['antigravity']
     if os.environ.get('ZLOOP_YIELD_HOOK') == 'off':
+        if antigravity:
+            print('{}')
         return 0
     if sys.argv[1:2] in (['check'], ['stop']) and len(sys.argv) in (3, 4):
         stop, cwd, session = sys.argv[1] == 'stop', Path(sys.argv[2]), (sys.argv[3:] or [None])[0]
@@ -1066,16 +1069,30 @@ def main():
                     report['reason'] += '\n' + notice
         print(json.dumps(report))
         return 0
-    if sys.argv[1:] not in (['claude'], ['codex']):
-        sys.exit('usage: yield_gate.py claude|codex < stop-hook-input, or yield_gate.py check|stop <cwd> [session]')
+    if sys.argv[1:] not in (['claude'], ['codex'], ['antigravity']):
+        sys.exit('usage: yield_gate.py claude|codex|antigravity < stop-hook-input, or yield_gate.py check|stop <cwd> [session]')
     payload = json.load(sys.stdin)
-    cwd, session = Path(payload.get('cwd') or os.getcwd()), payload.get('session_id')
+    if antigravity:
+        session = payload.get('conversationId')
+        if (not session or not payload.get('cwd') or payload.get('rootConversationId', session) != session
+                or payload.get('terminationReason') != 'NO_TOOL_CALL'):
+            print('{}')
+            return 0
+    else:
+        session = payload.get('session_id')
+    cwd = Path(payload.get('cwd') or os.getcwd())
     with one_stop():
         workers, own, held_roots = stop_gaps(cwd, session)
         hold, notice = count_hold(cwd, session, workers + own, held_roots)
     if hold:
         message = reason(workers, own, session)
-        print(json.dumps({'decision': 'block', 'reason': message + ('\n' + notice if notice else '')}))
+        print(json.dumps({'decision': 'continue' if antigravity else 'block',
+                          'reason': message + ('\n' + notice if notice else '')}))
+    elif antigravity:
+        # Its output shows text only by continuing. A notice without a gap repeats at every stop, so it is told only at
+        # a turn's first one.
+        tell = notice and (workers + own or not payload.get('executionNum'))
+        print(json.dumps({'decision': 'continue', 'reason': 'Tell the user this, then stop:\n' + notice} if tell else {}))
     elif notice:
         print(json.dumps({'systemMessage': notice}))
     return 0

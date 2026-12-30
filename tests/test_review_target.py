@@ -199,6 +199,46 @@ class ReviewTarget(unittest.TestCase):
             self.assertIn(f'worker_lifecycle.py {verb} --state', result['next_commands'][action])
             self.assertIn(str(state), result['next_commands'][action])
 
+    def test_antigravity_binds_standalone_and_integrated_reviews_to_its_conversation_and_t3(self):
+        self.assertIn('ANTIGRAVITY_CONVERSATION_ID', self.launch(host='antigravity', code=2))
+        env = dict(host='antigravity', identified=False, ANTIGRAVITY_CONVERSATION_ID='agy-session')
+        self.assertIn('T3', self.launch(code=2, **env))
+        self.assertFalse((self.repo / '.scratch/reviews').exists())
+        config = self.repo / '.zloop/executors.json'
+        config.parent.mkdir()
+        config.write_text(json.dumps({
+            'models': {'judge': {'description': 'Reviewer', 'bindings': [{'runtime': 'claude', 'id': 'opus'}]}},
+            'transports': {'claude': ['herdr', 't3']}, 'jobs': {'diff-review': {'model': 'judge'}}}))
+        server = self.repo / '.t3/userdata/server-runtime.json'
+        server.parent.mkdir(parents=True)
+        server.write_text('{}')
+        cli = self.repo / 't3'
+        cli.write_text("#!/bin/sh\necho '[]'\n")
+        cli.chmod(0o700)
+        env.update(PATH=f"{self.repo}{os.pathsep}{os.environ['PATH']}", T3CODE_HOME=str(server.parent.parent),
+                   HERDR_ENV='1')
+        # Two T3 reviewers leave a choice, but with no T3 server neither can run: stop before any file is written.
+        single = config.read_text()
+        choice = json.loads(single)
+        choice['models']['other'] = {'description': 'Second', 'bindings': [{'runtime': 'claude', 'id': 'sonnet'}]}
+        choice['jobs']['diff-review'] = {'candidates': ['judge', 'other']}
+        config.write_text(json.dumps(choice))
+        self.assertEqual(self.launch(**env)['route']['status'], 'selection_required')
+        shutil.rmtree(self.repo / '.scratch/reviews')
+        server.unlink()
+        self.assertIn('Antigravity needs a T3 reviewer', self.launch(code=2, **env))
+        self.assertFalse((self.repo / '.scratch/reviews').exists())
+        server.write_text('{}')
+        config.write_text(single)
+        for workstream in ((), ('--workstream', 'fx')):
+            result = self.launch('--autofix', *workstream, **env)
+            binding = json.loads(Path(result['binding']).read_text())
+            self.assertEqual((binding['host'], binding['sessions']), ('antigravity', ['agy-session']))
+            route = binding['route']['result']
+            self.assertEqual((route['executor_type'], route['t3_provider'], route['job']),
+                             ('t3', 'claudeAgent', 'diff-review'))
+            self.assertIn('--host antigravity', result['next_commands']['route'])
+
     def test_a_workstream_report_cannot_be_overwritten_for_another_target(self):
         result = self.launch('--workstream', 'fx')
         report = self.repo / '.scratch/fx/reports/spec-review.md'

@@ -5,7 +5,9 @@ The expected triggers and owners come from the ticket's acceptance list (rules t
 outside their owner), not from the bootstrap's own text.
 """
 import json
+import os
 import re
+import subprocess
 import sys
 import unittest
 
@@ -17,7 +19,7 @@ sys.path.insert(0, str(CHECKER))
 import check_docs  # noqa: E402
 from architecture import Architecture  # noqa: E402
 
-HOSTS = ('claude', 'codex', 'pi', 'opencode')
+HOSTS = ('claude', 'codex', 'pi', 'opencode', 'antigravity')
 # trigger wording in the bootstrap table -> the owner document its row must name
 TRIGGERS = {
     r'creat\w+ a PR': 'standards/pr.md',
@@ -64,7 +66,7 @@ class Bootstrap(unittest.TestCase):
 
     def test_the_hint_names_the_host_and_an_explicit_host_selects_its_session_part_when_the_hint_is_absent(self):
         text = ' '.join((ROOT / 'bootstrap.md').read_text().split())
-        self.assertIn('supplies `zloop host: claude|codex|pi|opencode`', text)
+        self.assertIn('supplies `zloop host: claude|codex|pi|opencode|antigravity`', text)
         fallback = text[text.index('If the hint is absent'):].split('. Do not guess', 1)[0]
         self.assertEqual(re.findall(r'`host=(\w+)`', fallback), list(HOSTS))
         self.assertIn('selects `hosts/<host>/session.md`', fallback)
@@ -111,6 +113,27 @@ class Hosts(unittest.TestCase):
         for host in HOSTS:
             text = (ROOT / 'hosts' / host / 'session.md').read_text()
             self.assertIn('workers.md', text, host)
+
+
+class AntigravityPackage(unittest.TestCase):
+    def test_its_session_start_hook_run_as_antigravity_runs_it_supplies_the_host_line(self):
+        # Rule: Antigravity reads only hooks.json at the plugin root, lists SessionStart handlers without a wrapper,
+        # runs each from the plugin folder and drops output holding any key it does not know.
+        [events] = json.loads((ROOT / 'hooks.json').read_text()).values()
+        [handler] = events['SessionStart']
+        ran = subprocess.run(['sh', '-c', handler['command']], cwd=ROOT, capture_output=True, text=True,
+                             input=json.dumps({'hookEventName': 'SessionStart', 'cwd': str(ROOT)}), timeout=30,
+                             env=dict(os.environ, HERDR_ENV='1'))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        output = json.loads(ran.stdout)
+        self.assertEqual(list(output), ['injectSteps'])
+        [step] = output['injectSteps']
+        self.assertEqual((list(step), list(step['systemMessage'])), (['systemMessage'], ['systemMessage']))
+        text = step['systemMessage']['systemMessage']
+        self.assertTrue(text.startswith('zloop host: antigravity. '), text)
+        for path in ('bootstrap.md', 'hosts/antigravity/session.md'):
+            self.assertIn(f'{ROOT}/{path}', text)
+        self.assertNotIn('herdr.md', text)  # Antigravity routes workers through T3 even inside Herdr.
 
 
 if __name__ == '__main__':

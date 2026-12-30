@@ -286,7 +286,7 @@ class BoardCLI(unittest.TestCase):
 
     def orchestrate(self, *flags, **env):
         """Bind a session through the board in this process, as `--orchestrate` does from the host's shell."""
-        hosts = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID")
+        hosts = support.worker_lifecycle.SESSION_VARIABLES
         with patch.dict(os.environ, {**dict.fromkeys(hosts, ""), **env}):
             support.load_script("next_tickets.py", "next_tickets_bind").main(
                 ["--repo", str(self.root), "fx", "--orchestrate", *flags])
@@ -704,9 +704,15 @@ class BoardCLI(unittest.TestCase):
         binding = json.loads((self.root / ".scratch/fx/reports/orchestrator.json").read_text())
         assert binding["sessions"] == ["opencode-1"], binding
 
+    def test_an_antigravity_conversation_owns_the_orchestrator_lease(self):
+        self.write_ticket("fx/01")
+        self.orchestrate(ANTIGRAVITY_CONVERSATION_ID="agy-1")
+        binding = json.loads((self.root / ".scratch/fx/reports/orchestrator.json").read_text())
+        self.assertEqual(binding["sessions"], ["agy-1"])
+
     def bind(self, slug, session, *flags, pane=None, secondary=None, code=0):
         """`--orchestrate` through the normal command line, as one host session's shell runs it."""
-        hosts = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "PI_SESSION_ID", "OPENCODE_SESSION_ID", "HERDR_PANE_ID")
+        hosts = (*support.worker_lifecycle.SESSION_VARIABLES, "HERDR_PANE_ID")
         env = {key: value for key, value in os.environ.items() if key not in hosts}
         env.update({"CLAUDE_CODE_SESSION_ID": session, **({"HERDR_PANE_ID": pane} if pane else {})})
         if secondary:

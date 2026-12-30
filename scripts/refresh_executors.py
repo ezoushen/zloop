@@ -539,7 +539,7 @@ def main():
             command.add_argument('--scope', choices=('user', 'project'), help='the layer to write')
         if verb == 'apply':
             command.add_argument('--proposal', required=True, type=Path, help='the config JSON to write')
-            command.add_argument('--host', required=True, action='append', choices=HOSTS,
+            command.add_argument('--host', required=True, action='append', choices=tuple(native_settings.HOST_SESSIONS),
                                  help='a host to resolve from; repeat for each host the user runs zloop in')
             command.add_argument('--write', action='store_true', help='replace the target file')
             command.add_argument('--base-sha256', help="the target's sha256 the diff was shown against, or absent")

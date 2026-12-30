@@ -16,14 +16,15 @@ owns invocation: it starts the worker in the assigned worktree with the resolved
 launch controls, leaves a native record the worker lifecycle reads, ends in the
 lifecycle's wait and closes when retired; the lifecycle checks each step. Three
 transports exist: native `subagent` (host child agent), built-in `herdr` (available
-in every `HERDR_ENV=1` session), and built-in `t3` (T3 Code threads, preflighted
+in supported `HERDR_ENV=1` sessions), and built-in `t3` (T3 Code threads, preflighted
 before launch). Definitions are configuration data: resolution never loads
 user-supplied code or custom schemas.
 
 ## Host selection
 
-Claude and Codex startup hooks, Pi's bootstrap extension and OpenCode's plugin name the
+Claude, Codex and Antigravity startup hooks, Pi's bootstrap extension and OpenCode's plugin name the
 current host. Without that hint, select the host explicitly under the runtime bootstrap.
+Antigravity orchestrates through configured T3 routes only.
 
 Model definitions under `models` declare `bindings`, optional bounded `thinking`, and
 optional `roles` (agent or job names that automatically form default pools). Top-level

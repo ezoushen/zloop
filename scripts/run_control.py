@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import front_matter  # noqa: E402
 import external_authorization  # noqa: E402
 import human_intent  # noqa: E402
+import native_settings  # noqa: E402
 import pr_safety  # noqa: E402
 import pre_grant  # noqa: E402
 import state_files  # noqa: E402
@@ -32,7 +33,8 @@ HANDOFF_NAME = 'handoff.json'
 HANDOFF_PATH = re.compile(r'autopilot\.md|alignment\.md|ledger\.md|issues/[^/]+\.md|reports/(?:[^/]+/)*[^/]+')
 HANDOFF_TRANSIENT = re.compile(r'[^/]*\.lock|[^/]*-shm|\.[^/]*\.tmp')  # Lock, SQLite shared-memory, write_atomic staging.
 CONTROL_NAME = state_files.CONTROL_NAME
-SESSION_VARIABLES = ('CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'PI_SESSION_ID', 'OPENCODE_SESSION_ID')
+NATIVE_RUNTIMES = tuple(native_settings.HOST_SESSIONS)
+SESSION_VARIABLES = tuple(native_settings.HOST_SESSIONS.values())
 
 
 def location(card):
@@ -386,8 +388,11 @@ TAGGED_COMMAND = re.compile(r'<command-message>zloop:autopilot</command-message>
                             r'</command-name>\s*<command-args>(?P<args>[^<>]*)</command-args>')
 # Pi stores a typed skill command as the skill's own text in a block, then what the user typed after its name.
 EXPANDED_COMMAND = re.compile(r'<skill name="autopilot" location="[^"\n]*">\n.*?\n</skill>\n\n(?P<args>.*)', re.S)
+AGY_REQUEST = re.compile(r'<USER_REQUEST>\n(.*?)\n</USER_REQUEST>'
+                         r'(?:\n<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>)?'
+                         r'(?:\n<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>)?', re.S)
 # What Claude's record sets on a user row the host wrote itself, beside an `origin` of any kind but a human's, and how
-# T3 opens a message it delivered for an agent or a tool: neither is the user typing.
+# T3 marks a message it delivered for an agent or a tool: neither is the user typing.
 CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
 T3_DELIVERED = '[T3 Code: '
 AUTOPILOT = re.compile(PREFIX + r'?autopilot(?:\s.*)?', re.S)
@@ -413,8 +418,8 @@ def user_messages(path, runtime, sessions):
     """The rows a host's own conversation record files under the user, newest first: each with its session, row id,
     the reference that locates it, stripped text and time. The record is one of a session among `sessions`; a
     sub-agent's rows and another session's are left out, and so is a row the host flags as not typed by the user,
-    such as a hook's feedback, a task notification or a compaction summary: only Claude's record flags them. A row
-    of another role is skipped unread. Neither is the message an agent launched this session's T3 thread with: T3 does
+    such as a hook's feedback, a task notification or a compaction summary. A row of another role is skipped
+    unread. Neither is the message an agent launched this session's T3 thread with: T3 does
     not mark it, but gives such a thread an ID that starts with `mcp:`."""
     launched = os.environ.get('T3CODE_THREAD_ID', '').startswith('mcp:')
     oldest = None
@@ -426,9 +431,72 @@ def user_messages(path, runtime, sessions):
         yield oldest
 
 
+def antigravity_client():
+    """Whether this is an Antigravity session that T3 or another client hosts. The standalone CLI keeps its
+    conversations in a directory of its own."""
+    home = os.environ.get('ANTIGRAVITY_APP_DATA_DIR')
+    hosted = os.environ.get('T3CODE_CLI_PATH') or os.environ.get('T3CODE_THREAD_ID')
+    return bool(home and Path(home).name != 'antigravity-cli'
+                or hosted and (home or os.environ.get('ANTIGRAVITY_CONVERSATION_ID')))
+
+
+def reported_pause(reference, values):
+    """The pause a client-hosted Antigravity session of this run passes on: its record cannot prove who sent it, and
+    stopping needs no proof. Resuming still does. Whichever session can act on the card's grant can report one."""
+    if not antigravity_client():
+        raise ValueError('User transition needs --native and --runtime')
+    if not binds_here(values):
+        session = os.environ.get('ANTIGRAVITY_CONVERSATION_ID') or 'ANTIGRAVITY_CONVERSATION_ID is missing'
+        raise ValueError(f'the card binds neither this conversation ({session}) nor its T3 thread: pause the run from '
+                         'a session it binds')
+    if not reference:
+        raise ValueError("this session's record cannot prove the user's pause: pass their words as --source, without "
+                         '--native and --runtime')
+    words = ' '.join(reference.split())  # The card keeps it on one line.
+    return {'kind': 'reported', 'words': words, 'reference': f'unproven, reported by the session: {words}'}
+
+
+def antigravity_messages(path, sessions):
+    """Antigravity identifies the conversation by the full transcript's path, not in its JSONL rows. Only the
+    standalone CLI's record is proof: another client, such as T3, sends its own and other agents' messages as the
+    user's and marks only some of them."""
+    session = os.environ.get('ANTIGRAVITY_CONVERSATION_ID')
+    home = os.environ.get('ANTIGRAVITY_APP_DATA_DIR')
+    if antigravity_client():
+        raise human_intent.WaitingOnUser(
+            "T3 or another client hosts this Antigravity session, and its record does not say who sent a message, so "
+            "none here proves the user's decision: use --authorize, or for a pause pass their "
+            "words as --source in place of --native and --runtime")
+    if (not home or not session or session not in sessions
+            or os.environ.get('ANTIGRAVITY_ROOT_CONVERSATION_ID', session) != session
+            or path != Path(home).resolve() / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'):
+        raise ValueError('Control source is not the bound Antigravity conversation')
+    for line in reversed(path.read_text().split('\n')):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get('type') != 'USER_INPUT' or row.get('source') != 'USER_EXPLICIT':
+            continue
+        # An unreadable newer request could supersede an older grant. Do not look past it.
+        if row.get('status') != 'DONE' or row.get('truncated_fields'):
+            return
+        content = row.get('content', '')
+        request = AGY_REQUEST.fullmatch(content)
+        if not request or content.count('</USER_REQUEST>') != 1:
+            return
+        stamp = datetime.datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
+        if stamp.tzinfo is None:
+            return
+        yield dict(session=session, id=row['step_index'], reference=f"{path}#{row['step_index']}",
+                   text=request[1].strip(), at=stamp.timestamp())
+
+
 def recorded_messages(path, runtime, sessions):
     """`user_messages` by the record alone."""
     path = Path(path).resolve()
+    if runtime == 'antigravity':
+        yield from antigravity_messages(path, sessions)
+        return
     raw = path.read_text()
     document = json.loads(raw) if runtime in ('opencode', 't3') else None
     # A record line ends at a newline only: a message may hold other characters that `splitlines` breaks at.
@@ -527,10 +595,11 @@ def pause_source(path, runtime, sessions, after):
 
 def typed_words(path, runtime, sessions, words, after):
     """The user's newest message that is exactly `words`, whitespace folded, typed after `after`, in the conversation
-    record of a session among `sessions`. A message T3 marks as delivered for an agent or a tool is not the user's."""
+    record of a session among `sessions`. A message T3 marks as delivered for an agent or a tool is not the user's,
+    wherever the mark stands: a host may record its own text before it."""
     stale = False
     for row in user_messages(path, runtime, sessions):
-        if row['text'].startswith(T3_DELIVERED) or ' '.join(row['text'].split()) != words:
+        if T3_DELIVERED in row['text'] or ' '.join(row['text'].split()) != words:
             continue
         if row['at'] > after:
             key = digest(json.dumps([row['session'], row['id'], words, row['at']]))
@@ -570,6 +639,8 @@ def typed_take_over(card, state, source, ended, grant_merge):
     asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
     try:
         proof = user_source(source['native'], source['runtime'], sessions(state['card_text']), 'resume', after)
+    except human_intent.WaitingOnUser:
+        raise
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as error:
         detail = str(error) if type(error) is ValueError else 'the native record is unreadable'
         raise human_intent.WaitingOnUser(f'{detail}. The user types `{asks}` in a session this run binds; pass that '
@@ -695,6 +766,12 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                 grant = target if authorize else pr_safety.verify_target(target)[0]
                 source['merge_target'] = grant
                 state['merge_grant'] = dict(grant, authorization=request_id)
+        elif terminal == 'paused-by-user' and source.get('kind') == 'reported':
+            if source != reported_pause(source.get('words'), values):
+                raise ValueError('Transition requires the bound user command')
+            if old == 'merged':
+                raise ValueError('an unproven pause cannot replace the recorded merge. The run has ended; a '
+                                 'grant on the card could still reopen it, so do not resume it until the user asks')
         elif terminal == 'paused-by-user':
             if source.get('kind') != 'user' or source.get('command') != 'pause':
                 raise ValueError('Transition requires the bound user command')
@@ -1179,10 +1256,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['adopt', 'status', 'pause', 'resume', 'end', 'restore-view', 'merge', 'pack', 'verify'])
     parser.add_argument('card', type=Path)
-    parser.add_argument('--source', help='confirmation or host evidence reference')
+    parser.add_argument('--source', help="confirmation or host evidence reference; pause: the user's request, only "
+                        'where T3 or another client hosts Antigravity')
     parser.add_argument('--allow-resume', action='store_true', help='record an existing unattended-resume grant')
     parser.add_argument('--native', type=Path)
-    parser.add_argument('--runtime', choices=['codex', 'claude', 'pi', 'opencode', 't3'])
+    parser.add_argument('--runtime', choices=(*NATIVE_RUNTIMES, 't3'))
     parser.add_argument('--expect', type=int)
     parser.add_argument('--request-id')
     parser.add_argument('--reason')
@@ -1243,9 +1321,9 @@ def main():
                 source = {'kind': 'user', 'command': 'resume', 'runtime': args.runtime,
                           'native': args.native and str(args.native.resolve())}
             elif args.command == 'pause':
-                if not args.native or not args.runtime:
-                    raise ValueError('User transition needs --native and --runtime')
-                source = pause_source(args.native, args.runtime, sessions(state['card_text']), state['created_at'])
+                source = (pause_source(args.native, args.runtime, sessions(state['card_text']), state['created_at'])
+                          if args.native and args.runtime
+                          else reported_pause(args.source, state_files.state_fields(state['card_text'])))
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
             state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
                                merge_base=args.merge_base, merge_pr=args.merge_pr,

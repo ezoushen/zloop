@@ -89,7 +89,7 @@ Before yielding, run `gate --state ... --stage yield` (no `--attempt`). It exits
 names each live worker without an armed wait that can wake you (a worker started as its own process is
 live from registration, submitted or not; a native child wakes you itself, once its recorded startup shows it
 exists), each lost wait and each
-undelivered receipt; fix those first. Claude Code and Codex (Stop hooks), Pi
+undelivered receipt; fix those first. Claude Code, Codex and Antigravity (Stop hooks), Pi
 (extension) and OpenCode (plugin, after a turn succeeds) also run it when you stop, and
 send you back while the same gaps stand, up to three stops in a row, then let the stop through and say so.
 If the gate cannot store the count, pending gaps keep blocking. Restore write access or
