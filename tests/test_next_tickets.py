@@ -2840,8 +2840,8 @@ if {first!r} in sys.argv:
         # Rule: a dispatch that planned no E2E needs no readiness attempt, for a builder's result or for delivery.
         from jsonschema import Draft202012Validator
         review, start = self.delivered_fx('--autofix', '--no-e2e', 'no observable path', autofix=True)
-        support.collected_attempt(self.root, 'fx', 'ticket-1/1', review, head=start)
         self.cli('fx', '--delivery')
+        support.collected_attempt(self.root, 'fx', 'ticket-1/1', review, head=start)
         binding = json.loads((self.root / '.scratch/fx/reports/orchestrator.json').read_text())
         Draft202012Validator(json.loads((support.ROOT / 'schemas/orchestrator.schema.json').read_text())).validate(binding)
         self.assertEqual((binding['e2e_planned'], binding['no_e2e_reason']), (False, 'no observable path'))
