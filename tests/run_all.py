@@ -14,7 +14,8 @@ ZLOOP_TEST_SLOTS units (default: up to eight CPUs, respecting cpu.max), held as 
 A run started by one of those scripts (ZLOOP_TEST_SLOT_HELD is set) counts its own units against a private
 budget, so it never waits on the slot its parent script already holds. A unittest script is split into one unit per
 test class, and a class of more than MAX_UNIT_TESTS tests into balanced shards of at most that many, so a script's
-work spreads over the cores; any other script is one unit. Prints each failing unit's output tail, named
+work spreads over the cores; any other script is one unit. Prints a failed collector's output tail to stderr and runs
+no unit; otherwise prints each failing unit's output tail, named
 <script>.<class> for a split script, then the slowest units with their wall seconds, and exits 1 when any unit fails. Native checks (ZLOOP_NATIVE=1) stay opt-in; see docs/development.md.
 """
 import fcntl
@@ -34,6 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_UNIT_TESTS = 8
 # The summary at the end of a run lists this many of the slowest units.
 SLOWEST_UNITS = 10
+# Each failed collector or unit prints at most this many trailing lines and bytes.
+TAIL_LINES = 20
+TAIL_BYTES = 16384
 # Keep discovery output separate from anything a script prints during import.
 COLLECT = """
 import importlib.util, json, sys, unittest
@@ -159,6 +163,27 @@ def units(stem, ids):
     return sorted(result, key=lambda unit: -unit[2])
 
 
+def tail(path, *, lines=TAIL_LINES, max_bytes=TAIL_BYTES):
+    """At most the last `lines` lines and `max_bytes` UTF-8 bytes of `path`."""
+    if lines <= 0 or max_bytes <= 0:
+        return ''
+    with open(path, 'rb') as stream:
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        stream.seek(max(0, size - max_bytes))
+        data = stream.read(max_bytes)
+    text = ''.join(data.decode('utf-8', errors='replace').splitlines(keepends=True)[-lines:])
+    encoded = text.encode('utf-8')
+    if len(encoded) <= max_bytes:
+        return text
+    # Trim from the front and drop leading UTF-8 continuation bytes so the suffix stays valid UTF-8.
+    trimmed = encoded[len(encoded) - max_bytes:]
+    index = 0
+    while index < len(trimmed) and (trimmed[index] & 0xC0) == 0x80:
+        index += 1
+    return trimmed[index:].decode('utf-8')
+
+
 def partition(pending, count):
     """Split `pending` units, largest first, into `count` shards: each unit goes to the shard holding the fewest tests so
     far, the lowest-numbered on a tie, so the result depends only on the units and their order."""
@@ -253,7 +278,7 @@ def main(argv=()):
                 ended[pair[1]] = time.monotonic()
                 pair[0].close()
 
-        def launch(argv, log):
+        def launch(argv, log_path):
             """Start argv once a slot is free, holding the slot until it exits."""
             while True:
                 release()
@@ -261,8 +286,13 @@ def main(argv=()):
                 if slot:
                     break
                 time.sleep(0.05)
-            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                       env=unit_environment(env, logs))
+            try:
+                with open(log_path, 'wb') as log:
+                    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                               env=unit_environment(env, logs))
+            except OSError:
+                slot.close()
+                raise
             started[process] = time.monotonic()
             held.append((slot, process))
             return process
@@ -273,16 +303,21 @@ def main(argv=()):
         for test in scripts:
             if 'unittest.main(' in test.read_text(errors='replace'):
                 output = Path(logs) / f'{test.stem}.json'
-                process = launch([python, '-B', '-c', COLLECT, str(test), str(output)], subprocess.DEVNULL)
-                collectors[test] = process, output
+                log = Path(logs) / f'{test.stem}.log'
+                # Unbuffered, so output printed before an abnormal exit reaches the log.
+                process = launch([python, '-B', '-u', '-c', COLLECT, str(test), str(output)], log)
+                collectors[test] = process, output, log
         pending = []
         collection_failed = False
         for test in scripts:
             ids = []
             if test in collectors:
-                process, output = collectors[test]
+                process, output, log = collectors[test]
                 if process.wait() or not output.is_file():
                     print(f'test collection failed: {test.name}', file=sys.stderr)
+                    diagnostic = tail(log)
+                    if diagnostic:
+                        print(diagnostic, end='' if diagnostic.endswith('\n') else '\n', file=sys.stderr)
                     collection_failed = True
                     continue
                 ids = json.loads(output.read_text())
@@ -295,7 +330,7 @@ def main(argv=()):
             pending = partition(pending, shard[1])[shard[0] - 1]
         jobs = []
         for index, (name, names, _) in enumerate(pending):
-            log = open(Path(logs) / f'{index}.log', 'w+', errors='replace')
+            log = Path(logs) / f'{index}.log'
             test = ROOT / 'tests' / f"{name.partition('.')[0]}.py"
             jobs.append((name, log, launch([python, '-B', str(test), *names], log)))
         while held:
@@ -307,10 +342,10 @@ def main(argv=()):
             if process.wait():
                 failed_scripts.add(name.partition('.')[0])
                 failed_units += 1
-                log.seek(0)
                 print(f'FAIL {name}')
-                print(''.join(log.readlines()[-20:]), end='')
-            log.close()
+                diagnostic = tail(log)
+                if diagnostic:
+                    print(diagnostic, end='' if diagnostic.endswith('\n') else '\n')
     seconds = {name: ended[process] - started[process] for name, _, process in jobs}
     print(f"{f'shard {shard[0]}/{shard[1]}: ' if shard else ''}{len(jobs)} units, {sum(seconds.values()):.0f} unit-seconds; slowest:")
     for name in sorted(seconds, key=lambda unit: -seconds[unit])[:SLOWEST_UNITS]:

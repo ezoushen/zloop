@@ -60,6 +60,9 @@ reports `selection_source: rule-profile` whenever the flat profile yields a vali
 eligible route. Discovery without `--assignment` also tries this rule when neither
 `--candidate` nor `--selection` is supplied. A miss leaves normal selection in
 place (including `selection_required` for an open pool) without calling the service.
+Discovery with `--after-failure` but no `--assignment` skips this rule even when the
+profile has an eligible route, so an open pool returns `selection_required`, still
+without calling the service.
 With an assignment the service is consulted only when the profile has no eligible route
 or leaves selection open, or when the host retries after a failed or rejected attempt
 with `--after-failure "<failure evidence>"`, which the request states. The default,

@@ -526,6 +526,64 @@ if __name__ == '__main__':
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('test collection failed: test_crash.py', result.stderr)
 
+    def test_a_failed_collector_prints_its_output_tail_and_a_successful_one_stays_quiet(self):
+        crash = ("import os, sys\nif __name__ != '__main__':\n    print('early line')\n"
+                 "    for number in range(30):\n        print('line', number)\n"
+                 "    print('stderr diagnostic', file=sys.stderr)\n    sys.stdout.write('stdout diagnostic')\n"
+                 "    os._exit(3)\nimport unittest\nunittest.main()\n")
+        fine = ("import unittest\nprint('import chatter')\nclass Passing(unittest.TestCase):\n"
+                "    def test_ok(self): pass\nif __name__ == '__main__':\n    unittest.main()\n")
+        result = self.suite({'test_crash.py': crash, 'test_fine.py': fine})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('test collection failed: test_crash.py\n', result.stderr)
+        self.assertIn('stdout diagnostic\n', result.stderr)
+        self.assertIn('stderr diagnostic\n', result.stderr)
+        self.assertNotIn('early line', result.stderr)
+        self.assertNotIn('import chatter', result.stdout + result.stderr)
+        quiet = self.suite({'test_fine.py': fine})
+        self.assertEqual(quiet.returncode, 0, quiet.stdout + quiet.stderr)
+        self.assertIn('1 regression scripts passed', quiet.stdout)
+        self.assertNotIn('import chatter', quiet.stdout + quiet.stderr)
+
+    def test_a_failed_collector_bounds_oversized_unterminated_output(self):
+        for payload in (f"b'head-marker' + b'x' * {run_all.TAIL_BYTES * 8} + b'tail-marker'",
+                        f"b'head-marker' + b'\\xff' * {run_all.TAIL_BYTES * 2} + b'tail-marker'"):
+            with self.subTest(payload=payload[:28]):
+                crash = (f"import os, sys\nif __name__ != '__main__':\n"
+                         f"    sys.stdout.buffer.write({payload})\n"
+                         f"    os._exit(3)\nimport unittest\nunittest.main()\n")
+                result = self.suite({'test_huge.py': crash})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('test collection failed: test_huge.py\n', result.stderr)
+                self.assertIn('tail-marker\n', result.stderr)
+                self.assertNotIn('head-marker', result.stderr)
+                diagnostic = result.stderr.split('test collection failed: test_huge.py\n', 1)[1]
+                self.assertLessEqual(len(diagnostic.encode('utf-8')), run_all.TAIL_BYTES + 1)
+
+    def test_collection_closes_each_log_descriptor_after_launching(self):
+        root = Path(tempfile.mkdtemp(prefix='run all fd '))
+        self.addCleanup(shutil.rmtree, root)
+        (root / 'tests').mkdir()
+        shutil.copy(RUNNER, root / 'tests/run_all.py')
+        body = ("import unittest\nclass Passing(unittest.TestCase):\n"
+                "    def test_ok(self): pass\nif __name__ == '__main__':\n    unittest.main()\n")
+        for number in range(60):
+            (root / 'tests' / f'test_{number:02}.py').write_text(body)
+        subprocess.run(['git', 'init', '-q', str(root)], check=True)
+        # Keep the open-file ceiling below the script count so holding logs open until collection finishes hits EMFILE.
+        driver = ('import importlib.util, resource, sys\n'
+                  'soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)\n'
+                  'resource.setrlimit(resource.RLIMIT_NOFILE, (min(soft, 48), hard))\n'
+                  'spec = importlib.util.spec_from_file_location("run_all", sys.argv[1])\n'
+                  'module = importlib.util.module_from_spec(spec)\n'
+                  'spec.loader.exec_module(module)\n'
+                  'raise SystemExit(module.main())\n')
+        result = subprocess.run([sys.executable, '-B', '-c', driver, str(root / 'tests/run_all.py')],
+                                env=self.outermost({'PYTHON': sys.executable, 'ZLOOP_TEST_SLOTS': '4'}),
+                                cwd=root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('60 regression scripts passed', result.stdout)
+
     def test_discovery_isolates_import_time_process_state(self):
         for change, condition in [('socket.setdefaulttimeout(1)', 'socket.getdefaulttimeout() is None'),
                                   ('logging.disable(logging.WARNING)', 'logging.getLogger().isEnabledFor(logging.WARNING)')]:

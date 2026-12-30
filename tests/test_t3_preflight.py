@@ -136,7 +136,13 @@ class LayeredGate(Home):
         with patch.dict(os.environ, self.stub.env):
             result = self.verify(home, self.stub)
             self.assertEqual(result['ok'], False)
-            diagnostics = preflight.diagnose(self.project, home=home)
+            diagnostics = preflight.diagnose(self.project)
+            with self.assertRaises(TypeError):
+                preflight.diagnose(self.project, home=home)
+            cli = support.run_cli(support.script('t3_preflight.py'), '--project', str(self.project),
+                                  '--home', str(home), '--diagnose', env=self.stub.env)
+        self.assertEqual(cli.returncode, 1, cli.stderr)
+        self.assertIn('Nothing to repair.', json.loads(cli.stdout)['diagnostics']['doctor'])
         self.assertNotIn('REPAIRED', str(diagnostics))
         self.assertTrue(any('doctor' in line and '--dry-run' in line for line in self.stub.calls()),
                         self.stub.calls())
