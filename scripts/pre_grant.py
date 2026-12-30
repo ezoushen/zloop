@@ -34,6 +34,10 @@ def fields_of(text):
     return state_files.state_fields(text, validate_authority=False)
 
 
+def _opens_fence(match):
+    return bool(match) and not (match.group(1)[0] == '`' and '`' in match.group(2))
+
+
 def section(text, name):
     words = r'[ \t]+'.join(re.escape(word) for word in name.split())
     heading = re.compile(rf'^ {{0,3}}##[ \t]+{words}(?:[ \t]+#+)?[ \t]*$', re.I)
@@ -41,18 +45,21 @@ def section(text, name):
     for raw in re.findall(r'[^\n]*\n|[^\n]+', text):
         line = raw.rstrip('\r\n')
         fence = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
-        if fenced is None and fence and not (fence.group(1)[0] == '`' and '`' in fence.group(2)):
-            fenced = fence.group(1)
-            if collecting:
-                body.append(line)
-        elif fenced is None:
-            if collecting and line.startswith('## '):
-                collecting = False
-            if heading.fullmatch(line):
-                count += 1
-                collecting = count == 1
-            elif collecting:
-                body.append(line)
+        if fenced is None:
+            if not fence and _opens_fence(re.match(r' {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(`{3,}|~{3,})(.*)$', line)):
+                raise ValueError('Code fence opened on a list-item line is not supported in card')
+            if _opens_fence(fence):
+                fenced = fence.group(1)
+                if collecting:
+                    body.append(line)
+            else:
+                if collecting and line.startswith('## '):
+                    collecting = False
+                if heading.fullmatch(line):
+                    count += 1
+                    collecting = count == 1
+                elif collecting:
+                    body.append(line)
         else:
             if collecting:
                 body.append(line)
@@ -65,8 +72,8 @@ def section(text, name):
         raise ValueError('Unclosed code fence in card')
     if count > 1:
         raise ValueError(f'Duplicate ## {name} section in card')
-    if count == 0 and in_fence:
-        raise ValueError(f'## {name} section appears only inside a code fence')
+    if in_fence:
+        raise ValueError(f'## {name} section appears inside a code fence')
     return '\n'.join(body).strip()
 
 
