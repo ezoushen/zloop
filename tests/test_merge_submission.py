@@ -115,6 +115,30 @@ class MergeSubmission(unittest.TestCase):
             self.assertEqual(json.loads(run_control.merge(self.card, 2, 12, SHA, 'squash'))['outcome'], 'merged')
             proven.assert_called_with(self.card, completion=True)
 
+    def test_post_open_merge_requires_reviewed_head_and_structural_delivery(self):
+        # Rule: a user who typed the command once the PR was open waives only the unproven criteria: the delivery's
+        # structural checks and the reviewed head still hold.
+        self.grant('.scratch/post-open')
+        self.github.pull_from(self.card)
+        self.github.mergeable()
+        before = self.card.read_bytes(), self.control.read_bytes()
+        unreviewed = self.merge(2)
+        self.assertNotEqual(unreviewed.returncode, 0, unreviewed.stdout)
+        self.assertIn('no review report', unreviewed.stderr)
+        self.assertNotIn(SUBMIT.split(), self.calls())
+        self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
+        report = self.card.with_name('reports') / 'spec-review.md'
+        report.parent.mkdir()
+        unproven = lambda card, completion=False: 'criterion 1 is not proven' if completion else None
+        with patch.dict(os.environ, self.github.env, clear=True), contextlib.chdir(self.github.root), \
+                patch.object(run_control, 'delivery_problem', side_effect=unproven):
+            report.write_text(f'---\nreview_head: {"b" * 40}\n---\n')
+            with self.assertRaisesRegex(ValueError, 'not the reviewed head'):
+                run_control.merge(self.card, 2, 12, SHA, 'squash')
+            self.assertNotIn(SUBMIT.split(), self.calls())
+            report.write_text(f'---\nreview_head: {SHA}\n---\n')
+            self.assertEqual(json.loads(run_control.merge(self.card, 2, 12, SHA, 'squash'))['outcome'], 'merged')
+
     def test_a_submission_github_refuses_is_spent_and_never_sent_again(self):
         self.grant('refused')
         card = self.card.read_bytes()

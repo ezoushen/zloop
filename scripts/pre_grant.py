@@ -18,7 +18,7 @@ import re
 GRANTABLE = ('confirm', 'take-over', 'local-delivery', 'merge')
 PER_ACTION = ('deploy', 'publish')
 LINES = ('grant', 'grant-scope', 'grant-until')
-SECTIONS = ('Goal', 'Acceptance criteria', 'Granted actions', 'Pause list')
+SECTIONS = ('Goal', 'Acceptance criteria', 'Stop condition', 'Granted actions', 'Pause list')
 CONFIRMATION = ('confirmed', 'confirmed-by', 'confirmation-item')
 ROUTE = ('mode', 'board', 'delivery', 'session', 'intent-thread')  # How the run delivers, and whose sessions act on it.
 UNTIL = '%Y-%m-%dT%H:%M:%SZ'

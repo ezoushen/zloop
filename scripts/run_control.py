@@ -1157,11 +1157,11 @@ def merge(card, expected, pr, head, method):
             # Whether its user could see the PR's list of what is unproven. GitHub gives only the second the PR opened
             # in; a decision from the authorization service follows its request, which names the PR only once open.
             listed = opened and source['at'] >= opened + 1 if 'at' in source else grant['pr'] is not None
-        if not listed:
-            if problem := delivery_problem(card, completion=True):
-                raise ValueError(problem)
-            if head != review_fields(card.parent).get('review_head'):
-                raise ValueError(f'PR head {head} is not the reviewed head; review and prove it before merging')
+        # A user who saw the PR's list of what is unproven waives only the unproven criteria.
+        if problem := delivery_problem(card, completion=not listed):
+            raise ValueError(problem)
+        if head != review_fields(card.parent).get('review_head'):
+            raise ValueError(f'PR head {head} is not the reviewed head; review and prove it before merging')
         recover(card, state)
         if not recorded:  # The checks above take time: a grant that ended during them submits nothing.
             grant = still_granted(card, state, grant)

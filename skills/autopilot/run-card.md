@@ -95,7 +95,7 @@ grant-until: <the UTC time the grant ends, YYYY-MM-DDTHH:MM:SSZ>
 ```
 
 A confirmation in the owner's own word, typed or proven, writes `grant-binding:` over the run's slug, the goal, criteria,
-Granted actions, Pause list, the confirmation, `mode:`, `board:`, `delivery:`, the bound sessions and those lines; a
+Stop condition, Granted actions, Pause list, the confirmation, `mode:`, `board:`, `delivery:`, the bound sessions and those lines; a
 take-over renews it for the sessions it binds. `confirm` refuses
 grant lines on a by-rule, assume or unproven relayed confirmation, duplicate bound sections, an expiry already past, and `deploy` or `publish`,
 which are asked each time at the exact head. While the binding holds and the grant has not expired, `confirm` of the

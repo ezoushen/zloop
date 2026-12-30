@@ -564,6 +564,13 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
 
 
 class OutsideGrant(CardCase):
+    def test_stop_condition_edit_invalidates_grant(self):
+        # Rule: the owner confirms the stop rule too, so changing it afterwards voids the grant.
+        draft = DRAFT.replace('## Granted actions', '## Stop condition\nDelivered with a PR.\n\n## Granted actions')
+        kept = confirmed(draft, 'merge')
+        self.assertIsNone(covers(kept, 'merge'))
+        self.assertIn('as it now reads', covers(kept.replace('Delivered with a PR.', 'Merged.'), 'merge') or '')
+
     def test_an_action_the_grant_does_not_list_asks_the_owner(self):
         text = confirmed(DRAFT, 'confirm', terminal='waiting-on-user')
         self.assertIn('does not list take-over', covers(text, 'take-over'))
