@@ -8,7 +8,8 @@ checkout of this repository; it prints `<metric> <number>`.
 Of the last 10 confirmed autopilot runs, how many have a recorded stop to wait for the owner. Baseline 9; lower is
 better. A stop counts when the run card's `terminal:` or `history:` line, or an event in its control record, says
 `waiting-on-user`. A run without a control record can lose a stop: when its card goes straight from waiting to another
-end, nothing keeps it, and the number reads too low.
+end, nothing keeps it, and the number reads too low. The same can happen when a fresh card is written over the waiting
+one.
 
 It reads the main checkout's `.scratch/`, which Git ignores, so it fails where fewer than 10 confirmed cards exist.
 
