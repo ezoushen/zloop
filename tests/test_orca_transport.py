@@ -349,7 +349,7 @@ class OrcaTransportRules(WorkerLifecycleCase):
     def test_claude_host_with_effort_uses_ambient_orca_and_antigravity_skips_direct_orca_binding(self):
         # Rule: a Claude host inside Orca with explicit effort resolves ambiently to Orca; Antigravity never resolves
         # direct Orca bindings (preventing a launch that registration would later refuse).
-        stub = _write_orca_stub(self.root / 'orca-bin', installed_agents=['claude'])
+        stub = _write_orca_stub(self.root / 'orca-bin', installed_agents=['claude', 'opencode'])
         machine = tempfile.TemporaryDirectory(prefix='zloop orca route ')
         self.addCleanup(machine.cleanup)
 
@@ -414,10 +414,11 @@ class OrcaTransportRules(WorkerLifecycleCase):
         with patch.dict(os.environ, env, clear=True):
             for caller, agent_role, job in (('claude', 'builder', 'ticket'), ('opencode', 'builder', 'ticket'),
                                             ('claude', 'reviewer', 'diff-review')):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as ctx:
                     agent_models.resolve_execution(
                         self.root, oc_cfg, caller, agent_role, {}, job=job,
                         worktree=self.root, reports=self.root / 'reports')
+                self.assertNotIn('not installed', str(ctx.exception))
 
     def test_preflight_refuses_offline_unreachable_uninstalled_agent_and_unknown_environment(self):
         # Rule: Orca preflight fails closed on offline mode, unreachable runtime, missing agent, or missing remote environment.
