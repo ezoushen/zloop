@@ -134,7 +134,7 @@ class FindingRecord(WorkerLifecycleCase):
                 self.assertEqual(self.cli('findings')['unassigned'], ['F-1'])
                 self.cli('plan', '--job', 'repair', '--replace')
 
-    def hold(self, attempt, finding):
+    def hold(self, attempt, finding, worktree=None):
         """Register and start one repair attempt that holds finding (one ID or space-separated IDs)."""
         reviewer = self.execution.read_text()
         self.execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': 'builder',
@@ -142,7 +142,9 @@ class FindingRecord(WorkerLifecycleCase):
         name = attempt.replace('/', '-')
         packet = support.assignment_file(self.root, 'repair', attempt=attempt).rename(self.root / f'{name}.txt')
         packet.write_text(packet.read_text().replace('findings: /fixture/findings', f'findings: {finding}'))
-        self.register(attempt, attempt.split('/')[0], session=f'native-{name}', worker=f'pane-{name}', packet=str(packet))
+        extra = {'worktree': str(worktree)} if worktree else {}
+        self.register(attempt, attempt.split('/')[0], session=f'native-{name}', worker=f'pane-{name}',
+                      packet=str(packet), **extra)
         self.execution.write_text(reviewer)
         self.assertEqual(self.cli('findings')['pending'], finding.split())
         self.ready(attempt)
@@ -675,6 +677,104 @@ class FindingRecord(WorkerLifecycleCase):
         self.record('declined', 'review/1', reason='read the wrong scope', evidence=['checked'])
         self.review('review/2', row('F-9', cause='missed', anchor=dict(row()['anchor'], line=3)),
                     head=self.commit('import os\n' + SOURCE))
+
+    def test_deleting_a_review_packet_after_registration_preserves_its_angle(self):
+        clean = '---\nreview_status: clean\n---\n'
+        findings = '---\nreview_status: findings\n---\n'
+        self.review('review/1', row('F-1'), front=findings)
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        for attempt, angle in (('security/2', 'security'), ('review/2', 'all')):
+            name = attempt.replace('/', '-')
+            packet = self.packet(attempt).rename(self.root / f'{name}.txt')
+            packet.write_text(packet.read_text().replace('/fixture/angle', angle))
+            self.register(attempt, attempt, session=f'native-{name}', worker=f'pane-{name}',
+                          worktree=str(self.checkout), packet=str(packet))
+            self.ready(attempt)
+            packet.unlink()
+        # A single-angle review whose packet was deleted still collects cleanly without repeating other angles' findings.
+        self.review('security/2', front=clean, head=second)
+        # A whole-range review whose packet was deleted still refuses omitting F-1, and collects cleanly once F-1 is fixed.
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/2', front=clean, head=second, code=2))
+        self.review('review/2', row('F-1', disposition='fixed', anchor=moved), front=clean, head=second)
+
+    def test_a_rebased_or_amended_round_in_one_state_still_carries_earlier_open_findings(self):
+        clean = '---\nreview_status: clean\n---\n'
+        findings = '---\nreview_status: findings\n---\n'
+        self.git(self.checkout, 'checkout', '-q', '-b', 'round-1')
+        round1 = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        self.review('review/1', row('F-1', anchor=moved), front=findings, head=round1)
+        # An amended or rebased commit shares the base without descending from round 1; one state file tracks one branch.
+        self.git(self.checkout, 'checkout', '-q', '-b', 'round-2', self.first)
+        round2 = self.commit('import sys\n' + SOURCE)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/2', front=clean, head=round2, code=2))
+        self.review('review/2', row('F-1', disposition='fixed', anchor=moved), front=clean, head=round2)
+
+    def test_reopening_uses_pinned_resolved_head_after_branch_advances(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        # Pin review/1 at self.first via symbolic HEAD.
+        self.review('review/1', row('F-1', **{'class': 'a'}), row('F-2', **{'class': 'b'}), head='HEAD')
+        second = self.commit('import os\n' + SOURCE)
+        # Repair F-1 at explicit commit `second`, and F-2 via symbolic HEAD (pinned to `second`).
+        self.repair('fix/1', 'F-1', head=second)
+        self.hold('fix/2', 'F-2', worktree=self.checkout)
+        self.settle('fix/2', 'F-2', head='HEAD')
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 2)
+        # Reopen F-2 at `third`, then advance HEAD to `fourth` past both `second` and `third`.
+        third = self.commit('import sys\nimport os\n' + SOURCE)
+        moved3 = dict(row()['anchor'], line=4)
+        self.review('review/2', row('F-2', cause='incomplete-repair', anchor=moved3, **{'class': 'b'}), head=third)
+        self.commit('import math\nimport sys\nimport os\n' + SOURCE)
+        # Advancing HEAD must neither reopen F-1 (review/1 stays at self.first) nor hide F-2's reopening (fix/2 stays at second).
+        totals = self.cli('findings')
+        self.assertEqual(totals['counts']['repaired'], 1)
+        self.assertEqual(totals['unassigned'], ['F-2'])
+
+    def test_symbolic_head_without_resolved_head_does_not_fall_back_to_another_worktree(self):
+        clean = '---\nreview_status: clean\n---\n'
+        findings = '---\nreview_status: findings\n---\n'
+        wt = self.root / 'gone-wt'
+        self.git(self.checkout, 'worktree', 'add', '-q', '--detach', str(wt), self.first)
+        self.review('review/wt', row('F-1'), front=findings, head='HEAD', worktree=wt)
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        self.git(self.checkout, 'worktree', 'remove', '--force', str(wt))
+        with sqlite3.connect(self.state) as db:
+            saved = worker_lifecycle.get(db, 'review/wt')
+            saved['result'].pop('resolved_head', None)
+            worker_lifecycle.save(db, saved)
+        db.close()
+        # Fallback directories resolve only hex SHAs, so review/wt's HEAD does not become self.checkout's `second`.
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/2', front=clean, head=second, code=2))
+        self.assertIn('F-2: an open finding after round 1 needs its cause',
+                      self.review('review/2', row('F-2', anchor=moved, **{'class': 'b'}), head=second, code=2))
+        self.review('review/2', row('F-1', disposition='fixed', anchor=moved), front=clean, head=second)
+
+    def test_caller_supplied_resolved_head_is_dropped(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row('F-1'))
+        self.hold('fix/1', 'F-1')
+        report = self.root / 'fix-1.md'
+        report.write_text('## Fixed round 1\n\nRepaired\n')
+        self.completed('fix/1', status='completed', head='head-1', resolved_head='FORGED',
+                       report=str(report), evidence=['checks'], findings={'F-1': 'repaired'})
+        stored = self.cli('status', '--attempt', 'fix/1')['attempts'][0]['result']
+        self.assertNotIn('resolved_head', stored)
+        # An unresolvable review result with caller-supplied resolved_head also drops it.
+        packet = self.packet('review/2').rename(self.root / 'review-2.txt')
+        packet.write_text(packet.read_text().replace('/fixture/angle', 'all'))
+        self.register('review/2', 'review/2', session='native-review-2', worker='pane-review-2',
+                      worktree=str(self.checkout), packet=str(packet))
+        self.ready('review/2')
+        review_report = self.root / 'review-2.md'
+        review_report.write_text('## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n## Findings\n')
+        self.completed('review/2', status='completed', head='not-a-commit', resolved_head='FORGED',
+                       report=str(review_report), evidence=['read'])
+        self.assertNotIn('resolved_head', self.cli('status', '--attempt', 'review/2')['attempts'][0]['result'])
 
 
 if __name__ == '__main__':

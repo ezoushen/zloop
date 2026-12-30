@@ -257,6 +257,9 @@ def decode_text(raw):
     return raw.decode(errors='replace').replace('\r\n', '\n').replace('\r', '\n')
 
 
+HEX_SHA = re.compile(r'[0-9a-fA-F]{4,64}')
+
+
 def _git_rev(directory, commit):
     """The full commit hash for `commit` in `directory`, or None when Git cannot resolve it there."""
     found = subprocess.run(['git', '-C', directory, 'rev-parse', '--verify', '-q', f'{commit}^{{commit}}'],
@@ -264,26 +267,37 @@ def _git_rev(directory, commit):
     return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
 
 
-def _git_rev_in(commit, *directories):
-    """The full commit hash for `commit` in the first directory that knows it, or None."""
+def _git_rev_in(commit, worktree, *fallbacks, cache=None):
+    """The full commit hash for `commit` in `worktree`, or (when `commit` is a hex SHA) in the first fallback
+    directory that knows it, or None."""
     if not text(commit):
         return None
+    directories = (worktree, *fallbacks) if HEX_SHA.fullmatch(commit) else (worktree,)
     for directory in directories:
-        if text(directory) and Path(directory).is_dir():
+        if not (text(directory) and Path(directory).is_dir()):
+            continue
+        if cache is not None:
+            key = ('rev', directory, commit)
+            if key not in cache:
+                cache[key] = _git_rev(directory, commit)
+            resolved = cache[key]
+        else:
             resolved = _git_rev(directory, commit)
-            if resolved:
-                return resolved
+        if resolved:
+            return resolved
     return None
 
 
 def resolve_commit(worktree, commit, *fallbacks):
-    """The full commit hash for `commit` in `worktree` (or the first fallback directory that knows it), or `commit`
-    unchanged if Git cannot resolve it."""
+    """The full commit hash for `commit` in `worktree`, or (for hex SHAs) the first fallback directory that knows it,
+    or `commit` unchanged if Git cannot resolve it."""
     return _git_rev_in(commit, worktree, *fallbacks) or commit
 
 
 def is_ancestor(directory, older, newer):
-    """Whether `older` is an ancestor of (or equal to) `newer` in `directory`."""
+    """Whether hex commit `older` is an ancestor of (or equal to) hex commit `newer` in `directory`."""
+    if not (text(older) and text(newer) and HEX_SHA.fullmatch(older) and HEX_SHA.fullmatch(newer)):
+        return False
     return subprocess.run(['git', '-C', directory, 'merge-base', '--is-ancestor', older, newer],
                           capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
 
@@ -296,19 +310,17 @@ def review_after_repair(review_row, review_event, repair_row, repair_event, repa
     review_head = review_result.get('resolved_head') or review_result.get('head')
     repair_head = repair_result.get('resolved_head') or repair_result.get('head')
     if text(review_head) and text(repair_head):
-        for directory in (review_row.get('worktree'), repair_row.get('worktree'),
-                          review_row.get('repo'), repair_row.get('repo')):
-            if not (text(directory) and Path(directory).is_dir()):
-                continue
-            r_key, f_key = ('rev', directory, review_head), ('rev', directory, repair_head)
-            if r_key not in cache:
-                cache[r_key] = _git_rev(directory, review_head)
-            if f_key not in cache:
-                cache[f_key] = _git_rev(directory, repair_head)
-            r_sha, f_sha = cache[r_key], cache[f_key]
-            if r_sha and f_sha:
-                if r_sha == f_sha:
-                    return review_event > repair_registered
+        r_sha = _git_rev_in(review_head, review_row.get('worktree'), repair_row.get('worktree'),
+                            review_row.get('repo'), repair_row.get('repo'), cache=cache)
+        f_sha = _git_rev_in(repair_head, repair_row.get('worktree'), review_row.get('worktree'),
+                            repair_row.get('repo'), review_row.get('repo'), cache=cache)
+        if r_sha and f_sha:
+            if r_sha == f_sha:
+                return review_event > repair_registered
+            for directory in (review_row.get('worktree'), repair_row.get('worktree'),
+                              review_row.get('repo'), repair_row.get('repo')):
+                if not (_git_rev_in(r_sha, directory, cache=cache) and _git_rev_in(f_sha, directory, cache=cache)):
+                    continue
                 a_key = ('anc', directory, r_sha, f_sha)
                 if a_key not in cache:
                     cache[a_key] = is_ancestor(directory, r_sha, f_sha)
@@ -857,8 +869,7 @@ def is_whole_range(saved):
     job = DEFINITIONS['jobs'][saved['job']]
     if 'angle' not in job['inputs']:
         return True
-    angle = agent_defs.input_value(job, Path(saved.get('packet') or '').read_text(errors='replace'), 'angle') or ''
-    return bool(re.match(r'\W*(all|sweep)\b', angle, re.I))
+    return bool(re.match(r'\W*(all|sweep)\b', saved.get('angle') or '', re.I))
 
 
 def finding_instances(records, worktree=None):
@@ -1483,21 +1494,24 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             packet = Path(data.get('packet') or '')
             require(packet.is_absolute() and packet.is_file(),
                     'Registration requires packet: the absolute path of the assignment text sent to the worker')
-            named = native_settings.has_attempt(packet.read_text(errors='replace'), attempt)
+            packet_text = packet.read_text(errors='replace')
+            named = native_settings.has_attempt(packet_text, attempt)
             # A Herdr worker gets this file by submit, after registration; any other worker already has its text.
             require(named or in_herdr, f'Registration packet lacks its attempt line; add `attempt: {attempt}` to the packet')
-            missing = agent_defs.missing_inputs(job, packet.read_text(errors='replace'))
+            missing = agent_defs.missing_inputs(job, packet_text)
             require(not missing, f'The {execution["job"]} assignment lacks {", ".join(missing)}; write each as '
                                  f'`name: value` (see {job["path"]})')
             if execution['job'] == 'repair':
                 data['findings'] = assigned_findings(db, data['assignment'], agent_defs.input_value(
-                    job, packet.read_text(errors='replace'), 'findings'))
-            problem = 'needs' in job['inputs'] and needs_problems(packet.read_text(errors='replace'))
+                    job, packet_text, 'findings'))
+            problem = 'needs' in job['inputs'] and needs_problems(packet_text)
             require(not problem, f'The {execution["job"]} assignment {problem}')
-            needs = assigned_list(packet.read_text(errors='replace'), 'needs') if 'needs' in job['inputs'] else None
-            ticket = (agent_defs.input_value(job, packet.read_text(errors='replace'), 'ticket')
+            needs = assigned_list(packet_text, 'needs') if 'needs' in job['inputs'] else None
+            ticket = (agent_defs.input_value(job, packet_text, 'ticket')
                       if 'ticket' in job['inputs'] else None)
-            problem = 'skills' in job['inputs'] and skills_problems(packet.read_text(errors='replace'), ticket)
+            angle = (agent_defs.input_value(job, packet_text, 'angle')
+                     if 'angle' in job['inputs'] else None)
+            problem = 'skills' in job['inputs'] and skills_problems(packet_text, ticket)
             require(not problem, f'The {execution["job"]} assignment {problem}')
             runtime = execution.get('target_runtime') or (execution.get('host') if execution.get('native_dispatch') else None)
             require(runtime is None or runtime == data['runtime'] or kind_route_is_t3 and data['runtime'] == 't3',
@@ -1559,6 +1573,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             if ticket is not None:
                 saved['ticket'] = ticket
                 assign_test_claims(saved, card)
+            if angle is not None:
+                saved['angle'] = angle
             if placed:
                 # A Herdr placement names the tab the worker occupies; a T3 placement names the thread and its state.
                 # The thread is the worker's session, so the session rules above decide who may register on it.
@@ -1664,6 +1680,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                     require_settled(saved['findings'], data.get('findings'), saved.get('startup_evidence'),
                                     settled_rows, collected_text)
                 saved['result'] = dict(data, report_sha256=hashlib.sha256(collected).hexdigest())
+                saved['result'].pop('resolved_head', None)
                 if resolved_head:
                     saved['result']['resolved_head'] = resolved_head
                 saved['result'].pop('criteria', None)  # Only the collected report says what it judged.
