@@ -27,4 +27,4 @@ try {
   if (prevOrca === undefined) delete process.env.ORCA_TERMINAL_HANDLE;
   else process.env.ORCA_TERMINAL_HANDLE = prevOrca;
 }
-console.log("Pi startup hint: names the host as `zloop host: pi` and includes Orca guidance when set: ok");
+console.log("Pi startup hint: names the host as `zloop host: pi`: ok");
