@@ -6,11 +6,10 @@ argument-hint: "<question>"
 
 # Research a question
 
-First read: the runtime bootstrap (`../../bootstrap.md`), the host session part.
+First read: the runtime bootstrap (`../../bootstrap.md`), the host session part. Then the project's
+`docs/principles.md` and `docs/goals.md`, when present.
 
-Read when a plan, review or blocked ticket depends on a fact nobody has checked:
-the user's request, align, review and dispatch use it. The procedure gathers evidence;
-the caller decides what to do with it.
+The procedure gathers evidence; the caller decides what to do with it.
 
 ## Rules
 

@@ -12,7 +12,8 @@ Contents:
 - [Establish the design](#establish-the-design)
 - [Save the current alignment](#save-the-current-alignment)
 
-First read: the runtime bootstrap (`../../bootstrap.md`), the host session part.
+First read: the runtime bootstrap (`../../bootstrap.md`), the host session part. Then the project's
+`docs/principles.md` and `docs/goals.md`, when present.
 
 Goal: a settled mandate, then a plan from it sufficient to split and verify. Reuse
 the conversation and existing alignment; a mandate the user already stated need
@@ -98,8 +99,8 @@ repository's [approval path](../../runtime/board/approval-path.md) early, so an
 impossible self-review shows sooner.
 
 Check the brief, and any design ruling it adopts, against the user's recorded
-principles quoted in the Mandate section; a ruling that judges only API coherence has
-not checked them. Report each deviation as a material fork.
+principles quoted in the Mandate section and the project's `docs/principles.md`; a ruling
+that judges only API coherence has not checked them. Report each deviation as a material fork.
 
 Show the brief, consequential assumptions and any material unresolved questions.
 Once those are settled, continue within existing authorization. With `--interactive`,
