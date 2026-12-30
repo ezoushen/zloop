@@ -3,7 +3,7 @@
 Contents:
 - [Structure](#structure)
 - [Title](#title)
-- [Numbers](#numbers)
+- [Evidence](#evidence)
 - [Leave out](#leave-out)
 - [Diagrams](#diagrams)
 - [Length](#length)
@@ -20,7 +20,7 @@ A good description lets a reviewer who has never seen the workstream answer four
 questions from the first screen:
 - what changed for users and consumers;
 - why;
-- how much (the headline numbers);
+- what proves it (and what is not proven yet);
 - what could break.
 
 Everything else supports those answers.
@@ -32,13 +32,13 @@ stated (sections, tables, formatting, length). Otherwise:
 
 ```markdown
 ## Summary
-<2–4 sentences. Lead with the resulting behavior, in bold. Name who is affected and the headline number.>
+<2–4 sentences. Lead with the resulting behavior, in bold. Name who is affected and the headline proof.>
 
 ## Why
 <The problem and intended outcome from the accepted brief or issue. Don't infer a prior bug from the final behavior.>
 
-## Results            ← only when the change makes a quantitative claim
-<one comparison table, a method line, and footnotes>
+## Evidence           ← rename to fit (e.g. Visual comparison, Results, Verification); combine if the PR makes multiple claims
+<Direct proof against the PR's base at the current head, plus method and any missing proof.>
 
 ## How it works
 <Approach and material tradeoffs. A diagram for each mechanism a reviewer can't infer. Where to start reading.>
@@ -50,10 +50,7 @@ stated (sections, tables, formatting, length). Otherwise:
 <In and Out. Each Out item traces to a decision; an agent's own choice is labelled as such.>
 ```
 
-A small change needs only Summary, Why and one line of evidence. For
-non-quantitative changes, evidence is the behavior that was red before and green
-after, named concretely. If no pre-change baseline was run, say so; never invent
-one.
+A small change needs only Summary, Why and one line of evidence.
 
 ## Title
 
@@ -64,25 +61,44 @@ IDs. On every refresh, compare the title with the Summary and rename it in the s
 step when the scope moved. A title edit is covered by authorization to edit the
 description.
 
-## Numbers
+## Evidence
 
-1. **Compare against the PR's base.** The baseline is the target branch (usually
-   `main`) at the merge base, not an intermediate commit, a ticket step or a sibling
-   PR. Add an intermediate column only when the reader needs it, and never in place
-   of the base column.
-2. **Show each metric's base, head and change together,** so a reader can see the
-   size of each change without computing it. Keep the absolute values.
-3. **Measure every row at one head, against one base, with one method.** Name the
-   short head SHA. Reuse a recorded number only when its revision is the final head.
-   Otherwise re-measure it or label it `at <sha>`.
-4. **Add a method line:** units, run count and aggregation, device or environment,
-   and what differs between the two arms. State run-to-run noise, and don't present
-   a delta inside the noise as a result.
-5. **Explain any delta that moves against the goal or would surprise a reader,** in
-   a footnote on that row; for example, one component grows while the total
-   shrinks.
-6. **Cover every platform and dimension the evidence has,** or say why one is
-   omitted.
+Show the proof a skeptical reviewer would ask for first, for each claim the PR makes:
+
+- **Rendered UI, layout or motion:** side-by-side base and head screenshots (a short
+  clip or detail crop for motion or subtle tradeoffs), naming device, viewport and state.
+- **Performance, size, latency, memory or accuracy:** one table of base, head and
+  change, keeping absolute values.
+- **Backend, data, schema, concurrency or protocol integrity:** invariant proof, such
+  as a dry-run, idempotency or rollback check, query plan, contract diff, or a repro
+  that failed on base and passes at head.
+- **Behavioral fix or refactor:** the red-before / green-after scenario, or what stayed
+  invariant (API, ABI, snapshot or byte identity).
+
+For all evidence:
+
+1. **Compare against the PR's base** (the target branch at the merge base). Add an
+   intermediate commit, ticket or sibling PR column only if needed, never instead.
+2. **Pin to one head and state the method:** short head SHA, environment, inputs,
+   units, run count, aggregation and noise (a delta inside noise is no result). Reuse
+   prior evidence only if its inputs are unchanged at the final head; otherwise
+   re-measure, re-capture or label it `at <sha>`.
+3. **Name tradeoffs, surprises and gaps.** Explain deltas against the goal and visual
+   tradeoffs; cover every affected platform or surface, or say why one is omitted.
+   If expected proof is missing (no baseline, unavailable device), still open the PR
+   and state what and why; never invent a baseline.
+4. **Keep the first screen scannable:** lead with the deciding proof and fold
+   secondary screens, themes or cases into `<details>`.
+
+**Media:** attach screenshots and clips with
+`gh pr create|edit --body-file <file> --attach <path>`. `gh` rewrites only Markdown
+references such as `![alt](<path>)`, not HTML `<img>`; make paths relative to the body
+file, leave a blank line after `</summary>`, and put a clip alone in its paragraph for
+a player. Only if `gh` exits 0, sync the live body into `.scratch/<slug>/pr.md`
+(`gh pr view <n> --json body --jq .body`), so refreshes reuse hosted URLs, and check
+it is the new text with no local media path before trusting `--published`. If `gh`
+fails, keep the draft and inspect the live body. Redact secrets and personal data;
+never commit PR-only media or push an orphan asset branch unless the repo asks.
 
 ## Leave out
 
@@ -92,13 +108,13 @@ description.
   numbers, finding codes (`R-02`, `F-07`, `FU-…`). Public issue and PR numbers,
   committed ADR numbers and commit SHAs are fine.
 - Private or local links and paths: `.scratch/…`, `/Users/…`, claude.ai artifacts.
-  Inline the essential numbers instead.
+  Inline the essential evidence instead.
 - A limitations paragraph that waives required verification. That returns to
   `review --autofix`. An autopilot run's `## Not proven yet` waives nothing and stays.
 
 ## Diagrams
 
-Add a diagram when the change introduces or alters a mechanism that the table
+Add a diagram when the change introduces or alters a mechanism that prose or tables
 can't convey: a data flow, a precedence chain, a protocol sequence or a layout.
 Use about one per mechanism, each followed by two or three bullets on what is
 non-obvious. Confirm that each diagram renders where it is published before
@@ -117,11 +133,12 @@ details in reports and inline only the essentials.
    Never append a parallel section, a second baseline or an "Update:" block, and
    never leave a stale head SHA. Keep the existing structure unless the user asks
    for a change.
-3. Re-measure or relabel every number for the current head (Numbers rule 3).
-   Re-validate every diagram.
+3. Re-measure, re-capture or relabel stale evidence for the current head
+   ([Evidence](#evidence) rule 2). Re-validate every diagram.
 4. Check the title (Title).
-5. Lint, then publish with `gh pr edit <n> --body-file .scratch/<slug>/pr.md`, then
-   verify the live body equals the file (`--published` below).
+5. Lint, publish with `gh pr edit <n> --body-file .scratch/<slug>/pr.md` (new or
+   changed media: [Evidence](#evidence), **Media**), then verify the live body equals
+   the file (`--published` in [Self-check](#self-check-before-every-publish)).
 6. After each push or edit, [watch the required checks](#watch-the-required-checks).
 
 ## Self-check before every publish
@@ -141,10 +158,11 @@ The linter checks:
 
 Fix every error. Fix each warning, or say why it stays. Then check the judgment
 rules the script can't:
+- the evidence matches what the change claims, compares against the PR base, and
+  states any missing proof;
 - the diagrams render;
-- the baseline is the PR base;
-- surprising deltas are explained;
-- every platform is covered;
+- surprising deltas and tradeoffs are explained;
+- every affected platform or surface is covered;
 - Out items trace to decisions;
 - merge risk and rollback are stated;
 - the Summary answers the four questions.
