@@ -770,7 +770,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             if source != reported_pause(source.get('words'), values):
                 raise ValueError('Transition requires the bound user command')
             if old == 'merged':
-                raise ValueError('the run is already merged: nothing is left to pause')
+                raise ValueError('an unproven pause cannot replace the recorded merge. The run has ended; its '
+                                 'grant could still reopen it, so do not resume it until the user asks')
         elif terminal == 'paused-by-user':
             if source.get('kind') != 'user' or source.get('command') != 'pause':
                 raise ValueError('Transition requires the bound user command')

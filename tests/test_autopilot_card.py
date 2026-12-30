@@ -935,7 +935,8 @@ class Antigravity(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn(why, run('pause', 1, *report, **env).stderr)
         self.assertIn('pass their words as --source', run('pause', 1, **t3).stderr)
-        paused = run('pause', 1, *report, **t3)
+        # T3's variable and the bound conversation are enough, without the app data directory.
+        paused = run('pause', 1, *report, ANTIGRAVITY_APP_DATA_DIR='', **t3)
         self.assertEqual(paused.returncode, 0, paused.stderr)
         state = card.state_fields(self.path.read_text())
         self.assertEqual(state['terminal'], 'paused-by-user')
@@ -995,7 +996,7 @@ class Antigravity(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'the user paused this run'):
                     control.transition(self.path, '', {'kind': 'grant'}, 'continue', 4, 'again-2')
             ended('merged')
-            with self.assertRaisesRegex(ValueError, 'already merged'):
+            with self.assertRaisesRegex(ValueError, 'cannot replace the recorded merge.*do not resume it'):
                 control.transition(self.path, 'paused-by-user', source, 'pause', 4, 'merged')
         self.assertEqual(card.state_fields(self.path.read_text())['terminal'], 'merged')
 
