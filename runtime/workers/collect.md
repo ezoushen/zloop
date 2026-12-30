@@ -73,8 +73,9 @@ contains `status`, checked `head`, existing immutable `report`, verification
 For a completed attempt of a job with `acceptance: true` (`ticket`), `acceptance` goes
 inside `disposition` (see acceptance below); other jobs omit it.
 A repair attempt that holds planned findings adds `findings`, mapping each finding it holds to `repaired`, `open` or
-`runtime-bug`, whatever its status. A `repaired` one needs each instance of its review row, as `file:line`, in the
-report's last `## Fixed round`, outside code fences.
+`runtime-bug`, whatever its status. A `repaired` one needs each instance listed for it across all review rows at its
+latest reviewed commit, as `file:line`, in the report's last `## Fixed round`, outside code fences (collection checks
+the section as a whole, not per finding).
 
 Collection persists the report and its digest, acknowledges only that attempt's
 wait/result receipts, then performs the chosen disposition. A completed collection

@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["id", "axis", "scope", "priority", "verdict", "trace", "disposition", "class", "anchor", "instances", "search"],
   "properties": {
-    "id": {"type": "string", "pattern": "^[^\\s,]+$", "description": "Stable across rounds."},
+    "id": {"type": "string", "minLength": 1, "not": {"pattern": "[\\s,]"}, "description": "Stable across rounds."},
     "axis": {"type": "string", "pattern": "\\S", "description": "The axis or type the finding belongs to."},
     "scope": {"type": "string", "pattern": "\\S", "description": "Why it is in scope: the changed line or its traced effect."},
     "priority": {"type": "string", "pattern": "\\S", "description": "The priority and the source that sets it."},
@@ -18,14 +18,14 @@
       "additionalProperties": false,
       "required": ["file", "line", "text"],
       "properties": {
-        "file": {"type": "string", "pattern": "\\S", "description": "Path from the repository root."},
+        "file": {"type": "string", "pattern": "\\S", "not": {"pattern": "[\\r\\n]"}, "description": "Canonical path from the repository root."},
         "line": {"type": "integer", "minimum": 1},
-        "text": {"type": "string", "pattern": "\\S", "description": "Quoted from that line of the reviewed commit."}
+        "text": {"type": "string", "pattern": "\\S", "not": {"pattern": "[\\r\\n]"}, "description": "Quoted from that line of the reviewed commit."}
       }
     },
     "instances": {
       "type": "array",
-      "items": {"type": "string", "pattern": "\\S:[1-9][0-9]*$"},
+      "items": {"type": "string", "pattern": "\\S:[1-9][0-9]*$", "not": {"pattern": "[\\r\\n]"}},
       "description": "The other places with the same mistake, each file:line."
     },
     "search": {"type": "string", "pattern": "\\S", "description": "The search that finds the instances."},
@@ -33,5 +33,7 @@
       "enum": ["introduced", "incomplete-repair", "same-class", "missed", "new-evidence", "changed-scope", "unknown"],
       "description": "Why an open row was not settled in an earlier round."
     }
-  }
+  },
+  "if": {"properties": {"verdict": {"const": "FALSE-POSITIVE"}}, "required": ["verdict"]},
+  "then": {"properties": {"disposition": {"const": "dismissed"}}}
 }
