@@ -87,15 +87,15 @@ transports. `--config-profile` explicitly selects a profile router; host or Herd
 names do not automatically select profiles.
 For reusable models, read [model definitions](../../runtime/config/catalog.md).
 Store descriptions, shared `thinking`, and optional `roles` under `models.<name>`, and
-place host-runtime or direct T3 entries in its ordered `bindings` array. Top-level
-`transports.<runtime>` owns ordered launch transports (`subagent`, `herdr`, `t3`). For
+place host-runtime or direct T3/Orca entries in its ordered `bindings` array. Top-level
+`transports.<runtime>` owns ordered launch transports (`subagent`, `herdr`, `t3`, `orca`). For
 caller-specific delegates, use
 [caller-specific routes](../../runtime/config/catalog.md#caller-specific-routes).
 Update only the requested transport or binding and preserve sibling entries when saving.
-Use `subagent` transports for same-runtime work (including Pi; OpenCode workers use `herdr` only, never `subagent` or `t3`), named `subagent`
-entries with `callers` or `herdr`/`t3` transports for cross-runtime work, or direct T3
-bindings for T3 provider models. Herdr transports require a real managed environment.
-Provider connections stay in the host runtime or T3. Keep agent pools shared;
+Use `subagent` transports for same-runtime work (including Pi; OpenCode workers use `herdr` only, never `subagent`, `t3`, or `orca`), named `subagent`
+entries with `callers` or `herdr`/`t3`/`orca` transports for cross-runtime work, or direct T3/Orca
+bindings for provider models. Herdr transports require a real managed environment.
+Provider connections stay in the host runtime, T3, or Orca. Keep agent pools shared;
 preserve selection policy when changing only transport.
 
 ## Inspect effective settings

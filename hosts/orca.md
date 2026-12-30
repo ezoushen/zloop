@@ -76,8 +76,10 @@ orca orchestration send --to dispatch:<rootDispatchId> --subject '<assignment>' 
 
 `worker_lifecycle.py submit` resolves `orca` via `ORCA_CLI_COMMAND`, `PATH`, or the
 macOS app bundle, wraps the send through `transport_orca.py submit-send` to confirm the
-follow-up `dispatchId` receipt, and seeds the initial `worker-read` page and cursor in
-the `native` record file so long turns (>40/50 messages) never lose the opening packet.
+follow-up `dispatchId` receipt, and seeds the initial transcript `worker-read` page and
+cursor in the `native` record file so long turns (>40/50 messages) preserve the opening
+packet. If `submit-send` warns on stderr that seeding failed, run `transport_orca.py
+capture` early before 40 messages accumulate.
 Acknowledge the submit receipt, record `reconciled`, then arm `watch` on
 `python3 <plugin_root>/scripts/native_wait.py orca <rootDispatchId>`. The transport
 follows `dispatch.followedBy` and `handedOnTo` to monitor the active follow-up dispatch.

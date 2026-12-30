@@ -449,10 +449,13 @@ class OrcaTransportRules(WorkerLifecycleCase):
         err = self.register(code=2, worker='dsp-2', runtime='orca', session='dsp-2', orca={'dispatch': 'dsp-2'})
         self.assertIn('follow-up', err)
 
-        # Local worktree mismatch is refused at registration.
+        # Local worktree mismatch is refused at registration (both with omitted environment and explicit "local").
         err_wt = self.register(code=2, worker='dsp-wrong-wt', runtime='orca', session='dsp-wrong-wt',
                                orca={'dispatch': 'dsp-wrong-wt'})
         self.assertIn('does not match assigned worktree', err_wt)
+        err_wt_local = self.register(code=2, worker='dsp-wrong-wt', runtime='orca', session='dsp-wrong-wt',
+                                     orca={'dispatch': 'dsp-wrong-wt', 'environment': 'local'})
+        self.assertIn('does not match assigned worktree', err_wt_local)
 
         # Root dispatch dsp-1 registers cleanly (even with settled follow-up dsp-2).
         self.register(worker='dsp-1', runtime='orca', session='dsp-1', orca={'dispatch': 'dsp-1'})
@@ -504,6 +507,27 @@ class OrcaTransportRules(WorkerLifecycleCase):
         )
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn('follow-up', proc.stderr)
+
+        # If initial worker-read fails or returns non-transcript fallback, submit-send warns explicitly on stderr.
+        terminal_read = _read_payload('dsp-2')
+        terminal_read['result']['source'] = 'terminal'
+        warn_stub = _write_orca_stub(
+            self.root / 'warn-seed-bin',
+            shows=shows,
+            reads={'dsp-2': terminal_read},
+        )
+        warn_record = self.root / 'warn-record.json'
+        warn_record.write_text(json.dumps({'show': shows['dsp-1'], 'read': _read_payload('dsp-1')}))
+        with patch.dict(os.environ, {'ORCA_CLI_COMMAND': str(warn_stub)}):
+            warn_proc = subprocess.run(
+                [sys.executable, str(support.ROOT / 'scripts/transport_orca.py'), 'submit-send',
+                 '--root-dispatch', 'dsp-1', '--record', str(warn_record), '--',
+                 str(warn_stub), 'orchestration', 'send', '--to', 'dispatch:dsp-1',
+                 '--body-file', str(packet), '--json'],
+                capture_output=True, text=True,
+            )
+        self.assertEqual(warn_proc.returncode, 0)
+        self.assertIn('could not seed the initial transcript cursor', warn_proc.stderr)
 
     def test_submit_send_and_capture_preserve_packet_across_60_message_cursor_paged_turn(self):
         # Rule: Orca's unpaged worker-read returns only the newest 40 messages; submit-send seeds the opening page
@@ -571,11 +595,12 @@ class OrcaTransportRules(WorkerLifecycleCase):
         )
 
     def test_multi_hop_follow_up_lineage_observed_and_tampered_chain_refused(self):
-        # Rule: capture_record records the multi-hop lineage (dsp-1 -> dsp-2 -> dsp-3) so observe_record and
-        # packet_reply verify dsp-3 against registered session dsp-1, while broken links fail closed.
+        # Rule: Orca's `followedBy` points straight to the newest dispatch (skipping dsp-2), while `followUpOf` names
+        # the immediate parent; capture_record walks `followUpOf` back to dsp-1 so observe_record and packet_reply
+        # verify dsp-3 against registered session dsp-1, while broken links fail closed.
         packet_text = self.packet('ticket-1/1').read_text()
         shows = {
-            'dsp-1': _show_payload('dsp-1', followed_by='dsp-2', worktree_id=f'repo-1::{self.root}'),
+            'dsp-1': _show_payload('dsp-1', followed_by='dsp-3', worktree_id=f'repo-1::{self.root}'),
             'dsp-2': _show_payload('dsp-2', follow_up_of='dsp-1', followed_by='dsp-3',
                                    worktree_id=f'repo-1::{self.root}'),
             'dsp-3': _show_payload('dsp-3', follow_up_of='dsp-2', worktree_id=f'repo-1::{self.root}',
@@ -590,7 +615,8 @@ class OrcaTransportRules(WorkerLifecycleCase):
         stub = _write_orca_stub(self.root / 'hop-bin', shows=shows, reads=reads)
         record = self.root / 'hop3.json'
         with patch.dict(os.environ, {'ORCA_CLI_COMMAND': str(stub)}):
-            transport_orca.capture_record('dsp-1', record)
+            captured = transport_orca.capture_record('dsp-1', record)
+        self.assertEqual([entry['result']['dispatch']['id'] for entry in captured['lineage']], ['dsp-1', 'dsp-2', 'dsp-3'])
         obs = native_settings.observe(record, 'orca', 'dsp-1', None)
         self.assertEqual(obs['observed']['model'], 'claude-sonnet-4-6')
         self.assertEqual(

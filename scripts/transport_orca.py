@@ -31,8 +31,13 @@ MACOS_PLATFORM = 'darwin'
 MACOS_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca'
 PREFLIGHT_LOOKUP_SECONDS = 20
 MAX_FOLLOW_UP_HOPS = 8
+MAX_LINEAGE_DEPTH = 128
 MAX_READ_PAGES = 40
 READ_PAGE_LIMIT = 50
+
+
+def _is_remote_environment(environment: str | None) -> bool:
+    return bool(text(environment) and str(environment).strip() != 'local')
 
 
 def orca_bin(env: Mapping[str, str] | None = None) -> str | None:
@@ -136,7 +141,7 @@ def verify(environment: str | None = None, agent: str | None = None,
            timeout: float = PREFLIGHT_LOOKUP_SECONDS) -> dict[str, Any]:
     """Layered preflight for an Orca route: environment (when remote), runtime reachability/graph, and agent."""
     resolved_env: dict[str, Any] | None = None
-    if text(environment) and environment != 'local':
+    if _is_remote_environment(environment):
         try:
             code, response = orca('environment', 'list', '--json', timeout=timeout)
         except (OSError, ValueError) as error:
@@ -215,12 +220,11 @@ def orca_show(data: Mapping[str, Any], dispatch: str, budget: float | None = Non
 
 
 def orca_latest_show(data: Mapping[str, Any], dispatch: str,
-                     budget: float | None = None,
-                     *, collect_chain: bool = False) -> tuple[int, Any, str, list[Any]]:
+                     budget: float | None = None) -> tuple[int, Any, str, list[str]]:
     """Follow `dispatch.followedBy` / `handedOnTo` to the newest Dispatch in this worker's lineage."""
     deadline = time.monotonic() + budget if budget is not None else None
     current = dispatch
-    lineage: list[Any] = [] if collect_chain else [current]
+    lineage: list[str] = [current]
     visited = {current}
     for _ in range(MAX_FOLLOW_UP_HOPS):
         remaining = max(0.25, deadline - time.monotonic()) if deadline is not None else LOOKUP_SECONDS
@@ -228,17 +232,48 @@ def orca_latest_show(data: Mapping[str, Any], dispatch: str,
         ok, result, _ = _unwrap(response)
         if code != 0 or not ok:
             return code, response, current, lineage
-        if collect_chain:
-            lineage.append(response)
         disp = result.get('dispatch') if isinstance(result.get('dispatch'), dict) else {}
         nxt = disp.get('followedBy') or result.get('handedOnTo')
         if not text(nxt) or nxt in visited:
             return code, response, current, lineage
         current = str(nxt)
         visited.add(current)
-        if not collect_chain:
-            lineage.append(current)
+        lineage.append(current)
     return code, response, current, lineage
+
+
+def _collect_parent_lineage(data: Mapping[str, Any], root_dispatch: str,
+                            active_id: str, latest_show: dict[str, Any]) -> list[dict[str, Any]]:
+    """Walk `dispatch.followUpOf` backward from `active_id` to `root_dispatch` so multi-hop records keep every link."""
+    # Orca's `followedBy` points straight to the newest dispatch, skipping intermediate hops, while `followUpOf`
+    # always names the immediate parent dispatch.
+    chain: list[dict[str, Any]] = [latest_show]
+    cur_id = active_id
+    cur_show = latest_show
+    visited = {cur_id}
+    for _ in range(MAX_LINEAGE_DEPTH):
+        if cur_id == root_dispatch:
+            chain.reverse()
+            return chain
+        _, res, _ = _unwrap(cur_show)
+        disp = res.get('dispatch') if isinstance(res.get('dispatch'), dict) else {}
+        parent = disp.get('followUpOf') or res.get('followUpOf')
+        require(text(parent),
+                f'Orca dispatch {cur_id} has no followUpOf link back to registered dispatch {root_dispatch}')
+        parent_id = str(parent)
+        require(parent_id not in visited,
+                f'Orca followUpOf cycle detected at {parent_id} while resolving lineage for {root_dispatch}')
+        visited.add(parent_id)
+        p_code, p_show = orca_show(data, parent_id)
+        p_ok, _, p_err = _unwrap(p_show)
+        require(p_code == 0 and p_ok,
+                f'Orca worker-show for lineage parent {parent_id} failed: '
+                f'{p_err.get("message") or p_err.get("code")}')
+        chain.append(p_show)
+        cur_id = parent_id
+        cur_show = p_show
+    raise ValueError(f'Orca followUpOf chain for {active_id} exceeded {MAX_LINEAGE_DEPTH} hops without reaching '
+                     f'{root_dispatch}')
 
 
 def _is_waiting_on_human(result: Mapping[str, Any]) -> str | None:
@@ -382,7 +417,7 @@ def orca_placement(data: dict[str, Any], execution: dict[str, Any] | None = None
     settings = _worker_settings(latest_res)
     workspace = ((projection.get('workspace') or {}).get('id') if isinstance(projection.get('workspace'), dict)
                  else None) or worker.get('worktreeId')
-    if not text(environment) and text(data.get('worktree')):
+    if not _is_remote_environment(environment) and text(data.get('worktree')):
         ws_path = _workspace_path(workspace)
         require(ws_path is not None,
                 f'Orca worker-show for {latest_id} did not report a local worktree path (got {workspace!r}); '
@@ -574,7 +609,7 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
 
 
 def _capture_initial_read(dispatch_id: str, environment: str | None) -> tuple[list[dict[str, Any]], str | None, dict[str, Any] | None]:
-    """Capture the initial `worker-read` page for a newly started follow-up dispatch (preserving the packet message)."""
+    """Capture the initial transcript `worker-read` page for a newly started follow-up dispatch."""
     for _ in range(3):
         try:
             code, resp = orca('orchestration', 'worker-read', '--dispatch', dispatch_id,
@@ -582,11 +617,12 @@ def _capture_initial_read(dispatch_id: str, environment: str | None) -> tuple[li
         except (OSError, ValueError):
             return [], None, None
         ok, res, _ = _unwrap(resp)
-        if code == 0 and ok:
+        if code == 0 and ok and res.get('source') == 'transcript':
             msgs = _read_messages(resp)
             transcript = res.get('transcript') if isinstance(res.get('transcript'), dict) else {}
             cursor = transcript.get('nextCursor') or res.get('cursor')
-            return msgs, str(cursor) if text(cursor) else None, resp
+            if msgs or text(cursor):
+                return msgs, str(cursor) if text(cursor) else None, resp
         time.sleep(0.25)
     return [], None, None
 
@@ -602,9 +638,10 @@ def capture_record(root_dispatch: str, record_path: Path, *, environment: str | 
         except ValueError:
             saved_doc = {}
     lookup = {'environment': environment} if text(environment) else {}
-    code, latest_show, active_id, lineage_shows = orca_latest_show(lookup, root_dispatch, collect_chain=True)
+    code, latest_show, active_id, _ = orca_latest_show(lookup, root_dispatch)
     ok, _, err = _unwrap(latest_show)
     require(code == 0 and ok, f'Orca worker-show for {active_id} failed: {err.get("message") or err.get("code")}')
+    lineage_shows = _collect_parent_lineage(lookup, root_dispatch, active_id, latest_show)
     # Seed messages and cursor from the initial page saved by `submit-send` for this exact dispatch so long turns
     # (>40/50 messages) never lose the packet message off the newest-first window.
     seed = saved_doc.get('capture_seed') if isinstance(saved_doc.get('capture_seed'), dict) else {}
@@ -944,6 +981,9 @@ def _cmd_submit_send(args: argparse.Namespace) -> int:
                 **({'read': raw_read} if raw_read else {}),
             }
             _write_json_atomic(record_path, saved_doc)
+        else:
+            print(f'Warning: Orca submit-send could not seed the initial transcript cursor for {new_dispatch}; '
+                  'run `transport_orca.py capture` early if the turn may exceed 40 messages.', file=sys.stderr)
     return 0
 
 

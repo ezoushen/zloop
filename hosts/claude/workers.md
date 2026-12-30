@@ -7,9 +7,10 @@ without piping through head/tail or masking its exit status. Inspect the pool wi
 `--list-candidates`, establish the available model/effort pairs below, then select
 with `--eligible-candidates` and `--eligible-thinking`. Render profiles only where
 native controls require them.
-Configured native Claude routes with an explicit effort resolve to Herdr so the worker process receives
-that effort independently of the parent session. Start the orchestrator in Herdr to use these routes;
-follow the returned `executor_guide` and `launch.argv`. Routes that inherit effort remain native.
+Configured native Claude routes with an explicit effort resolve to the active ambient transport
+(Herdr or Orca) so the worker receives that effort independently of the parent session. Start the
+orchestrator in Herdr or Orca to use these routes; follow the returned `executor_guide` (and
+`launch.argv` when the transport supplies one). Routes that inherit effort remain native.
 Do this for review workers too, including each partition and later round; an
 `zloop:<agent>` name is not a substitute for resolving user configuration. The operations
 below apply to `native`; a selected external executor owns its launch/lifecycle
