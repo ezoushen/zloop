@@ -885,6 +885,17 @@ def collected_records(db, *, include_declined=False, worktree=None):
     return records
 
 
+def order_earlier_records(items, worktree):
+    """Order `(commit, record)` pairs so an ancestor commit's record precedes any descendant's, keeping collection
+    order otherwise."""
+    ordered = []
+    for commit, record in items:
+        index = next((i for i, (other, _) in enumerate(ordered)
+                      if other != commit and is_ancestor(worktree, commit, other)), len(ordered))
+        ordered.insert(index, (commit, record))
+    return [record for _, record in ordered]
+
+
 def check_record(db, saved, data, content=None):
     """The rows of the record a result's report ends with, refused unless sound at the reviewed commit and against the
     state's earlier rounds; none for a job that names no record schema."""
@@ -908,10 +919,12 @@ def check_record(db, saved, data, content=None):
         finding_record.check(rows, agent_defs.ROOT / schema, head, lines)
         finding_record.distinct(rows, [(row, same) for _, record, same, _ in others for row in record], lines)
         verdict = report_verdict(report, raw)
-        settled_here = {row['id'] for _, record, same, declined in others if same and not declined
-                        for row in record if not finding_record.unresolved([row])}
-        earlier = [record for commit, record, same, declined in others
-                   if not same and not declined and not is_ancestor(saved['worktree'], resolved_head, commit)]
+        here = {row['id']: row for _, record, same, declined in others if same and not declined for row in record}
+        settled_here = set(here) - set(finding_record.unresolved(here.values()))
+        earlier = order_earlier_records(
+            [(commit, record) for commit, record, same, declined in others
+             if not same and not declined and not is_ancestor(saved['worktree'], resolved_head, commit)],
+            saved['worktree'])
         finding_record.follow(rows, earlier, clean=verdict.get('review_status') == 'clean', settled=settled_here)
         require(verdict.get('review_status') != 'findings'
                 or not all(map(finding_record.closed, rows)),

@@ -398,6 +398,10 @@ class FindingRecord(WorkerLifecycleCase):
         self.review('review/4', row('F-3', cause='missed', anchor=moved3, **{'class': 'wrong encoding'}), head=third)
         self.settle('fix/2', 'F-2')
         self.assertEqual(self.cli('findings')['unassigned'], ['F-3'])
+        # A missing archived copy of a declined review does not block subsequent reviews.
+        declined_copy = Path(self.cli('status', '--attempt', 'review/3')['attempts'][0]['result']['report_copy'])
+        declined_copy.unlink()
+        self.review('review/5', row('F-3', cause='missed', anchor=moved3, **{'class': 'wrong encoding'}), head=third)
 
     def test_reopening_follows_reviewed_commits_rather_than_collection_order(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
@@ -520,6 +524,19 @@ class FindingRecord(WorkerLifecycleCase):
         # A non-clean later round may focus on a new finding without repeating earlier ones.
         self.review('review/2-findings', row('F-7', cause='missed', anchor=moved, **{'class': 'g'}),
                     front=findings, head=second)
+        # An open row at this commit does not count as settled, and a declined closure does not either.
+        self.review('review/2-open-f1', row('F-1', cause='incomplete-repair', anchor=moved, **{'class': 'a'}),
+                    front=findings, head=second)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1, F-2, F-3',
+                      self.review('review/2-still-open', front=clean, head=second, code=2))
+        self.review('review/2-declined-fix',
+                    row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
+                    row('F-2', disposition='dismissed', anchor=moved, **{'class': 'b'}),
+                    row('F-3', disposition='fixed', anchor=moved, **{'class': 'c'}),
+                    front=clean, head=second)
+        self.record('declined', 'review/2-declined-fix', reason='wrong scope', evidence=['checked'])
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1, F-2, F-3',
+                      self.review('review/2-after-decline', front=clean, head=second, code=2))
         # Settling all earlier open CONFIRMED findings (leaving out follow-up, FALSE-POSITIVE and UNVERIFIED) is clean.
         self.review('review/2-clean',
                     row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
@@ -529,9 +546,24 @@ class FindingRecord(WorkerLifecycleCase):
                     front=clean, head=second)
         # A fresh clean final pass or sibling angle at the same commit sees findings already settled at that commit.
         self.review('review/2-final', front=clean, head=second)
-        # Once settled in round 2, round 3 needs none of them to be clean.
+        # A later sibling at the same commit reopening F-1 undoes that local settlement for subsequent clean passes.
+        self.review('review/2-reopen',
+                    row('F-1', cause='new-evidence', trace='still fails on timeout', anchor=moved, **{'class': 'a'}),
+                    front=findings, head=second)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/2-after-reopen', front=clean, head=second, code=2))
+        # A slow reader of commit A collected after commit B neither hides B's open F-1 nor overrides B's fixed F-2.
+        self.review('review/1-slow-dismiss',
+                    row('F-1', verdict='FALSE-POSITIVE', disposition='dismissed', **{'class': 'a'}),
+                    row('F-2', disposition='comment', **{'class': 'b'}),
+                    front=findings, head=self.first)
         third = self.commit('import sys\nimport os\n' + SOURCE)
-        self.review('review/3', front=clean, head=third)
+        moved3_f1 = dict(row()['anchor'], line=4)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/3-omit-f1', front=clean, head=third, code=2))
+        # Closing F-1 at commit C succeeds even though the slow reader at commit A still reported F-2 open.
+        self.review('review/3', row('F-1', disposition='fixed', anchor=moved3_f1, **{'class': 'a'}),
+                    front=clean, head=third)
         # A slow clean reader of an earlier commit is not held to findings introduced at a descendant commit.
         moved3 = dict(row()['anchor'], line=1, text='import sys')
         self.review('review/3-new', row('F-9', cause='introduced', anchor=moved3, **{'class': 'h'}),

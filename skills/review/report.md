@@ -162,7 +162,8 @@ anchor and class or whose ID another report gave to another finding, a `review_s
 open row, and one of `clean` beside an unresolved CONFIRMED row (`comment`, `question` or `blocked`) or omitting an
 earlier round's open CONFIRMED finding. A closed finding returns only under its own ID with a `trace` not used in any
 earlier round (collection compares the trace text, not whether it proves the claim). With repairs authorized, CONFIRMED
-rows with the disposition `comment` become the repair plan; one collected after its repair is outstanding again.
+rows with the disposition `comment` become the repair plan; one from a review of the repaired commit or a later one is
+outstanding again.
 
 Add numbered rounds as needed; don't overwrite previous evidence. The report is
 the durable record, not the conversational word limit. A complete review with open
