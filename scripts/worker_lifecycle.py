@@ -865,11 +865,16 @@ def require_unchanged_main_checkout(saved):
 
 def is_whole_range(saved):
     """Whether an attempt covers the whole review range (`angle` matching `all` or `sweep`, or a job without an angle
-    input)."""
+    input). Refuses an attempt whose job takes `angle` when no saved `angle` is on record."""
     job = DEFINITIONS['jobs'][saved['job']]
     if 'angle' not in job['inputs']:
         return True
-    return bool(re.match(r'\W*(all|sweep)\b', saved.get('angle') or '', re.I))
+    angle = saved.get('angle')
+    label = f"Attempt {saved['attempt']}" if text(saved.get('attempt')) else f"This {saved['job']} attempt"
+    require(text(angle),
+            f'{label} has no saved angle, so whole-range review checks cannot decide its scope; '
+            'cancel this attempt and register a new review attempt so its angle is recorded')
+    return bool(re.match(r'\W*(all|sweep)\b', angle, re.I))
 
 
 def finding_instances(records, worktree=None):
@@ -957,22 +962,21 @@ def check_record(db, saved, data, content=None):
               for job, commit, record, declined, _ in collected_records(
                   db, include_declined=True, worktree=saved['worktree'])
               if job == saved['job']]
+    raw = report.read_text(errors='replace') if content is None else content
+    verdict = report_verdict(report, raw)
+    whole_range = verdict.get('review_status') == 'clean' and is_whole_range(saved)
     try:
-        raw = report.read_text(errors='replace') if content is None else content
         rows = finding_record.read(raw)
         finding_record.check(rows, agent_defs.ROOT / schema, head, lines)
         finding_record.distinct(rows, [(row, same, declined) for _, record, same, declined in others for row in record],
                                 lines)
-        verdict = report_verdict(report, raw)
         here = {row['id']: row for _, record, same, declined in others if same and not declined for row in record}
         settled_here = set(here) - set(finding_record.unresolved(here.values()))
         earlier = order_earlier_records(
             [(commit, record) for commit, record, same, declined in others
              if not same and not declined and not is_ancestor(saved['worktree'], resolved_head, commit)],
             saved['worktree'])
-        finding_record.follow(rows, earlier,
-                              clean=verdict.get('review_status') == 'clean' and is_whole_range(saved),
-                              settled=settled_here)
+        finding_record.follow(rows, earlier, clean=whole_range, settled=settled_here)
         require(verdict.get('review_status') != 'findings'
                 or not all(map(finding_record.closed, rows)),
                 f'review_status is findings, but no row under `{finding_record.HEADING}` is open: give each finding its row')
@@ -1003,7 +1007,12 @@ def check_criteria(db, saved, data, content=None):
         verdict = report_verdict(report, raw)
         commit = verdict.get(run_criteria.JUDGES[saved['job']], data['head'])
         require(not judged or commit == data['head'], f"the report judges commit {commit}, not {data['head']}")
-        if verdict.get('review_status') == 'clean' and is_whole_range(saved):
+        clean = verdict.get('review_status') == 'clean'
+    except (OSError, ValueError) as error:
+        raise ValueError(f'{error}; correct that and collect {report} again') from None
+    whole_range = clean and is_whole_range(saved)
+    try:
+        if whole_range:
             known = {**run_criteria.standing(attempts(db), data['head']), **judged}
             left = [f'{number} ({run_criteria.title(text)})'
                     for number, text in enumerate(run_criteria.required(root), 1) if text not in known]
@@ -1404,9 +1413,21 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             raise ValueError(f'{error}; collect with native: {native}, the registered worker session record '
                              '(OpenCode: a fresh opencode session export)') from None
         child = target['runtime'] == 'codex' and target['execution_snapshot'].get('native_dispatch')
+        packet_text = ''
+        if target['runtime'] == 't3':
+            packet_path = target.get('packet') or ''
+            require(text(packet_path),
+                    'Completion requires the registered packet file, which is missing from this attempt; '
+                    'restore it and collect again')
+            try:
+                packet_text = Path(packet_path).read_text(errors='replace')
+            except OSError as error:
+                reason = error.strerror or str(error)
+                raise ValueError(f'Completion requires the registered packet file {packet_path} ({reason}); '
+                                 'restore it and collect again') from None
         packet, reply = native_settings.packet_reply(data['native'], target['runtime'], target['native_session'], attempt,
             parents=target.get('sessions', []) if child else None,
-            packet=Path(target.get('packet') or '').read_text(errors='replace') if target['runtime'] == 't3' else '')
+            packet=packet_text)
         require(not child or packet, 'Completion requires the Codex child rollout to name a registering host session '
                 'as parent_thread_id; start a native child from that host and collect with its native record')
         require(packet, 'Completion requires the assignment packet; send the worker its packet, which starts with '

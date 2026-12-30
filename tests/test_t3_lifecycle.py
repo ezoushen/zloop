@@ -574,6 +574,18 @@ class StartupReplyIsNotCompletion(T3Threads):
                                   live=lambda messages: [*messages, self.DONE]),
                      'Completion requires the packet reply')
 
+    def test_a_deleted_packet_file_refuses_collection_naming_its_path_and_restoration(self):
+        result = self.attempt(native=[self.DONE])
+        packet_file = self.packet()
+        saved_text = packet_file.read_text()
+        packet_file.unlink()
+        error = str(self.record('result', 'ticket-1/1', code=2, **result))
+        self.assertIn(str(packet_file), error)
+        self.assertIn('restore', error.lower())
+        self.assertNotIn('[Errno 2]', error)
+        packet_file.write_text(saved_text)
+        self.collected(result)
+
 
 class Registration(T3Threads):
     def test_registration_records_the_thread_t3_itself_reports(self):
