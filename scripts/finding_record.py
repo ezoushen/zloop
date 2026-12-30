@@ -83,11 +83,14 @@ def require(value, message):
         raise ValueError(message)
 
 
-def read(report):
-    """The rows of a report's text, in order."""
+def read(report, *, strict=True):
+    """The rows of a report's text, in order. With `strict` (the default, for a report being collected), an indented
+    row under an earlier heading is also refused; with `strict=False` (for archived reports), only column-0 rows under
+    an earlier heading are refused."""
     parts = re.split(rf'(?m)^{HEADING}[ \t]*$', report)
     require(len(parts) > 1, f'the report has no `{HEADING}` section: end it with one JSON row per candidate')
-    require(not any(line.lstrip().startswith('{') for part in parts[1:-1] for line in part.splitlines()),
+    earlier_row = (lambda line: line.lstrip().startswith('{')) if strict else (lambda line: line.startswith('{'))
+    require(not any(earlier_row(line) for part in parts[1:-1] for line in part.splitlines()),
             f'rows stand under an earlier `{HEADING}`: keep one such section, the last')
     rows = []
     for number, line in enumerate(parts[-1].strip().splitlines(), 1):
@@ -141,10 +144,12 @@ def check(rows, schema, commit, lines):
 
 def distinct(rows, others, lines):
     """Refuse a row whose ID another report of the state gave to another finding. `others` holds (row, whether that
-    report read the same commit) pairs. One finding keeps its class, and its place at one commit; at another commit it
-    keeps its file while `lines` still finds that file there, since a repair may move the code."""
+    report read the same commit[, whether that report was declined]) tuples. One finding keeps its class, and its place
+    at one commit; at another commit it keeps its file while `lines` still finds that file there, since a repair may
+    move the code."""
     for row in rows:
-        for other, same_commit in others:
+        for entry in others:
+            other, same_commit, declined = entry if len(entry) == 3 else (*entry, False)
             if row['id'] != other['id']:
                 continue
             place, first = row['anchor'], other['anchor']
@@ -152,9 +157,10 @@ def distinct(rows, others, lines):
             first_file = canonical_path(first['file']) or first['file']
             same_place = (place['line'] == first['line'] or not same_commit) and (
                 place_file == first_file or not same_commit and lines(first_file) is None)
+            note = ' (even though that report was declined)' if declined else ''
             require(row['class'] == other['class'] and same_place,
-                    f'{row["id"]}: another report gives this ID to "{other["class"]}" at {first["file"]}:{first["line"]}; '
-                    'keep that class and file if this is the same finding, else give it an ID of its own')
+                    f'{row["id"]}: another report gives this ID to "{other["class"]}" at {first["file"]}:{first["line"]}'
+                    f'{note}; keep that class and file if this is the same finding, else give it an ID of its own')
 
 
 def follow(rows, earlier, clean=False, settled=()):

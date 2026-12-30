@@ -158,12 +158,13 @@ holds; read it before the first row:
 - Keep in-scope design dependencies in the record and in Coverage until resolved.
 
 Collection refuses a row that breaks the schema, whose anchor is not at the reviewed commit, that repeats another's
-anchor and class or whose ID another report gave to another finding, a `review_status` of `findings` without an
-open row, and one of `clean` beside an unresolved CONFIRMED row (`comment`, `question` or `blocked`) or omitting an
-earlier round's open CONFIRMED finding. A closed finding returns only under its own ID with a `trace` not used in any
-earlier round (collection compares the trace text, not whether it proves the claim). With repairs authorized, CONFIRMED
-rows with the disposition `comment` become the repair plan; one from a review of the repaired commit or a later one is
-outstanding again.
+anchor and class or whose ID another report gave to another finding (a declined review keeps its IDs so a running
+repair's ID cannot be reused for another finding), a `review_status` of `findings` without an open row, and one of
+`clean` beside an unresolved CONFIRMED row (`comment`, `question` or `blocked`) or, for a whole-range review (`angle`
+`all` or `sweep`), omitting an earlier round's open CONFIRMED finding not already settled at the same commit. A closed
+finding returns only under its own ID with a `trace` not used in any earlier round (collection compares the trace text,
+not whether it proves the claim). With repairs authorized, CONFIRMED rows with the disposition `comment` become the
+repair plan; one from a review of the repaired commit or a later one is outstanding again.
 
 Add numbered rounds as needed; don't overwrite previous evidence. The report is
 the durable record, not the conversational word limit. A complete review with open

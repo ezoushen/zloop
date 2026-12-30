@@ -36,13 +36,14 @@ class FindingRecord(WorkerLifecycleCase):
         self.git(self.checkout, 'commit', '-q', '-m', 'change')
         return self.git(self.checkout, 'rev-parse', 'HEAD')
 
-    def review(self, attempt, *rows, head='', code=0, text=None, front=''):
+    def review(self, attempt, *rows, head='', code=0, text=None, front='', angle='all', worktree=None):
         """Register, run and collect one review whose report ends with rows, or with text; the refusal when code is 2."""
         name = attempt.replace('/', '-')
         if not (self.root / f'{name}.jsonl').exists():
             packet = self.packet(attempt).rename(self.root / f'{name}.txt')
-            self.register(attempt, attempt, session=f'native-{name}', worker=f'pane-{name}', worktree=str(self.checkout),
-                          packet=str(packet))
+            packet.write_text(packet.read_text().replace('/fixture/angle', angle))
+            self.register(attempt, attempt, session=f'native-{name}', worker=f'pane-{name}',
+                          worktree=str(worktree or self.checkout), packet=str(packet))
             self.ready(attempt)
         report = self.root / f'{name}.md'
         report.write_text(front + '## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n'
@@ -290,6 +291,7 @@ class FindingRecord(WorkerLifecycleCase):
                 ('absolute instance path', row(instances=['/src/load.py:2']),
                  'canonical repository-relative path'),
                 ('id ending in newline', row(finding='F-1\n'), 'F-1'),
+                ('anchor text ending in newline', row(anchor=dict(anchor, text='open(path).read()\n')), 'anchor: text'),
                 ('instance ending in newline', row(instances=['src/load.py:2\n']), 'instances')):
             with self.subTest(name):
                 self.assertIn(problem, self.review('review/1', item, code=2))
@@ -362,18 +364,23 @@ class FindingRecord(WorkerLifecycleCase):
         self.assertEqual(Path(stored['report_copy']).read_text(), original)
         self.assertEqual(stored['verdict']['review_status'], 'clean')
         self.assertNotIn('missing_returns', stored)
-        # Reports with CRLF line endings are accepted and retain their exact raw bytes.
-        packet2 = self.packet('review/2').rename(self.root / 'review-2.txt')
-        self.register('review/2', 'review/2', session='native-review-2', worker='pane-review-2',
-                      worktree=str(self.checkout), packet=str(packet2))
-        self.ready('review/2')
-        crlf_report = self.root / 'review-2.md'
-        crlf_bytes = original.replace('\n', '\r\n').encode()
-        crlf_report.write_bytes(crlf_bytes)
-        self.completed('review/2', status='completed', head=self.first, report=str(crlf_report), evidence=['read'])
-        stored2 = self.cli('status', '--attempt', 'review/2')['attempts'][0]['result']
-        self.assertEqual(Path(stored2['report_copy']).read_bytes(), crlf_bytes)
-        self.assertEqual(stored2['verdict']['review_status'], 'clean')
+        # Reports with CRLF and lone-CR line endings are accepted and retain their exact raw bytes.
+        for number, ending in ((2, '\r\n'), (3, '\r')):
+            with self.subTest(ending=repr(ending)):
+                attempt = f'review/{number}'
+                packet_n = self.packet(attempt).rename(self.root / f'review-{number}.txt')
+                packet_n.write_text(packet_n.read_text().replace('/fixture/angle', 'all'))
+                self.register(attempt, attempt, session=f'native-review-{number}', worker=f'pane-review-{number}',
+                              worktree=str(self.checkout), packet=str(packet_n))
+                self.ready(attempt)
+                encoded_report = self.root / f'review-{number}.md'
+                raw_bytes = original.replace('\n', ending).encode()
+                encoded_report.write_bytes(raw_bytes)
+                self.completed(attempt, status='completed', head=self.first, report=str(encoded_report),
+                               evidence=['read'])
+                stored_n = self.cli('status', '--attempt', attempt)['attempts'][0]['result']
+                self.assertEqual(Path(stored_n['report_copy']).read_bytes(), raw_bytes)
+                self.assertEqual(stored_n['verdict']['review_status'], 'clean')
 
     def test_a_declined_review_neither_reopens_a_repaired_finding_nor_frees_its_id(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
@@ -392,7 +399,7 @@ class FindingRecord(WorkerLifecycleCase):
         self.review('review/3', row('F-2', cause='missed', anchor=moved3, **{'class': 'leaked handle'}), head=third)
         self.hold('fix/2', 'F-2')
         self.record('declined', 'review/3', reason='wrong scope', evidence=['checked'])
-        self.assertIn('F-2: another report gives this ID',
+        self.assertIn('(even though that report was declined)',
                       self.review('review/4', row('F-2', cause='missed', anchor=moved3, **{'class': 'wrong encoding'}),
                                   head=third, code=2))
         self.review('review/4', row('F-3', cause='missed', anchor=moved3, **{'class': 'wrong encoding'}), head=third)
@@ -569,6 +576,90 @@ class FindingRecord(WorkerLifecycleCase):
         self.review('review/3-new', row('F-9', cause='introduced', anchor=moved3, **{'class': 'h'}),
                     front=findings, head=third)
         self.review('review/1c', front=clean, head=self.first)
+
+    def test_angle_reviewers_do_not_deadlock_on_other_angles_open_findings(self):
+        clean = '---\nreview_status: clean\n---\n'
+        findings = '---\nreview_status: findings\n---\n'
+        self.review('security/1', row('security-F-1', **{'class': 'a'}), front=findings, angle='security')
+        self.review('testability/1', row('testability-F-1', **{'class': 'b'}), front=findings, angle='testability')
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        # An angle with no finding reports clean immediately; each angle closes its own finding without waiting on others.
+        self.review('spec/2', front=clean, head=second, angle='spec')
+        self.review('security/2', row('security-F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
+                    front=clean, head=second, angle='security')
+        # A whole-range sweep or All review still refuses while another angle's finding remains open.
+        for name, angle in (('sweep', 'sweep'), ('backticked All', '`All`')):
+            with self.subTest(name):
+                self.assertIn('earlier open CONFIRMED findings are left out: testability-F-1',
+                              self.review(f'{name.replace(" ", "-")}/2', front=clean, head=second, angle=angle, code=2))
+        self.review('testability/2', row('testability-F-1', disposition='fixed', anchor=moved, **{'class': 'b'}),
+                    front=clean, head=second, angle='testability')
+        # Once all angles settled their findings at commit B, the clean sweep passes.
+        self.review('sweep/2', front=clean, head=second, angle='sweep')
+
+    def test_archived_reports_with_legacy_formatting_do_not_block_later_reviews(self):
+        closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it')
+        self.review('review/1', closed)
+        # Simulate a legacy archived copy with an indented `{` under an earlier heading and a `./` anchor path.
+        copy_path = Path(self.cli('status', '--attempt', 'review/1')['attempts'][0]['result']['report_copy'])
+        legacy_row = dict(closed, anchor=dict(closed['anchor'], file='./src/load.py'))
+        copy_path.write_text('## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n## Findings\n  {"stale": 1}\n\n'
+                             '## Findings\n' + json.dumps(legacy_row) + '\n')
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(closed['anchor'], line=3)
+        # Reading the archived report succeeds, and same_finding still matches legacy `./src/load.py` against `src/load.py`.
+        self.assertIn('F-3: this is F-2, closed in an earlier round',
+                      self.review('review/2', row('F-3', cause='new-evidence', trace='new proof', anchor=moved),
+                                  head=second, code=2))
+        self.review('review/2', row('F-2', cause='new-evidence', trace='new proof', anchor=moved), head=second)
+
+    def test_symbolic_head_is_pinned_at_collection_and_fallback_worktree_resolves_commits(self):
+        self.review('review/1', row('F-1'), head='HEAD')
+        stored = self.cli('status', '--attempt', 'review/1')['attempts'][0]['result']
+        self.assertEqual(stored['resolved_head'], self.first)
+        # Advancing HEAD does not make review/1 look like the new commit.
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        self.assertIn('F-2: an open finding after round 1 needs its cause',
+                      self.review('review/2', row('F-2', anchor=moved, **{'class': 'b'}), head='HEAD', code=2))
+        self.review('review/2', row('F-2', cause='missed', anchor=moved, **{'class': 'b'}), head='HEAD')
+        self.assertEqual(self.cli('status', '--attempt', 'review/2')['attempts'][0]['result']['resolved_head'], second)
+        # When an older attempt's own worktree is gone and it has no resolved_head, fallback directories still resolve it.
+        wt = self.root / 'temp-wt'
+        self.git(self.checkout, 'worktree', 'add', '-q', '--detach', str(wt), self.first)
+        self.review('review/wt', row('F-3', **{'class': 'c'}), head=self.first[:7], worktree=wt)
+        self.git(self.checkout, 'worktree', 'remove', '--force', str(wt))
+        with sqlite3.connect(self.state) as db:
+            saved = worker_lifecycle.get(db, 'review/wt')
+            saved['result'].pop('resolved_head', None)
+            worker_lifecycle.save(db, saved)
+        db.close()
+        # review/wt at self.first[:7] must still match self.first via fallback worktree self.checkout.
+        self.assertIn('F-3: another report gives this ID',
+                      self.review('review/1b', row('F-3', anchor={'file': 'src/load.py', 'line': 3, 'text': 'return data'},
+                                                   **{'class': 'c'}), head=self.first, code=2))
+
+    def test_finding_instances_runs_before_the_sqlite_write_transaction(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row('F-1', instances=['src/load.py:3']))
+        self.hold('fix/1', 'F-1')
+        report = self.root / 'fix-1.md'
+        report.write_text('## Fixed round 1\n\nsrc/load.py:3 closed\n')
+        payload = dict(kind='result', attempt='fix/1', status='completed', head='head-1', report=str(report),
+                       evidence=['checks'], findings={'F-1': 'repaired'}, **self.completion_evidence('fix/1'))
+        in_tx = []
+        real_instances = worker_lifecycle.finding_instances
+
+        with sqlite3.connect(self.state) as db:
+            def spy(*args, **kwargs):
+                in_tx.append(db.in_transaction)
+                return real_instances(*args, **kwargs)
+
+            with patch.object(worker_lifecycle, 'finding_instances', side_effect=spy):
+                worker_lifecycle.record(db, payload)
+        db.close()
+        self.assertEqual(in_tx, [False])
 
     def test_a_new_place_is_not_a_closed_finding_that_the_report_still_lists(self):
         closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it')
