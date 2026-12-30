@@ -2,7 +2,8 @@
 
 No configuration is required for the existing native workflow. To choose how a
 worker runs, its model, or its thinking level, use the **setup** command in chat
-(`/zloop:setup` in Claude, `$zloop:setup` in Codex, `/skill:setup` in Pi).
+(`/zloop:setup` in Claude and Pi, `$zloop:setup` in Codex, `@setup` in OpenCode,
+or the `setup` skill in Antigravity).
 With no arguments or a question it takes the [tour](../skills/setup/tour.md):
 available workers, launch routes, selection policy, decision opt-ins and which scope
 supplies each effective value. A tour is read-only and never starts a router or

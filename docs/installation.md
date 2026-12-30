@@ -112,7 +112,7 @@ configuration sources, so edits here appear in a running session at its next mod
 step. Run `opencode reload` when a new link or skill directory does not appear, and
 reserve `opencode service restart` for service troubleshooting. Confirm registration
 with `opencode api skill.list`, which lists each skill with its `autoinvoke` flag: the
-eight model-invocable ids (diagnose, explain, housekeeping, prototype, research, system-design, tdd, verification) and
+seven model-invocable ids (diagnose, explain, housekeeping, prototype, research, system-design, tdd) and
 the twelve commands, loadable only by explicit id (`@align` and the like), should be
 present. The native check is
 `ZLOOP_NATIVE=1 .venv/bin/python -B tests/test_cross_host.py NativeHosts`.
@@ -163,8 +163,8 @@ agy plugin list
 ```
 
 For T3's Antigravity provider, use the profile's own `config/plugins/zloop` link.
-The list should show zloop with 19 skills and 1 hook group. Start a new conversation to load both
-SessionStart and Stop. `agy plugin validate` exits 1 for the four Claude agent files in `agents/` and
+The list should show zloop with 19 skills and 1 hook group. Start a new conversation to load the root hooks.
+`agy plugin validate` exits 1 for the four Claude agent files in `agents/` and
 warns about Claude's `hooks/hooks.json`. Antigravity skips those files and loads the skills and root hooks.
 
 Register the project in T3 and [configure](configuration.md) T3 transports or direct T3 bindings for the
@@ -176,9 +176,10 @@ jobs the run needs. Check the review route from the project root without startin
 
 The selected route must have `executor_type: t3`. Resolve a candidate selection if requested. A missing
 route stops review before it creates a report. In T3, invoke `$review <branch>` or `$autopilot <goal>`.
-There a full card's confirmation and take-over need the authorization service
-([Relayed](../runtime/workers/control.md#verify-human-intent)): T3 does not tell this host who sent a message.
-Without that service, run full autopilot from the standalone CLI.
+Under T3 with `T3_ACP_MCP_ENDPOINT` and `T3_ACP_MCP_AUTHORIZATION`, T3 proves full-card confirmation,
+take-over and `run_control.py resume` directly. In a client-hosted session without T3's credential, use
+the authorization service ([Relayed](../runtime/workers/control.md#verify-human-intent)) or run full
+autopilot from the standalone CLI (which has native transcript proof).
 
 ## Runtime references
 
