@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from worker_lifecycle import t3_mcp  # noqa: E402
+from transport_t3 import t3_mcp  # noqa: E402
 
 
 def main():

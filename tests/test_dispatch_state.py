@@ -122,12 +122,13 @@ class DispatchFixture:
 
     def assert_registers_claimed(self, item):
         """Register the launched thread as the lifecycle does, with only T3's answer about the thread stood in."""
+        import transport_t3
         import worker_lifecycle as life
         db = life.connect(self.card.parent / 'reports/workers.sqlite')
         self.addCleanup(db.close)
         thread = f'th-{item["assignment"]}'
         answer = (0, {'thread': {'threadId': thread, 'status': 'completed'}})
-        with patch.object(life, 't3_show', return_value=answer), \
+        with patch.object(transport_t3, 't3_show', return_value=answer), \
                 patch.dict(os.environ, support.without_host_sessions(), clear=True), \
                 patch.dict(os.environ, CODEX_SESSION_ID='host-1'):
             os.environ.pop('T3CODE_CLI_PATH', None)

@@ -86,7 +86,8 @@ print(json.dumps({{'thread': {{'threadId': 'th-1', 'status': answer.split(':')[-
 ''')
         stub.chmod(0o700)
         environment = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'])
-        for marker in ('T3CODE_CLI_PATH', 'T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
+        for marker in ('T3CODE_CLI_PATH', 'T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN',
+                       'T3_ACP_MCP_ENDPOINT', 'T3_ACP_MCP_AUTHORIZATION'):
             environment.pop(marker, None)
         process = subprocess.run([sys.executable, '-B', str(SCRIPT), 't3', 'th-1', '--timeout', timeout,
                                   '--interval', '0.05'], capture_output=True, text=True, timeout=60, env=environment)

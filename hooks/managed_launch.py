@@ -24,6 +24,7 @@ import dispatch_state  # noqa: E402
 import herdr_launch  # noqa: E402
 import pr_body  # noqa: E402
 import run_control  # noqa: E402
+import transport_t3  # noqa: E402
 import yield_gate  # noqa: E402
 
 SHELL_TOOLS = ('Bash', 'bash', 'bg_run', 'shell', 'run_command')
@@ -117,7 +118,7 @@ def settings(name, data, execution, receipt):
         if 'effort' in expected:
             if isinstance(options, list):
                 options = {row['id']: row['value'] for row in options}
-            option = execution.get('t3_option') or dispatch_state.native_settings.t3_option(
+            option = execution.get('t3_option') or transport_t3.t3_option(
                 expected.get('provider'), runtime)
             dispatch_state.require(option and options.get(option) == expected['effort'],
                                    'T3 thinking differs from resolved settings')

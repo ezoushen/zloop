@@ -96,6 +96,10 @@ def lifecycle():
     return script('worker_lifecycle')
 
 
+def herdr_transport():
+    return script('transport_herdr')
+
+
 def pointed(root):
     """The board script, pointed at this checkout; inside a stop it shares the stop's branch listing."""
     board = script('next_tickets')
@@ -129,6 +133,9 @@ def one_stop():
 def script(name):
     """The plugin's script `name`, loaded once per stop, so what it learns in one check (the router's answer) serves the
     next."""
+    scripts_dir = str(ROOT / 'scripts')
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
     spec = importlib.util.spec_from_file_location(name, ROOT / f'scripts/{name}.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -637,7 +644,7 @@ def open_holds(state):
 def asked(session, *args, absent=()):
     """Herdr's answer to a command on a server session (None: the caller's own); None when it fails with one of the
     `absent` error codes, an error naming the failure for any other."""
-    code, response = lifecycle().herdr(session, *args, timeout=HERDR_SECONDS)
+    code, response = herdr_transport().herdr(session, *args, timeout=HERDR_SECONDS)
     if not code:
         return response
     if (response.get('error') or {}).get('code') in absent:
@@ -836,8 +843,8 @@ def unregistered(root, pane, session, runs, siblings=True):
     live = [agent for agent in agents
             if agent.get('workspace_id') == workspace and agent['pane_id'] != pane and agent.get('cwd')
             and Path(agent['cwd']).resolve().is_relative_to(worktrees)
-            and not workers & {agent.get('name'), agent['pane_id']} and not placed & {(server, agent['pane_id']) for server in (None, lifecycle().own_server())}
-            and not {(server, agent.get('name'), tab) for server in (None, lifecycle().own_server())
+            and not workers & {agent.get('name'), agent['pane_id']} and not placed & {(server, agent['pane_id']) for server in (None, herdr_transport().own_server())}
+            and not {(server, agent.get('name'), tab) for server in (None, herdr_transport().own_server())
                      for tab in (None, agent.get('tab_id'))} & mine]
     return ([f"{log}: {launch['agent']} (pane {launch['pane']}): launched without a registered attempt"
              for launch in launches]

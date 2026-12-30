@@ -118,7 +118,7 @@ def pane_cwd(session, pane, deadline):
     if remaining <= 0:
         return None
     try:
-        code, response = yield_gate.lifecycle().herdr(session, 'pane', 'get', pane, timeout=remaining)
+        code, response = yield_gate.herdr_transport().herdr(session, 'pane', 'get', pane, timeout=remaining)
         return response['result']['pane'].get('cwd') if code == 0 else None
     except Exception:
         return None  # An unknown cwd still counts at stop.
@@ -151,7 +151,7 @@ def main():
         orchestrator = {'pane': os.environ.get('HERDR_PANE_ID'), 'session': event.get('session_id')}
         deadline = time.monotonic() + LOOKUP_SECONDS
         for session, agent, pane in launches:
-            server = None if 'HERDR_SOCKET' in command else session or yield_gate.lifecycle().own_server()
+            server = None if 'HERDR_SOCKET' in command else session or yield_gate.herdr_transport().own_server()
             cwd = server and pane_cwd(session, pane, deadline)
             log_launch(root, server, agent, pane, orchestrator, cwd)
     except Exception:
@@ -176,6 +176,7 @@ def start(argv):
         parser.error('run start in the orchestrator Herdr workspace (HERDR_WORKSPACE_ID)')
     route = json.loads(Path(args.route).read_text())
     lifecycle = yield_gate.lifecycle()
+    herdr_mod = yield_gate.herdr_transport()
     root = yield_gate.main_checkout(os.getcwd())
     if root is None:
         parser.error('run start inside the checkout whose launches the stop check tracks')
@@ -232,12 +233,12 @@ def start(argv):
     step = 'tab create'
     code = 1
     try:
-        code, response = lifecycle.herdr(None, 'tab', 'create', '--workspace', workspace, '--cwd', args.worktree,
+        code, response = herdr_mod.herdr(None, 'tab', 'create', '--workspace', workspace, '--cwd', args.worktree,
                                          '--label', f'{args.assignment} {args.role}',
                                          '--env', f'ZLOOP_WORKER={args.assignment}', *extra_env, '--no-focus')
         if code == 0:
             pane = response['result']['root_pane']['pane_id']
-            log_launch(root, lifecycle.own_server(), args.name, pane,
+            log_launch(root, herdr_mod.own_server(), args.name, pane,
                        {'pane': os.environ.get('HERDR_PANE_ID'), 'session': (lifecycle.host_sessions() or [None])[0]},
                        args.worktree)
             if private:
@@ -273,7 +274,7 @@ def start(argv):
                 connection = json.loads((private / 'ready.json').read_text())
                 launch = ['--server', connection['server'], '--session', connection['session']]
             step = 'agent start'
-            code, response = lifecycle.herdr(None, 'agent', 'start', args.name, '--kind', route['target_runtime'],
+            code, response = herdr_mod.herdr(None, 'agent', 'start', args.name, '--kind', route['target_runtime'],
                                              '--pane', pane, '--', *launch, timeout=120)
             if code == 0 and connection:
                 response['opencode'] = connection
@@ -373,7 +374,7 @@ def opencode(argv):
         failing_since = None
         while server.poll() is None:
             try:
-                code, response = yield_gate.lifecycle().herdr(None, 'pane', 'get', args.pane, timeout=4)
+                code, response = yield_gate.herdr_transport().herdr(None, 'pane', 'get', args.pane, timeout=4)
             except (OSError, ValueError):  # No answer within the timeout, or none Herdr could have meant.
                 code, response = 1, {}
             ended, failing_since = pane_verdict(code, response, failing_since, time.monotonic())

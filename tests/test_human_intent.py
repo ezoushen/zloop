@@ -22,7 +22,8 @@ class HumanIntent(unittest.TestCase):
         self.addCleanup(self.github.doCleanups)
         self.root = self.github.root
         self.env = self.github.env
-        for key in ('T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'T3CODE_HOME', 'T3CODE_THREAD_ID'):
+        for key in ('T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'T3_ACP_MCP_ENDPOINT', 'T3_ACP_MCP_AUTHORIZATION',
+                    'T3CODE_HOME', 'T3CODE_THREAD_ID'):
             self.env.pop(key, None)
         self.env.update(HOME=str(self.root), T3CODE_THREAD_ID=self.THREAD, CODEX_SESSION_ID=self.THREAD)
         self.github.pull_from(self.root / 'autopilot.md')
@@ -30,8 +31,8 @@ class HumanIntent(unittest.TestCase):
             'name': BASE, 'protected': True, 'protection': {'enabled': True,
                 'required_status_checks': {'enforcement_level': 'everyone', 'contexts': ['tests']}}}
 
-    def host(self):
-        self.github.t3 = T3Read(self, self.root, self.env, self.THREAD)
+    def host(self, *, acp=False):
+        self.github.t3 = T3Read(self, self.root, self.env, self.THREAD, acp=acp)
         return self.github.t3
 
     def card(self, *, confirmed='2026-10-27 "go"', **extra):
@@ -252,6 +253,169 @@ class HumanIntent(unittest.TestCase):
         record.write_text(json.dumps(saved))
         self.assert_waiting(self.merge(card, 1), 'new merge grant')
         self.assertEqual(self.merge_calls(), [])
+
+    def test_antigravity_acp_t3_credential_proves_confirm_take_over_and_managed_resume(self):
+        self.env.pop('CODEX_SESSION_ID', None)
+        app_data = self.root / 'antigravity-acp'
+        record = app_data / 'brain/agy-1/.system_generated/logs/transcript_full.jsonl'
+        record.parent.mkdir(parents=True)
+        record.write_text('')
+        self.env.update(ANTIGRAVITY_APP_DATA_DIR=str(app_data), ANTIGRAVITY_CONVERSATION_ID='agy-1',
+                        T3CODE_CLI_PATH='/t3/bin/t3')
+        host = self.host(acp=True)
+        self.assertNotIn('T3_MCP_BEARER_TOKEN', self.env)
+        probe = self.cli('autopilot_card.py', 'intent-probe')
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        self.assertEqual(json.loads(probe.stdout)['proof'], 't3')
+        self.assertEqual(host.reads[-1]['arguments'].get('runLimit'), 50)
+        # A queued follow-up run listed ahead of activeRunId in recentRuns must not hide the active run.
+        host.answer['recentRuns'].insert(0, {'runId': 'queued-next', 'status': 'queued',
+                                             'requestedAt': datetime.datetime.now(datetime.timezone.utc).isoformat()})
+        queued_probe = self.cli('autopilot_card.py', 'intent-probe')
+        self.assertEqual(queued_probe.returncode, 0, queued_probe.stderr)
+        self.assertEqual(json.loads(queued_probe.stdout)['proof'], 't3')
+
+        card = self.card(confirmed='no')
+        words = self.request_text(self.confirm(card, '--confirmed-by', 'human'), 'Confirm this card')
+        host.readback(host.item(words, item='agy-confirm'))
+        confirmed = self.confirm(card, '--confirmed-by', 'human')
+        self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
+        text = card.read_text()
+        self.assertIn('confirmed-by: human\n', text)
+        self.assertIn(f'intent-thread: {self.THREAD}\n', text)
+        self.assertIn(f'session: agy-1, {self.THREAD}\n', text)
+
+        os.utime(card, (1, 1))
+        host.readback(host.item('autopilot --take-over', source='mcp', author='agent', item='bot-takeover'))
+        self.assert_waiting(self.cli('autopilot_card.py', 'take-over', card), 'traced to a person')
+        host.readback(host.item('autopilot --take-over', item='human-takeover'))
+        taken = self.cli('autopilot_card.py', 'take-over', card)
+        self.assertEqual(taken.returncode, 0, taken.stderr)
+        self.assertIn('take-over-item: human-takeover\n', card.read_text())
+
+        self.adopt(card)
+        resume_args = ('run_control.py', 'resume', card, '--expect', '1', '--request-id', 'agy-resume',
+                       '--reason', 'resume from T3', '--merge-pr', '12')
+        with_native = self.cli(*resume_args, '--native', record, '--runtime', 'antigravity')
+        self.assert_waiting(with_native, 'omit --native and --runtime')
+        for bad in (host.item(self.COMMAND, source='mcp', author='agent', item='bad-1'),
+                    host.item('autopilot --take-over', item='bad-2')):
+            host.readback(bad)
+            self.assert_waiting(self.cli(*resume_args), 'traced to a person')
+        host.readback(host.item(self.COMMAND, source='web', item='agy-merge-turn'))
+        mismatch = self.cli(*resume_args, '--effort', 'low')
+        self.assert_waiting(mismatch, "level flags passed here are not the typed command's")
+        resumed = self.cli(*resume_args)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        source = json.loads(self.control(card).read_text())['events'][-1]['source']
+        self.assertEqual((source['origin']['origin'], source['origin']['item']), ('web', 'agy-merge-turn'))
+        self.assertEqual(source['flags'], ['--take-over', '--auto-merge'])
+        replay = self.cli('run_control.py', 'resume', card, '--expect', '2', '--request-id', 'agy-replay',
+                          '--reason', 'replay', '--merge-pr', '12')
+        self.assert_waiting(replay, "came before the card's last change")
+        host.readback(host.item(self.COMMAND, source='web', item='agy-merge-turn'))
+        same_item = self.cli('run_control.py', 'resume', card, '--expect', '2', '--request-id', 'agy-replay-2',
+                             '--reason', 'replay same item', '--merge-pr', '12')
+        self.assert_waiting(same_item, 'already changed a run')
+        self.github.structure_delivered(card)
+        self.github.mergeable()
+        merged = self.merge(card, 2)
+        self.assertEqual(merged.returncode, 0, merged.stderr)
+        self.assertEqual(self.merge_calls(), [SUBMIT.split()])
+
+    def test_malformed_or_mismatched_acp_credential_fails_closed(self):
+        host = self.host(acp=True)
+        card = self.card(confirmed='no')
+        endpoint, auth = self.env['T3_ACP_MCP_ENDPOINT'], self.env['T3_ACP_MCP_AUTHORIZATION']
+        for name, changes, cause, expect_read in (
+                ('non-bearer scheme', {'T3_ACP_MCP_AUTHORIZATION': 'Basic fixture-token'},
+                 'the local T3 read credential is malformed', False),
+                ('bearer without token', {'T3_ACP_MCP_AUTHORIZATION': 'Bearer'},
+                 'the local T3 read credential is malformed', False),
+                ('whitespace auth', {'T3_ACP_MCP_AUTHORIZATION': '   '},
+                 'the local T3 read credential is malformed', False),
+                ('missing endpoint', {'T3_ACP_MCP_ENDPOINT': ''},
+                 'the MCP endpoint does not match the local T3 runtime', False),
+                ('wrong endpoint', {'T3_ACP_MCP_ENDPOINT': 'http://127.0.0.1:1/mcp'},
+                 'the MCP endpoint does not match the local T3 runtime', False),
+                ('revoked token', {'T3_ACP_MCP_AUTHORIZATION': 'Bearer revoked'},
+                 'the T3 MCP credential was refused', True)):
+            with self.subTest(name):
+                self.env.update(changes)
+                reads = len(host.reads)
+                probe = self.cli('autopilot_card.py', 'intent-probe')
+                refused = self.confirm(card, '--confirmed-by', 'human')
+                self.env.update(T3_ACP_MCP_ENDPOINT=endpoint, T3_ACP_MCP_AUTHORIZATION=auth)
+                self.assertEqual(probe.returncode, 1, probe.stdout + probe.stderr)
+                self.assertIn(cause, json.loads(probe.stdout)['reason'])
+                self.assert_waiting(refused, f'cannot be verified from this session ({cause}')
+                self.assertNotIn('zloop-intent', refused.stderr)
+                if not expect_read:
+                    self.assertEqual(len(host.reads), reads)
+
+    def test_t3_turn_cannot_be_replayed_across_t3_only_and_native_resume_paths(self):
+        host = self.host()
+        card = self.card(**{'intent-thread': self.THREAD})
+        self.adopt(card)
+        host.readback(host.item(self.COMMAND, source='web', item='shared-turn'))
+        resumed = self.cli('run_control.py', 'resume', card, '--expect', '1', '--request-id', 't3-only',
+                           '--reason', 'resume via T3', '--merge-pr', '12')
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.github.structure_delivered(card)
+        self.github.mergeable()
+        self.assertEqual(self.merge(card, 2).returncode, 0)
+        # Replaying the same T3 turn via --native with a newer native timestamp must be refused.
+        native = self.typed(self.COMMAND)
+        before = self.control(card).read_bytes()
+        cross = self.resume(card, 3, 'native-replay', '--merge-pr', '12', native=native)
+        self.assert_waiting(cross, 'already changed a run')
+        self.assertEqual(self.control(card).read_bytes(), before)
+
+        # Reverse order: native+T3 resume first, then T3-only resume on the same T3 item must be refused.
+        card2 = support.run_card(self.root / 'second/autopilot.md', phase='pr', confirmed='2026-10-27 "go"',
+                                 session=self.THREAD, mode='full',
+                                 **{'dispatch-effort': 'medium', 'review-effort': 'medium',
+                                    'intent-thread': self.THREAD})
+        self.github.pull_from(card2)
+        self.adopt(card2)
+        host.readback(host.item(self.COMMAND, source='web', item='native-first-turn'))
+        first = self.resume(card2, 1, 'native-first', '--merge-pr', '12', native=self.typed(self.COMMAND))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        host.readback(host.item(self.COMMAND, source='web', item='native-first-turn'))
+        second = self.cli('run_control.py', 'resume', card2, '--expect', '2', '--request-id', 't3-second',
+                          '--reason', 't3 replay', '--merge-pr', '12')
+        self.assert_waiting(second, 'already changed a run')
+
+    def test_t3_only_resume_accepts_start_command_merge_grant_only_before_adoption_on_active_run(self):
+        host = self.host(acp=True)
+        start = '/zloop:autopilot fix the typo --auto-merge'
+        card = self.card(**{'intent-thread': self.THREAD})
+        self.adopt(card)
+        created = json.loads(self.control(card).read_text())['created_at']
+        earlier = datetime.datetime.fromtimestamp(created - 10, datetime.timezone.utc).isoformat()
+        later = datetime.datetime.fromtimestamp(created + 10, datetime.timezone.utc).isoformat()
+        # Start command requested after adoption cannot grant a merge on an active run.
+        host.readback(host.item(start, source='web', item='start-after'))
+        host.answer['recentRuns'][0]['requestedAt'] = later
+        self.assert_waiting(self.cli('run_control.py', 'resume', card, '--expect', '1', '--request-id', 'late-start',
+                                     '--reason', 'late start', '--merge-pr', '12'),
+                            'does not take this run over')
+        # Start command requested before adoption carries the merge grant on an active run.
+        host.readback(host.item(start, source='web', item='start-before'))
+        host.answer['recentRuns'][0]['requestedAt'] = earlier
+        granted = self.cli('run_control.py', 'resume', card, '--expect', '1', '--request-id', 'early-start',
+                           '--reason', 'start grant', '--merge-pr', '12')
+        self.assertEqual(granted.returncode, 0, granted.stderr)
+        self.assertEqual(json.loads(self.control(card).read_text())['events'][-1]['source']['flags'], ['--auto-merge'])
+        # On an ended run, a start command never counts.
+        ended = self.cli('run_control.py', 'end', card, '--expect', '2', '--request-id', 'end-run',
+                         '--terminal', 'waiting-on-user', '--source', 'test', '--reason', 'pause')
+        self.assertEqual(ended.returncode, 0, ended.stderr)
+        host.readback(host.item(start, source='web', item='start-ended'))
+        host.answer['recentRuns'][0]['requestedAt'] = later
+        self.assert_waiting(self.cli('run_control.py', 'resume', card, '--expect', '3', '--request-id', 'ended-start',
+                                     '--reason', 'ended start', '--merge-pr', '12'),
+                            'traced to a person')
 
 
 if __name__ == '__main__':
