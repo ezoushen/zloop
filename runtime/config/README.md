@@ -6,7 +6,7 @@ and changes it.
 
 | File | Read |
 |---|---|
-| [executors.md](executors.md) | executor examples, Herdr/T3 setup, and manual configuration |
+| [executors.md](executors.md) | executor examples, Herdr/T3/Orca setup, and manual configuration |
 | [catalog.md](catalog.md) | models, transport bindings, roles, and caller-specific routes |
 | [routers.md](routers.md) | routers and flat sparse profiles |
 | [decision-backend.md](decision-backend.md) | the decision backend |

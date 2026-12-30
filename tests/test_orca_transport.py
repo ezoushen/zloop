@@ -396,6 +396,29 @@ class OrcaTransportRules(WorkerLifecycleCase):
                     self.root, ag_cfg, 'antigravity', 'builder', {}, job='ticket',
                     worktree=self.root, reports=self.root / 'reports')
 
+        # 3. OpenCode workers are refused on Orca (both ambient and direct binding) to preserve ADR 0021/0022 sandboxing.
+        oc_cfg = self.root / 'opencode-orca.json'
+        oc_cfg.write_text(json.dumps({
+            'models': {
+                'oc-ambient': {
+                    'description': 'OpenCode model',
+                    'bindings': [{'runtime': 'opencode', 'id': 'openai/gpt-5'}],
+                },
+                'oc-direct': {
+                    'description': 'Direct Orca OpenCode binding',
+                    'bindings': [{'transport': 'orca', 'agent': 'opencode', 'id': 'openai/gpt-5'}],
+                },
+            },
+            'agents': {'builder': {'model': 'oc-ambient'}, 'reviewer': {'model': 'oc-direct'}},
+        }))
+        with patch.dict(os.environ, env, clear=True):
+            for caller, agent_role, job in (('claude', 'builder', 'ticket'), ('opencode', 'builder', 'ticket'),
+                                            ('claude', 'reviewer', 'diff-review')):
+                with self.assertRaises(ValueError):
+                    agent_models.resolve_execution(
+                        self.root, oc_cfg, caller, agent_role, {}, job=job,
+                        worktree=self.root, reports=self.root / 'reports')
+
     def test_preflight_refuses_offline_unreachable_uninstalled_agent_and_unknown_environment(self):
         # Rule: Orca preflight fails closed on offline mode, unreachable runtime, missing agent, or missing remote environment.
         orca = worker_transport.get('orca')

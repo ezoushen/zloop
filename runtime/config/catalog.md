@@ -10,7 +10,7 @@ Contents:
 Define each model once under `models.<name>` with a task-fit `description`, ordered
 `bindings`, optional shared `thinking`, and optional `roles`.
 
-- `bindings` is an ordered preference list of runtime or direct T3 bindings.
+- `bindings` is an ordered preference list of runtime or direct T3/Orca bindings.
 - `roles` lists agent (`builder`, `reviewer`, `verifier`, `researcher`) or job names
   whose derived pool should include the model when not explicitly overridden in
   `agents` or `jobs`. A job without a role-derived or explicit `jobs.<job>` entry

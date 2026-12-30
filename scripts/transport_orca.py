@@ -19,7 +19,8 @@ if _SCRIPTS_DIR not in sys.path:
 from worker_transport import (LOOKUP_SECONDS, TransportCapabilities, TransportUnavailable,  # noqa: E402
                               has_attempt, require, text)
 
-DEFAULT_ORCA_AGENTS = dict(claude='claude', codex='codex', pi='pi', opencode='opencode')
+DEFAULT_ORCA_AGENTS = dict(claude='claude', codex='codex', pi='pi')
+REFUSED_ORCA_AGENTS = ('opencode', 'opencode2')
 ORCA_UNSETTLED = ('starting', 'ready', 'stopping', 'start_unknown')
 ORCA_ACTIVE_ACTIVITY = ('working', 'starting', 'running')
 ORCA_GONE_STATES = ('stopped', 'abandoned')
@@ -743,6 +744,8 @@ class OrcaTransport:
                        models_policy: dict[str, Any], sources: dict[str, str],
                        *, target_provider: str | None = None) -> tuple[dict[str, Any], dict[str, Any]] | None:
         agent = binding['agent']
+        if agent in REFUSED_ORCA_AGENTS:
+            return None
         if target_provider is not None and agent != target_provider:
             return None
         executor = {'type': 'orca', **({'environment': binding['environment']} if binding.get('environment') else {})}
@@ -753,9 +756,11 @@ class OrcaTransport:
                      models_policy: dict[str, Any], sources: dict[str, str],
                      *, host: str, env: Mapping[str, str],
                      target_provider: str | None = None) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        if host == 'antigravity':
+        if host == 'antigravity' or runtime == 'opencode':
             return None
         agent = entry.get('agent') or DEFAULT_ORCA_AGENTS.get(runtime, runtime)
+        if agent in REFUSED_ORCA_AGENTS:
+            return None
         if target_provider is not None and agent != target_provider:
             return None
         executor = {'type': 'orca', **({'environment': entry['environment']} if entry.get('environment') else {})}
@@ -769,6 +774,9 @@ class OrcaTransport:
         environment = executor.get('environment')
         runtime = metadata.get('target_runtime')
         agent = metadata.get('orca_agent') or (DEFAULT_ORCA_AGENTS.get(runtime, runtime) if text(runtime) else None)
+        if runtime == 'opencode' or agent in REFUSED_ORCA_AGENTS:
+            raise TransportUnavailable(
+                'OpenCode workers require an OS sandbox (ADR 0021/0022); Orca cannot apply Seatbelt containment')
         verdict = verify(environment=environment, agent=agent)
         if not verdict['ok']:
             raise TransportUnavailable(

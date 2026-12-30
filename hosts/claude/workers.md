@@ -136,10 +136,11 @@ a symlink the command makes, programs that open files (`python -c`, `sed -i`, `c
 MCP tools; against those hold the agent's absolute-path rule and, for a builder, `--accept`'s check of
 its ticket branch.
 
-A Claude worker started as its own process takes a route's `launch.argv` after `--` through Herdr.
-This includes a Claude orchestrator's configured route with explicit effort and a non-Claude
+A Claude worker started as its own process through Herdr takes a route's `launch.argv` after `--`.
+This includes a Claude orchestrator's configured route with explicit effort when Herdr is the
+active ambient transport (Orca sessions resolve to `orca` with no `launch.argv`) and a non-Claude
 orchestrator (Codex, Pi or OpenCode, resolving with its own `--host` and
-`--target-runtime claude`). Every restriction is in it, since the user's default mode
+`--target-runtime claude`). On Herdr routes, every restriction is in `launch.argv`, since the user's default mode
 is `auto`. It sets `--permission-mode dontAsk` and the agent's tools as `--allowedTools`,
 then `--model` and `--effort`. For `writes: none`, resolve with `--worktree <abs worktree>
 --reports <abs reports dir>` (the resolver refuses without them); the launch then adds absolute
