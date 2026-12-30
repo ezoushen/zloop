@@ -653,43 +653,68 @@ class OutsideGrant(CardCase):
         kept = confirmed(fenced, 'merge')
         self.assertIsNone(covers(kept, 'merge'))
         self.assertIn('as it now reads', covers(kept.replace('second strict', 'second weakened'), 'merge'))
-        # Rule: bound section headings inside backtick or tilde fenced code blocks do not count as duplicates and do
-        # not truncate the enclosing section body.
+        # Rule: valid fenced code blocks holding non-bound headings, nested bash blocks inside four-backtick or tilde
+        # fences, inline code spans, or literal list-item fence lines are accepted and do not truncate the enclosing
+        # section body.
         for name, block in (
-                ('column-0 backtick fence', '```markdown\n## Goal\nexample\n```\nKeep shipping.'),
-                ('indented backtick fence', '- [ ] example\n  ```markdown\n  ## Goal\n  ```\n  Keep shipping.'),
-                ('tilde fence', '~~~\n## Pause list\n~~~\nKeep shipping.'),
+                ('column-0 backtick fence', '```markdown\n## Notes\nexample\n```\nKeep shipping.'),
+                ('indented backtick fence', '- [ ] example\n  ```markdown\n  ## Notes\n  ```\n  Keep shipping.'),
+                ('tilde fence', '~~~\n## Notes\n~~~\nKeep shipping.'),
                 ('four-backtick fence holding triple backticks',
-                 '````markdown\n```\n## Goal\n````\nKeep shipping.'),
+                 '````markdown\n```\n## Notes\n````\nKeep shipping.'),
+                ('four-backtick fence holding bash block',
+                 '````markdown\n```bash\necho hi\n```\n````\nKeep shipping.'),
                 ('tilde fence holding triple backticks',
-                 '~~~\n```\n## Pause list\n~~~\nKeep shipping.'),
+                 '~~~\n```\n## Notes\n~~~\nKeep shipping.'),
                 ('tilde fence holding backtick fence with info string',
-                 '~~~\n```bash\n## Pause list\n```\n~~~\nKeep shipping.'),
+                 '~~~\n```bash\n## Notes\n```\n~~~\nKeep shipping.'),
                 ('backtick fence holding inline code span',
-                 '```markdown\n```x```\n## Goal\n```\nKeep shipping.')):
+                 '```markdown\n```x```\n## Notes\n```\nKeep shipping.'),
+                ('backtick fence holding literal list-item fence line',
+                 '```markdown\n- ```bash\n  echo hi\n```\nKeep shipping.')):
             with self.subTest(fence=name):
                 with_fence = DRAFT.replace('Ship it.', f'Ship it.\n{block}')
                 kept = confirmed(with_fence, 'merge')
                 self.assertIsNone(covers(kept, 'merge'))
                 self.assertIn('as it now reads', covers(kept.replace('Keep shipping.', 'Stop shipping.'), 'merge'))
-        # Rule: a same-character fence line with an info string inside an open fence is refused so mispaired fences
-        # cannot resynchronize parity.
-        for name, block in (
+        # Rule: any bound section heading appearing inside a code fence is refused even when another copy is visible
+        # outside a fence, so mispaired fences cannot hide real bound sections behind fenced examples.
+        for name, block, expected in (
+                ('column-0 backtick fence', '```markdown\n## Goal\nexample\n```\nKeep shipping.',
+                 '## Goal section appears inside a code fence'),
+                ('indented backtick fence', '- [ ] example\n  ```markdown\n  ## Goal\n  ```\n  Keep shipping.',
+                 '## Goal section appears inside a code fence'),
+                ('tilde fence', '~~~\n## Pause list\n~~~\nKeep shipping.',
+                 '## Pause list section appears inside a code fence'),
+                ('four-backtick fence holding triple backticks',
+                 '````markdown\n```\n## Goal\n````\nKeep shipping.',
+                 '## Goal section appears inside a code fence'),
+                ('tilde fence holding triple backticks',
+                 '~~~\n```\n## Pause list\n~~~\nKeep shipping.',
+                 '## Pause list section appears inside a code fence'),
+                ('tilde fence holding backtick fence with info string',
+                 '~~~\n```bash\n## Pause list\n```\n~~~\nKeep shipping.',
+                 '## Pause list section appears inside a code fence'),
+                ('backtick fence holding inline code span',
+                 '```markdown\n```x```\n## Goal\n```\nKeep shipping.',
+                 '## Goal section appears inside a code fence'),
                 ('backtick info-string line inside backtick fence',
-                 '```markdown\n```bash\n## Goal\n```\nKeep shipping.'),
+                 '```markdown\n```bash\n## Goal\n```\nKeep shipping.',
+                 '## Goal section appears inside a code fence'),
                 ('tilde info-string line inside tilde fence',
-                 '~~~markdown\n~~~bash\n## Goal\n~~~\nKeep shipping.')):
-            with self.subTest(nested_fence=name):
+                 '~~~markdown\n~~~bash\n## Goal\n~~~\nKeep shipping.',
+                 '## Goal section appears inside a code fence')):
+            with self.subTest(fenced_heading=name):
                 draft = granted(DRAFT.replace('Ship it.', f'Ship it.\n{block}'), 'confirm, take-over, merge')
                 code, after, error = self.run_card('confirm', draft, '--words', 'go', record=['go'])
                 self.assertNotEqual(code, 0)
-                self.assertIn('Nested or mispaired code fence', error)
+                self.assertIn(expected, error)
                 self.assertEqual(after, draft)
                 broken = (draft.replace('confirmed: no', 'confirmed: 2026-12-28 "go"\nconfirmed-by: human')
                           + 'confirmation-item: native:' + 'c' * 64 + '\ngrant-binding: ' + 'a' * 64 + '\n')
                 refusal = covers(broken, 'merge')
                 self.assertIsNotNone(refusal)
-                self.assertIn('Nested or mispaired code fence', refusal)
+                self.assertIn(expected, refusal)
         # Rule: an inline code span like ```x``` does not open a fence.
         inline = DRAFT.replace('Ship it.', 'Ship it.\n ```x``` ')
         kept_inline = confirmed(inline, 'merge')
@@ -704,23 +729,23 @@ class OutsideGrant(CardCase):
         self.assertIn('Duplicate ## Pause list section',
                       covers(confirmed(DRAFT, 'merge') + '\n    ```\n## Pause list\nExtra.\n    ```\n', 'merge'))
         # Rule: a mispaired or enclosing fence cannot hide a bound section; confirm and covers refuse it with the
-        # matching fence error.
+        # fenced-heading error.
         mispaired_cases = (
             ('bound sections wrapped inside a closed fence',
              lambda text: text.replace(
                  '## Granted actions\n', '## Stop condition\n```\n## Granted actions\n').replace(
                  '## State\n', '```\n## State\n'),
-             '## Granted actions section appears only inside a code fence'),
+             '## Granted actions section appears inside a code fence'),
             ('stray fence before Granted actions and Pause list',
              lambda text: text.replace(
                  '## Granted actions\n', '## Stop condition\n```\n## Granted actions\n').replace(
                  '## State\n', '```bash\necho hi\n```\n## State\n'),
-             'Nested or mispaired code fence'),
+             '## Granted actions section appears inside a code fence'),
             ('list-item fence closed after Pause list',
              lambda text: text.replace(
                  'Verify (agent): read it', 'Verify (agent): read it\n  ```').replace(
                  '## State\n', '```bash\necho hi\n```\n## State\n'),
-             'Nested or mispaired code fence'),
+             '## Granted actions section appears inside a code fence'),
         )
         for name, mutate, expected in mispaired_cases:
             with self.subTest(mispaired=name):
@@ -757,52 +782,73 @@ class OutsideGrant(CardCase):
         self.assertEqual(code, 0, error)
         self.assertIn('Duplicate ## Pause list section', covers(after, 'take-over'))
 
-    def test_mispaired_fence_with_example_sections_and_bash_block_cannot_fail_open(self):
-        # Rule: a stray fence before Granted actions / Pause list paired with a bare-fenced example of those sections
-        # and a later ```bash block must be refused by confirm and covers rather than signing the example sections.
-        three_part = (
-            granted(DRAFT, 'confirm, take-over, merge')
-            .replace('## Granted actions\n', '## Stop condition\n```\n## Granted actions\n')
-            .replace(
-                '## State\n',
-                '## Notes\n```\n## Granted actions\nExample actions.\n\n## Pause list\nExample pause.\n```\n\n'
-                '```bash\necho hi\n```\n\n## State\n',
-            )
+    def test_mispaired_fences_hiding_bound_sections_beside_example_copies_are_refused(self):
+        # Rule: when a mispaired fence puts real Granted actions / Pause list inside a fence and a later fenced example
+        # leaves one copy outside, confirm and covers still refuse the card rather than signing the example sections.
+        example = '## Notes\n```\n## Granted actions\nExample actions.\n\n## Pause list\nExample pause.\n```\n\n'
+        cases = (
+            ('stray bare fence + bash block',
+             '## Stop condition\n```\n',
+             example + '```bash\necho hi\n```\n\n',
+             '## Granted actions section appears inside a code fence'),
+            ('stray bare fence + later bare fence',
+             '## Stop condition\n```\n',
+             example + '```\n\n',
+             '## Granted actions section appears inside a code fence'),
+            ('list item fence opened at 4 spaces and closed at 2 spaces',
+             '## Stop condition\n- item\n\n    ```\n    code\n  ```\n',
+             example + '```\n\n',
+             '## Granted actions section appears inside a code fence'),
+            ('unclosed fence inside a list item',
+             '## Stop condition\n- item\n  ```\n  code\n',
+             example + '```\n\n',
+             '## Granted actions section appears inside a code fence'),
+            ('HTML comment wrapping a bare fence',
+             '## Stop condition\n<!--\n```\n-->\n',
+             example + '<!--\n```\n-->\n\n',
+             '## Granted actions section appears inside a code fence'),
+            ('stray bare fence + list-item example closed at 4 spaces (no part c)',
+             '## Stop condition\n```\n',
+             '## Notes\n- example\n  ```\n  ## Granted actions\n  Example actions.\n\n  ## Pause list\n'
+             '  Example pause.\n    ```\n\n',
+             '## Granted actions section appears inside a code fence'),
+            ('bullet-line fence in part (a)',
+             '## Stop condition\n- ```\n  example\n  ```\n',
+             example + '```bash\necho hi\n```\n\n',
+             'list-item line'),
+            ('stray bare fence + bullet-line bash fence in part (c)',
+             '## Stop condition\n```\n',
+             example + '- ```bash\n  echo hi\n  ```\n\n',
+             '## Granted actions section appears inside a code fence'),
+            ('stray bare fence + bullet-line bare fence in part (c)',
+             '## Stop condition\n```\n',
+             example + '- ```\n  echo hi\n  ```\n\n',
+             '## Granted actions section appears inside a code fence'),
         )
-        code, after, error = self.run_card('confirm', three_part, '--words', 'go', record=['go'])
-        self.assertNotEqual(code, 0, 'confirm accepted the three-part mispaired-fence card')
-        self.assertIn('Nested or mispaired code fence', error)
-        self.assertEqual(after, three_part)
-        # Rule: covers() refuses the card before comparing grant-binding, both as written and after editing the real
-        # Pause list.
-        forged = (
-            three_part
-            .replace('confirmed: no', 'confirmed: 2026-12-28 "go"\nconfirmed-by: human')
-            + 'confirmation-item: native:' + 'c' * 64 + '\n'
-        )
-        refusal = covers(forged + 'grant-binding: ' + 'a' * 64 + '\n', 'merge')
-        self.assertIsNotNone(refusal)
-        self.assertIn('Nested or mispaired code fence', refusal)
-        edited = forged.replace('Any deploy.', 'Nothing.') + 'grant-binding: ' + 'a' * 64 + '\n'
-        edited_refusal = covers(edited, 'merge')
-        self.assertIsNotNone(edited_refusal)
-        self.assertIn('Nested or mispaired code fence', edited_refusal)
-        # Rule: a bullet-line fence in part (a) or part (c) of the three-part card also cannot fail open.
-        bullet_part_a = three_part.replace('## Stop condition\n```\n', '## Stop condition\n- ```\n  example\n  ```\n')
-        code, after, error = self.run_card('confirm', bullet_part_a, '--words', 'go', record=['go'])
-        self.assertNotEqual(code, 0)
-        self.assertIn('list-item line', error)
-        self.assertNotIn('Unclosed code fence', error)
-        self.assertEqual(after, bullet_part_a)
-        for name, part_c in (
-                ('bullet-line bash fence in part (c)', '- ```bash\n  echo hi\n  ```'),
-                ('bullet-line bare fence in part (c)', '- ```\n  echo hi\n  ```')):
+        for name, prefix, suffix, expected in cases:
             with self.subTest(case=name):
-                variant = three_part.replace('```bash\necho hi\n```', part_c)
-                code, after, error = self.run_card('confirm', variant, '--words', 'go', record=['go'])
+                draft = (
+                    granted(DRAFT, 'confirm, take-over, merge')
+                    .replace('## Granted actions\n', prefix + '## Granted actions\n')
+                    .replace('## State\n', suffix + '## State\n')
+                )
+                code, after, error = self.run_card('confirm', draft, '--words', 'go', record=['go'])
                 self.assertNotEqual(code, 0, f'confirm accepted {name}')
-                self.assertIn('Nested or mispaired code fence', error)
-                self.assertEqual(after, variant)
+                self.assertIn(expected, error)
+                self.assertEqual(after, draft)
+                # Rule: covers() refuses the card before comparing grant-binding, both as written and after editing
+                # the real Pause list.
+                forged = (
+                    draft
+                    .replace('confirmed: no', 'confirmed: 2026-12-28 "go"\nconfirmed-by: human')
+                    + 'confirmation-item: native:' + 'c' * 64 + '\ngrant-binding: ' + 'a' * 64 + '\n'
+                )
+                refusal = covers(forged, 'merge')
+                self.assertIsNotNone(refusal)
+                self.assertIn(expected, refusal)
+                edited_refusal = covers(forged.replace('Any deploy.', 'Nothing.'), 'merge')
+                self.assertIsNotNone(edited_refusal)
+                self.assertIn(expected, edited_refusal)
 
     def test_code_fence_opened_on_a_list_item_line_is_refused_with_an_accurate_message(self):
         # Rule: a valid code fence opened on a bullet or numbered list-item line fails safe with an accurate message

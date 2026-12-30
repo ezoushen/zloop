@@ -45,9 +45,8 @@ def section(text, name):
     for raw in re.findall(r'[^\n]*\n|[^\n]+', text):
         line = raw.rstrip('\r\n')
         fence = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
-        list_fence = None if fence else re.match(r' {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(`{3,}|~{3,})(.*)$', line)
         if fenced is None:
-            if _opens_fence(list_fence):
+            if not fence and _opens_fence(re.match(r' {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(`{3,}|~{3,})(.*)$', line)):
                 raise ValueError('Code fence opened on a list-item line is not supported in card')
             if _opens_fence(fence):
                 fenced = fence.group(1)
@@ -66,19 +65,15 @@ def section(text, name):
                 body.append(line)
             if heading.fullmatch(line):
                 in_fence = True
-            if fence and fence.group(1)[0] == fenced[0]:
-                if len(fence.group(1)) >= len(fenced) and not fence.group(2).strip():
-                    fenced = None
-                elif fence.group(2).strip() and _opens_fence(fence):
-                    raise ValueError('Nested or mispaired code fence in card')
-            elif _opens_fence(list_fence) and list_fence.group(1)[0] == fenced[0]:
-                raise ValueError('Nested or mispaired code fence in card')
+            if (fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced)
+                    and not fence.group(2).strip()):
+                fenced = None
     if fenced is not None:
         raise ValueError('Unclosed code fence in card')
     if count > 1:
         raise ValueError(f'Duplicate ## {name} section in card')
-    if count == 0 and in_fence:
-        raise ValueError(f'## {name} section appears only inside a code fence')
+    if in_fence:
+        raise ValueError(f'## {name} section appears inside a code fence')
     return '\n'.join(body).strip()
 
 
