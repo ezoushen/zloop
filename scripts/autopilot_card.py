@@ -19,10 +19,10 @@ until a take-over.
 A card whose State lists `grant:`, `grant-scope:` and `grant-until:` is pre-authorized by the owner's own confirmation,
 which writes `grant-binding:` over the run, the goal, criteria, stop condition, granted actions, pause list,
 confirmation, mode, board, delivery, bound sessions and grant lines (see `pre_grant.py`). While that grant has not
-expired and those are unchanged,
-`confirm` with no `--words` and a `take-over` it lists need no proof from a session or T3 conversation the card binds,
-except the take-over of a run the user paused; otherwise they ask as below. `--words`, `--native`, `--authorize` and
-`--message` bring an answer of the owner's, so `confirm` proves and records that one. `confirm` refuses grant lines that
+expired and those are unchanged, `confirm` with no `--words` and a `take-over` it lists need no proof from a session or
+T3 conversation the card binds, except the take-over of a run the user paused; otherwise they ask as below. `--words`,
+`--native`, `--authorize` and `--message` bring an answer of the owner's, so `confirm` proves and records that one.
+`confirm` refuses grant lines that
 list deploy or publish, expire already, or come with a by-rule, assume or unproven relayed confirmation.
 
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
