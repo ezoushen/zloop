@@ -5,11 +5,20 @@ checkout of this repository; it prints `<metric> <number>`.
 
 ## Fewer runs stop for the owner
 
-Of the last 10 confirmed autopilot runs, how many ever stopped to wait for the owner. Baseline 9; lower is better.
-It reads the run cards in the main checkout's `.scratch/`, which Git ignores, so it fails where fewer than 10 exist.
+Of the last 10 confirmed autopilot runs, how many have a recorded stop to wait for the owner. Baseline 9; lower is
+better. A stop counts when the run card's `terminal:` or `history:` line, or an event in its control record, says
+`waiting-on-user`. A run without a control record can lose a stop: when its card goes straight from waiting to another
+end, nothing keeps it, and the number reads too low.
+
+It reads the main checkout's `.scratch/`, which Git ignores, so it fails where fewer than 10 confirmed cards exist.
 
 ```sh
-cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && for f in .scratch/*/autopilot.md; do d=$(sed -nE 's/^confirmed: ([0-9-]{10}).*/\1/p' "$f" | head -1); [ -z "$d" ] || echo "$d $(grep -E '^(terminal|history):' "$f" | grep -c waiting-on-user)"; done | sort -s -k1,1 | tail -10 | awk '$2 > 0 {n++} END {if (NR < 10) exit 1; print "runs_stopped_for_owner", n + 0}'
+(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && for f in .scratch/*/autopilot.md; do
+  d=$(sed -nE 's/^confirmed: ([0-9-]{10}).*/\1/p' "$f" | head -1); [ -n "$d" ] || continue; n=0
+  grep -qE '^(terminal|history):.*waiting-on-user' "$f" && n=1
+  grep -qsE '"terminal": *"waiting-on-user"' "${f%.md}-control.json" && n=1
+  echo "$d $n"
+done | sort -s -k1,1 | tail -10 | awk '{n += $2} END {if (NR < 10) exit 1; print "runs_stopped_for_owner", n}')
 ```
 
 ## Script and hook code does not grow

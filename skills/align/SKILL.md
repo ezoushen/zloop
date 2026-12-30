@@ -99,8 +99,8 @@ repository's [approval path](../../runtime/board/approval-path.md) early, so an
 impossible self-review shows sooner.
 
 Check the brief, and any design ruling it adopts, against the user's recorded
-principles quoted in the Mandate section; a ruling that judges only API coherence has
-not checked them. Report each deviation as a material fork.
+principles quoted in the Mandate section and the project's `docs/principles.md`; a ruling
+that judges only API coherence has not checked them. Report each deviation as a material fork.
 
 Show the brief, consequential assumptions and any material unresolved questions.
 Once those are settled, continue within existing authorization. With `--interactive`,
