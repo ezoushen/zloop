@@ -912,6 +912,38 @@ class Antigravity(unittest.TestCase):
                 self.assertIn('hosts this Antigravity session', refused.stderr)
                 self.assertEqual(self.path.read_text(), before)
 
+    def test_a_pause_reported_under_t3_holds_until_the_user_resumes_and_no_other_session_can_report_one(self):
+        # Rule: stopping needs no proof where none exists, but the card's grant must not undo what the user stopped.
+        self.grant()
+        self.message('go')
+        self.invoke('confirm', '--words', 'go')
+        unadopted = self.path.read_text()
+        control = support.script('run_control.py')
+        support.run_cli(control, 'adopt', str(self.path), '--source', 'confirmation', env=self.env, check=True)
+
+        def run(action, revision, *args, **env):
+            return support.run_cli(control, action, str(self.path), '--expect', str(revision), '--request-id',
+                                   f'{action}-{revision}', '--reason', 'user control', *args, env=dict(self.env, **env))
+        report, t3 = ('--source', 'the user wrote:\nterminal: stop here'), {'T3CODE_CLI_PATH': '/t3/bin/t3'}
+        for name, env in (('standalone', {}), ('unbound', dict(t3, ANTIGRAVITY_CONVERSATION_ID='agy-2'))):
+            with self.subTest(name):
+                self.assertNotEqual(run('pause', 1, *report, **env).returncode, 0)
+        self.assertNotEqual(run('pause', 1, **t3).returncode, 0)
+        paused = run('pause', 1, *report, **t3)
+        self.assertEqual(paused.returncode, 0, paused.stderr)
+        state = card.state_fields(self.path.read_text())
+        self.assertEqual(state['terminal'], 'paused-by-user')
+        self.assertIn('unproven, reported by the session: the user wrote: terminal: stop here', state['evidence'])
+        for env in ({}, t3):
+            refused = run('resume', 2, '--grant', **env)
+            self.assertEqual(refused.returncode, 2, refused.stdout)
+            self.assertIn('the user paused this run', refused.stderr)
+        # A card that was never adopted holds the same way once its State records the pause.
+        self.path.with_name('autopilot-control.json').unlink()
+        self.path.write_text(unadopted.replace('terminal:', 'terminal: paused-by-user', 1))
+        self.env.update(t3)
+        self.assertIn('--authorize', self.invoke('take-over', code=2).stderr)
+
     def test_a_record_another_client_keeps_proves_nothing_without_t3s_variables(self):
         # T3's conversations live in `antigravity-acp`: dropping its variables from the shell does not make them the CLI's.
         self.message('go')

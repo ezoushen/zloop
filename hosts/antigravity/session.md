@@ -26,8 +26,8 @@ Use the user's exact reply. For pause and take-over, ask for plain `autopilot --
 
 Only the standalone CLI has that proof. T3 records agents' and its own messages as the user's, some unmarked,
 so where it hosts the session native proof is refused. Confirm and take over with
-`--authorize` (**Relayed** there). Asked to pause, stop and record `end <card> --terminal waiting-on-user`
-with the request as source; continue only when asked.
+`--authorize` (**Relayed** there). For a pause, pass the user's words to `run_control.py pause`
+as `--source` in place of `--native` and `--runtime`.
 
 A T3 thread and an Antigravity conversation have separate IDs. Never supply one in place of the other.
 
