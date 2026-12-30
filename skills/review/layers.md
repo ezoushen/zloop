@@ -71,6 +71,7 @@ repair may leave direction and unrelated behaviors settled. Reuse unaffected
 conclusions and valid verification with their original provenance.
 
 Keep stable finding IDs. Review every repair delta and its affected behavior before
-closing findings; no automatic new full-PR round. Completion requires all assigned
+closing findings; these intermediate finding-closure rounds start no automatic new full-PR
+round. The [whole-range final pass](repair.md) before delivery still runs. Completion requires all assigned
 coverage and candidates accounted for, including explicit blocked gaps, not a
 fixed round count or a promise that no unknown defect can exist.

@@ -4,7 +4,7 @@ The panel shows the current session's workstream, running and waiting workers,
 blocker and next step. Inspect its facts with:
 
 ```sh
-python3 -B scripts/panel_state.py --repo <main checkout> --session-id <host session>
+python3 -B "<plugin_root>/scripts/panel_state.py" --repo <main checkout> --session-id <host session>
 ```
 
 Hosts render the returned words; they must not re-derive scheduling, ownership or

@@ -295,6 +295,22 @@ class CrossHost(unittest.TestCase):
         result = run(sys.executable, str(checker), '--root', str(PLUGIN), ok=False)
         assert result.returncode == 0, result.stdout + result.stderr
 
+    def test_no_bare_relative_script_invocations(self):
+        # Agents work in other repositories, so a command they run from an agent doc names the script under
+        # <plugin_root>. Naming a script in prose is not a command.
+        import re
+        command = re.compile(r'(?<![\w/>.-])(?:\./)?scripts/[\w-]+\.(?:py|sh)[ \t]+[-<\[$"a-z]'
+                             r'|\bpython3?(?:[ \t]+-\w+)*[ \t]+"?(?:\./)?scripts/')
+        docs = [PLUGIN / 'bootstrap.md']
+        for folder in ('skills', 'agents', 'standards', 'runtime', 'hosts'):
+            docs += (PLUGIN / folder).rglob('*.md')
+        found = []
+        for path in sorted(docs):
+            text = path.read_text()
+            found += [f'{path.relative_to(PLUGIN)}:{text.count(chr(10), 0, hit.start()) + 1}'
+                      for hit in command.finditer(text)]
+        self.assertEqual(found, [])
+
     def test_oversized_selected_work_is_split_by_delivery_and_children_inherit_the_selection(self):
         split = (PLUGIN / 'skills/dispatch/split-work.md').read_text()
         assert '](../../runtime/board/slicing.md' in split and 'too large for one worker' in split
