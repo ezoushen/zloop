@@ -59,6 +59,8 @@ def section(text, name):
             if (fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced)
                     and not fence.group(2).strip()):
                 fenced = None
+    if fenced is not None:
+        raise ValueError('Unclosed code fence in card')
     if count > 1:
         raise ValueError(f'Duplicate ## {name} section in card')
     return '\n'.join(body).strip()

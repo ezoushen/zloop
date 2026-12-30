@@ -297,6 +297,24 @@ class InsideGrant(CardCase):
                                                authorize=True)
                 authorized.assert_not_called()
         self.assertEqual(run_control.card_fields(card)['session'], 'claude-1')
+        # Rule: an ungranted managed run also refuses a T3-thread-only or malformed-host shell before spending approval.
+        plain = DRAFT.replace('confirmed: no', 'confirmed: 2026-12-28 "go"\nconfirmed-by: human') + (
+            'confirmation-item: native:' + 'c' * 64 + '\n')
+        ungranted = managed(self, plain)
+        for name, extra in (('ungranted t3 thread only', {'T3CODE_THREAD_ID': 'thread-2'}),
+                            ('ungranted malformed host ID', {'CLAUDE_CODE_SESSION_ID': 'bad session!'})):
+            with self.subTest(shell=name):
+                env = support.without_host_sessions()
+                env.pop('T3CODE_THREAD_ID', None)
+                env.update(extra)
+                with patch.dict(os.environ, env, clear=True), \
+                        patch.object(external_authorization, 'authorized',
+                                     side_effect=AssertionError('must not spend an approval')) as authorized:
+                    with self.assertRaisesRegex(ValueError, 'no host session ID is exported here'):
+                        run_control.transition(ungranted, '', {'kind': 'authorized'}, 'approved take-over', 1,
+                                               'resume-u', authorize=True)
+                authorized.assert_not_called()
+        self.assertEqual(run_control.card_fields(ungranted)['session'], 'claude-1')
         # Rule: with T3CODE_THREAD_ID set alongside a new host session, authorized resume binds that session.
         proof = {'request': '1' * 32, 'statement': '2' * 64, 'origin': 'account-only', 'human_presence_proved': False}
         with bound('claude-2'), patch.dict(os.environ, {'T3CODE_THREAD_ID': 'thread-2'}), \
@@ -640,12 +658,39 @@ class OutsideGrant(CardCase):
         for name, block in (
                 ('column-0 backtick fence', '```markdown\n## Goal\nexample\n```\nKeep shipping.'),
                 ('indented backtick fence', '- [ ] example\n  ```markdown\n  ## Goal\n  ```\n  Keep shipping.'),
-                ('tilde fence', '~~~\n## Pause list\n~~~\nKeep shipping.')):
+                ('tilde fence', '~~~\n## Pause list\n~~~\nKeep shipping.'),
+                ('four-backtick fence holding triple backticks',
+                 '````markdown\n```\n## Goal\n````\nKeep shipping.'),
+                ('tilde fence holding triple backticks',
+                 '~~~\n```\n## Pause list\n~~~\nKeep shipping.')):
             with self.subTest(fence=name):
                 with_fence = DRAFT.replace('Ship it.', f'Ship it.\n{block}')
                 kept = confirmed(with_fence, 'merge')
                 self.assertIsNone(covers(kept, 'merge'))
                 self.assertIn('as it now reads', covers(kept.replace('Keep shipping.', 'Stop shipping.'), 'merge'))
+        # Rule: an inline code span like ```x``` does not open a fence.
+        inline = DRAFT.replace('Ship it.', 'Ship it.\n ```x``` ')
+        kept_inline = confirmed(inline, 'merge')
+        self.assertIsNone(covers(kept_inline, 'merge'))
+        self.assertIn('Duplicate ## Pause list section', covers(kept_inline + '\n## Pause list\nExtra.\n', 'merge'))
+        # Rule: an unclosed code fence anywhere in the card is refused by confirm and covers so later bound sections
+        # cannot be swallowed silently.
+        unclosed_cases = (
+            ('before Goal', lambda text: text.replace('## Goal\n', '```markdown\n## Goal\n')),
+            ('in Stop condition', lambda text: text.replace('## State\n', '## Stop condition\n```\n\n## State\n')),
+            ('inside Goal', lambda text: text.replace('Ship it.', 'Ship it.\n```markdown\nunclosed')),
+        )
+        for name, mutate in unclosed_cases:
+            with self.subTest(unclosed=name):
+                draft = mutate(granted(DRAFT, 'confirm, take-over, merge'))
+                code, after, error = self.run_card('confirm', draft, '--words', 'go', record=['go'])
+                self.assertNotEqual(code, 0)
+                self.assertIn('Unclosed code fence', error)
+                self.assertEqual(after, draft)
+                broken = mutate(confirmed(DRAFT, 'confirm, take-over, merge'))
+                refusal = covers(broken, 'merge')
+                self.assertIsNotNone(refusal)
+                self.assertIn('Unclosed code fence', refusal)
         # Rule: an owner's typed take-over still resumes a card with a duplicate section and leaves its grant broken.
         dup = confirmed(DRAFT, 'take-over', terminal='waiting-on-user') + '\n## Pause list\nExtra.\n'
         code, after, error = self.run_card('take-over', dup, record=['/zloop:autopilot --take-over'])
