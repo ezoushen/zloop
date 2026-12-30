@@ -418,21 +418,30 @@ CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
 T3_DELIVERED = '[T3 Code: '
 AUTOPILOT = re.compile(PREFIX + r'?autopilot(?:\s.*)?', re.S)
 PAUSE = re.compile(PREFIX + r'?autopilot\s+--pause')
-OPTIONS = r'(?:\s+(?:--auto-merge|--(?:dispatch-|review-)?effort\s+\w+))*'
+LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
+OPTIONS = r'(?:\s+(?:--auto-merge|--(?:dispatch-|review-)?effort\s+(?:' + '|'.join(LEVELS) + ')))*'
 TAKE_OVER = re.compile(r'(?P<prefix>' + PREFIX + r')?autopilot\s+--take-over(?P<options>' + OPTIONS
                        + r')(?P<words>\s+(?!--).*)?', re.S)
 START = re.compile(PREFIX + r'autopilot(?P<before>' + OPTIONS + r')\s+(?!--).*?(?P<after>' + OPTIONS + ')', re.S)
 
 
 def take_over_flags(text):
-    """Flags of a typed autopilot command that takes a run over or grants its merge, None for any other text. Words
+    """Flags of a typed autopilot command that takes a run over or grants its merge, None for any other text; a
+    take-over's level flags are each followed by their level, one of LEVELS. Words
     after a take-over's flags are the user's instructions and need the skill's prefix before the name. A command that
     starts a run carries only `--auto-merge`, typed before or after its goal: the goal's own words are never flags."""
     take_over = TAKE_OVER.fullmatch(text)
     if take_over and (take_over['prefix'] or not take_over['words']):
-        return ['--take-over', *(word for word in take_over['options'].split() if word.startswith('--'))]
+        return ['--take-over', *take_over['options'].split()]
     start = START.fullmatch(text)
     return ['--auto-merge'] if start and '--auto-merge' in (start['before'] + start['after']).split() else None
+
+
+def effort_levels(flags):
+    """The dispatch and review levels `take_over_flags`' flags set, None for a step they leave alone: a split flag
+    overrides `--effort` for its own step."""
+    given = {flag: level for flag, level in zip(flags, flags[1:]) if flag.endswith('effort')}
+    return tuple(given.get(f'--{step}-effort', given.get('--effort')) for step in ('dispatch', 'review'))
 
 
 def user_messages(path, runtime, sessions):
@@ -821,6 +830,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             ended = f'{old} {datetime.date.today().isoformat()}' if old else ''
             changes['history'] = '; '.join(filter(None, [history, ended]))
             changes['timer'] = ''
+            levels = zip(('dispatch-effort', 'review-effort'), effort_levels(source.get('flags', ())))
+            changes.update({key: level for key, level in levels if level})
         before = state['card_text']
         state['card_text'] = fields(before, changes)
         if provider_sessions:

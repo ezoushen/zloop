@@ -514,6 +514,34 @@ class RunControl(unittest.TestCase):
         self.assertEqual(resumed['events'][-1]['source']['origin'], 'unverified')
         self.control.require_active(self.card)
 
+    def test_managed_resume_applies_validated_effort_flags(self):
+        # Rule: the level flags the user typed with a take-over set the card's levels, a split flag winning over
+        # `--effort` for its own step; a word outside the five levels takes nothing over.
+        self.card = support.run_card(self.root / 'effort' / 'autopilot.md', phase='align',
+                                     **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
+        self.control.adopt(self.card, 'confirmed run')
+        before = self.card.read_text()
+        for flags in ('--effort ultra', '--auto-merge --review-effort hihg'):
+            refused = None
+            try:
+                self.resume(self.typed(f'autopilot --take-over {flags}'), 1)
+            except ValueError as error:
+                refused = str(error)
+            self.assertIn('No recent explicit user command --take-over', str(refused), flags)
+        self.assertEqual(self.card.read_text(), before)
+        host = {'kind': 'host', 'reference': 'report'}
+        revision = 1
+        for flags, dispatch, review in (('--effort high --dispatch-effort low', 'low', 'high'),
+                                        ('--review-effort max --effort xhigh', 'xhigh', 'max'),
+                                        ('--dispatch-effort medium', 'medium', 'max'),
+                                        ('', 'medium', 'max')):
+            resumed = self.resume(self.typed(f'autopilot --take-over {flags}'.strip()), revision, f'resume-{revision}')
+            text = self.card.read_text()
+            self.assertIn(f'\ndispatch-effort: {dispatch}\n', text, flags)
+            self.assertIn(f'\nreview-effort: {review}\n', text, flags)
+            self.control.transition(self.card, 'blocked', host, 'next round', resumed['revision'], f'block-{revision}')
+            revision = resumed['revision'] + 1
+
     def test_an_empty_native_record_waits_on_the_user_instead_of_failing(self):
         # Rule: a native record that cannot be read is no take-over; the run waits on the user's typed command.
         self.control.adopt(self.card, 'confirmed run')
@@ -704,7 +732,7 @@ class RunControl(unittest.TestCase):
 
         self.assertEqual(flags('$zloop:autopilot --take-over --auto-merge'), ['--take-over', '--auto-merge'])
         self.assertEqual(flags('autopilot --take-over --effort high --auto-merge'),
-                         ['--take-over', '--effort', '--auto-merge'])
+                         ['--take-over', '--effort', 'high', '--auto-merge'])
         # Words the user adds after a take-over's flags are instructions, not flags.
         self.assertEqual(flags('$zloop:autopilot --take-over --auto-merge - Ensure the PR has an adversarial review'),
                          ['--take-over', '--auto-merge'])
