@@ -456,6 +456,11 @@ if 'tab' in sys.argv:
         found = self.cli('reap', *args)
         return found, time.monotonic() - began
 
+    def test_the_reap_command_spends_the_production_budget_by_default(self):
+        with patch.object(support.worker_lifecycle, 'reap', return_value=NOTHING) as reap:
+            support.lifecycle_setup(self.state, os.environ, 'reap')
+        self.assertEqual(5, reap.call_args.kwargs['budget'])
+
     def test_one_reap_stays_inside_a_total_budget_and_leaves_the_rest_for_the_next_stop(self):
         self.slow_herdr(0.075)
         self.collected_on_slow_server(5)
