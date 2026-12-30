@@ -23,6 +23,20 @@ NEW_GRANT = ('waiting-on-user: obtain a new merge grant for this managed run: th
 SUBMIT = f'api --hostname github.com --method PUT {PULL}/merge -f sha={SHA} -f merge_method=squash'
 
 
+# run_control's CLI with the structural delivery check passing, its completion check left real; for `merge` only.
+STRUCTURE_DELIVERED = """\
+import sys
+from pathlib import Path
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+import run_control
+real = run_control.delivery_problem
+run_control.delivery_problem = lambda card, evidence=None, *, completion=False: (
+    real(card, evidence, completion=completion) if completion else None)
+run_control.main()
+"""
+
+
 class PRSafety(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -65,6 +79,7 @@ print(json.dumps(reply))
         gh.chmod(0o755)
         self.env = dict(support.without_host_sessions(), PATH=str(tools))
         self.t3 = None
+        self.delivered = False
         self.replies = {
             f'api --hostname github.com {PULL}':
                 {'number': 12, 'state': 'open', 'base': {'ref': BASE, 'repo': {'full_name': REPO}},
@@ -78,8 +93,17 @@ print(json.dumps(reply))
         self.fixture.write_text(json.dumps(self.replies))
         path = support.SCRIPTS / script
         command = self.t3.command(path, *args) if self.t3 else [sys.executable, str(path), *args]
+        if self.delivered and (script, *args[:1]) == ('run_control.py', 'merge'):
+            command = [sys.executable, '-B', '-c', STRUCTURE_DELIVERED, str(path), *args]
         return subprocess.run(command,
                               cwd=self.root, env=self.env, text=True, capture_output=True)
+
+    def structure_delivered(self, card):
+        """Stand in for a workstream structurally delivered and reviewed at SHA; `next_tickets` owns that check."""
+        report = Path(card).with_name('reports') / 'spec-review.md'
+        report.parent.mkdir(exist_ok=True)
+        report.write_text(f'---\nreview_head: {SHA}\n---\n')
+        self.delivered = True
 
     def typed(self, command='autopilot --take-over --auto-merge'):
         """The bound session's native record, with `command` typed by the user just now."""
@@ -144,6 +168,7 @@ print(json.dumps(reply))
                 self.assertEqual(json.loads(grant.stdout), {'required_checks': [check]})
                 card = support.run_card(self.root / check / 'autopilot.md', phase='pr', **{'intent-thread': 'host-1'})
                 self.grant(card)
+                self.structure_delivered(card)
                 self.mergeable()
                 result = self.run_cli('run_control.py', 'merge', str(card), '--merge-pr', '12', '--head', SHA,
                                       '--method', 'squash', '--expect', '2')
@@ -369,6 +394,7 @@ print(json.dumps(reply))
         resumed = self.approve_resume(card, 2)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.mergeable()
+        self.structure_delivered(card)
         result = self.run_cli('run_control.py', *merge, '3')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['outcome'], 'merged')

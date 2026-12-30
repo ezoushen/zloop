@@ -55,6 +55,7 @@ class MergeSubmission(unittest.TestCase):
 
     def test_a_grant_merges_the_reviewed_head_once_and_records_it_before_asking_github(self):
         self.grant('merged')
+        self.github.structure_delivered(self.card)
         during = self.github.root / 'during.json'
         self.github.mergeable(keep=[(self.control, during)])
         result = self.merge(2)
@@ -124,7 +125,7 @@ class MergeSubmission(unittest.TestCase):
         before = self.card.read_bytes(), self.control.read_bytes()
         unreviewed = self.merge(2)
         self.assertNotEqual(unreviewed.returncode, 0, unreviewed.stdout)
-        self.assertIn('no review report', unreviewed.stderr)
+        self.assertIn('delivery verification failed', unreviewed.stderr)
         self.assertNotIn(SUBMIT.split(), self.calls())
         self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
         report = self.card.with_name('reports') / 'spec-review.md'
@@ -141,6 +142,7 @@ class MergeSubmission(unittest.TestCase):
 
     def test_a_submission_github_refuses_is_spent_and_never_sent_again(self):
         self.grant('refused')
+        self.github.structure_delivered(self.card)
         card = self.card.read_bytes()
         self.github.mergeable()
         del self.github.replies[SUBMIT]
@@ -164,6 +166,7 @@ class MergeSubmission(unittest.TestCase):
                 ('confirmed', None, 'merged', None)):
             with self.subTest(scenario=scenario):
                 self.grant(scenario)
+                self.github.structure_delivered(self.card)
                 self.github.mergeable(after=after)
                 used = self.merge(2)
                 before = self.card.read_bytes(), self.control.read_bytes()

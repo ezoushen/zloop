@@ -631,9 +631,10 @@ class OutsideGrant(CardCase):
 
     def test_duplicate_bound_sections_are_refused(self):
         # Rule: a second heading for any bound section breaks the grant and is refused at confirmation.
+        card = DRAFT.replace('## Granted actions', '## Stop condition\nDelivered.\n\n## Granted actions')
         for heading in pre_grant.SECTIONS:
             with self.subTest(heading=heading):
-                text = confirmed(DRAFT, 'confirm, take-over, merge') + f'\n## {heading}\nExtra.\n'
+                text = confirmed(card, 'confirm, take-over, merge') + f'\n## {heading}\nExtra.\n'
                 self.assertIn(f'Duplicate ## {heading} section', covers(text, 'merge'))
                 self.assertIn(f'Duplicate ## {heading} section', covers(text, 'confirm'))
                 code, after, error = self.run_card('confirm', text)
@@ -641,7 +642,7 @@ class OutsideGrant(CardCase):
                 self.assertIn(f'Duplicate ## {heading} section', error)
                 self.assertEqual(after, text)
                 # Confirmation of a draft carrying duplicate bound sections is refused before recording anything.
-                draft = granted(DRAFT, 'confirm, take-over') + f'\n## {heading}\nExtra.\n'
+                draft = granted(card, 'confirm, take-over') + f'\n## {heading}\nExtra.\n'
                 code, after, error = self.run_card('confirm', draft, '--words', 'go', record=['go'])
                 self.assertNotEqual(code, 0)
                 self.assertIn(f'Duplicate ## {heading} section', error)
@@ -1023,11 +1024,6 @@ class OutsideGrant(CardCase):
         self.assertNotEqual(code, 0)
         self.assertIn('## Pause list section appears inside an HTML block', error)
         self.assertEqual(after, hidden_pause)
-        # Rule: Stop condition remains outside the bound sections.
-        with_stop = DRAFT.replace('## Granted actions\n', '## Stop condition\nPR merged.\n\n## Granted actions\n')
-        kept = confirmed(with_stop, 'merge')
-        self.assertIsNone(covers(kept, 'merge'))
-        self.assertIsNone(covers(kept.replace('PR merged.', 'PR opened.'), 'merge'))
 
     def test_the_grant_never_resumes_a_run_the_user_paused(self):
         card = managed(self, confirmed(DRAFT, 'take-over', terminal='paused-by-user'))
