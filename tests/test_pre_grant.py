@@ -291,6 +291,23 @@ class InsideGrant(CardCase):
                                        authorize=True)
         authorized.assert_not_called()
         self.assertEqual(run_control.card_fields(card)['session'], 'claude-1')
+        # Rule: with T3CODE_THREAD_ID set alongside a new host session, authorized resume binds that session.
+        proof = {'request': '1' * 32, 'statement': '2' * 64, 'origin': 'account-only', 'human_presence_proved': False}
+        with bound('claude-2'), patch.dict(os.environ, {'T3CODE_THREAD_ID': 'thread-2'}), \
+                patch.object(external_authorization, 'authorized', return_value=proof):
+            state = run_control.transition(card, '', {'kind': 'authorized'}, 'approved take-over', 1, 'resume-2',
+                                           authorize=True)
+        self.assertEqual(state_files.state_fields(state['card_text'])['session'], 'claude-1, claude-2')
+        self.assertIsNone(pre_grant.covers(card, state['card_text'], 'local-delivery'))
+        # Rule: a shell carrying only a T3 thread the card already binds still resumes via --authorize.
+        bound_card = managed(self, confirmed(DRAFT + 'intent-thread: thread-1\n', 'take-over', terminal='blocked'))
+        env = support.without_host_sessions()
+        env['T3CODE_THREAD_ID'] = 'thread-1'
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(external_authorization, 'authorized', return_value=proof):
+            state = run_control.transition(bound_card, '', {'kind': 'authorized'}, 'approved take-over', 1, 'resume-3',
+                                           authorize=True)
+        self.assertEqual(state_files.state_fields(state['card_text'])['terminal'], '')
 
 
 class LocalUnderGrant(test_local_delivery.LocalDelivery):
@@ -393,12 +410,35 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
             ('local-delivery dropped from grant', original.replace('grant: take-over, local-delivery',
                                                                    'grant: take-over')),
         )
+        probe = support.load_script('publish_probe.py', 'publish_probe_legacy_grant_removed')
         for name, edited in cases:
             with self.subTest(case=name):
                 self.card.write_text(edited)
                 fields = state_files.state_fields(edited)
                 self.assertFalse(state_files.local_eligible(self.card, fields))
-                self.assertIsNotNone(state_files.local_problem(self.card, fields))
+                problem = state_files.local_problem(self.card, fields)
+                self.assertIn('grant lines changed since the owner confirmed', problem)
+                ok, detail = probe.probe(self.card)
+                self.assertFalse(ok)
+                self.assertIn('grant lines changed since the owner confirmed', detail)
+        self.card.write_text(original)
+
+    def test_editing_grant_scope_or_until_on_a_non_local_grant_voids_the_local_receipt(self):
+        # Rule: the local confirmation receipt binds all three grant lines, not only `grant:`.
+        self.card.write_text(granted(self.card.read_text(), 'take-over', f'{test_pr_safety.REPO} main'))
+        self.confirm()
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.cli('publish_probe', self.card)
+        original = self.card.read_text()
+        for name, old, new in (
+                ('changed scope', f'grant-scope: {test_pr_safety.REPO} main', f'grant-scope: {test_pr_safety.REPO} dev'),
+                ('changed expiry', f'grant-until: {LATER}', 'grant-until: 2998-01-01T00:00:00Z')):
+            with self.subTest(case=name):
+                edited = original.replace(old, new)
+                self.card.write_text(edited)
+                fields = state_files.state_fields(edited)
+                self.assertFalse(state_files.local_eligible(self.card, fields))
+                self.assertIn('grant lines changed since the owner confirmed', state_files.local_problem(self.card, fields))
         self.card.write_text(original)
 
     def test_a_card_routed_to_local_delivery_after_its_confirmation_is_confirmed_anew_with_a_receipt(self):
@@ -496,6 +536,8 @@ class OutsideGrant(CardCase):
         text = confirmed(DRAFT, 'merge')
         self.assertIsNone(covers(text, 'merge', scope=(REPO, BASE)))
         self.assertIsNone(covers(text, 'merge', scope=(REPO.upper(), BASE)))
+        upper = confirmed(DRAFT, 'merge', scope=f'{REPO.upper()} {BASE}')
+        self.assertIsNone(covers(upper, 'merge', scope=(REPO, BASE)))
         self.assertIn('outside', covers(text, 'merge', scope=(REPO, 'main')))
         self.assertIn('outside', covers(text, 'merge', scope=('other/repo', BASE)))
 
@@ -537,6 +579,11 @@ class OutsideGrant(CardCase):
                 self.assertNotEqual(code, 0)
                 self.assertIn(f'Duplicate ## {heading} section', error)
                 self.assertEqual(after, draft)
+        # Rule: near-duplicate ATX headings (extra spaces, leading space, closing hashes, different case) are refused too.
+        for variant in ('##  Pause list', '## Pause list ##', ' ## Pause list', '## pause list'):
+            with self.subTest(variant=variant):
+                text = confirmed(DRAFT, 'merge') + f'\n{variant}\nExtra.\n'
+                self.assertIn('Duplicate ## Pause list section', covers(text, 'merge'))
         # Rule: an owner's typed take-over still resumes a card with a duplicate section and leaves its grant broken.
         dup = confirmed(DRAFT, 'take-over', terminal='waiting-on-user') + '\n## Pause list\nExtra.\n'
         code, after, error = self.run_card('take-over', dup, record=['/zloop:autopilot --take-over'])

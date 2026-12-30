@@ -280,14 +280,13 @@ def confirm(card, text, words, sessions, today, confirmed_by=None):
     return text[:state.start()] + lines + text[state.end():]
 
 
-def grant_problem(values, unproven, text=None):
+def grant_problem(values, unproven, text):
     """Exit naming why the grant lines of a card whose State reads as `values` cannot be confirmed: they do not parse,
     duplicate a bound section, have already expired, or the confirmation is not the owner's own word (`unproven`)."""
     try:
         until = pre_grant.parse(values)[2]
-        if text is not None:
-            for name in pre_grant.SECTIONS:
-                pre_grant.section(text, name)
+        for name in pre_grant.SECTIONS:
+            pre_grant.section(text, name)
     except ValueError as error:
         sys.exit(str(error))
     if until <= pre_grant.now():

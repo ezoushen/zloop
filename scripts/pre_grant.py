@@ -35,7 +35,8 @@ def fields_of(text):
 
 
 def section(text, name):
-    matches = list(re.finditer(rf'^## {re.escape(name)}[ \t]*(?:\r?\n(.*?)(?=^## |\Z)|\r?\Z)', text, re.M | re.S))
+    heading = rf'^[ ]{{0,3}}##[ \t]+{re.escape(name)}(?:[ \t]+#+)?[ \t]*'
+    matches = list(re.finditer(rf'{heading}(?:\r?\n(.*?)(?=^[ ]{{0,3}}##[ \t]+|\Z)|\r?\Z)', text, re.M | re.S | re.I))
     if len(matches) > 1:
         raise ValueError(f'Duplicate ## {name} section in card')
     return (matches[0][1] or '').strip() if matches else ''
