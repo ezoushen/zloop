@@ -349,6 +349,69 @@ class HumanIntent(unittest.TestCase):
                 if not expect_read:
                     self.assertEqual(len(host.reads), reads)
 
+    def test_t3_turn_cannot_be_replayed_across_t3_only_and_native_resume_paths(self):
+        host = self.host()
+        card = self.card(**{'intent-thread': self.THREAD})
+        self.adopt(card)
+        host.readback(host.item(self.COMMAND, source='web', item='shared-turn'))
+        resumed = self.cli('run_control.py', 'resume', card, '--expect', '1', '--request-id', 't3-only',
+                           '--reason', 'resume via T3', '--merge-pr', '12')
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.github.mergeable()
+        self.assertEqual(self.merge(card, 2).returncode, 0)
+        # Replaying the same T3 turn via --native with a newer native timestamp must be refused.
+        native = self.typed(self.COMMAND)
+        before = self.control(card).read_bytes()
+        cross = self.resume(card, 3, 'native-replay', '--merge-pr', '12', native=native)
+        self.assert_waiting(cross, 'already changed a run')
+        self.assertEqual(self.control(card).read_bytes(), before)
+
+        # Reverse order: native+T3 resume first, then T3-only resume on the same T3 item must be refused.
+        card2 = support.run_card(self.root / 'second/autopilot.md', phase='pr', confirmed='2026-10-27 "go"',
+                                 session=self.THREAD, mode='full',
+                                 **{'dispatch-effort': 'medium', 'review-effort': 'medium',
+                                    'intent-thread': self.THREAD})
+        self.github.pull_from(card2)
+        self.adopt(card2)
+        host.readback(host.item(self.COMMAND, source='web', item='native-first-turn'))
+        first = self.resume(card2, 1, 'native-first', '--merge-pr', '12', native=self.typed(self.COMMAND))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        host.readback(host.item(self.COMMAND, source='web', item='native-first-turn'))
+        second = self.cli('run_control.py', 'resume', card2, '--expect', '2', '--request-id', 't3-second',
+                          '--reason', 't3 replay', '--merge-pr', '12')
+        self.assert_waiting(second, 'already changed a run')
+
+    def test_t3_only_resume_accepts_start_command_merge_grant_only_before_adoption_on_active_run(self):
+        host = self.host(acp=True)
+        start = '/zloop:autopilot fix the typo --auto-merge'
+        card = self.card(**{'intent-thread': self.THREAD})
+        self.adopt(card)
+        created = json.loads(self.control(card).read_text())['created_at']
+        earlier = datetime.datetime.fromtimestamp(created - 10, datetime.timezone.utc).isoformat()
+        later = datetime.datetime.fromtimestamp(created + 10, datetime.timezone.utc).isoformat()
+        # Start command requested after adoption cannot grant a merge on an active run.
+        host.readback(host.item(start, source='web', item='start-after'))
+        host.answer['recentRuns'][0]['requestedAt'] = later
+        self.assert_waiting(self.cli('run_control.py', 'resume', card, '--expect', '1', '--request-id', 'late-start',
+                                     '--reason', 'late start', '--merge-pr', '12'),
+                            'does not take this run over')
+        # Start command requested before adoption carries the merge grant on an active run.
+        host.readback(host.item(start, source='web', item='start-before'))
+        host.answer['recentRuns'][0]['requestedAt'] = earlier
+        granted = self.cli('run_control.py', 'resume', card, '--expect', '1', '--request-id', 'early-start',
+                           '--reason', 'start grant', '--merge-pr', '12')
+        self.assertEqual(granted.returncode, 0, granted.stderr)
+        self.assertEqual(json.loads(self.control(card).read_text())['events'][-1]['source']['flags'], ['--auto-merge'])
+        # On an ended run, a start command never counts.
+        ended = self.cli('run_control.py', 'end', card, '--expect', '2', '--request-id', 'end-run',
+                         '--terminal', 'waiting-on-user', '--source', 'test', '--reason', 'pause')
+        self.assertEqual(ended.returncode, 0, ended.stderr)
+        host.readback(host.item(start, source='web', item='start-ended'))
+        host.answer['recentRuns'][0]['requestedAt'] = later
+        self.assert_waiting(self.cli('run_control.py', 'resume', card, '--expect', '3', '--request-id', 'ended-start',
+                                     '--reason', 'ended start', '--merge-pr', '12'),
+                            'traced to a person')
+
 
 if __name__ == '__main__':
     unittest.main()

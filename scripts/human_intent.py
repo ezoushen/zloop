@@ -17,7 +17,6 @@ ORIGINS = ('web', 'mobile')
 PAGE_LIMIT = 100
 MAX_PAGES = 20
 ROOT = Path(__file__).resolve().parents[1]
-T3_MCP_VARIABLES = ('T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'T3_ACP_MCP_ENDPOINT', 'T3_ACP_MCP_AUTHORIZATION')
 
 
 class WaitingOnUser(ValueError):

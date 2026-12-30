@@ -654,6 +654,25 @@ def used_commands(card):
             if isinstance(event, dict) and isinstance(event.get('source'), dict) and (key := event['source'].get('key'))}
 
 
+def used_t3_turns(card, state=None):
+    """(thread, item) pairs of T3 turns that already changed a managed run of the card's repository."""
+    records = [state] if isinstance(state, dict) else []
+    for path in Path(card).resolve().parents[2].glob(f'.scratch/*/{CONTROL_NAME}'):
+        try:
+            records.append(json.loads(path.read_text()))
+        except (OSError, ValueError):
+            continue
+    turns = set()
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        for event in record.get('events', []):
+            origin = event.get('source', {}).get('origin') if isinstance(event, dict) and isinstance(event.get('source'), dict) else None
+            if isinstance(origin, dict) and origin.get('thread') and origin.get('item'):
+                turns.add((origin['thread'], origin['item']))
+    return turns
+
+
 def typed_take_over(card, state, source, ended, grant_merge):
     """The user's own typed command for this take-over, read from the bound host's native record: the latest autopilot
     command, newer than the run's last user decision and, for an ended run, than the decision that ended it. The
@@ -692,14 +711,19 @@ def t3_take_over(card, state, values, ended, grant_merge):
 
     def is_command(text):
         flags = take_over_flags(text.strip())
-        if not flags or '--take-over' not in flags or (grant_merge and '--auto-merge' not in flags):
+        if not flags or ('--take-over' not in flags and (ended or not grant_merge)):
+            return False
+        if grant_merge and '--auto-merge' not in flags:
             return False
         matched['flags'] = flags
         return True
 
     origin = human_intent.human_turn(values.get('intent-thread'), is_command, after=after)
+    if '--take-over' not in matched['flags'] and origin['at'] > state['created_at']:
+        raise human_intent.WaitingOnUser(f'the latest typed command does not take this run over; the user types `{asks}`')
     key = digest(json.dumps([origin['thread'], origin['item']]))
-    if key in used_commands(card) or any(e.get('source', {}).get('key') == key for e in state['events']):
+    if (key in used_commands(card) or any(e.get('source', {}).get('key') == key for e in state['events'])
+            or (origin['thread'], origin['item']) in used_t3_turns(card, state)):
         raise human_intent.WaitingOnUser(f'that typed command already changed a run; the user types `{asks}` again')
     return dict(kind='user', command='resume', session=origin['thread'], at=origin['at'], key=key,
                 reference=origin['item'], flags=matched['flags'], origin=origin, card=str(card.resolve()))
@@ -819,6 +843,10 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                 proof = typed_take_over(card, state, source, bool(old), grant_merge)
                 origin = human_intent.human_turn(values.get('intent-thread'),
                                                  lambda text: take_over_flags(text.strip()) == proof['flags'])
+                if origin and (origin['thread'], origin['item']) in used_t3_turns(card, state):
+                    asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
+                    raise human_intent.WaitingOnUser(
+                        f'that typed command already changed a run; the user types `{asks}` again')
                 source = dict(proof, origin=origin or 'unverified', card=str(card.resolve()))
             if target is not None:
                 grant = target if authorize else pr_safety.verify_target(target)[0]
@@ -881,7 +909,8 @@ def owner_turn(card, state, words):
     if not origin:
         raise ValueError('Need a verified owner turn')
     key = digest(json.dumps([thread, origin['item']]))
-    if key in used_commands(card) or any(e.get('source', {}).get('key') == key for e in state['events']):
+    if (key in used_commands(card) or any(e.get('source', {}).get('key') == key for e in state['events'])
+            or (thread, origin['item']) in used_t3_turns(card, state)):
         raise ValueError('Owner turn already consumed')
     return dict(kind='user', origin=origin, key=key, reference=origin['item'])
 
