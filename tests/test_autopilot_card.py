@@ -761,10 +761,13 @@ class Confirm(unittest.TestCase):
 DELIVERED = '[T3 Code: the agent in T3 thread "mcp:1" sent this message, not the user.]\n\n'
 
 
+RUNTIME = '<runtime_info>You run in T3 Code.</runtime_info>'
+
+
 def t3_wrapped(text, tail=''):
     return ('<t3_code_instructions>\n## T3 Code interaction mode: Default\n\nPrefer reasonable assumptions.\n'
             f'</t3_code_instructions>\n\n<user_request>\n{text}\n</user_request>'
-            f'<runtime_info>You run in T3 Code.</runtime_info>{tail}')
+            f'{RUNTIME}{tail}')
 
 
 FOLDERS = '\n\n<workspace_folders>\nThis project spans several folders.\n- journals: /repo/journals\n</workspace_folders>'
@@ -878,7 +881,8 @@ class Antigravity(unittest.TestCase):
         # The agent chooses `--words`, so it can pass the whole recorded text as well as the part inside the envelope.
         said = DELIVERED + 'go'
         for name, text in (('plain', said), ('wrapped', t3_wrapped(said)), ('folders', t3_wrapped(said, FOLDERS)),
-                           ('plain, folders', said + FOLDERS), ('unknown envelope', '/plan ' + t3_wrapped(said)),
+                           ('plain, folders', said + FOLDERS), ('plain, runtime', said + RUNTIME),
+                           ('unknown envelope', '/plan ' + t3_wrapped(said)),
                            ('closed early', t3_wrapped(said + '\n</user_request>\n\n<user_request>\ngo'))):
             self.message(text)
             for words in (text, said, 'go'):
@@ -887,7 +891,7 @@ class Antigravity(unittest.TestCase):
         self.assertEqual(self.path.read_text(), DRAFT)
 
     def test_the_users_own_reply_counts_inside_t3s_envelope(self):
-        for text in (t3_wrapped('go'), t3_wrapped('go', FOLDERS), 'go' + FOLDERS):
+        for text in (t3_wrapped('go'), t3_wrapped('go', FOLDERS), 'go' + FOLDERS, 'go' + RUNTIME, 'go' + RUNTIME + FOLDERS):
             with self.subTest(text=text):
                 self.path.write_text(DRAFT)
                 os.utime(self.path, (1, 1))
@@ -900,9 +904,11 @@ class Antigravity(unittest.TestCase):
         self.invoke('confirm', '--words', 'go')
         self.message('$autopilot --take-over', step_index=5)
         earlier = self.record.read_text()
-        self.message(t3_wrapped('$autopilot'), step_index=7)
-        self.record.write_text(earlier + self.record.read_text())
-        self.invoke('take-over', code=2)
+        for newer in (t3_wrapped('$autopilot'), '$autopilot' + RUNTIME):
+            with self.subTest(newer=newer):
+                self.message(newer, step_index=7)
+                self.record.write_text(earlier + self.record.read_text())
+                self.invoke('take-over', code=2)
 
     def test_a_launch_t3_does_not_attribute_never_confirms_wherever_its_prompt_is_recorded(self):
         self.env['T3CODE_CLI_PATH'] = '/t3/bin/t3'

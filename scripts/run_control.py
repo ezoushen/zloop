@@ -391,11 +391,13 @@ EXPANDED_COMMAND = re.compile(r'<skill name="autopilot" location="[^"\n]*">\n.*?
 AGY_REQUEST = re.compile(r'<USER_REQUEST>\n(.*?)\n</USER_REQUEST>'
                          r'(?:\n<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>)?'
                          r'(?:\n<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>)?', re.S)
-# What T3 may put around a message it sends to Antigravity: its instructions before it, the project's folders after it.
+# What T3 may put around a message it sends to Antigravity: its instructions before it, and after it a note on its own
+# runtime and the project's folders. It sends the note with or without the instructions.
 T3_FOLDERS = r'(?:\n\n<workspace_folders>\n.*?\n</workspace_folders>)?'
+T3_RUNTIME = r'<runtime_info>.*?</runtime_info>'
 T3_WRAPPED = re.compile(r'<t3_code_instructions>\n.*?\n</t3_code_instructions>\n\n<user_request>\n(.*?)\n</user_request>'
-                        r'<runtime_info>.*?</runtime_info>' + T3_FOLDERS, re.S)
-T3_PLAIN = re.compile(r'(?!.*<t3_code_instructions>)(.*?)' + T3_FOLDERS, re.S)
+                        + T3_RUNTIME + T3_FOLDERS, re.S)
+T3_PLAIN = re.compile(rf'(?!.*<t3_code_instructions>)(.*?)(?:{T3_RUNTIME})?' + T3_FOLDERS, re.S)
 # What Claude's record sets on a user row the host wrote itself, beside an `origin` of any kind but a human's, and how
 # T3 marks a message it delivered for an agent or a tool: neither is the user typing.
 CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
