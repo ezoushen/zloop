@@ -497,7 +497,7 @@ def diagnostic_states(path):
     if raw is None:
         return saved, {}
     text = raw.encode(errors='surrogateescape').decode(errors='replace')
-    return saved, files.state_fields(text, validate_authority=False)
+    return saved, files.state_fields(text, validate_authority=False, diagnostic=True)
 
 
 def owns_run(session, state, path):

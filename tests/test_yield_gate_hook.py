@@ -3332,6 +3332,16 @@ console.log(JSON.stringify(settles));
                 control.write_control(path, dict(state, card_text=original + ''.join(f'{line}\n' for line in order)))
                 self.assertEqual(gate.local_run_root(self.repo, 'host-1'), self.repo)
 
+        # Diagnostic delivery normalization does not relax pre_grant binding checks on conflicting delivery lines.
+        pre_grant = support.load_script('pre_grant.py')
+        granted = (original + 'delivery: local\ngrant: local-delivery\ngrant-scope: local\n'
+                   'grant-until: 2099-01-01T00:00:00Z\n')
+        granted += f'grant-binding: {pre_grant.binding(path, granted)}\n'
+        self.assertIsNone(pre_grant.covers(path, granted, 'local-delivery', scope=('local',)))
+        tampered = granted.replace('delivery: local\n', 'delivery: pr-only\ndelivery: local\n', 1)
+        self.assertIn('does not cover', pre_grant.covers(path, tampered, 'local-delivery', scope=('local',)))
+        self.assertEqual(pre_grant.rebound(path, tampered, tampered.replace('host-1', 'host-1, host-2')), {})
+
         # Isolated duplicate authority fields (including all grant lines) raise InvalidAuthority and keep attribution.
         for key, lines in (
             ('confirmed-by', ('confirmed-by: human', 'confirmed-by: human')),

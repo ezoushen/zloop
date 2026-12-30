@@ -116,7 +116,7 @@ def _canonical(card, *, diagnostic):
         fields = state_files.state_fields(text)
         authority_error = None
     except state_files.InvalidAuthority as error:
-        fields = state_files.state_fields(text, validate_authority=False)
+        fields = state_files.state_fields(text, validate_authority=False, diagnostic=True)
         authority_error = error
     if fields.get('control') != state['run_id']:
         raise ValueError('Unreadable canonical card view')

@@ -46,7 +46,7 @@ def validate_confirmation_source(value):
         raise InvalidAuthority('Invalid confirmed-by: expected human or relayed(agent)')
 
 
-def state_fields(text, *, validate_authority=True):
+def state_fields(text, *, validate_authority=True, diagnostic=False):
     """Read State lines, validating authority fields unless diagnosing the rejected view."""
     heading = re.search(r'^## State[ \t]*$', text, re.M)
     fields = {}
@@ -69,7 +69,7 @@ def state_fields(text, *, validate_authority=True):
                 validate_confirmation_source(value)
             elif key == 'delivery' and value not in ('pr-only', 'local'):
                 raise InvalidAuthority('Invalid delivery: expected pr-only or local')
-    elif 'local' in authority['delivery']:
+    elif diagnostic and 'local' in authority['delivery']:
         fields['delivery'] = 'local'
     return fields
 
