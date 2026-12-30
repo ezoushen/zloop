@@ -217,6 +217,19 @@ class ReviewTarget(unittest.TestCase):
         cli.chmod(0o700)
         env.update(PATH=f"{self.repo}{os.pathsep}{os.environ['PATH']}", T3CODE_HOME=str(server.parent.parent),
                    HERDR_ENV='1')
+        # Two T3 reviewers leave a choice, but with no T3 server neither can run: stop before any file is written.
+        single = config.read_text()
+        choice = json.loads(single)
+        choice['models']['other'] = {'description': 'Second', 'bindings': [{'runtime': 'claude', 'id': 'sonnet'}]}
+        choice['jobs']['diff-review'] = {'candidates': ['judge', 'other']}
+        config.write_text(json.dumps(choice))
+        self.assertEqual(self.launch(**env)['route']['status'], 'selection_required')
+        shutil.rmtree(self.repo / '.scratch/reviews')
+        server.unlink()
+        self.assertIn('Antigravity needs a T3 reviewer', self.launch(code=2, **env))
+        self.assertFalse((self.repo / '.scratch/reviews').exists())
+        server.write_text('{}')
+        config.write_text(single)
         for workstream in ((), ('--workstream', 'fx')):
             result = self.launch('--autofix', *workstream, **env)
             binding = json.loads(Path(result['binding']).read_text())

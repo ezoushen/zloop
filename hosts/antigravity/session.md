@@ -21,10 +21,15 @@ full record wherever the procedure asks for native proof, including the intent p
 --runtime antigravity --native "$ANTIGRAVITY_APP_DATA_DIR/brain/$ANTIGRAVITY_CONVERSATION_ID/.system_generated/logs/transcript_full.jsonl"
 ```
 
-Use the user's exact reply. When T3 supplies no thread ID, get confirmation in a follow-up message.
-For pause and take-over, ask for plain `autopilot --pause` or
-`autopilot --take-over` if skill expansion obscures the typed command. A T3 thread and an Antigravity
-conversation have separate IDs. Never supply one in place of the other.
+Use the user's exact reply. For pause and take-over, ask for plain `autopilot --pause` or
+`autopilot --take-over` if skill expansion obscures the typed command.
+
+Only the standalone CLI has that proof. T3 records agents' and its own messages as the user's, some unmarked,
+so where it hosts the session native proof is refused. Confirm and take over with
+`--authorize` (**Relayed** there). Asked to pause, stop and record `end <card> --terminal waiting-on-user`
+with the request as source; continue only when asked.
+
+A T3 thread and an Antigravity conversation have separate IDs. Never supply one in place of the other.
 
 ## Resume timer
 

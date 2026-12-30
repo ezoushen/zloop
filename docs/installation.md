@@ -176,6 +176,9 @@ jobs the run needs. Check the review route from the project root without startin
 
 The selected route must have `executor_type: t3`. Resolve a candidate selection if requested. A missing
 route stops review before it creates a report. In T3, invoke `$review <branch>` or `$autopilot <goal>`.
+There a full card's confirmation and take-over need the authorization service
+([Relayed](../runtime/workers/control.md#verify-human-intent)): T3 does not tell this host who sent a message.
+Without that service, run full autopilot from the standalone CLI.
 
 ## Runtime references
 

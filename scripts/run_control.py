@@ -391,13 +391,6 @@ EXPANDED_COMMAND = re.compile(r'<skill name="autopilot" location="[^"\n]*">\n.*?
 AGY_REQUEST = re.compile(r'<USER_REQUEST>\n(.*?)\n</USER_REQUEST>'
                          r'(?:\n<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>)?'
                          r'(?:\n<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>)?', re.S)
-# What T3 may put around a message it sends to Antigravity: its instructions before it, and after it a note on its own
-# runtime and the project's folders. It sends the note with or without the instructions.
-T3_FOLDERS = r'(?:\n\n<workspace_folders>\n.*?\n</workspace_folders>)?'
-T3_RUNTIME = r'<runtime_info>.*?</runtime_info>'
-T3_WRAPPED = re.compile(r'<t3_code_instructions>\n.*?\n</t3_code_instructions>\n\n<user_request>\n(.*?)\n</user_request>'
-                        + T3_RUNTIME + T3_FOLDERS, re.S)
-T3_PLAIN = re.compile(rf'(?!.*<t3_code_instructions>)(.*?)(?:{T3_RUNTIME})?' + T3_FOLDERS, re.S)
 # What Claude's record sets on a user row the host wrote itself, beside an `origin` of any kind but a human's, and how
 # T3 marks a message it delivered for an agent or a tool: neither is the user typing.
 CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
@@ -427,10 +420,8 @@ def user_messages(path, runtime, sessions):
     sub-agent's rows and another session's are left out, and so is a row the host flags as not typed by the user,
     such as a hook's feedback, a task notification or a compaction summary. A row of another role is skipped
     unread. Neither is the message an agent launched this session's T3 thread with: T3 does
-    not mark it, but gives such a thread an ID that starts with `mcp:`, and gives Antigravity's shell no ID, so there
-    any T3 launch counts as an agent's."""
-    thread = os.environ.get('T3CODE_THREAD_ID', '')
-    launched = thread.startswith('mcp:') or (runtime == 'antigravity' and not thread and os.environ.get('T3CODE_CLI_PATH'))
+    not mark it, but gives such a thread an ID that starts with `mcp:`."""
+    launched = os.environ.get('T3CODE_THREAD_ID', '').startswith('mcp:')
     oldest = None
     for row in recorded_messages(path, runtime, sessions):
         if oldest:
@@ -441,9 +432,16 @@ def user_messages(path, runtime, sessions):
 
 
 def antigravity_messages(path, sessions):
-    """Antigravity identifies the conversation by the full transcript's path, not in its JSONL rows."""
+    """Antigravity identifies the conversation by the full transcript's path, not in its JSONL rows. Only the
+    standalone CLI's record is proof: another client, such as T3, sends its own and other agents' messages as the
+    user's and marks only some of them. The CLI keeps its conversations in a directory of its own."""
     session = os.environ.get('ANTIGRAVITY_CONVERSATION_ID')
     home = os.environ.get('ANTIGRAVITY_APP_DATA_DIR')
+    if (os.environ.get('T3CODE_CLI_PATH') or os.environ.get('T3CODE_THREAD_ID')
+            or home and Path(home).name != 'antigravity-cli'):
+        raise human_intent.WaitingOnUser(
+            "T3 or another client hosts this Antigravity session, and its record does not say who sent a message, so "
+            "none here proves the user's decision: use --authorize where the command takes it")
     if (not home or not session or session not in sessions
             or os.environ.get('ANTIGRAVITY_ROOT_CONVERSATION_ID', session) != session
             or path != Path(home).resolve() / 'brain' / session / '.system_generated/logs/transcript_full.jsonl'):
@@ -461,14 +459,11 @@ def antigravity_messages(path, sessions):
         request = AGY_REQUEST.fullmatch(content)
         if not request or content.count('</USER_REQUEST>') != 1:
             return
-        message = T3_WRAPPED.fullmatch(request[1].strip()) or T3_PLAIN.fullmatch(request[1].strip())
-        if not message:
-            return
         stamp = datetime.datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
         if stamp.tzinfo is None:
             return
         yield dict(session=session, id=row['step_index'], reference=f"{path}#{row['step_index']}",
-                   text=message[1].strip(), at=stamp.timestamp())
+                   text=request[1].strip(), at=stamp.timestamp())
 
 
 def recorded_messages(path, runtime, sessions):
@@ -619,6 +614,8 @@ def typed_take_over(card, state, source, ended, grant_merge):
     asks = 'autopilot --take-over' + (' --auto-merge' if grant_merge else '')
     try:
         proof = user_source(source['native'], source['runtime'], sessions(state['card_text']), 'resume', after)
+    except human_intent.WaitingOnUser:
+        raise
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as error:
         detail = str(error) if type(error) is ValueError else 'the native record is unreadable'
         raise human_intent.WaitingOnUser(f'{detail}. The user types `{asks}` in a session this run binds; pass that '

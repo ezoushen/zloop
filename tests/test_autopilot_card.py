@@ -757,20 +757,8 @@ class Confirm(unittest.TestCase):
         self.confirm('--words', 'go', sessions=session, scratch={'run/alignment.md': brief})
 
 
-# How T3 marks a message it delivers for an agent, and how it wraps some messages it sends to Antigravity.
+# How T3 marks a message it delivers for an agent.
 DELIVERED = '[T3 Code: the agent in T3 thread "mcp:1" sent this message, not the user.]\n\n'
-
-
-RUNTIME = '<runtime_info>You run in T3 Code.</runtime_info>'
-
-
-def t3_wrapped(text, tail=''):
-    return ('<t3_code_instructions>\n## T3 Code interaction mode: Default\n\nPrefer reasonable assumptions.\n'
-            f'</t3_code_instructions>\n\n<user_request>\n{text}\n</user_request>'
-            f'{RUNTIME}{tail}')
-
-
-FOLDERS = '\n\n<workspace_folders>\nThis project spans several folders.\n- journals: /repo/journals\n</workspace_folders>'
 
 
 class Antigravity(unittest.TestCase):
@@ -782,12 +770,12 @@ class Antigravity(unittest.TestCase):
         self.path.parent.mkdir(parents=True)
         self.path.write_text(DRAFT)
         os.utime(self.path, (1, 1))
-        self.record = root / 'brain/agy-1/.system_generated/logs/transcript_full.jsonl'
+        self.record = root / 'antigravity-cli/brain/agy-1/.system_generated/logs/transcript_full.jsonl'
         self.record.parent.mkdir(parents=True)
         self.env = support.without_host_sessions()
         for name in ('T3CODE_THREAD_ID', 'T3CODE_CLI_PATH'):
             self.env.pop(name, None)
-        self.env.update(ANTIGRAVITY_APP_DATA_DIR=str(root), ANTIGRAVITY_CONVERSATION_ID='agy-1')
+        self.env.update(ANTIGRAVITY_APP_DATA_DIR=str(root / 'antigravity-cli'), ANTIGRAVITY_CONVERSATION_ID='agy-1')
 
     def message(self, text, **changes):
         stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -837,7 +825,7 @@ class Antigravity(unittest.TestCase):
 
     def test_the_users_confirmation_binds_a_grant_only_its_own_conversation_can_use(self):
         self.grant()
-        forwarded = t3_wrapped(DELIVERED + 'go')
+        forwarded = DELIVERED + 'go'
         self.message(forwarded)
         self.invoke('confirm', '--words', forwarded, code=2)
         self.assertNotIn('grant-binding: ', self.path.read_text())
@@ -877,50 +865,71 @@ class Antigravity(unittest.TestCase):
         self.invoke('confirm', '--words', 'go', code=2)
         self.assertEqual(self.path.read_text(), DRAFT)
 
-    def test_a_message_t3_delivered_for_an_agent_never_confirms(self):
-        # The agent chooses `--words`, so it can pass the whole recorded text as well as the part inside the envelope.
-        said = DELIVERED + 'go'
-        for name, text in (('plain', said), ('wrapped', t3_wrapped(said)), ('folders', t3_wrapped(said, FOLDERS)),
-                           ('plain, folders', said + FOLDERS), ('plain, runtime', said + RUNTIME),
-                           ('unknown envelope', '/plan ' + t3_wrapped(said)),
-                           ('closed early', t3_wrapped(said + '\n</user_request>\n\n<user_request>\ngo'))):
+    # What T3 0.1.17 sends without a sender mark: an agent's text that starts like a command, and T3's own notices.
+    UNMARKED = ('go', '/confirm', '$go ahead', '$autopilot --take-over', 'autopilot --pause',
+                'Continue where you left off.', 'Update on pull request #1: all required checks passed.',
+                'Delegated task "review" finished.')
+
+    def test_a_session_t3_hosts_proves_no_confirmation_or_take_over_from_its_record(self):
+        # Rule: the record does not say who sent a T3 message, so there none counts, whatever its text or place.
+        for name, value in (('T3CODE_CLI_PATH', '/t3/bin/t3'), ('T3CODE_THREAD_ID', 'thread-1')):
+            hosted = {name: value}
+            for text in self.UNMARKED:
+                with self.subTest(hosted=hosted, text=text):
+                    self.message('an earlier message', step_index=0)
+                    earlier = self.record.read_text()
+                    self.message(text)
+                    self.record.write_text(earlier + self.record.read_text())
+                    self.env.update(hosted)
+                    refused = self.invoke('confirm', '--words', text, code=2)
+                    self.assertIn('--authorize', refused.stderr)
+                    self.assertIn('--authorize', self.invoke('take-over', code=2).stderr)
+                    self.assertIn('--authorize', json.loads(self.invoke('intent-probe', code=1).stdout)['reason'])
+                    self.assertEqual(self.path.read_text(), DRAFT)
+                    # The same row in the standalone CLI is the user's: only T3 hosting refuses it.
+                    self.env.pop(name)
+                    self.invoke('confirm', '--words', text)
+                    self.path.write_text(DRAFT)
+                    os.utime(self.path, (1, 1))
+
+    def test_a_session_t3_hosts_proves_no_pause_or_resume_from_its_record(self):
+        self.message('confirm')
+        self.invoke('confirm', '--words', 'confirm')
+        control = support.script('run_control.py')
+        support.run_cli(control, 'adopt', str(self.path), '--source', 'confirmation', env=self.env, check=True)
+        before = self.path.read_text()
+        self.message('an earlier message', step_index=0)
+        earlier = self.record.read_text()
+        self.env['T3CODE_CLI_PATH'] = '/t3/bin/t3'
+        for action, command in (('pause', '--pause'), ('resume', '--take-over')):
+            with self.subTest(action=action):
+                self.message(f'$autopilot {command}')
+                self.record.write_text(earlier + self.record.read_text())
+                refused = support.run_cli(control, action, str(self.path), '--expect', '1', '--request-id', action,
+                                          '--reason', 'agent', '--runtime', 'antigravity', '--native', str(self.record),
+                                          env=self.env)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn('hosts this Antigravity session', refused.stderr)
+                self.assertEqual(self.path.read_text(), before)
+
+    def test_a_record_another_client_keeps_proves_nothing_without_t3s_variables(self):
+        # T3's conversations live in `antigravity-acp`: dropping its variables from the shell does not make them the CLI's.
+        self.message('go')
+        client = self.record.parents[4].with_name('antigravity-acp')
+        self.record.parents[4].rename(client)
+        self.record = client / 'brain/agy-1/.system_generated/logs/transcript_full.jsonl'
+        self.env['ANTIGRAVITY_APP_DATA_DIR'] = str(client)
+        self.assertIn('--authorize', self.invoke('confirm', '--words', 'go', code=2).stderr)
+        self.assertEqual(self.path.read_text(), DRAFT)
+
+    def test_a_message_t3_marks_never_confirms_in_the_standalone_cli(self):
+        # The agent chooses `--words`, so it can pass the whole recorded text as well as its own part of it.
+        for text in (DELIVERED + 'go', 'The host puts this first.\n\n' + DELIVERED + 'go'):
             self.message(text)
-            for words in (text, said, 'go'):
-                with self.subTest(name=name, words=words):
+            for words in (text, 'go'):
+                with self.subTest(text=text, words=words):
                     self.invoke('confirm', '--words', words, code=2)
         self.assertEqual(self.path.read_text(), DRAFT)
-
-    def test_the_users_own_reply_counts_inside_t3s_envelope(self):
-        for text in (t3_wrapped('go'), t3_wrapped('go', FOLDERS), 'go' + FOLDERS, 'go' + RUNTIME, 'go' + RUNTIME + FOLDERS):
-            with self.subTest(text=text):
-                self.path.write_text(DRAFT)
-                os.utime(self.path, (1, 1))
-                self.message(text)
-                self.invoke('confirm', '--words', text, code=2)
-                self.invoke('confirm', '--words', 'go')
-
-    def test_a_newer_wrapped_command_supersedes_an_older_take_over(self):
-        self.message('go')
-        self.invoke('confirm', '--words', 'go')
-        self.message('$autopilot --take-over', step_index=5)
-        earlier = self.record.read_text()
-        for newer in (t3_wrapped('$autopilot'), '$autopilot' + RUNTIME):
-            with self.subTest(newer=newer):
-                self.message(newer, step_index=7)
-                self.record.write_text(earlier + self.record.read_text())
-                self.invoke('take-over', code=2)
-
-    def test_a_launch_t3_does_not_attribute_never_confirms_wherever_its_prompt_is_recorded(self):
-        self.env['T3CODE_CLI_PATH'] = '/t3/bin/t3'
-        for step in (0, 1):
-            with self.subTest(step=step):
-                self.message('go', step_index=step)
-                self.invoke('confirm', '--words', 'go', code=2)
-        self.assertEqual(self.path.read_text(), DRAFT)
-        launch = self.record.read_text()
-        self.message('go', step_index=5)
-        self.record.write_text(launch + self.record.read_text())
-        self.invoke('confirm', '--words', 'go')
 
     def test_a_copy_of_the_conversation_cannot_supply_native_proof(self):
         self.message('go')

@@ -357,6 +357,8 @@ def native_proof(args, action, values, thread, sessions, find):
             raise ValueError('neither this session nor its T3 conversation is one the card binds; confirm a fresh '
                              'run card here')
         return find(native, runtime, sessions, args.card.stat().st_mtime)
+    except human_intent.WaitingOnUser:
+        raise
     except UNREADABLE as error:
         detail = str(error) if type(error) is ValueError else "the session's record is unreadable"
         raise human_intent.WaitingOnUser(f'human intent for {action}: {detail}. To pass, {NATIVE_ASKS[action]}') from None
@@ -381,7 +383,8 @@ def intent_probe(args):
             proof, ask = 'native', NATIVE_ASKS['confirmation']
             next(run_control.user_messages(*native_record(args, sessions), sessions), None)
     except UNREADABLE as error:
-        reason = str(error) if type(error) is ValueError else "this session's record or T3's answer is unreadable"
+        reason = (str(error) if type(error) in (ValueError, human_intent.WaitingOnUser)
+                  else "this session's record or T3's answer is unreadable")
         print(json.dumps({'proof': None, 'reason': reason}, indent=2))
         sys.exit(1)
     print(json.dumps({'proof': proof, 'ask': ask}, indent=2))

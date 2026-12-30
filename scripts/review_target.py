@@ -18,6 +18,7 @@ from jsonschema import Draft202012Validator
 import agent_models
 import run_control
 import state_files
+import t3_preflight
 import worker_lifecycle
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -226,8 +227,13 @@ def start(args):
     report = directory / ('spec-review.md' if args.workstream else 'review.md')
     state, binding_path = directory / 'workers.sqlite', directory / 'review.json'
     route = agent_models.ask_route(main, args.host, directory, 30, cwd=repo)
-    if args.host == 'antigravity' and route['status'] == 'no_route':
-        raise ValueError(f"Antigravity needs a T3 reviewer: {route['reason']}")
+    if args.host == 'antigravity':
+        problem = route.get('reason')
+        if route['status'] == 'selection_required':  # The router checks T3 only once a candidate is chosen.
+            verdict = t3_preflight.verify(main)
+            problem = None if verdict['ok'] else f"T3 preflight failed at {verdict['reason']}: {verdict['detail']}"
+        if problem:
+            raise ValueError(f'Antigravity needs a T3 reviewer: {problem}')
     lifecycle = [sys.executable, str(ROOT / 'scripts/worker_lifecycle.py')]
     commands = {'route': shlex.join(agent_models.route_argv(main, args.host, directory))}
     for action, verb in (('register', 'record'), ('submit', 'submit'), ('collect', 'collect')):
