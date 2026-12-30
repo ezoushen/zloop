@@ -2,11 +2,9 @@
 """Exercise the workstream spend report through its CLI over recorded lifecycle state and transcripts."""
 
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import support
 from native_records import assistant_turn, session_record, user_message
@@ -22,8 +20,8 @@ class WorkstreamSpend(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         # Outcomes go to a ledger under the state home; keep the user's ledger out of tests.
-        self.enterContext(patch.dict(os.environ, {'XDG_STATE_HOME': str(self.root / 'state'),
-                                                 'CODEX_SESSION_ID': 'codex-host'}))
+        support.patch_env(self, {'XDG_STATE_HOME': str(self.root / 'state'),
+                                 'CODEX_SESSION_ID': 'codex-host'})
         self.state = self.root / 'workers.sqlite'
         self.claude = self.root / 'claude'
         self.codex = self.root / 'codex'

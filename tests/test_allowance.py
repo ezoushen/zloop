@@ -8,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import support
 
@@ -22,7 +21,7 @@ class Allowance(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='zloop allowance ')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.enterContext(patch.dict(os.environ, {'XDG_STATE_HOME': str(self.root / 'state')}))
+        support.patch_env(self, {'XDG_STATE_HOME': str(self.root / 'state')})
         self.codex = self.root / 'codex'
         self.codex.mkdir()
 

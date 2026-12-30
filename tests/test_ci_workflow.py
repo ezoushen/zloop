@@ -144,8 +144,14 @@ class CIWorkflow(unittest.TestCase):
         self.assertIn('runs-on: ubuntu-24.04', minimum)
         self.assertIn("python: ['3.9', '3.10']", minimum)
         self.assertIn('python-version: ${{ matrix.python }}', minimum)
-        self.assertIn('python -m pip install -r tests/requirements.txt', self.commands(minimum))
-        self.assertIn('python tests/test_authorizer_transport.py', self.commands(minimum))
+        commands = self.commands(minimum)
+        self.assertIn('python -m pip install -r tests/requirements.txt', commands)
+        for script in ('tests/test_authorizer_transport.py',
+                       'tests/test_worker_transport.py',
+                       'tests/test_orca_transport.py',
+                       'tests/test_t3_preflight.py',
+                       'tests/test_t3_lifecycle.py'):
+            self.assertIn(f'python {script}', commands)
 
     def test_ci_ok_passes_only_when_every_other_job_succeeded(self):
         # Rule: one stable check name that is red when any job failed, was cancelled or was skipped, and green only

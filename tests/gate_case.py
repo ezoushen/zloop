@@ -9,7 +9,6 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
 
 import support
 from native_records import session_record
@@ -28,8 +27,8 @@ class GateRepo(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='zloop yield ')
         self.addCleanup(self.tmp.cleanup)
         # Outcomes go to a ledger under the state home; keep the user's ledger out of tests.
-        self.enterContext(patch.dict(os.environ, {'XDG_STATE_HOME': str(Path(self.tmp.name) / 'state'),
-                                                 'CODEX_SESSION_ID': 'codex-host'}))
+        support.patch_env(self, {'XDG_STATE_HOME': str(Path(self.tmp.name) / 'state'),
+                                 'CODEX_SESSION_ID': 'codex-host'})
         self.repo = Path(self.tmp.name).resolve() / 'project'
         self.repo.mkdir()
         self.registrations = {}

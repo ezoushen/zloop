@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 from native_records import assistant_turn, session_record, user_message
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,6 +68,13 @@ def without_host_sessions(env=None):
     return {key: value for key, value in (os.environ if env is None else env).items()
             if key not in (*worker_lifecycle.SESSION_VARIABLES, 'ANTIGRAVITY_ROOT_CONVERSATION_ID',
                            'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'T3_ACP_MCP_ENDPOINT', 'T3_ACP_MCP_AUTHORIZATION')}
+
+
+def patch_env(case, values):
+    """Apply `patch.dict(os.environ, values)` for a TestCase without Python 3.11+ `enterContext`."""
+    patcher = patch.dict(os.environ, values)
+    patcher.start()
+    case.addCleanup(patcher.stop)
 
 
 def research_fixture(root, tickets):
