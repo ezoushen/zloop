@@ -230,8 +230,8 @@ SETTLED = ('repaired', 'open', 'runtime-bug')  # What a repair attempt's result 
 
 def require_settled(held, settled, started, rows, report):
     """Refuse a result that does not give each finding its attempt holds, and only those, one of SETTLED: only open
-    when nothing shows its worker `started`, and repaired only when its report names each instance of the finding's
-    latest row in `rows`."""
+    when nothing shows its worker `started`, and repaired only when its report names each instance listed for the
+    finding in `rows` (matched across the last `## Fixed round` section as a whole)."""
     settled = settled if isinstance(settled, dict) else {}
     missing = [finding for finding in held if finding not in settled]
     problems = [f'missing {", ".join(missing)}'] if missing else []
@@ -252,22 +252,99 @@ def require_settled(held, settled, started, rows, report):
                       'the finding as open')
 
 
+def decode_text(raw):
+    """Decode bytes with universal newlines so CRLF/CR reports parse the same as Path.read_text()."""
+    return raw.decode(errors='replace').replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _git_rev(directory, commit):
+    """The full commit hash for `commit` in `directory`, or None when Git cannot resolve it there."""
+    found = subprocess.run(['git', '-C', directory, 'rev-parse', '--verify', '-q', f'{commit}^{{commit}}'],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+
+
+def _git_rev_in(commit, *directories):
+    """The full commit hash for `commit` in the first directory that knows it, or None."""
+    if not text(commit):
+        return None
+    for directory in directories:
+        if text(directory) and Path(directory).is_dir():
+            resolved = _git_rev(directory, commit)
+            if resolved:
+                return resolved
+    return None
+
+
+def resolve_commit(worktree, commit, *fallbacks):
+    """The full commit hash for `commit` in `worktree` (or the first fallback directory that knows it), or `commit`
+    unchanged if Git cannot resolve it."""
+    return _git_rev_in(commit, worktree, *fallbacks) or commit
+
+
+def is_ancestor(directory, older, newer):
+    """Whether `older` is an ancestor of (or equal to) `newer` in `directory`."""
+    return subprocess.run(['git', '-C', directory, 'merge-base', '--is-ancestor', older, newer],
+                          capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
+
+
+def review_after_repair(review_row, review_event, repair_row, repair_event, repair_registered, cache):
+    """Whether a review's planned findings supersede a repair's `repaired` settlement: by Git ancestry of their
+    reviewed commits when both resolve in Git, else by event collection order."""
+    review_result = review_row.get('result') or {}
+    repair_result = repair_row.get('result') or {}
+    review_head = review_result.get('resolved_head') or review_result.get('head')
+    repair_head = repair_result.get('resolved_head') or repair_result.get('head')
+    if text(review_head) and text(repair_head):
+        for directory in (review_row.get('worktree'), repair_row.get('worktree'),
+                          review_row.get('repo'), repair_row.get('repo')):
+            if not (text(directory) and Path(directory).is_dir()):
+                continue
+            r_key, f_key = ('rev', directory, review_head), ('rev', directory, repair_head)
+            if r_key not in cache:
+                cache[r_key] = _git_rev(directory, review_head)
+            if f_key not in cache:
+                cache[f_key] = _git_rev(directory, repair_head)
+            r_sha, f_sha = cache[r_key], cache[f_key]
+            if r_sha and f_sha:
+                if r_sha == f_sha:
+                    return review_event > repair_registered
+                a_key = ('anc', directory, r_sha, f_sha)
+                if a_key not in cache:
+                    cache[a_key] = is_ancestor(directory, r_sha, f_sha)
+                if cache[a_key]:
+                    return False
+                b_key = ('anc', directory, f_sha, r_sha)
+                if b_key not in cache:
+                    cache[b_key] = is_ancestor(directory, f_sha, r_sha)
+                if cache[b_key]:
+                    return True
+                break
+    return review_event > repair_event
+
+
 def finding_states(db, rows):
     """Each finding an attempt of rows holds or a review planned: as the latest registered attempt with a result settles
-    it, else pending. A review that plans it after that result undoes it: it is unassigned until a repair holds it."""
-    rows, found, settled_at, held = {row['attempt']: row for row in rows}, {}, {}, set()
+    it, else pending. A non-declined review of a repaired finding's commit or a later one (or collected later for
+    non-repaired settlements or when commits cannot be compared in Git) reopens it until a repair holds it."""
+    rows, found, settled_by, held = {row['attempt']: row for row in rows}, {}, {}, set()
     collected = dict(db.execute("SELECT attempt, id FROM events WHERE kind = 'result'"))
-    for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'register' ORDER BY id"):
+    for reg_id, name in db.execute("SELECT id, attempt FROM events WHERE kind = 'register' ORDER BY id"):
         for finding in rows.get(name, {}).get('findings', []):
             settled = ((rows[name].get('result') or {}).get('findings') or {}).get(finding)
             found[finding] = settled or found.get(finding, 'pending')
             if settled:
-                settled_at[finding] = collected[name]
+                settled_by[finding] = (collected[name], reg_id, rows[name], settled)
             else:
                 held.add(finding)
+    cache = {}
     for name, row in rows.items():
+        if row.get('declined'):
+            continue
         for finding in (row.get('result') or {}).get('planned', []):
-            if collected[name] > settled_at.get(finding, 0):
+            prior = settled_by.get(finding)
+            if prior is None or (review_after_repair(row, collected[name], prior[2], prior[0], prior[1], cache)
+                                 if prior[3] == 'repaired' else collected[name] > prior[0]):
                 found[finding] = 'pending' if finding in held else 'unassigned'
     return found
 
@@ -463,8 +540,9 @@ def yield_gaps(db, include=None, rows=None):
 
 
 def unassigned_findings(db, included, rows, closed):
-    """The repair plan's findings no attempt holds or a review planned again after their repair, named once no repair attempt is unfinished: to the run's own
-    check (`included` None), or to a host that registered a repair holding findings of that plan."""
+    """Name planned findings that no attempt holds (including any a later review reopened), once no repair attempt is
+    unfinished. Reported to the run's own check (`included` None), or to a host that registered a repair for that
+    plan."""
     try:
         planned = planned_findings(db)
     except sqlite3.OperationalError:  # A state no lifecycle command has opened lacks the findings table, so it plans none.
@@ -490,9 +568,10 @@ VERDICT_FIELDS = ('review_status', 'documentation_status', 'review_head', 'revie
                   'e2e_status', 'e2e_head')
 
 
-def report_verdict(report):
+def report_verdict(report, content=None):
     """The verdict fields a report's front matter gives: strings unquoted, any other value as written."""
-    fields = front_matter.parse(Path(report).read_text(errors='replace')) or {}
+    raw = Path(report).read_text(errors='replace') if content is None else content
+    fields = front_matter.parse(raw) or {}
     return {key: front_matter.unquoted(value) if isinstance(value, str) else value for key, value in fields.items()
             if key in VERDICT_FIELDS}
 
@@ -720,11 +799,11 @@ def unsettled(saved):
             and not saved.get('accepted') and not saved.get('declined'))
 
 
-def return_check(saved, report, now):
+def return_check(saved, report, now, content=None):
     """What a completed result owes its job and agent: the job's report sections, and an untouched
     worktree for an agent that writes nothing (`now` is its observed_state)."""
-    text = report.read_text(errors='replace')
-    lines = [line.rstrip() for line, outside in finding_record.outside_fences(text) if outside]
+    raw = report.read_text(errors='replace') if content is None else content
+    lines = [line.rstrip() for line, outside in finding_record.outside_fences(raw) if outside]
     # A heading names the section exactly, or continues it after a space, as in `## Fixed round 2`.
     missing = [heading for heading in DEFINITIONS['jobs'][saved['job']]['returns']
                if not any(line == heading or line.startswith(heading + ' ') for line in lines)]
@@ -772,66 +851,148 @@ def require_unchanged_main_checkout(saved):
                 f"Main checkout Git status changed since registration: {baseline['path']}; reconcile it before collection")
 
 
-def collected_records(db):
-    """The job, the reviewed commit and the rows of each collected report that ends with a record, in collection order;
-    a declined attempt's is left out."""
+def is_whole_range(saved):
+    """Whether an attempt covers the whole review range (`angle` matching `all` or `sweep`, or a job without an angle
+    input)."""
+    job = DEFINITIONS['jobs'][saved['job']]
+    if 'angle' not in job['inputs']:
+        return True
+    angle = agent_defs.input_value(job, Path(saved.get('packet') or '').read_text(errors='replace'), 'angle') or ''
+    return bool(re.match(r'\W*(all|sweep)\b', angle, re.I))
+
+
+def finding_instances(records, worktree=None):
+    """For each finding ID, a row holding the combined unique instances across all rows for that ID at its latest
+    reviewed commit (never moving back to an ancestor commit collected later)."""
+    by_commit, latest, anc_cache = {}, {}, {}
+    for _job, commit, record, _declined, rec_worktree in records:
+        for row in record:
+            fid = row['id']
+            current = latest.get(fid)
+            older = False
+            if current is not None and commit != current[0]:
+                for directory in (rec_worktree, current[1], worktree):
+                    if not (text(directory) and Path(directory).is_dir()):
+                        continue
+                    key = (directory, commit, current[0])
+                    if key not in anc_cache:
+                        anc_cache[key] = is_ancestor(directory, commit, current[0])
+                    if anc_cache[key]:
+                        older = True
+                        break
+            if current is None or (commit != current[0] and not older):
+                latest[fid] = (commit, rec_worktree)
+            places = by_commit.setdefault((fid, commit), [])
+            for place in row['instances']:
+                if place not in places:
+                    places.append(place)
+    return {fid: {'instances': by_commit[(fid, commit)]} for fid, (commit, _) in latest.items()}
+
+
+def collected_records(db, *, include_declined=False, worktree=None):
+    """The job, resolved reviewed commit, rows, declined flag and worktree of each collected report that ends with a
+    record, in collection order; declined attempts are left out unless `include_declined` is true."""
     rows = [get(db, name) for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
-    return [(row['job'], row['result']['head'],
-             finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace'))) for row in rows
-            if DEFINITIONS['jobs'].get(row['job'], {}).get('record') and row['result']['status'] == 'completed'
-            and not row.get('declined') and 'report_copy' in row['result']]
+    records = []
+    for row in rows:
+        if not (DEFINITIONS['jobs'].get(row['job'], {}).get('record') and row['result']['status'] == 'completed'
+                and (include_declined or not row.get('declined')) and 'report_copy' in row['result']):
+            continue
+        copy = Path(row['result']['report_copy'])
+        if row.get('declined') and not copy.is_file():
+            continue
+        commit = (row['result'].get('resolved_head')
+                  or resolve_commit(row['worktree'], row['result']['head'], worktree, row.get('repo')))
+        records.append((row['job'], commit,
+                        finding_record.read(copy.read_text(errors='replace'), strict=False), bool(row.get('declined')),
+                        row['worktree']))
+    return records
 
 
-def check_record(db, saved, data):
+def order_earlier_records(items, worktree):
+    """Order `(commit, record)` pairs so an ancestor commit's record precedes any descendant's, keeping collection
+    order otherwise."""
+    ordered, anc_cache = [], {}
+
+    def precedes(older, newer):
+        if older == newer:
+            return False
+        key = (older, newer)
+        if key not in anc_cache:
+            anc_cache[key] = is_ancestor(worktree, older, newer)
+        return anc_cache[key]
+
+    for commit, record in items:
+        index = next((i for i, (other, _) in enumerate(ordered) if precedes(commit, other)), len(ordered))
+        ordered.insert(index, (commit, record))
+    return [record for _, record in ordered]
+
+
+def check_record(db, saved, data, content=None):
     """The rows of the record a result's report ends with, refused unless sound at the reviewed commit and against the
     state's earlier rounds; none for a job that names no record schema."""
     schema, report = DEFINITIONS['jobs'][saved['job']]['record'], Path(data.get('report') or '')
-    if not schema or not report.is_file():
+    if not schema or (content is None and not report.is_file()):
         return []
     head = data.get('head')
+    resolved_head = resolve_commit(saved['worktree'], head, saved.get('repo'))
 
     def lines(file):
-        shown = subprocess.run(['git', '-C', saved['worktree'], 'cat-file', 'blob', f'{head}:{file}'], capture_output=True)
+        shown = subprocess.run(['git', '-C', saved['worktree'], 'cat-file', 'blob', f'{resolved_head}:{file}'],
+                               capture_output=True)
         return None if shown.returncode else shown.stdout.decode(errors='replace').split('\n')
 
-    others = [(record, commit == head) for job, commit, record in collected_records(db) if job == saved['job']]
+    others = [(commit, record, commit == resolved_head, declined)
+              for job, commit, record, declined, _ in collected_records(
+                  db, include_declined=True, worktree=saved['worktree'])
+              if job == saved['job']]
     try:
-        rows = finding_record.read(report.read_text(errors='replace'))
+        raw = report.read_text(errors='replace') if content is None else content
+        rows = finding_record.read(raw)
         finding_record.check(rows, agent_defs.ROOT / schema, head, lines)
-        finding_record.distinct(rows, [(row, same) for record, same in others for row in record], lines)
-        finding_record.follow(rows, [record for record, same in others if not same])
-        require(report_verdict(report).get('review_status') != 'findings'
+        finding_record.distinct(rows, [(row, same, declined) for _, record, same, declined in others for row in record],
+                                lines)
+        verdict = report_verdict(report, raw)
+        here = {row['id']: row for _, record, same, declined in others if same and not declined for row in record}
+        settled_here = set(here) - set(finding_record.unresolved(here.values()))
+        earlier = order_earlier_records(
+            [(commit, record) for commit, record, same, declined in others
+             if not same and not declined and not is_ancestor(saved['worktree'], resolved_head, commit)],
+            saved['worktree'])
+        finding_record.follow(rows, earlier,
+                              clean=verdict.get('review_status') == 'clean' and is_whole_range(saved),
+                              settled=settled_here)
+        require(verdict.get('review_status') != 'findings'
                 or not all(map(finding_record.closed, rows)),
                 f'review_status is findings, but no row under `{finding_record.HEADING}` is open: give each finding its row')
-        left = finding_record.to_repair(rows)
-        require(report_verdict(report).get('review_status') != 'clean' or not left,
-                f'review_status is clean, but `{finding_record.HEADING}` holds CONFIRMED rows with the disposition '
-                f'comment: {", ".join(left)}')
+        left = finding_record.unresolved(rows)
+        require(verdict.get('review_status') != 'clean' or not left,
+                f'review_status is clean, but `{finding_record.HEADING}` holds unresolved CONFIRMED rows '
+                f'(comment, question or blocked): {", ".join(left)}')
         return rows
     except ValueError as error:
         raise ValueError(f'{error}; correct the record in {report} and collect again') from None
 
 
-def check_criteria(db, saved, data):
+def check_criteria(db, saved, data, content=None):
     """What a reviewer's or verifier's report says of the run's criteria; None for other jobs, outside a run, and for a
     report that judges none where building saved none. A clean review of the whole range leaves no criterion that nobody
     judged at its commit."""
     root, report = Path(state_path(db)).parent.parent, Path(data.get('report') or '')
     card = root / run_control.CARD_NAME
     owed = run_criteria.saved(root)
-    if saved['job'] not in run_criteria.JUDGES or not report.is_file() or not (owed or card.is_file()):
+    if saved['job'] not in run_criteria.JUDGES or (content is None and not report.is_file()) or not (owed or card.is_file()):
         return None
     try:
-        rows = run_criteria.rows(report.read_text(errors='replace'))
+        raw = report.read_text(errors='replace') if content is None else content
+        rows = run_criteria.rows(raw)
         if not owed and not rows:
             return None
         judged = run_criteria.resolve(rows, root, saved['worktree'])
-        verdict = report_verdict(report)
+        verdict = report_verdict(report, raw)
         commit = verdict.get(run_criteria.JUDGES[saved['job']], data['head'])
         require(not judged or commit == data['head'], f"the report judges commit {commit}, not {data['head']}")
-        angle = agent_defs.input_value(DEFINITIONS['jobs'][saved['job']],
-                                       Path(saved.get('packet') or '').read_text(errors='replace'), 'angle') or ''
-        if verdict.get('review_status') == 'clean' and re.match(r'\W*(all|sweep)\b', angle, re.I):
+        if verdict.get('review_status') == 'clean' and is_whole_range(saved):
             known = {**run_criteria.standing(attempts(db), data['head']), **judged}
             left = [f'{number} ({run_criteria.title(text)})'
                     for number, text in enumerate(run_criteria.required(root), 1) if text not in known]
@@ -1175,9 +1336,26 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             reply = next((m.get('text') for m in reversed(messages) if m.get('role') == 'assistant'), None)
             require(text(reply), f'T3 thread {thread} answered no reply; let the worker answer, then collect again')
             data.setdefault('evidence', []).append(f't3 thread show --json {thread}: {status}; reply: {reply[:120]}')
+    report_bytes = report_text = resolved_head = None
+    settled_rows = {}
+    if kind == 'result':
+        target_for_result = get(db, attempt)
+        report_path = Path(data.get('report') or '')
+        if text(data.get('report')) and report_path.is_absolute() and report_path.is_file():
+            report_bytes = report_path.read_bytes()
+            report_text = decode_text(report_bytes)
+        if text(data.get('head')):
+            resolved_head = _git_rev_in(data['head'], target_for_result.get('worktree'), target_for_result.get('repo'))
+        # Resolve finding instances before taking the write lock so Git subprocesses never hold SQLite's lock.
+        settled_input = data.get('findings')
+        if (target_for_result.get('findings') and isinstance(settled_input, dict)
+                and target_for_result.get('startup_evidence')
+                and any(settled_input.get(finding) == 'repaired' for finding in target_for_result['findings'])):
+            settled_rows = finding_instances(collected_records(db, worktree=target_for_result['worktree']),
+                                             worktree=target_for_result['worktree'])
     if kind == 'result' and data.get('status') == 'completed' and text(data.get('head')):
-        findings = check_record(db, get(db, attempt), data)
-        judged = check_criteria(db, get(db, attempt), data)
+        findings = check_record(db, get(db, attempt), data, content=report_text)
+        judged = check_criteria(db, get(db, attempt), data, content=report_text)
     if kind == 'startup':
         require('observed' not in data and 'evidence' not in data,
                 'record startup takes native: the absolute worker session record, not observed or evidence')
@@ -1480,12 +1658,14 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                             'Under --autofix the readiness verifier starts with the first builders: launch and register '
                             'its readiness attempt, then record this result again (dispatch Setup)')
                 require(not saved.get('result'), 'Result already collected; use a new attempt for further work')
-                collected = report.read_bytes()
+                require(report_bytes is not None, 'Result report must be an existing absolute file')
+                collected, collected_text = report_bytes, report_text
                 if saved.get('findings'):
                     require_settled(saved['findings'], data.get('findings'), saved.get('startup_evidence'),
-                                    {row['id']: row for *_, record in collected_records(db) for row in record},
-                                    collected.decode(errors='replace'))
+                                    settled_rows, collected_text)
                 saved['result'] = dict(data, report_sha256=hashlib.sha256(collected).hexdigest())
+                if resolved_head:
+                    saved['result']['resolved_head'] = resolved_head
                 saved['result'].pop('criteria', None)  # Only the collected report says what it judged.
                 if data['status'] == 'completed':
                     if not saved.get('check_receipts'):
@@ -1495,7 +1675,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                     if saved.get('dispatch_assignment') and saved['job'] == 'ticket':
                         saved['result'].update(check_receipts=check_receipts.sealed_receipts(data.get('evidence', [])),
                                                checks_collected_ns=time.time_ns())
-                verdict = report_verdict(report)
+                verdict = report_verdict(report, collected_text)
                 for key, allowed in (('review_status', ('clean', 'findings', 'incomplete')),
                                      ('documentation_status', ('passed', 'findings', 'incomplete'))):
                     if key in verdict:
@@ -1504,7 +1684,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 if verdict:
                     saved['result']['verdict'] = verdict
                 if data['status'] == 'completed':
-                    missing, change = return_check(saved, report, now)
+                    missing, change = return_check(saved, report, now, content=collected_text)
                     if refuse_changes and change:
                         raise ValueError(refusal(change))
                     saved['result'].update({'missing_returns': missing} if missing else {},

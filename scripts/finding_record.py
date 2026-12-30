@@ -1,18 +1,21 @@
 """The record a review report ends with: one JSON row per candidate under its last `## Findings` heading.
 
 read(report) returns the rows; check(rows, schema, commit, lines) refuses, naming the row, what a script cannot trust;
-distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier) holds a later round to the rounds
-before it; to_repair(rows) names those a repair may take; left_out(row, report) names the instances a repair's report
-leaves out.
+distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean, settled) holds a later round to
+the rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that block a
+clean status; left_out(row, report) names the instances a repair's report leaves out.
 """
 import json
 from pathlib import Path
+import posixpath
 import re
 
 HEADING = '## Findings'
+MIN_ANCHOR_TEXT = 4  # Minimum trimmed characters for an anchor quote, unless quoting the entire trimmed line.
 
 
 SETTLED = ('fixed', 'dismissed')  # The dispositions that close a finding.
+UNRESOLVED = ('comment', 'question', 'blocked')  # CONFIRMED dispositions that keep a report from clean.
 
 
 def closed(row):
@@ -21,6 +24,10 @@ def closed(row):
 
 def to_repair(rows):
     return [row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and row['disposition'] == 'comment']
+
+
+def unresolved(rows):
+    return [row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and row['disposition'] in UNRESOLVED]
 
 
 def outside_fences(report):
@@ -54,11 +61,21 @@ def left_out(row, report):
     return [place for place in row['instances'] if not re.search(rf'(?<![\w./-]){re.escape(place)}(?!\d)', named)]
 
 
+def canonical_path(path):
+    """A clean repository-relative POSIX path, or None when `path` is empty, padded, absolute, escapes or uses `\\`."""
+    if not path or path != path.strip() or '\\' in path or '\n' in path or '\r' in path:
+        return None
+    clean = posixpath.normpath(path)
+    if clean in ('.', '..') or clean.startswith(('/', '../')):
+        return None
+    return clean
+
+
 def same_finding(row, other):
     """Whether two rounds' rows share class and anchor: the file and the quoted text, since repairs move lines."""
     text, quoted = row['anchor']['text'].strip(), other['anchor']['text'].strip()
-    return (row['class'] == other['class'] and row['anchor']['file'] == other['anchor']['file']
-            and (text in quoted or quoted in text))
+    file, other_file = (canonical_path(item['anchor']['file']) or item['anchor']['file'] for item in (row, other))
+    return row['class'] == other['class'] and file == other_file and (text in quoted or quoted in text)
 
 
 def require(value, message):
@@ -66,11 +83,14 @@ def require(value, message):
         raise ValueError(message)
 
 
-def read(report):
-    """The rows of a report's text, in order."""
+def read(report, *, strict=True):
+    """The rows of a report's text, in order. With `strict` (the default, for a report being collected), an indented
+    row under an earlier heading is also refused; with `strict=False` (for archived reports), only column-0 rows under
+    an earlier heading are refused."""
     parts = re.split(rf'(?m)^{HEADING}[ \t]*$', report)
     require(len(parts) > 1, f'the report has no `{HEADING}` section: end it with one JSON row per candidate')
-    require(not any(line.startswith('{') for part in parts[1:-1] for line in part.splitlines()),
+    earlier_row = (lambda line: line.lstrip().startswith('{')) if strict else (lambda line: line.startswith('{'))
+    require(not any(earlier_row(line) for part in parts[1:-1] for line in part.splitlines()),
             f'rows stand under an earlier `{HEADING}`: keep one such section, the last')
     rows = []
     for number, line in enumerate(parts[-1].strip().splitlines(), 1):
@@ -100,37 +120,65 @@ def check(rows, schema, commit, lines):
         require(error is None, error and ': '.join([str(name), *map(str, error.absolute_path), error.message[:200]]))
         require(all(name != other['id'] for other in rows[:number - 1]), f'{name}: the ID is used twice')
         file, line, text = (row['anchor'][key] for key in ('file', 'line', 'text'))
+        norm = canonical_path(file)
+        require(norm == file, f'{name}: anchor file {file!r} must be a canonical repository-relative path'
+                + (f' (write {norm})' if norm else ''))
+        for place in row['instances']:
+            inst_file = place.rpartition(':')[0]
+            inst_norm = canonical_path(inst_file)
+            require(inst_norm == inst_file, f'{name}: instance {place!r} must use a canonical repository-relative path'
+                    + (f' (write {inst_norm}:{place.rpartition(":")[2]})' if inst_norm else ''))
         first = places.setdefault((file, line, row['class']), name)
         require(first == name, f'{name}: {first} has the same anchor and class; list the place once')
         if file not in sources:
             sources[file] = lines(file)
         require(sources[file] is not None, f'{name}: no {file} at {commit}')
-        found = [place for place, content in enumerate(sources[file], 1) if text.strip() in content]
+        quoted = text.strip()
+        found = [place for place, content in enumerate(sources[file], 1) if quoted in content]
         require(line in found, f'{name}: {file}:{line} at {commit} does not hold "{text}"'
                 + (f'; line {found[0]} does' if found else ''))
+        require(len(quoted) >= MIN_ANCHOR_TEXT or quoted == sources[file][line - 1].strip(),
+                f'{name}: anchor text "{text}" is too short; quote at least {MIN_ANCHOR_TEXT} characters '
+                f'(or the full line) from {file}:{line}')
 
 
 def distinct(rows, others, lines):
     """Refuse a row whose ID another report of the state gave to another finding. `others` holds (row, whether that
-    report read the same commit) pairs. One finding keeps its class, and its place at one commit; at another commit it
-    keeps its file while `lines` still finds that file there, since a repair may move the code."""
+    report read the same commit[, whether that report was declined]) tuples. One finding keeps its class, and its place
+    at one commit; at another commit it keeps its file while `lines` still finds that file there, since a repair may
+    move the code."""
     for row in rows:
-        for other, same_commit in others:
+        for entry in others:
+            other, same_commit, declined = entry if len(entry) == 3 else (*entry, False)
             if row['id'] != other['id']:
                 continue
             place, first = row['anchor'], other['anchor']
+            place_file = canonical_path(place['file']) or place['file']
+            first_file = canonical_path(first['file']) or first['file']
             same_place = (place['line'] == first['line'] or not same_commit) and (
-                place['file'] == first['file'] or not same_commit and lines(first['file']) is None)
+                place_file == first_file or not same_commit and lines(first_file) is None)
+            note = ' (even though that report was declined)' if declined else ''
             require(row['class'] == other['class'] and same_place,
-                    f'{row["id"]}: another report gives this ID to "{other["class"]}" at {first["file"]}:{first["line"]}; '
-                    'keep that class and file if this is the same finding, else give it an ID of its own')
+                    f'{row["id"]}: another report gives this ID to "{other["class"]}" at {first["file"]}:{first["line"]}'
+                    f'{note}; keep that class and file if this is the same finding, else give it an ID of its own')
 
 
-def follow(rows, earlier):
-    """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, and one
-    that brings a closed finding back under another ID or with the trace it was closed on."""
-    latest = {row['id']: row for record in earlier for row in record}
+def follow(rows, earlier, clean=False, settled=()):
+    """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, one
+    that brings a closed finding back under another ID or with a trace already used in an earlier round (comparing
+    trace text only, not whether it proves the claim), and (when `clean`) a later clean round that omits an earlier
+    unresolved CONFIRMED finding not already settled at the same commit."""
+    latest, seen_traces = {}, {}
+    for record in earlier:
+        for old in record:
+            latest[old['id']] = old
+            seen_traces.setdefault(old['id'], set()).add(old['trace'].strip())
     listed = {row['id'] for row in rows}  # Closed or not, these stand at places of their own in this report.
+    if clean and earlier:
+        covered = listed | set(settled)
+        omitted = [name for name in unresolved(latest.values()) if name not in covered]
+        require(not omitted, 'review_status is clean, but earlier open CONFIRMED findings are left out: '
+                             + ', '.join(omitted) + '; report each as fixed, dismissed or follow-up')
     for row in rows:
         name, last = row['id'], latest.get(row['id'])
         if not earlier or closed(row):
@@ -142,5 +190,5 @@ def follow(rows, earlier):
             require(other is None, f'{name}: this is {other}, closed in an earlier round; report it as {other} with '
                                    f'new evidence, or, for another place, list {other} at its own')
         elif closed(last):
-            require(row['trace'] != last['trace'],
+            require(row['trace'].strip() not in seen_traces[name],
                     f'{name}: closed in an earlier round; its trace must give the new evidence')

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """The record a review report ends with: what collection refuses, and what it hands to the repair plan."""
 import json
+from pathlib import Path
+import sqlite3
 import unittest
+from unittest.mock import patch
 
 from lifecycle_case import WorkerLifecycleCase
 import support
+import worker_lifecycle
 
 SOURCE = 'def load(path):\n    data = open(path).read()\n    return data\n'
 
@@ -32,13 +36,14 @@ class FindingRecord(WorkerLifecycleCase):
         self.git(self.checkout, 'commit', '-q', '-m', 'change')
         return self.git(self.checkout, 'rev-parse', 'HEAD')
 
-    def review(self, attempt, *rows, head='', code=0, text=None, front=''):
+    def review(self, attempt, *rows, head='', code=0, text=None, front='', angle='all', worktree=None):
         """Register, run and collect one review whose report ends with rows, or with text; the refusal when code is 2."""
         name = attempt.replace('/', '-')
         if not (self.root / f'{name}.jsonl').exists():
             packet = self.packet(attempt).rename(self.root / f'{name}.txt')
-            self.register(attempt, attempt, session=f'native-{name}', worker=f'pane-{name}', worktree=str(self.checkout),
-                          packet=str(packet))
+            packet.write_text(packet.read_text().replace('/fixture/angle', angle))
+            self.register(attempt, attempt, session=f'native-{name}', worker=f'pane-{name}',
+                          worktree=str(worktree or self.checkout), packet=str(packet))
             self.ready(attempt)
         report = self.root / f'{name}.md'
         report.write_text(front + '## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n'
@@ -64,14 +69,20 @@ class FindingRecord(WorkerLifecycleCase):
         for name, text, problem in (('no section', '', 'the report has no `## Findings` section'),
                                     ('prose after the rows', '\n## Findings\n' + json.dumps(row()) + '\nDone.\n',
                                      'line 2 under `## Findings` is not a JSON object: Done.'),
+                                    ('non-object JSON row', '\n## Findings\n[1, 2]\n',
+                                     'line 1 under `## Findings` is not a JSON object: [1, 2]'),
                                     ('a row on its fence', '\n## Findings\n```json ' + json.dumps(row()) + '\n```\n',
                                      'line 1 under `## Findings` is not a JSON object: ```json {'),
                                     ('rows above a second heading', '\n## Findings\n' + json.dumps(row())
+                                     + '\n\n## Findings\n', 'rows stand under an earlier `## Findings`'),
+                                    ('indented row above a second heading', '\n## Findings\n  ' + json.dumps(row())
                                      + '\n\n## Findings\n', 'rows stand under an earlier `## Findings`')):
             with self.subTest(name):
                 self.assertIn(problem, self.review('review/1', text=text, code=2))
         # The same worker's corrected report is collected; another class at the same line is another finding.
         self.review('review/1', row(), row('F-2', **{'class': 'wrong encoding'}))
+        # Rows inside a fenced JSON block under `## Findings` are accepted.
+        self.review('review/1-fenced', text='\n## Findings\n```json\n' + json.dumps(row()) + '\n```\n')
         self.review('review/2')  # A review without candidates ends with the empty section.
 
     def test_a_later_round_names_causes_and_brings_a_closed_finding_back_only_as_itself(self):
@@ -80,6 +91,8 @@ class FindingRecord(WorkerLifecycleCase):
         self.review('review/1', row(), closed)
         # A second reader of the same commit is not a later round, so it may disagree without knowing the first.
         self.review('review/1b', dict(closed, id='G-1', verdict='CONFIRMED', disposition='comment'))
+        # Same class and text in a different file is a separate finding, not the closed one.
+        (self.checkout / 'src/save.py').write_text('import os\n' + SOURCE)
         second = self.commit('import os\n' + SOURCE)
         moved = {'file': 'src/load.py', 'line': 2, 'text': 'def load(path):'}
         fixed = row(disposition='fixed', anchor=dict(row()['anchor'], line=3))
@@ -89,10 +102,17 @@ class FindingRecord(WorkerLifecycleCase):
                  'F-3: an open finding after round 1 needs its cause'),
                 ('closed under a new ID', dict(back, id='F-3', trace='the caller leaks it too'),
                  'F-3: this is F-2, closed in an earlier round; report it as F-2 with new evidence'),
+                ('closed under a new ID with shorter quote',
+                 dict(back, id='F-3', trace='the caller leaks it too',
+                      anchor={'file': 'src/load.py', 'line': 2, 'text': 'def load'}),
+                 'F-3: this is F-2, closed in an earlier round; report it as F-2 with new evidence'),
                 ('closed with the old evidence', back,
                  'F-2: closed in an earlier round; its trace must give the new evidence')):
             with self.subTest(name):
                 self.assertIn(problem, self.review('review/2', fixed, item, head=second, code=2))
+        other_file = dict(back, id='F-4', anchor={'file': 'src/save.py', 'line': 2, 'text': 'def load(path)'})
+        # Same class and text in another file is accepted under its own ID even while F-2 stays closed and unlisted.
+        self.review('review/2a', fixed, other_file, head=second)
         # What stays closed needs no cause.
         self.review('review/2', fixed, dict(back, trace='the caller leaks it too'), head=second)
 
@@ -115,7 +135,7 @@ class FindingRecord(WorkerLifecycleCase):
                 self.cli('plan', '--job', 'repair', '--replace')
 
     def hold(self, attempt, finding):
-        """Register and start one repair attempt that holds finding."""
+        """Register and start one repair attempt that holds finding (one ID or space-separated IDs)."""
         reviewer = self.execution.read_text()
         self.execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': 'builder',
                                              'job': 'repair', 'settings': {'model': 'sonnet', 'effort': 'high'}}))
@@ -124,20 +144,21 @@ class FindingRecord(WorkerLifecycleCase):
         packet.write_text(packet.read_text().replace('findings: /fixture/findings', f'findings: {finding}'))
         self.register(attempt, attempt.split('/')[0], session=f'native-{name}', worker=f'pane-{name}', packet=str(packet))
         self.execution.write_text(reviewer)
-        self.assertEqual(self.cli('findings')['pending'], [finding])
+        self.assertEqual(self.cli('findings')['pending'], finding.split())
         self.ready(attempt)
 
-    def settle(self, attempt, finding, fixed='Repaired', value='repaired', code=0):
-        """Collect attempt with finding settled as value, its report ending in a fixed round that says fixed."""
+    def settle(self, attempt, finding, fixed='Repaired', value='repaired', code=0, head='head-1'):
+        """Collect attempt settling finding (one ID or a {finding: value} dict), its report ending in a fixed round."""
         report = self.root / f"{attempt.replace('/', '-')}.md"
         report.write_text(f'## Fixed round 1\n\n{fixed}\n')
-        return self.completed(attempt, code=code, status='completed', head='head-1', report=str(report),
-                              evidence=['checks'], findings={finding: value})
+        settled = finding if isinstance(finding, dict) else {finding: value}
+        return self.completed(attempt, code=code, status='completed', head=head, report=str(report),
+                              evidence=['checks'], findings=settled)
 
-    def repair(self, attempt, finding):
+    def repair(self, attempt, finding, head='head-1'):
         """Register one repair attempt that holds finding, and collect it as repaired."""
         self.hold(attempt, finding)
-        self.settle(attempt, finding)
+        self.settle(attempt, finding, head=head)
         self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
 
     def test_a_finding_is_repaired_only_when_its_repair_accounts_for_every_instance(self):
@@ -157,6 +178,8 @@ class FindingRecord(WorkerLifecycleCase):
                  'src/load.py:3, src/save.py:14'),
                 ('named only in pasted search output',
                  'src/load.py:3 closes it\n\n```\n$ git grep -n "open("\nsrc/save.py:14:    open(path)\n```', 'src/save.py:14'),
+                ('named only under a similar heading',
+                 'src/load.py:3 closes it\n\n## Fixed roundup\n\nsrc/save.py:14', 'src/save.py:14'),
                 ('named only in a later section', 'src/load.py:3\n\n## Follow-ups\n\nsrc/save.py:14', 'src/save.py:14')):
             with self.subTest(name):
                 self.assertIn(left + missing + ':', self.settle('fix/1', 'F-1', fixed, code=2))
@@ -168,7 +191,10 @@ class FindingRecord(WorkerLifecycleCase):
         closed = '- `src/load.py:3`: closed.'
         for number, (name, fixed) in enumerate((
                 ('another section, quoted before the instances', f'```markdown\n## Return\n```\n\n{closed}'),
-                ('a fixed round, quoted after them', f'{closed}\n\n~~~~\n~~~\n## Fixed round 2\n~~~~\n')), 1):
+                ('a fixed round, quoted after them', f'{closed}\n\n~~~~\n~~~\n## Fixed round 2\n~~~~\n'),
+                ('mismatched fence character does not close', f'{closed}\n\n```\n~~~\n## Fixed round 2\n```\n'),
+                ('fence line with info string does not close', f'{closed}\n\n```\n```python\n## Fixed round 2\n```\n'),
+                ('inline backticks are not a fence opening', f'```code```\n\n{closed}')), 1):
             with self.subTest(name):
                 finding = f'F-{number}'
                 self.review(f'review/{number}', row(id=finding, instances=['src/load.py:3'], **{'class': name}))
@@ -176,12 +202,249 @@ class FindingRecord(WorkerLifecycleCase):
                 self.settle(f'fix/{number}', finding, fixed)
                 self.assertEqual(self.cli('findings')['counts']['repaired'], number)
 
-    def test_a_finding_left_open_owes_no_instance(self):
+    def test_a_finding_left_open_or_runtime_bug_owes_no_instance(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
-        self.review('review/1', row(instances=['src/load.py:3']))
+        self.review('review/1', row('F-1', instances=['src/load.py:3'], **{'class': 'a'}),
+                    row('F-2', instances=['src/save.py:1'], **{'class': 'b'}),
+                    row('F-3', instances=['src/more.py:9'], **{'class': 'c'}))
+        self.hold('fix/1', 'F-1 F-2 F-3')
+        # Even when one finding is settled repaired (loading review rows), open and runtime-bug owe no instances.
+        self.settle('fix/1', {'F-1': 'repaired', 'F-2': 'open', 'F-3': 'runtime-bug'}, 'src/load.py:3 closed')
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
+        self.assertEqual(self.cli('findings')['open'], ['F-2'])
+        self.assertEqual(self.cli('findings')['runtime-bug'], ['F-3'])
+
+    def test_a_second_reader_of_the_same_commit_cannot_erase_instances(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row('F-1', instances=['src/load.py:3', 'src/save.py:1']))
+        # A second reader of the same commit adds more places; a third closing it with empty instances erases none.
+        self.review('review/1b', row('F-1', instances=['src/extra.py:9']))
+        self.review('review/1c', row('F-1', disposition='fixed', instances=[]))
+        # A declined reader's extra instances do not enter the required set.
+        self.review('review/1d', row('F-1', instances=['src/declined.py:7']))
+        self.record('declined', 'review/1d', reason='wrong scope', evidence=['checked'])
         self.hold('fix/1', 'F-1')
-        self.settle('fix/1', 'F-1', 'One place needs a wider change', value='open')
+        refused = self.settle('fix/1', 'F-1', 'Repaired', code=2)
+        self.assertIn("F-1 is repaired, but the report's last `## Fixed round` leaves out "
+                      'src/load.py:3, src/save.py:1, src/extra.py:9:', refused)
+        self.settle('fix/1', 'F-1', 'src/load.py:3, src/save.py:1, src/extra.py:9')
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
+        # A slow reader of an older commit collected after a newer commit's review does not replace the newer instances.
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        self.review('review/2', row('F-2', cause='missed', anchor=moved, instances=['src/load.py:4', 'src/save.py:9'],
+                                    **{'class': 'b'}), head=second)
+        self.review('review/1e', row('F-2', instances=['src/load.py:3'], **{'class': 'b'}), head=self.first)
+        self.hold('fix/2', 'F-2')
+        refused_stale = self.settle('fix/2', 'F-2', 'src/load.py:3 closed', code=2)
+        self.assertIn('leaves out src/load.py:4, src/save.py:9:', refused_stale)
+        self.settle('fix/2', 'F-2', 'src/load.py:4, src/save.py:9 closed')
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 2)
+
+    def test_one_repair_settling_two_findings_names_every_refused_finding(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row('F-1', instances=['src/load.py:3'], **{'class': 'a'}),
+                    row('F-2', instances=['src/save.py:14'], **{'class': 'b'}))
+        self.hold('fix/1', 'F-1 F-2')
+        refused = self.settle('fix/1', {'F-1': 'repaired', 'F-2': 'repaired'}, 'Repaired', code=2)
+        self.assertIn("F-1 is repaired, but the report's last `## Fixed round` leaves out src/load.py:3", refused)
+        self.assertIn("F-2 is repaired, but the report's last `## Fixed round` leaves out src/save.py:14", refused)
+        # Places hidden inside a fence after a mismatched closer or info-string line still count as left out.
+        fenced = '```\n~~~\nsrc/load.py:3\n```python\nsrc/save.py:14\n```\n'
+        refused_fenced = self.settle('fix/1', {'F-1': 'repaired', 'F-2': 'repaired'}, fenced, code=2)
+        self.assertIn('src/load.py:3', refused_fenced)
+        self.assertIn('src/save.py:14', refused_fenced)
+        self.settle('fix/1', {'F-1': 'repaired', 'F-2': 'repaired'}, 'src/load.py:3 and src/save.py:14')
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 2)
+
+    def test_settling_as_open_or_runtime_bug_ignores_missing_archived_report_copy(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row('F-1', instances=['src/load.py:3'], **{'class': 'a'}),
+                    row('F-2', instances=['src/save.py:1'], **{'class': 'b'}))
+        copy_path = Path(self.cli('status', '--attempt', 'review/1')['attempts'][0]['result']['report_copy'])
+        copy_path.unlink()
+        self.hold('fix/1', 'F-1 F-2')
+        self.settle('fix/1', {'F-1': 'open', 'F-2': 'runtime-bug'}, 'Archived copy gone')
         self.assertEqual(self.cli('findings')['open'], ['F-1'])
+        self.assertEqual(self.cli('findings')['runtime-bug'], ['F-2'])
+
+    def test_collection_refuses_weak_rows(self):
+        anchor = row()['anchor']
+        for name, item, problem in (
+                ('false positive with comment', row(verdict='FALSE-POSITIVE', disposition='comment'),
+                 "'dismissed' was expected"),
+                ('false positive with fixed', row(verdict='FALSE-POSITIVE', disposition='fixed'),
+                 "'dismissed' was expected"),
+                ('one-character anchor quote', row(anchor=dict(anchor, text='d')), 'too short'),
+                ('three-character partial anchor quote', row(anchor=dict(anchor, text='ope')), 'too short'),
+                ('padded one-character anchor quote', row(anchor=dict(anchor, text='   (   ')), 'too short'),
+                ('non-canonical dot-slash file', row(anchor=dict(anchor, file='./src/load.py')),
+                 'canonical repository-relative path'),
+                ('non-canonical double-slash file', row(anchor=dict(anchor, file='src//load.py')),
+                 'canonical repository-relative path'),
+                ('non-canonical instance path', row(instances=['./src/load.py:2']),
+                 'canonical repository-relative path'),
+                ('escaping instance path', row(instances=['../load.py:2']),
+                 'canonical repository-relative path'),
+                ('backslash instance path', row(instances=['src\\load.py:2']),
+                 'canonical repository-relative path'),
+                ('absolute instance path', row(instances=['/src/load.py:2']),
+                 'canonical repository-relative path'),
+                ('id ending in newline', row(finding='F-1\n'), 'F-1'),
+                ('anchor text ending in newline', row(anchor=dict(anchor, text='open(path).read()\n')), 'anchor: text'),
+                ('instance ending in newline', row(instances=['src/load.py:2\n']), 'instances')):
+            with self.subTest(name):
+                self.assertIn(problem, self.review('review/1', item, code=2))
+        # A short line quoted in full is still accepted.
+        short_head = self.commit('x=1\n')
+        self.review('review/short', row(anchor={'file': 'src/load.py', 'line': 1, 'text': 'x=1'}), head=short_head)
+
+    def test_a_third_round_cannot_reopen_a_closed_finding_with_a_first_round_trace(self):
+        self.review('review/1', row('F-1', trace='open() is never closed'))
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        self.review('review/2', row('F-1', verdict='FALSE-POSITIVE', disposition='dismissed',
+                                    trace='the caller closes it', anchor=moved), head=second)
+        third = self.commit('import sys\nimport os\n' + SOURCE)
+        moved3 = dict(row()['anchor'], line=4)
+        for name, trace in (('first-round trace', 'open() is never closed'),
+                            ('first-round trace with padding', ' open() is never closed '),
+                            ('second-round trace', 'the caller closes it')):
+            with self.subTest(name):
+                self.assertIn('F-1: closed in an earlier round; its trace must give the new evidence',
+                              self.review('review/3', row('F-1', cause='new-evidence', trace=trace, anchor=moved3),
+                                          head=third, code=2))
+        self.review('review/3', row('F-1', cause='new-evidence', trace='error path skips caller close', anchor=moved3),
+                    head=third)
+
+    def test_a_short_sha_of_the_same_commit_is_not_a_later_round(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it',
+                     anchor={'file': 'src/load.py', 'line': 1, 'text': 'def load(path)'})
+        self.review('review/1', row('F-1', instances=['src/load.py:3']), closed)
+        short = self.first[:7]
+        # Another reader naming the same commit by its short SHA is not a later round.
+        self.review('review/1b', dict(closed, id='G-1', verdict='CONFIRMED', disposition='comment'), head=short)
+        # Distinct still enforces same-commit line equality across full and short SHAs.
+        other = {'file': 'src/load.py', 'line': 3, 'text': 'return data'}
+        self.assertIn('F-1: another report gives this ID',
+                      self.review('review/1c', row('F-1', anchor=other), head=short, code=2))
+        # Empty instances under the short SHA do not erase the full SHA's instances either.
+        self.review('review/1c', row('F-1', disposition='fixed', instances=[]), head=short)
+        self.hold('fix/1', 'F-1')
+        self.assertIn('leaves out src/load.py:3', self.settle('fix/1', 'F-1', 'Repaired', code=2))
+
+    def test_collection_checks_and_stores_the_same_report_bytes(self):
+        run = self.root / '.scratch/run'
+        (run / 'reports').mkdir(parents=True)
+        (run / 'autopilot.md').write_text('# run\n')
+        self.state = run / 'reports/workers.sqlite'
+        packet = self.packet('review/1').rename(self.root / 'review-1.txt')
+        self.register('review/1', 'review/1', session='native-review-1', worker='pane-review-1',
+                      worktree=str(self.checkout), packet=str(packet))
+        self.ready('review/1')
+        report = self.root / 'review-1.md'
+        original = ('---\nreview_status: clean\n---\n## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n'
+                    '## Findings\n' + json.dumps(row(disposition='fixed')) + '\n')
+        report.write_text(original)
+        payload = dict(kind='result', attempt='review/1', status='completed', head=self.first, report=str(report),
+                       evidence=['read'], **self.completion_evidence('review/1'))
+        real_follow = worker_lifecycle.finding_record.follow
+
+        def tamper_mid_collect(*args, **kwargs):
+            report.write_text('---\nreview_status: findings\n---\nNo headings.\n\n## Criteria\n{not json\n\n'
+                              '## Findings\nTAMPERED AFTER CHECK\n')
+            return real_follow(*args, **kwargs)
+
+        with sqlite3.connect(self.state) as db, \
+                patch.object(worker_lifecycle.finding_record, 'follow', side_effect=tamper_mid_collect):
+            worker_lifecycle.record(db, payload)
+        db.close()
+        stored = self.cli('status', '--attempt', 'review/1')['attempts'][0]['result']
+        self.assertEqual(Path(stored['report_copy']).read_text(), original)
+        self.assertEqual(stored['verdict']['review_status'], 'clean')
+        self.assertNotIn('missing_returns', stored)
+        # Reports with CRLF and lone-CR line endings are accepted and retain their exact raw bytes.
+        for number, ending in ((2, '\r\n'), (3, '\r')):
+            with self.subTest(ending=repr(ending)):
+                attempt = f'review/{number}'
+                packet_n = self.packet(attempt).rename(self.root / f'review-{number}.txt')
+                packet_n.write_text(packet_n.read_text().replace('/fixture/angle', 'all'))
+                self.register(attempt, attempt, session=f'native-review-{number}', worker=f'pane-review-{number}',
+                              worktree=str(self.checkout), packet=str(packet_n))
+                self.ready(attempt)
+                encoded_report = self.root / f'review-{number}.md'
+                raw_bytes = original.replace('\n', ending).encode()
+                encoded_report.write_bytes(raw_bytes)
+                self.completed(attempt, status='completed', head=self.first, report=str(encoded_report),
+                               evidence=['read'])
+                stored_n = self.cli('status', '--attempt', attempt)['attempts'][0]['result']
+                self.assertEqual(Path(stored_n['report_copy']).read_bytes(), raw_bytes)
+                self.assertEqual(stored_n['verdict']['review_status'], 'clean')
+
+    def test_a_declined_review_neither_reopens_a_repaired_finding_nor_frees_its_id(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row('F-1'))
+        self.repair('fix/1', 'F-1')
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        self.review('review/2', row('F-1', cause='incomplete-repair', anchor=moved), head=second)
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-1'])
+        self.record('declined', 'review/2', reason='stale branch', evidence=['checked'])
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
+        self.assertEqual(self.cli('findings')['unassigned'], [])
+        # Declining a review whose finding is held does not let another review reuse its ID for a different class.
+        third = self.commit('import sys\nimport os\n' + SOURCE)
+        moved3 = dict(row()['anchor'], line=4)
+        self.review('review/3', row('F-2', cause='missed', anchor=moved3, **{'class': 'leaked handle'}), head=third)
+        self.hold('fix/2', 'F-2')
+        self.record('declined', 'review/3', reason='wrong scope', evidence=['checked'])
+        self.assertIn('(even though that report was declined)',
+                      self.review('review/4', row('F-2', cause='missed', anchor=moved3, **{'class': 'wrong encoding'}),
+                                  head=third, code=2))
+        self.review('review/4', row('F-3', cause='missed', anchor=moved3, **{'class': 'wrong encoding'}), head=third)
+        self.settle('fix/2', 'F-2')
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-3'])
+        # A missing archived copy of a declined review does not block subsequent reviews.
+        declined_copy = Path(self.cli('status', '--attempt', 'review/3')['attempts'][0]['result']['report_copy'])
+        declined_copy.unlink()
+        self.review('review/5', row('F-3', cause='missed', anchor=moved3, **{'class': 'wrong encoding'}), head=third)
+
+    def test_reopening_follows_reviewed_commits_rather_than_collection_order(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row('F-1', **{'class': 'a'}), row('F-2', **{'class': 'b'}),
+                    row('F-3', **{'class': 'c'}), row('F-4', **{'class': 'd'}))
+        second = self.commit('import os\n' + SOURCE)
+        # Fix F-1 at commit `second`; a slow second reader of `self.first` collected afterward must not reopen it.
+        self.repair('fix/1', 'F-1', head=second)
+        self.review('review/1b', row('F-1', **{'class': 'a'}), head=self.first)
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 1)
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-2', 'F-3', 'F-4'])
+        # Fix F-2 at commit `third`, but review/2 on `third` is collected before fix/2 settles: F-2 must stay unassigned.
+        self.hold('fix/2', 'F-2')
+        third = self.commit('import sys\nimport os\n' + SOURCE)
+        moved3 = dict(row()['anchor'], line=4)
+        self.review('review/2', row('F-2', cause='incomplete-repair', anchor=moved3, **{'class': 'b'}), head=third)
+        self.settle('fix/2', 'F-2', head=third)
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-2', 'F-3', 'F-4'])
+        # Fix F-3 at `third`, while review/3 of a strict descendant `fourth` is collected before fix/3 settles.
+        self.hold('fix/3', 'F-3')
+        fourth = self.commit('import math\nimport sys\nimport os\n' + SOURCE)
+        moved4 = dict(row()['anchor'], line=5)
+        self.review('review/3', row('F-3', cause='incomplete-repair', anchor=moved4, **{'class': 'c'}), head=fourth)
+        self.settle('fix/3', 'F-3', head=third)
+        self.assertEqual(self.cli('findings')['unassigned'], ['F-2', 'F-3', 'F-4'])
+        # A subsequent repair at a later commit `fifth` settles F-2 and F-3 as repaired.
+        fifth = self.commit('import json\nimport math\nimport sys\nimport os\n' + SOURCE)
+        self.hold('fix/4', 'F-2 F-3')
+        self.settle('fix/4', {'F-2': 'repaired', 'F-3': 'repaired'}, head=fifth)
+        self.assertEqual(self.cli('findings')['counts']['repaired'], 3)
+        # Non-repaired settlements (open, runtime-bug) follow collection order, not commit equality at the same head.
+        self.hold('fix/5', 'F-4')
+        self.review('review/1c', row('F-4', **{'class': 'd'}), head=self.first)
+        self.settle('fix/5', 'F-4', value='runtime-bug', head=self.first)
+        self.assertEqual(self.cli('findings')['runtime-bug'], ['F-4'])
+        self.assertEqual(self.cli('findings')['unassigned'], [])
 
     def test_a_confirmed_row_collected_after_a_repair_makes_its_finding_outstanding_again(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
@@ -223,21 +486,180 @@ class FindingRecord(WorkerLifecycleCase):
                 if code:
                     self.assertIn('review_status is findings, but no row under `## Findings` is open', answer)
 
-    def test_a_clean_report_leaves_no_confirmed_comment_row(self):
+    def test_a_clean_report_leaves_no_unresolved_confirmed_row(self):
         clean = '---\nreview_status: clean\n---\n'
         follow_up = row('F-2', disposition='follow-up', **{'class': 'b'})
         # An accepted exception keeps CONFIRMED and names its source in the trace.
         exception = row('F-3', disposition='dismissed', trace='the owner accepts the leak: ledger U2', **{'class': 'c'})
-        refused = self.review('review/1', row(), follow_up, exception, row('F-4', **{'class': 'd'}), front=clean, code=2)
-        self.assertIn('review_status is clean, but `## Findings` holds CONFIRMED rows with the disposition comment: F-1, F-4',
-                      refused)
+        question = row('F-5', disposition='question', **{'class': 'e'})
+        blocked = row('F-6', disposition='blocked', **{'class': 'f'})
+        unverified = row('F-7', verdict='UNVERIFIED', **{'class': 'g'})
+        refused = self.review('review/1', row(), follow_up, exception, row('F-4', **{'class': 'd'}), question, blocked,
+                              unverified, front=clean, code=2)
+        self.assertIn('review_status is clean, but `## Findings` holds unresolved CONFIRMED rows '
+                      '(comment, question or blocked): F-1, F-4, F-5, F-6', refused)
+        for name, item in (('question', question), ('blocked', blocked)):
+            with self.subTest(name):
+                self.assertIn(item['id'], self.review('review/1', item, front=clean, code=2))
         self.review('review/1', row(), front='---\nreview_status: findings\n---\n')
         # Another reader of the same commit answers for its own rows, not for the first one's open finding.
-        self.review('review/1b', follow_up, exception, front=clean)
+        self.review('review/1b', follow_up, exception, unverified, front=clean)
         # The later round that settles the finding is clean.
         moved = dict(row()['anchor'], line=3)
         self.review('review/2', row(disposition='fixed', anchor=moved), dict(follow_up, anchor=moved, cause='missed'),
                     dict(exception, anchor=moved), front=clean, head=self.commit('import os\n' + SOURCE))
+
+    def test_a_later_clean_round_cannot_omit_an_earlier_open_confirmed_finding(self):
+        clean = '---\nreview_status: clean\n---\n'
+        findings = '---\nreview_status: findings\n---\n'
+        self.review('review/1',
+                    row('F-1', disposition='comment', **{'class': 'a'}),
+                    row('F-2', disposition='question', **{'class': 'b'}),
+                    row('F-3', disposition='blocked', **{'class': 'c'}),
+                    row('F-4', disposition='follow-up', **{'class': 'd'}),
+                    row('F-5', verdict='FALSE-POSITIVE', disposition='dismissed', **{'class': 'e'}),
+                    row('F-6', verdict='UNVERIFIED', disposition='comment', **{'class': 'f'}),
+                    front=findings)
+        # Another reader of the same commit is not a later round.
+        self.review('review/1b', front=clean)
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        # Omitting earlier open CONFIRMED findings (comment, question, blocked) is refused under clean.
+        refused = self.review('review/2', row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
+                              front=clean, head=second, code=2)
+        self.assertIn('review_status is clean, but earlier open CONFIRMED findings are left out: F-2, F-3', refused)
+        # A non-clean later round may focus on a new finding without repeating earlier ones.
+        self.review('review/2-findings', row('F-7', cause='missed', anchor=moved, **{'class': 'g'}),
+                    front=findings, head=second)
+        # An open row at this commit does not count as settled, and a declined closure does not either.
+        self.review('review/2-open-f1', row('F-1', cause='incomplete-repair', anchor=moved, **{'class': 'a'}),
+                    front=findings, head=second)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1, F-2, F-3',
+                      self.review('review/2-still-open', front=clean, head=second, code=2))
+        self.review('review/2-declined-fix',
+                    row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
+                    row('F-2', disposition='dismissed', anchor=moved, **{'class': 'b'}),
+                    row('F-3', disposition='fixed', anchor=moved, **{'class': 'c'}),
+                    front=clean, head=second)
+        self.record('declined', 'review/2-declined-fix', reason='wrong scope', evidence=['checked'])
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1, F-2, F-3',
+                      self.review('review/2-after-decline', front=clean, head=second, code=2))
+        # Settling all earlier open CONFIRMED findings (leaving out follow-up, FALSE-POSITIVE and UNVERIFIED) is clean.
+        self.review('review/2-clean',
+                    row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
+                    row('F-2', disposition='dismissed', anchor=moved, **{'class': 'b'}),
+                    row('F-3', disposition='follow-up', cause='changed-scope', anchor=moved, **{'class': 'c'}),
+                    row('F-7', disposition='fixed', anchor=moved, **{'class': 'g'}),
+                    front=clean, head=second)
+        # A fresh clean final pass or sibling angle at the same commit sees findings already settled at that commit.
+        self.review('review/2-final', front=clean, head=second)
+        # A later sibling at the same commit reopening F-1 undoes that local settlement for subsequent clean passes.
+        self.review('review/2-reopen',
+                    row('F-1', cause='new-evidence', trace='still fails on timeout', anchor=moved, **{'class': 'a'}),
+                    front=findings, head=second)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/2-after-reopen', front=clean, head=second, code=2))
+        # A slow reader of commit A collected after commit B neither hides B's open F-1 nor overrides B's fixed F-2.
+        self.review('review/1-slow-dismiss',
+                    row('F-1', verdict='FALSE-POSITIVE', disposition='dismissed', **{'class': 'a'}),
+                    row('F-2', disposition='comment', **{'class': 'b'}),
+                    front=findings, head=self.first)
+        third = self.commit('import sys\nimport os\n' + SOURCE)
+        moved3_f1 = dict(row()['anchor'], line=4)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/3-omit-f1', front=clean, head=third, code=2))
+        # Closing F-1 at commit C succeeds even though the slow reader at commit A still reported F-2 open.
+        self.review('review/3', row('F-1', disposition='fixed', anchor=moved3_f1, **{'class': 'a'}),
+                    front=clean, head=third)
+        # A slow clean reader of an earlier commit is not held to findings introduced at a descendant commit.
+        moved3 = dict(row()['anchor'], line=1, text='import sys')
+        self.review('review/3-new', row('F-9', cause='introduced', anchor=moved3, **{'class': 'h'}),
+                    front=findings, head=third)
+        self.review('review/1c', front=clean, head=self.first)
+
+    def test_angle_reviewers_do_not_deadlock_on_other_angles_open_findings(self):
+        clean = '---\nreview_status: clean\n---\n'
+        findings = '---\nreview_status: findings\n---\n'
+        self.review('security/1', row('security-F-1', **{'class': 'a'}), front=findings, angle='security')
+        self.review('testability/1', row('testability-F-1', **{'class': 'b'}), front=findings, angle='testability')
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        # An angle with no finding reports clean immediately; each angle closes its own finding without waiting on others.
+        self.review('spec/2', front=clean, head=second, angle='spec')
+        self.review('security/2', row('security-F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
+                    front=clean, head=second, angle='security')
+        # A whole-range sweep or All review still refuses while another angle's finding remains open.
+        for name, angle in (('sweep', 'sweep'), ('backticked All', '`All`')):
+            with self.subTest(name):
+                self.assertIn('earlier open CONFIRMED findings are left out: testability-F-1',
+                              self.review(f'{name.replace(" ", "-")}/2', front=clean, head=second, angle=angle, code=2))
+        self.review('testability/2', row('testability-F-1', disposition='fixed', anchor=moved, **{'class': 'b'}),
+                    front=clean, head=second, angle='testability')
+        # Once all angles settled their findings at commit B, the clean sweep passes.
+        self.review('sweep/2', front=clean, head=second, angle='sweep')
+
+    def test_archived_reports_with_legacy_formatting_do_not_block_later_reviews(self):
+        closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it')
+        self.review('review/1', closed)
+        # Simulate a legacy archived copy with an indented `{` under an earlier heading and a `./` anchor path.
+        copy_path = Path(self.cli('status', '--attempt', 'review/1')['attempts'][0]['result']['report_copy'])
+        legacy_row = dict(closed, anchor=dict(closed['anchor'], file='./src/load.py'))
+        copy_path.write_text('## Coverage\n\nAll.\n\n## Review round 1\n\nRead.\n\n## Findings\n  {"stale": 1}\n\n'
+                             '## Findings\n' + json.dumps(legacy_row) + '\n')
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(closed['anchor'], line=3)
+        # Reading the archived report succeeds, and same_finding still matches legacy `./src/load.py` against `src/load.py`.
+        self.assertIn('F-3: this is F-2, closed in an earlier round',
+                      self.review('review/2', row('F-3', cause='new-evidence', trace='new proof', anchor=moved),
+                                  head=second, code=2))
+        self.review('review/2', row('F-2', cause='new-evidence', trace='new proof', anchor=moved), head=second)
+
+    def test_symbolic_head_is_pinned_at_collection_and_fallback_worktree_resolves_commits(self):
+        self.review('review/1', row('F-1'), head='HEAD')
+        stored = self.cli('status', '--attempt', 'review/1')['attempts'][0]['result']
+        self.assertEqual(stored['resolved_head'], self.first)
+        # Advancing HEAD does not make review/1 look like the new commit.
+        second = self.commit('import os\n' + SOURCE)
+        moved = dict(row()['anchor'], line=3)
+        self.assertIn('F-2: an open finding after round 1 needs its cause',
+                      self.review('review/2', row('F-2', anchor=moved, **{'class': 'b'}), head='HEAD', code=2))
+        self.review('review/2', row('F-2', cause='missed', anchor=moved, **{'class': 'b'}), head='HEAD')
+        self.assertEqual(self.cli('status', '--attempt', 'review/2')['attempts'][0]['result']['resolved_head'], second)
+        # When an older attempt's own worktree is gone and it has no resolved_head, fallback directories still resolve it.
+        wt = self.root / 'temp-wt'
+        self.git(self.checkout, 'worktree', 'add', '-q', '--detach', str(wt), self.first)
+        self.review('review/wt', row('F-3', **{'class': 'c'}), head=self.first[:7], worktree=wt)
+        self.git(self.checkout, 'worktree', 'remove', '--force', str(wt))
+        with sqlite3.connect(self.state) as db:
+            saved = worker_lifecycle.get(db, 'review/wt')
+            saved['result'].pop('resolved_head', None)
+            worker_lifecycle.save(db, saved)
+        db.close()
+        # review/wt at self.first[:7] must still match self.first via fallback worktree self.checkout.
+        self.assertIn('F-3: another report gives this ID',
+                      self.review('review/1b', row('F-3', anchor={'file': 'src/load.py', 'line': 3, 'text': 'return data'},
+                                                   **{'class': 'c'}), head=self.first, code=2))
+
+    def test_finding_instances_runs_before_the_sqlite_write_transaction(self):
+        (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
+        self.review('review/1', row('F-1', instances=['src/load.py:3']))
+        self.hold('fix/1', 'F-1')
+        report = self.root / 'fix-1.md'
+        report.write_text('## Fixed round 1\n\nsrc/load.py:3 closed\n')
+        payload = dict(kind='result', attempt='fix/1', status='completed', head='head-1', report=str(report),
+                       evidence=['checks'], findings={'F-1': 'repaired'}, **self.completion_evidence('fix/1'))
+        in_tx = []
+        real_instances = worker_lifecycle.finding_instances
+
+        with sqlite3.connect(self.state) as db:
+            def spy(*args, **kwargs):
+                in_tx.append(db.in_transaction)
+                return real_instances(*args, **kwargs)
+
+            with patch.object(worker_lifecycle, 'finding_instances', side_effect=spy):
+                worker_lifecycle.record(db, payload)
+        db.close()
+        self.assertEqual(in_tx, [False])
 
     def test_a_new_place_is_not_a_closed_finding_that_the_report_still_lists(self):
         closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it')
