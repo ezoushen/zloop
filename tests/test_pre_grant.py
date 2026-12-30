@@ -1133,8 +1133,8 @@ class OutsideGrant(CardCase):
         self.assertEqual(after, hidden_pause)
 
     def test_unbackticked_angle_bracket_placeholders_in_signed_sections_stay_accepted_and_bound(self):
-        # Rule: unbackticked angle-bracket placeholders such as `<slug>` in signed sections remain accepted by
-        # confirm and covers and keep the surrounding section text bound.
+        # Rule: confirm and covers accept inline placeholders such as `<slug>` without backticks
+        # and keep the surrounding section text bound.
         draft = (
             granted(DRAFT, 'confirm, take-over, merge')
             .replace(
