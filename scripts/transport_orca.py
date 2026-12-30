@@ -1,0 +1,701 @@
+"""Orca orchestration worker transport implementation (ADR 0023)."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+from typing import Any, Callable, Mapping
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from worker_transport import (LOOKUP_SECONDS, TransportCapabilities, TransportUnavailable,  # noqa: E402
+                              has_attempt, require, text)
+
+DEFAULT_ORCA_AGENTS = dict(claude='claude', codex='codex', pi='pi', opencode='opencode')
+ORCA_UNSETTLED = ('starting', 'ready', 'stopping', 'start_unknown')
+ORCA_ACTIVE_ACTIVITY = ('working', 'starting', 'running')
+ORCA_GONE_STATES = ('stopped', 'abandoned')
+ORCA_SETTLED_STATES = ('succeeded', 'failed')
+ORCA_RELEASED_STATES = ('released', 'already_released')
+ORCA_ATTENTION_WAIT = ('input', 'approval')
+MACOS_ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca'
+PREFLIGHT_LOOKUP_SECONDS = 20
+MAX_FOLLOW_UP_HOPS = 8
+
+
+def orca_bin(env: Mapping[str, str] | None = None) -> str | None:
+    """Resolve the Orca CLI executable: ORCA_CLI_COMMAND, PATH (`orca`, `orca-ide`), or macOS Orca.app."""
+    environ = os.environ if env is None else env
+    explicit = environ.get('ORCA_CLI_COMMAND')
+    if text(explicit):
+        return explicit.strip()
+    search_path = environ.get('PATH')
+    for candidate in ('orca', 'orca-ide'):
+        found = shutil.which(candidate, path=search_path)
+        if found:
+            return found
+    # An explicit empty ORCA_CLI_COMMAND disables the macOS bundle fallback (used by isolated tests).
+    if explicit is None and sys.platform == 'darwin' and os.access(MACOS_ORCA_BIN, os.X_OK):
+        return MACOS_ORCA_BIN
+    return None
+
+
+def _has_flag(args: tuple[str, ...] | list[str], name: str) -> bool:
+    return any(arg == name or arg.startswith(name + '=') for arg in args)
+
+
+def _flag_value(args: list[str], name: str) -> str | None:
+    for index, arg in enumerate(args):
+        if arg == name and index + 1 < len(args):
+            return args[index + 1]
+        if arg.startswith(name + '='):
+            return arg.split('=', 1)[1]
+    return None
+
+
+def _unwrap(response: Any) -> tuple[bool, dict[str, Any], dict[str, Any]]:
+    """Return `(ok, result_dict, error_dict)` from an Orca CLI JSON envelope or unwrapped object."""
+    if not isinstance(response, dict):
+        return False, {}, {}
+    if 'ok' in response:
+        ok = bool(response.get('ok'))
+        result = response.get('result') if isinstance(response.get('result'), dict) else {}
+        error = response.get('error') if isinstance(response.get('error'), dict) else {}
+        return ok, result, error
+    return True, response, {}
+
+
+def orca(*args: str, environment: str | None = None, timeout: float = LOOKUP_SECONDS) -> tuple[int, Any]:
+    """Run an Orca CLI command and return `(exit_code, parsed_json)`; ValueError when missing, slow, or non-JSON."""
+    binary = orca_bin()
+    if not binary:
+        raise ValueError('orca CLI is not installed or not on PATH (set ORCA_CLI_COMMAND or install Orca)')
+    argv = [binary, *args]
+    if text(environment) and not _has_flag(argv, '--environment'):
+        argv.extend(['--environment', str(environment)])
+    try:
+        process = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'orca did not answer {" ".join(args)} within {timeout} s') from None
+    except FileNotFoundError:
+        raise ValueError(f'orca executable not found: {binary}') from None
+    document = process.stdout.strip() or process.stderr.strip()
+    try:
+        parsed = json.loads(document)
+    except ValueError:
+        raise ValueError(f'orca {" ".join(args)} answered no JSON: {document[:200]}') from None
+    return process.returncode, parsed
+
+
+def orca_environment(data: Mapping[str, Any]) -> str | None:
+    """The saved Orca environment an attempt targets, or None for the local Orca runtime."""
+    route = data.get('execution_snapshot') if isinstance(data.get('execution_snapshot'), dict) else None
+    execution = data.get('execution') if isinstance(data.get('execution'), dict) else None
+    placed = data.get('orca') if isinstance(data.get('orca'), dict) else None
+    for source in (data.get('environment'), (placed or {}).get('environment'), (route or {}).get('environment'),
+                   (execution or {}).get('environment'),
+                   ((route or {}).get('executor_config') or {}).get('environment')):
+        if text(source):
+            return str(source)
+    return None
+
+
+def verify(environment: str | None = None, agent: str | None = None,
+           timeout: float = PREFLIGHT_LOOKUP_SECONDS) -> dict[str, Any]:
+    """Layered preflight for an Orca route: environment (when remote), runtime reachability/graph, and agent."""
+    resolved_env: dict[str, Any] | None = None
+    if text(environment) and environment != 'local':
+        try:
+            code, response = orca('environment', 'list', '--json', timeout=timeout)
+        except (OSError, ValueError) as error:
+            return {'ok': False, 'reason': 'environment', 'detail': str(error)}
+        ok, result, err = _unwrap(response)
+        entries = result.get('environments') if isinstance(result.get('environments'), list) else None
+        if code != 0 or not ok or entries is None:
+            return {'ok': False, 'reason': 'environment',
+                    'detail': err.get('message') or 'orca environment list did not answer'}
+        match = next((e for e in entries if isinstance(e, dict)
+                      and environment in (e.get('id'), e.get('name'))), None)
+        if match is None:
+            return {'ok': False, 'reason': 'environment',
+                    'detail': f'saved Orca environment {environment!r} was not found'}
+        resolved_env = {'id': match.get('id') or environment, 'name': match.get('name') or environment}
+    try:
+        code, response = orca('status', '--json', environment=environment, timeout=timeout)
+    except (OSError, ValueError) as error:
+        return {'ok': False, 'reason': 'runtime', 'detail': str(error)}
+    ok, result, err = _unwrap(response)
+    runtime = result.get('runtime') if isinstance(result.get('runtime'), dict) else {}
+    graph = result.get('graph') if isinstance(result.get('graph'), dict) else {}
+    if code != 0 or not ok or runtime.get('reachable') is not True:
+        detail = err.get('message') or f'runtime reachable={runtime.get("reachable")!r}, state={runtime.get("state")!r}'
+        return {'ok': False, 'reason': 'runtime', 'detail': detail}
+    if graph.get('state') != 'ready':
+        return {'ok': False, 'reason': 'runtime', 'detail': f'Orca graph state is {graph.get("state")!r}, not ready'}
+    if text(agent):
+        try:
+            code, response = orca('agent', 'installed', '--json', environment=environment, timeout=timeout)
+        except (OSError, ValueError) as error:
+            return {'ok': False, 'reason': 'agent', 'detail': str(error)}
+        ok, result, err = _unwrap(response)
+        agents = result.get('agents') if isinstance(result.get('agents'), list) else None
+        if code != 0 or not ok or agents is None:
+            return {'ok': False, 'reason': 'agent',
+                    'detail': err.get('message') or 'orca agent installed did not answer'}
+        installed = {entry.get('id') for entry in agents if isinstance(entry, dict) and text(entry.get('id'))}
+        if agent not in installed:
+            return {'ok': False, 'reason': 'agent',
+                    'detail': f'agent {agent!r} is not installed in Orca (installed: {", ".join(sorted(installed))})'}
+    return {'ok': True, 'reason': None, **({'environment': resolved_env} if resolved_env else {})}
+
+
+def _worker_settings(show: Mapping[str, Any]) -> dict[str, str]:
+    """Extract provider, model, and effort from a full or concise Orca `worker-show` result."""
+    worker = show.get('worker') if isinstance(show.get('worker'), dict) else {}
+    projection = show.get('projection') if isinstance(show.get('projection'), dict) else {}
+    provider_obj = projection.get('provider') if isinstance(projection.get('provider'), dict) else {}
+    start_options = worker.get('startOptions') if isinstance(worker.get('startOptions'), dict) else {}
+    launch = start_options.get('launch') if isinstance(start_options.get('launch'), dict) else {}
+    effective = launch.get('effective') if isinstance(launch.get('effective'), dict) else {}
+    requested = launch.get('requested') if isinstance(launch.get('requested'), dict) else {}
+    runtime_cfg = start_options.get('runtime') if isinstance(start_options.get('runtime'), dict) else {}
+    admitted = runtime_cfg if runtime_cfg.get('source') == 'admitted' else {}
+    settings = show.get('settings') if isinstance(show.get('settings'), dict) else {}
+    s_runtime = settings.get('runtime') if isinstance(settings.get('runtime'), dict) else {}
+    s_config = settings.get('configured') if isinstance(settings.get('configured'), dict) else {}
+    s_req = settings.get('requested') if isinstance(settings.get('requested'), dict) else {}
+
+    def first(*values: Any) -> str | None:
+        return next((v.strip() for v in values if isinstance(v, str) and v.strip()), None)
+
+    extracted = {
+        'provider': first(provider_obj.get('id'), effective.get('agent'), requested.get('agent'), show.get('agent')),
+        'model': first(admitted.get('model'), s_runtime.get('model'), effective.get('model'),
+                       s_config.get('model'), provider_obj.get('model'), requested.get('model'), s_req.get('model')),
+        'effort': first(admitted.get('effort'), s_runtime.get('effort'), effective.get('effort'),
+                        s_config.get('effort'), requested.get('effort'), s_req.get('effort')),
+    }
+    return {k: v for k, v in extracted.items() if v}
+
+
+def orca_show(data: Mapping[str, Any], dispatch: str, budget: float | None = None) -> tuple[int, Any]:
+    """Query `orca orchestration worker-show --dispatch <dispatch> --json --full`."""
+    return orca('orchestration', 'worker-show', '--dispatch', dispatch, '--json', '--full',
+                environment=orca_environment(data), timeout=budget or LOOKUP_SECONDS)
+
+
+def orca_latest_show(data: Mapping[str, Any], dispatch: str,
+                     budget: float | None = None) -> tuple[int, Any, str, list[str]]:
+    """Follow `dispatch.followedBy` / `handedOnTo` to the newest Dispatch in this worker's lineage."""
+    deadline = time.monotonic() + budget if budget is not None else None
+    current = dispatch
+    lineage = [current]
+    visited = {current}
+    for _ in range(MAX_FOLLOW_UP_HOPS):
+        remaining = max(0.25, deadline - time.monotonic()) if deadline is not None else LOOKUP_SECONDS
+        code, response = orca_show(data, current, budget=remaining)
+        ok, result, _ = _unwrap(response)
+        if code != 0 or not ok:
+            return code, response, current, lineage
+        disp = result.get('dispatch') if isinstance(result.get('dispatch'), dict) else {}
+        nxt = disp.get('followedBy') or result.get('handedOnTo')
+        if not text(nxt) or nxt in visited:
+            return code, response, current, lineage
+        current = str(nxt)
+        visited.add(current)
+        lineage.append(current)
+    return code, response, current, lineage
+
+
+def _is_waiting_on_human(result: Mapping[str, Any]) -> str | None:
+    """Return a short wait description when Orca reports the worker is parked on a human prompt or approval."""
+    observation = result.get('observation') if isinstance(result.get('observation'), dict) else {}
+    wait = observation.get('agentWait')
+    if isinstance(wait, dict) and wait:
+        reason = wait.get('reason') or 'interactive prompt'
+        source = wait.get('source')
+        return f'{reason} (via {source})' if text(source) else str(reason)
+    projection = result.get('projection') if isinstance(result.get('projection'), dict) else {}
+    attention = projection.get('attention') if isinstance(projection.get('attention'), dict) else {}
+    cats = [c for c in (attention.get('categories') or ()) if c in ORCA_ATTENTION_WAIT]
+    if attention.get('requiresAction') and cats:
+        return f'attention: {", ".join(cats)}'
+    return None
+
+
+def orca_state(saved: Mapping[str, Any], budget: float | None = None) -> tuple[str, str, dict[str, Any]]:
+    """Map Orca `worker-show` (following `followedBy` lineage) onto zloop's 5-state vocabulary."""
+    root_dispatch = saved['orca']['dispatch']
+    try:
+        code, response, active_id, lineage = orca_latest_show(saved, root_dispatch, budget)
+    except (OSError, ValueError) as error:
+        return f'orca orchestration worker-show --dispatch {root_dispatch}: no answer ({error})', 'silent', {}
+    command = f'orca orchestration worker-show --dispatch {active_id}'
+    ok, result, err = _unwrap(response)
+    if code != 0 or not ok:
+        if err.get('code') == 'dispatch_not_found':
+            return f'{command}: dispatch_not_found', 'gone', {'active_dispatch': active_id, 'lineage': lineage}
+        detail = err.get('code') or err.get('message') or 'not confirmed'
+        return f'{command}: {detail}', 'silent', {'active_dispatch': active_id, 'lineage': lineage}
+    disp = result.get('dispatch') if isinstance(result.get('dispatch'), dict) else {}
+    worker = result.get('worker') if isinstance(result.get('worker'), dict) else {}
+    resource = result.get('terminalResource') if isinstance(result.get('terminalResource'), dict) else {}
+    if disp.get('id') != active_id:
+        return f'{command}: mismatched dispatch {disp.get("id")!r}', 'silent', {}
+    w_state = worker.get('state')
+    release_state = resource.get('releaseState')
+    raw = {
+        'active_dispatch': active_id,
+        'lineage': lineage,
+        'state': w_state,
+        'release_state': release_state,
+        'result': result,
+    }
+    if release_state == 'released' or w_state in ORCA_GONE_STATES:
+        detail = 'released' if release_state == 'released' else str(w_state)
+        return f'{command}: {w_state} ({detail})', 'gone', raw
+    waiting = _is_waiting_on_human(result)
+    if waiting:
+        return f'{command}: {w_state}, waiting ({waiting})', 'waiting', raw
+    projection = result.get('projection') if isinstance(result.get('projection'), dict) else {}
+    stage_obj = projection.get('stage') if isinstance(projection.get('stage'), dict) else {}
+    activity = stage_obj.get('activity')
+    # worker_done flips worker.state to succeeded before the agent finishes emitting its final reply turn;
+    # keep reporting busy while projection.stage.activity still shows the agent working.
+    if w_state in ORCA_UNSETTLED or (w_state == 'succeeded' and activity in ORCA_ACTIVE_ACTIVITY):
+        detail = f'{w_state} ({activity})' if w_state == 'succeeded' else str(w_state)
+        return f'{command}: {detail}', 'busy', raw
+    if w_state in ORCA_SETTLED_STATES:
+        return f'{command}: {w_state}', 'idle', raw
+    return f'{command}: {w_state or "unknown"}', 'silent', raw
+
+
+def orca_send(argv: Any) -> tuple[str, str | None, str | None, list[str]] | None:
+    """Parse an `orca orchestration send` argv into `(dispatch_id, body, body_file, flags)` or None."""
+    if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
+        return None
+    if Path(argv[0]).name not in ('orca', 'orca-ide'):
+        return None
+    index = next((i for i in range(1, len(argv) - 1) if argv[i:i + 2] == ['orchestration', 'send']), None)
+    if index is None:
+        return None
+    flags = argv[index + 2:]
+    delivery = _flag_value(flags, '--delivery')
+    require(delivery != 'immediate',
+            'An Orca submit to a settled --keep-open worker starts a follow-up turn: omit `--delivery immediate` '
+            '(default queue) so Orca delivers the packet cleanly')
+    to_addr = _flag_value(flags, '--to')
+    require(text(to_addr) and str(to_addr).startswith('dispatch:'),
+            'An Orca submit targets the registered worker via `--to dispatch:<dispatch_id>`')
+    dispatch_id = str(to_addr).split(':', 1)[1]
+    require(text(dispatch_id), 'An Orca submit requires a non-empty dispatch ID after `dispatch:`')
+    body = _flag_value(flags, '--body')
+    body_file = _flag_value(flags, '--body-file')
+    return dispatch_id, body, body_file, flags
+
+
+def orca_placement(data: dict[str, Any], execution: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Verify Orca worker placement at registration and return the dict stored under `saved['orca']`."""
+    placed_in = data.get('orca') if isinstance(data.get('orca'), dict) else {}
+    dispatch = placed_in.get('dispatch')
+    require(text(dispatch), 'An Orca worker registers with orca.dispatch, the dispatch ID returned by worker-start')
+    require(data.get('runtime') == 'orca',
+            f'An Orca worker registers as runtime "orca", not {data.get("runtime")}: its identity is dispatch '
+            f'{dispatch}, which is also its native_session')
+    require(data.get('native_session') == dispatch,
+            f'Orca native_session must name its registered dispatch {dispatch}')
+    environment = orca_environment(dict(data, execution_snapshot=execution or {}))
+    code, response = orca_show(dict(data, environment=environment), dispatch)
+    ok, result, err = _unwrap(response)
+    if code != 0 or not ok:
+        reason = err.get('code') or err.get('message') or 'Orca runtime did not confirm dispatch'
+        raise ValueError(f'Orca cannot confirm dispatch {dispatch}: {reason}')
+    disp = result.get('dispatch') if isinstance(result.get('dispatch'), dict) else {}
+    worker = result.get('worker') if isinstance(result.get('worker'), dict) else {}
+    resource = result.get('terminalResource') if isinstance(result.get('terminalResource'), dict) else {}
+    projection = result.get('projection') if isinstance(result.get('projection'), dict) else {}
+    require(disp.get('id') == dispatch,
+            f'Orca worker-show named {disp.get("id")!r}, not registered dispatch {dispatch!r}')
+    require(resource.get('releaseState') != 'released' and worker.get('state') not in ORCA_GONE_STATES,
+            f'Orca dispatch {dispatch} is already released or stopped: start a fresh worker with --keep-open')
+    require(not text(disp.get('followedBy')) and not text(result.get('handedOnTo')),
+            f'Orca dispatch {dispatch} was already superseded by {disp.get("followedBy") or result.get("handedOnTo")}: '
+            'register the current settled dispatch instead')
+    require(worker.get('state') == 'succeeded',
+            f'Orca dispatch {dispatch} is {worker.get("state")!r}: register it once the startup probe settles '
+            'with worker_done --outcome succeeded')
+    stage_obj = projection.get('stage') if isinstance(projection.get('stage'), dict) else {}
+    require(stage_obj.get('activity') not in ORCA_ACTIVE_ACTIVITY,
+            f'Orca dispatch {dispatch} is still {stage_obj.get("activity")!r}: register it once the turn goes idle')
+    settings = _worker_settings(result)
+    workspace = ((projection.get('workspace') or {}).get('id') if isinstance(projection.get('workspace'), dict)
+                 else None) or worker.get('worktreeId')
+    terminal = worker.get('agentTerminalHandle') or resource.get('terminalHandle')
+    placed = {
+        'dispatch': dispatch,
+        'run_id': disp.get('runId') or projection.get('runId'),
+        'terminal': terminal,
+        'workspace': workspace,
+        'agent': settings.get('provider'),
+        'model': settings.get('model'),
+        'effort': settings.get('effort'),
+        'environment': environment,
+    }
+    return {k: v for k, v in placed.items() if text(v)}
+
+
+def _extract_show_block(document: Mapping[str, Any]) -> dict[str, Any]:
+    raw_show = document.get('show') if 'show' in document else document
+    ok, result, _ = _unwrap(raw_show)
+    if not ok:
+        raise ValueError('Orca record show payload reported an error')
+    return result
+
+
+def _verify_record_lineage(show: Mapping[str, Any], session: str) -> str:
+    """Confirm `show` belongs to `session` directly or as its direct `followUpOf` successor."""
+    disp = show.get('dispatch') if isinstance(show.get('dispatch'), dict) else {}
+    dispatch_id = disp.get('id') or show.get('dispatchId')
+    if not text(dispatch_id):
+        raise ValueError('Orca record is missing dispatch.id')
+    if dispatch_id == session:
+        return str(dispatch_id)
+    follow_up_of = disp.get('followUpOf') or show.get('followUpOf')
+    if follow_up_of == session:
+        return str(dispatch_id)
+    raise ValueError(f'Orca native record dispatch {dispatch_id!r} does not belong to registered dispatch {session!r}')
+
+
+def observe_orca_record(path: Path, session: str, worktree: str | None,
+                        *, option_hint: str | None = None) -> dict[str, Any]:
+    """Parse an Orca combined `worker-show --full` + `worker-read` JSON record."""
+    document = json.loads(path.read_bytes())
+    if not isinstance(document, dict):
+        raise ValueError('Orca native record must be a JSON object')
+    show = _extract_show_block(document)
+    _verify_record_lineage(show, session)
+    worker = show.get('worker') if isinstance(show.get('worker'), dict) else {}
+    observed: dict[str, Any] = {'runtime': 'orca', 'status': worker.get('state') or show.get('state')}
+    observed.update(_worker_settings(show))
+    observed = {key: value for key, value in observed.items() if isinstance(value, str) and value.strip()}
+    return {'observed': observed, 'cwd': None, 'source': str(path)}
+
+
+def _message_text(message: Mapping[str, Any]) -> str:
+    """Extract concatenated text from a `NativeChatMessage` (`blocks` or plain `text`)."""
+    blocks = message.get('blocks')
+    if isinstance(blocks, list):
+        parts = [b.get('text', '') for b in blocks if isinstance(b, dict) and b.get('type') == 'text'
+                 and isinstance(b.get('text'), str)]
+        if parts:
+            return '\n'.join(parts)
+    body = message.get('text')
+    return body if isinstance(body, str) else ''
+
+
+def _read_messages(read_obj: Mapping[str, Any]) -> list[dict[str, Any]]:
+    _, result, _ = _unwrap(read_obj)
+    transcript = result.get('transcript') if isinstance(result.get('transcript'), dict) else None
+    if transcript and isinstance(transcript.get('messages'), list):
+        return [m for m in transcript['messages'] if isinstance(m, dict)]
+    if isinstance(result.get('messages'), list):
+        return [m for m in result['messages'] if isinstance(m, dict)]
+    return []
+
+
+def _brief_matches_user(body: str, preamble: str, task_id: str | None) -> bool:
+    """Whether a truncated `worker-read` user message is the delivered prefix of `brief.preamble`."""
+    prefix = body
+    for suffix in ('\n… (truncated)', '… (truncated)', '\n... (truncated)', '... (truncated)'):
+        if prefix.endswith(suffix):
+            prefix = prefix[:-len(suffix)]
+            break
+    prefix = prefix.strip()
+    if len(prefix) < 40 or not preamble.lstrip().startswith(prefix):
+        return False
+    return not text(task_id) or str(task_id) in prefix
+
+
+def packet_reply_orca(path: Path, session: str, attempt: str, *, packet: str = '') -> tuple[bool, bool]:
+    """Verify packet delivery (direct or via truncated `worker-read` + `orchestration brief`) and a subsequent reply."""
+    document = json.loads(path.read_bytes())
+    if not isinstance(document, dict):
+        return False, False
+    target_id = session
+    show: dict[str, Any] = {}
+    show_task_id: str | None = None
+    if 'show' in document or 'dispatch' in document:
+        show = _extract_show_block(document)
+        target_id = _verify_record_lineage(show, session)
+        disp = show.get('dispatch') if isinstance(show.get('dispatch'), dict) else {}
+        show_task_id = disp.get('taskId') if text(disp.get('taskId')) else None
+    read_block = document.get('read') if isinstance(document.get('read'), dict) else document
+    ok, read_res, _ = _unwrap(read_block)
+    if not ok:
+        return False, False
+    read_dispatch = read_res.get('dispatchId')
+    if text(read_dispatch) and read_dispatch != target_id:
+        return False, False
+    needle = packet.strip()
+    # Optional `brief` (`orca orchestration brief --dispatch <id> --json`) supplies the full untruncated dispatch text
+    # when `worker-read` truncates long preamble-wrapped user messages; bind its dispatchId and taskId to the record.
+    brief_preamble: str | None = None
+    brief_task_id: str | None = None
+    if isinstance(document.get('brief'), dict):
+        b_ok, b_res, _ = _unwrap(document['brief'])
+        b_dispatch = b_res.get('dispatchId') if b_ok else None
+        b_task = b_res.get('taskId') if b_ok else None
+        b_text = b_res.get('preamble') if b_ok else None
+        if (b_ok and b_dispatch == target_id
+                and (not show_task_id or not text(b_task) or b_task == show_task_id)
+                and isinstance(b_text, str) and needle and needle in b_text and has_attempt(b_text, attempt)):
+            brief_preamble = b_text
+            brief_task_id = str(b_task) if text(b_task) else show_task_id
+    sent = False
+    reply = False
+    for message in _read_messages(read_block):
+        role = message.get('role')
+        body = _message_text(message)
+        if role == 'user' and needle:
+            direct = needle in body and has_attempt(body, attempt)
+            via_brief = brief_preamble is not None and _brief_matches_user(body, brief_preamble, brief_task_id)
+            if direct or via_brief:
+                sent, reply = True, False
+        elif role == 'assistant' and sent and body.strip():
+            reply = True
+    # A worker that concluded solely via `worker_done` tool call records its reply in `show.lastReport`.
+    if sent and not reply and show:
+        worker = show.get('worker') if isinstance(show.get('worker'), dict) else {}
+        if worker.get('state') == 'succeeded' and text(show.get('lastReport')):
+            reply = True
+    return sent, reply
+
+
+class OrcaTransport:
+    """Built-in worker transport for Orca supervised orchestration workers."""
+
+    name = 'orca'
+    guide_path = 'hosts/orca.md'
+    resource_noun = 'worker'
+    extra_setting_keys: tuple[str, ...] = ('provider',)
+    supports_native_wait = True
+    capabilities = TransportCapabilities(
+        controls_argv=False,
+        controls_worktree_path=False,
+        owns_session_record=True,
+        supports_effort_readback=True,
+        supports_remote_env=True,
+        ambient_session=True,
+        stamps_packet_attempt=False,
+    )
+
+    def detect_session(self, env: Mapping[str, str] | None = None) -> bool:
+        environ = os.environ if env is None else env
+        return bool(text(environ.get('ORCA_TERMINAL_HANDLE')) or text(environ.get('ORCA_AGENT_SESSION_ID')))
+
+    def session_start_hint(self, host: str, root: Path) -> str | None:
+        if host == 'antigravity':
+            return None
+        return (f' Orca environment detected: before delegation also read {root}/{self.guide_path} '
+                'for routing, waits and cleanup.')
+
+    def matches_route(self, route: Mapping[str, Any]) -> bool:
+        return 'orca' in (route.get('executor_context'), route.get('executor_type'))
+
+    def matches_submit_argv(self, argv: Any) -> bool:
+        if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
+            return False
+        if Path(argv[0]).name not in ('orca', 'orca-ide'):
+            return False
+        return any(argv[i:i + 2] == ['orchestration', 'send'] for i in range(1, len(argv) - 1))
+
+    def validate_config(self, data: dict[str, Any], location: str) -> None:
+        return None
+
+    def expand_binding(self, binding: dict[str, Any], definition: dict[str, Any],
+                       models_policy: dict[str, Any], sources: dict[str, str],
+                       *, target_provider: str | None = None) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        agent = binding['agent']
+        if target_provider is not None and agent != target_provider:
+            return None
+        executor = {'type': 'orca', **({'environment': binding['environment']} if binding.get('environment') else {})}
+        instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
+        return instance, {'executor_context': 'orca', 'target_runtime': agent, 'orca_agent': agent, **sources}
+
+    def expand_entry(self, entry: dict[str, Any], runtime: str, definition: dict[str, Any],
+                     models_policy: dict[str, Any], sources: dict[str, str],
+                     *, host: str, env: Mapping[str, str],
+                     target_provider: str | None = None) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        if host == 'antigravity':
+            return None
+        agent = entry.get('agent') or DEFAULT_ORCA_AGENTS.get(runtime, runtime)
+        if target_provider is not None and agent != target_provider:
+            return None
+        executor = {'type': 'orca', **({'environment': entry['environment']} if entry.get('environment') else {})}
+        instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
+        return instance, {'executor_context': 'orca', 'target_runtime': runtime, 'orca_agent': agent, **sources}
+
+    def preflight(self, repo: Path, executor: dict[str, Any], metadata: dict[str, Any],
+                  settings: dict[str, Any], *, writes: str, offline: bool = False) -> dict[str, Any]:
+        if offline:
+            raise ValueError('Orca runtime availability is unchecked in offline routing')
+        environment = executor.get('environment')
+        agent = metadata.get('orca_agent')
+        verdict = verify(environment=environment, agent=agent)
+        if not verdict['ok']:
+            raise TransportUnavailable(
+                f'Orca preflight failed at {verdict["reason"]}: {verdict.get("detail", "")}')
+        updated_settings = {**settings, 'provider': agent} if text(agent) else dict(settings)
+        extra: dict[str, Any] = {}
+        if verdict.get('environment'):
+            extra['environment'] = verdict['environment']['id']
+        elif text(environment):
+            extra['environment'] = str(environment)
+        return {'settings': updated_settings, 'extra': extra}
+
+    def verify_placement(self, data: dict[str, Any], execution: dict[str, Any] | None = None) -> dict[str, Any]:
+        return orca_placement(data, execution)
+
+    def prepare_submit(self, saved: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+        parsed = orca_send(request.get('argv'))
+        require(parsed is not None,
+                'An Orca worker submits through `orca orchestration send --to dispatch:<id> --subject <text> '
+                '--body-file <packet>`; this argv is not an Orca orchestration send')
+        dispatch_id, body, body_file, _ = parsed
+        placed = saved.get('orca') or {}
+        require(placed.get('dispatch') == dispatch_id,
+                f'An Orca submit targets the registered dispatch {placed.get("dispatch")}, not {dispatch_id}')
+        packet = Path(saved.get('packet') or '')
+        require(packet.is_file(), f'Registered packet file is missing: {packet}')
+        expected = packet.read_text(errors='replace').strip()
+        if body_file is not None:
+            require(body_file != '-', 'An Orca submit cannot use `--body-file -`; pass the registered packet file path')
+            sent_path = Path(body_file)
+            require(sent_path.is_file() and sent_path.read_text(errors='replace').strip() == expected,
+                    f'An Orca submit sends the registered packet: pass `--body-file {packet}`')
+        else:
+            require(body is not None and body.strip() == expected,
+                    f'An Orca submit sends the registered packet: send the text of {packet}')
+        require('observed' not in request and 'evidence' not in request,
+                'submit takes the Orca send argv, not observed or evidence')
+        argv = list(request['argv'])
+        environment = orca_environment(saved)
+        if text(environment) and not _has_flag(argv, '--environment'):
+            argv.extend(['--environment', str(environment)])
+        return dict(request, argv=argv)
+
+    def watch_env(self, saved: dict[str, Any], env: Mapping[str, str] | None = None) -> dict[str, str] | None:
+        base = os.environ if env is None else env
+        return dict(base, ZLOOP_ORCA_ENVIRONMENT=orca_environment(saved) or '')
+
+    def notify_hint(self, saved: dict[str, Any], notify: dict[str, Any],
+                    env: Mapping[str, str] | None = None) -> None:
+        return None
+
+    def poll_state(self, saved: dict[str, Any], budget: float | None = None) -> tuple[str, str, dict[str, Any]]:
+        return orca_state(saved, budget)
+
+    def wait_target(self, target: str, env: Mapping[str, str] | None = None) -> dict[str, Any]:
+        environ = os.environ if env is None else env
+        return {'orca': {'dispatch': target}, 'environment': environ.get('ZLOOP_ORCA_ENVIRONMENT')}
+
+    def wait_exit_code(self, state: str, raw: dict[str, Any]) -> int | None:
+        if state in ('busy', 'silent'):
+            return None
+        return int(state != 'idle' or raw.get('state') != 'succeeded')
+
+    def option_hint(self, execution: Mapping[str, Any]) -> str | None:
+        return None
+
+    def observe_record(self, path: Path, session: str, worktree: str | None,
+                       *, option_hint: str | None = None) -> dict[str, Any]:
+        return observe_orca_record(path, session, worktree, option_hint=option_hint)
+
+    def packet_reply(self, path: Path, session: str, attempt: str,
+                     *, packet: str = '') -> tuple[bool, bool]:
+        return packet_reply_orca(path, session, attempt, packet=packet)
+
+    def collect_check(self, saved: dict[str, Any]) -> list[str]:
+        line, found, raw = orca_state(saved)
+        active_id = raw.get('active_dispatch') or saved['orca']['dispatch']
+        require(found != 'silent', f'Orca cannot confirm dispatch {active_id} at collection ({line}); '
+                                   'reconcile it and collect again')
+        require(found != 'waiting',
+                f'Orca dispatch {active_id} waits for a human answer ({line}): answer or decline it in Orca')
+        require(found != 'busy',
+                f'Orca dispatch {active_id} is still running ({line}); let its turn settle, then collect again')
+        require(found == 'idle' and raw.get('state') == 'succeeded',
+                f'Orca dispatch {active_id} did not settle succeeded ({line})')
+        result = raw.get('result') if isinstance(raw.get('result'), dict) else {}
+        summary = result.get('lastReport')
+        if not text(summary):
+            code, read_resp = orca('orchestration', 'worker-read', '--dispatch', active_id, '--json',
+                                   environment=orca_environment(saved))
+            if code == 0:
+                messages = _read_messages(read_resp)
+                summary = next((_message_text(m) for m in reversed(messages)
+                                if m.get('role') == 'assistant' and text(_message_text(m))), None)
+        require(text(summary),
+                f'Orca dispatch {active_id} settled with no report or assistant reply; inspect worker-read first')
+        return [f'{line}; reply: {str(summary).strip()[:120]}']
+
+    def is_working(self, saved: dict[str, Any], timeout: float = 0.5) -> bool:
+        if not saved.get('orca'):
+            return False
+        _, state, _ = orca_state(saved, budget=timeout)
+        return state == 'busy'
+
+    def require_ended(self, saved: dict[str, Any], retire_cmd: str) -> None:
+        dispatch = saved['orca']['dispatch']
+        line, found, _ = orca_state(saved)
+        require(found != 'silent', f'Orca cannot confirm whether dispatch {dispatch} is released ({line}); '
+                                   f'record the closure once it does, or retire the worker with {retire_cmd}')
+        require(found == 'gone', f'Orca still lists active/open worker for dispatch {dispatch} ({line}), '
+                                 f'so its worker has not ended: retire it with {retire_cmd}')
+
+    def reap_check(self, saved: dict[str, Any], deadline: float, silent: set[str]) -> tuple[str, bool, str]:
+        evidence, found, _ = orca_state(saved, min(LOOKUP_SECONDS, deadline - time.monotonic()))
+        return evidence, found == 'gone', 'its Orca worker is released'
+
+    def retire(self, saved: dict[str, Any], state_file: Path, request: dict[str, Any], *,
+               require_closable: Callable[[], None], recheck_closable: Callable[[], None],
+               script_path: Path) -> tuple[list[str], str | list[str]]:
+        require_closable()
+        extra = request.get('evidence') if isinstance(request.get('evidence'), list) else []
+        extra_lines = [str(item) for item in extra if text(item)]
+        line, found, raw = orca_state(saved)
+        active_id = raw.get('active_dispatch') or saved['orca']['dispatch']
+        require(found != 'silent',
+                f'Orca cannot confirm dispatch {active_id} for retirement ({line}); reconcile it and retire again')
+        require(found not in ('busy', 'waiting'),
+                f'Orca dispatch {active_id} is {found} ({line}); let it settle or resolve its prompt, then retire again')
+        if found == 'gone':
+            combined = [line, *extra_lines]
+            return combined, combined
+        recheck_closable()
+        code, response = orca('orchestration', 'worker-release', '--dispatch', active_id, '--json',
+                              environment=orca_environment(saved))
+        ok, rel, err = _unwrap(response)
+        rel_state = rel.get('state')
+        require(code == 0 and ok and rel_state in (*ORCA_RELEASED_STATES, 'release_pending'),
+                f'Orca worker-release for {active_id} did not confirm closure: '
+                f'{rel_state or err.get("code") or "release_unknown"} '
+                f'({rel.get("lastError") or err.get("message") or "unconfirmed"})')
+        if rel_state == 'release_pending':
+            deadline = time.monotonic() + LOOKUP_SECONDS
+            while time.monotonic() < deadline:
+                _, poll, _ = orca_state(saved, budget=max(0.25, deadline - time.monotonic()))
+                if poll == 'gone':
+                    break
+                time.sleep(0.2)
+            else:
+                raise ValueError(f'Orca worker-release for {active_id} remained release_pending; reconcile and retire again')
+        release_line = f'orca orchestration worker-release --dispatch {active_id}: {rel_state}'
+        combined = [release_line, *extra_lines]
+        return combined, combined

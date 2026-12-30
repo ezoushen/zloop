@@ -185,9 +185,10 @@ def _ensure_builtins() -> None:
         return
     _BUILTINS_LOADED = True
     import transport_herdr
+    import transport_orca
     import transport_t3
 
-    for transport in (transport_herdr.HerdrTransport(), transport_t3.T3Transport()):
+    for transport in (transport_herdr.HerdrTransport(), transport_t3.T3Transport(), transport_orca.OrcaTransport()):
         if transport.name not in _REGISTRY:
             register(transport)
 

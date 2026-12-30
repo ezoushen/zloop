@@ -201,8 +201,12 @@ def wait_until(condition, what, limit=120):
 def isolated_env(root, **values):
     """The current environment with zloop state, config and Codex home under root."""
     root = Path(root)
-    return dict(os.environ, XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
-                CODEX_HOME=str(root / 'codex'), **values)
+    env = dict(os.environ, XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
+               CODEX_HOME=str(root / 'codex'))
+    for var in ('ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID', 'ZLOOP_ORCA_ENVIRONMENT'):
+        env.pop(var, None)
+    env.update(values)
+    return env
 
 
 @contextmanager
