@@ -14,7 +14,8 @@ ZLOOP_TEST_SLOTS units (default: up to eight CPUs, respecting cpu.max), held as 
 A run started by one of those scripts (ZLOOP_TEST_SLOT_HELD is set) counts its own units against a private
 budget, so it never waits on the slot its parent script already holds. A unittest script is split into one unit per
 test class, and a class of more than MAX_UNIT_TESTS tests into balanced shards of at most that many, so a script's
-work spreads over the cores; any other script is one unit. Prints each failing unit's output tail, named
+work spreads over the cores; any other script is one unit. Prints a failed collector's output tail to stderr and runs
+no unit; otherwise prints each failing unit's output tail, named
 <script>.<class> for a split script, then the slowest units with their wall seconds, and exits 1 when any unit fails. Native checks (ZLOOP_NATIVE=1) stay opt-in; see docs/development.md.
 """
 import fcntl
@@ -159,6 +160,12 @@ def units(stem, ids):
     return sorted(result, key=lambda unit: -unit[2])
 
 
+def tail(log):
+    """The last 20 lines written to an open log."""
+    log.seek(0)
+    return ''.join(log.readlines()[-20:])
+
+
 def partition(pending, count):
     """Split `pending` units, largest first, into `count` shards: each unit goes to the shard holding the fewest tests so
     far, the lowest-numbered on a tie, so the result depends only on the units and their order."""
@@ -273,18 +280,22 @@ def main(argv=()):
         for test in scripts:
             if 'unittest.main(' in test.read_text(errors='replace'):
                 output = Path(logs) / f'{test.stem}.json'
-                process = launch([python, '-B', '-c', COLLECT, str(test), str(output)], subprocess.DEVNULL)
-                collectors[test] = process, output
+                log = open(Path(logs) / f'{test.stem}.log', 'w+', errors='replace')
+                # Unbuffered, so output printed before an abnormal exit reaches the log.
+                process = launch([python, '-B', '-u', '-c', COLLECT, str(test), str(output)], log)
+                collectors[test] = process, output, log
         pending = []
         collection_failed = False
         for test in scripts:
             ids = []
             if test in collectors:
-                process, output = collectors[test]
-                if process.wait() or not output.is_file():
-                    print(f'test collection failed: {test.name}', file=sys.stderr)
-                    collection_failed = True
-                    continue
+                process, output, log = collectors[test]
+                with log:
+                    if process.wait() or not output.is_file():
+                        print(f'test collection failed: {test.name}', file=sys.stderr)
+                        print(tail(log), end='', file=sys.stderr)
+                        collection_failed = True
+                        continue
                 ids = json.loads(output.read_text())
             # An import failure or empty discovery runs the whole script.
             pending += units(test.stem, ids) or [(test.stem, [], 1)]
@@ -307,9 +318,8 @@ def main(argv=()):
             if process.wait():
                 failed_scripts.add(name.partition('.')[0])
                 failed_units += 1
-                log.seek(0)
                 print(f'FAIL {name}')
-                print(''.join(log.readlines()[-20:]), end='')
+                print(tail(log), end='')
             log.close()
     seconds = {name: ended[process] - started[process] for name, _, process in jobs}
     print(f"{f'shard {shard[0]}/{shard[1]}: ' if shard else ''}{len(jobs)} units, {sum(seconds.values()):.0f} unit-seconds; slowest:")
