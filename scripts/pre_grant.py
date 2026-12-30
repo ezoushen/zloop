@@ -109,7 +109,7 @@ def section(text, name):
     fenced, html_block = None, None
     count, in_fence, in_html = 0, False, False
     fenced_bound, html_bound = None, None
-    bad_indented_fence, bad_indented_html, fence_in_type7_html = False, False, False
+    bad_indented_fence, bad_indented_html, nested_block_in_html = False, False, False
     body, collecting = [], False
     for raw in re.findall(r'[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+', text):
         line = raw.rstrip('\r\n')
@@ -141,7 +141,10 @@ def section(text, name):
                 elif html_bound is None:
                     html_bound = next((bound for bound, pattern in BOUND_HEADINGS if pattern.fullmatch(line)), None)
                 if kind == 'type7' and (_opens_fence(fence) or _opens_fence(LIST_FENCE.match(line))):
-                    fence_in_type7_html = True
+                    nested_block_in_html = True
+                if kind in ('type6', 'type7') and (
+                        '<!--' in line or ((nested := _html_block(line)) and nested[0] not in ('type6', 'type7'))):
+                    nested_block_in_html = True
                 if kind not in ('type6', 'type7') and _closes_html(kind, line):
                     html_block = None
         else:
@@ -154,6 +157,8 @@ def section(text, name):
             elif opened := _html_block(line):
                 if collecting:
                     body.append(line)
+                if opened[0] in ('type6', 'type7') and '<!--' in line:
+                    nested_block_in_html = True
                 if not opened[2]:
                     html_block = (opened[0], opened[1])
             else:
@@ -164,8 +169,8 @@ def section(text, name):
                     collecting = count == 1
                 elif collecting:
                     body.append(line)
-    if fence_in_type7_html:
-        raise ValueError('Code fence inside an HTML block is not supported in card')
+    if nested_block_in_html:
+        raise ValueError('Code fence or nested HTML block inside an HTML block is not supported in card')
     if fenced is not None:
         raise ValueError('Unclosed code fence in card')
     if html_block is not None and html_block[0] not in ('type6', 'type7'):
