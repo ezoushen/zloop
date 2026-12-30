@@ -361,11 +361,10 @@ class T3Transport:
         controls_argv=False,
         controls_worktree_path=False,
         owns_session_record=True,
-        supports_stop=False,
         supports_effort_readback=True,
         supports_remote_env=True,
         ambient_session=False,
-        submits_after_register=False,
+        stamps_packet_attempt=False,
     )
 
     def detect_session(self, env: Mapping[str, str] | None = None) -> bool:
@@ -536,7 +535,10 @@ class T3Transport:
         return [f't3 thread show --json {thread}: {status}; reply: {reply[:120]}']
 
     def is_working(self, saved: dict[str, Any], timeout: float = 0.5) -> bool:
-        return False
+        if not saved.get('t3'):
+            return False
+        _, state, _ = t3_state(saved, budget=timeout)
+        return state == 'busy'
 
     def require_ended(self, saved: dict[str, Any], retire_cmd: str) -> None:
         thread = saved['t3']['thread']

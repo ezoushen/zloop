@@ -41,7 +41,6 @@ import worker_transport  # noqa: E402
 import workstream_spend  # noqa: E402
 
 DEFINITIONS = agent_defs.load()
-LOOKUP_SECONDS = worker_transport.LOOKUP_SECONDS
 REAP_SECONDS = 5  # All a stop's reap may spend, inside the hosts' 20 s hook timeout, which the gate's other checks share.
 # The terminal states a run card may record: ENDED after which nothing of the run is used again,
 # PAUSED leaving a resume step on the card's `resume:` line.
@@ -229,7 +228,6 @@ def registered_fields():
     return tuple(sorted((*BASE_REGISTERED, *worker_transport.names())))
 
 
-REGISTERED = registered_fields()
 SETTLED = ('repaired', 'open', 'runtime-bug')  # What a repair attempt's result says of each finding it holds.
 
 
@@ -1377,10 +1375,16 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         # A native record, and a read-only agent's other checkout, are read before the write lock is taken too.
         target = get(db, attempt)
         target_transport = worker_transport.for_attempt(target)
+        controls_worktree = True if target_transport is None else target_transport.capabilities.controls_worktree_path
+        effort_hint = (target_transport.option_hint(target['execution_snapshot'])
+                       if target_transport is not None and target_transport.capabilities.supports_effort_readback
+                       else None)
         try:
-            observation = native_settings.observe(data['native'], target['runtime'], target['native_session'],
-                None if not submitting and target['execution_snapshot'].get('native_dispatch') else target['worktree'],
-                option_hint=target_transport.option_hint(target['execution_snapshot']) if target_transport else None)
+            observation = native_settings.observe(
+                data['native'], target['runtime'], target['native_session'],
+                None if (not submitting and target['execution_snapshot'].get('native_dispatch')) or not controls_worktree
+                else target['worktree'],
+                option_hint=effort_hint)
             located = observation.get('cwd')
         except (OSError, ValueError) as error:
             raise ValueError(f'{error}; record startup with native: the session record of registered worker '
@@ -1393,6 +1397,10 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
     if kind == 'result' and data.get('status') == 'completed':
         target = get(db, attempt)
         target_transport = worker_transport.for_attempt(target)
+        controls_worktree = True if target_transport is None else target_transport.capabilities.controls_worktree_path
+        effort_hint = (target_transport.option_hint(target['execution_snapshot'])
+                       if target_transport is not None and target_transport.capabilities.supports_effort_readback
+                       else None)
         require(target.get('verified'), 'Completion requires verified settings; record startup with native: '
                 'the registered worker session record before collecting')
         native = target['startup_evidence']['native']
@@ -1401,9 +1409,11 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         require(target['runtime'] == 'opencode' or Path(data['native']).resolve() == Path(native).resolve(),
                 f'Completion requires the startup session record; set native: {native}')
         try:
-            native_settings.observe(data['native'], target['runtime'], target['native_session'],
-                None if target['execution_snapshot'].get('native_dispatch') else target['worktree'],
-                option_hint=target_transport.option_hint(target['execution_snapshot']) if target_transport else None)
+            native_settings.observe(
+                data['native'], target['runtime'], target['native_session'],
+                None if target['execution_snapshot'].get('native_dispatch') or not controls_worktree
+                else target['worktree'],
+                option_hint=effort_hint)
         except (OSError, ValueError) as error:
             raise ValueError(f'{error}; collect with native: {native}, the registered worker session record '
                              '(OpenCode: a fresh opencode session export)') from None
@@ -1439,14 +1449,15 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
         route = execution or {}
         reg_transport = worker_transport.for_registration(data, route)
         if route.get('host') == 'antigravity':
-            require(reg_transport is not None and reg_transport.name == 't3' and data.get('runtime') == 't3',
+            require(route.get('executor_type') == 't3' and reg_transport is not None
+                    and reg_transport.name == 't3' and data.get('runtime') == 't3',
                     'Antigravity requires a T3 worker registered with runtime t3')
             require(os.environ.get('ANTIGRAVITY_CONVERSATION_ID'), 'Register from the Antigravity conversation')
         session = data.get('native_session')
         if (data.get('runtime') in ('claude', 'codex', 'pi') and text(session) and Path(session).is_absolute()
                 and (os.path.isfile(session) or not (
                     data['runtime'] == 'codex' and session.startswith('/root/')
-                    or (reg_transport is not None and reg_transport.capabilities.submits_after_register)))):
+                    or (reg_transport is not None and reg_transport.capabilities.stamps_packet_attempt)))):
             # An existing file is a session record, and stands for the session it names; a Codex child's agent_path
             # (/root/<task>) is no file. Placement checks may inspect the session, so this comes first.
             data['native_session'] = native_settings.session_id(session, data['runtime'])
@@ -1506,8 +1517,9 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                     'Registration requires packet: the absolute path of the assignment text sent to the worker')
             packet_text = packet.read_text(errors='replace')
             named = native_settings.has_attempt(packet_text, attempt)
-            # A transport that submits after registration (Herdr) gets this file later; any other already has it.
-            require(named or (reg_transport is not None and reg_transport.capabilities.submits_after_register),
+            # Herdr registration stamps `attempt:` onto a packet that lacks it; T3 and native children require
+            # the packet to already name its attempt at registration (even when submitted afterwards).
+            require(named or (reg_transport is not None and reg_transport.capabilities.stamps_packet_attempt),
                     f'Registration packet lacks its attempt line; add `attempt: {attempt}` to the packet')
             missing = agent_defs.missing_inputs(job, packet_text)
             require(not missing, f'The {execution["job"]} assignment lacks {", ".join(missing)}; write each as '
@@ -1876,7 +1888,7 @@ def notification(value):
 def linked_wake(saved, notify):
     """Refuse a notify the orchestrator hands over that cannot wake it for this worker's transport."""
     transport = worker_transport.for_attempt(saved)
-    if transport is not None:
+    if transport is not None and transport.capabilities.supports_remote_env:
         transport.notify_hint(saved, notify)
 
 
@@ -2086,7 +2098,8 @@ def watch(db, state, attempt, request, *, productive=False):
                                                **({'completion': completion} if completion else {})))
     process, code, reason = None, 2, 'launch-error'
     watch_transport = worker_transport.for_attempt(saved)
-    environ = watch_transport.watch_env(saved) if watch_transport is not None else None
+    environ = (watch_transport.watch_env(saved)
+               if watch_transport is not None and watch_transport.capabilities.supports_remote_env else None)
     previous_handler = signal.signal(signal.SIGTERM, interrupted)
     try:
         deadline = time.monotonic() + timeout
@@ -2155,7 +2168,11 @@ def submit(db, state, attempt, request):
     dispatch_state.check(Path(state).parent.parent / 'autopilot.md', attempt,
                          saved['execution_snapshot'], saved['packet'],
                          saved['worktree'], db=db, admitted=True)
-    transport = worker_transport.for_attempt(saved) or worker_transport.for_submit_argv(request.get('argv'))
+    attempt_transport = worker_transport.for_attempt(saved)
+    argv_transport = worker_transport.for_submit_argv(request.get('argv'))
+    if attempt_transport is not None and argv_transport is not None and argv_transport.name != attempt_transport.name:
+        raise ValueError(f'A {attempt_transport.name} worker cannot submit through {argv_transport.name} argv')
+    transport = attempt_transport or argv_transport
     if transport is not None:
         request = transport.prepare_submit(saved, request)
     else:

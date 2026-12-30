@@ -21,25 +21,17 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_defs  # noqa: E402
 from transport_t3 import (  # noqa: E402
-    ACCESS_RANK,
     NEED_FLOOR,
-    PREFLIGHT_LOOKUP_SECONDS as LOOKUP_SECONDS,
     diagnose,
-    home_dir,
     launch_arguments,
-    list_threads,
     verify,
     verify_environment,
 )
 
 __all__ = (
-    'ACCESS_RANK',
-    'LOOKUP_SECONDS',
     'NEED_FLOOR',
     'diagnose',
-    'home_dir',
     'launch_arguments',
-    'list_threads',
     'verify',
     'verify_environment',
 )

@@ -43,11 +43,10 @@ class TransportCapabilities:
     controls_argv: bool = False
     controls_worktree_path: bool = False
     owns_session_record: bool = False
-    supports_stop: bool = False
     supports_effort_readback: bool = False
     supports_remote_env: bool = False
     ambient_session: bool = False
-    submits_after_register: bool = False
+    stamps_packet_attempt: bool = False
 
 
 @runtime_checkable
@@ -266,9 +265,13 @@ def for_registration(data: Mapping[str, Any], route: Mapping[str, Any] | None = 
     if len(explicit) > 1:
         listed = ', '.join(transport.name for transport in explicit)
         raise ValueError(f'Registration cannot name multiple transports ({listed})')
+    routed = for_route(route)
     if explicit:
+        if routed is not None and explicit[0].name != routed.name:
+            raise ValueError(
+                f'Registration names transport {explicit[0].name}, but resolved route requires {routed.name}')
         return explicit[0]
-    return for_route(route)
+    return routed
 
 
 def for_submit_argv(argv: Any) -> WorkerTransport | None:

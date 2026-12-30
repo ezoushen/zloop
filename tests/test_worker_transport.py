@@ -60,21 +60,19 @@ class RegistryAndProtocolConformance(unittest.TestCase):
             controls_argv=True,
             controls_worktree_path=True,
             owns_session_record=False,
-            supports_stop=True,
             supports_effort_readback=False,
             supports_remote_env=False,
             ambient_session=True,
-            submits_after_register=True,
+            stamps_packet_attempt=True,
         ))
         self.assertEqual(t3.capabilities, TransportCapabilities(
             controls_argv=False,
             controls_worktree_path=False,
             owns_session_record=True,
-            supports_stop=False,
             supports_effort_readback=True,
             supports_remote_env=True,
             ambient_session=False,
-            submits_after_register=False,
+            stamps_packet_attempt=False,
         ))
 
     def test_session_detection_and_ambient_gating(self):
@@ -99,14 +97,17 @@ class RegistryAndProtocolConformance(unittest.TestCase):
             worker_transport.register(object())  # type: ignore[arg-type]
         with self.assertRaisesRegex(ValueError, 'multiple transports'):
             worker_transport.for_registration({'herdr': {'session': 's'}, 't3': {'thread': 'th-1'}}, {})
+        with self.assertRaisesRegex(ValueError, 'resolved route requires herdr'):
+            worker_transport.for_registration({'t3': {'thread': 'th-1'}},
+                                              {'executor_type': 'herdr', 'executor_context': 'herdr'})
 
     def test_every_registered_transport_is_covered_by_the_conformance_matrix(self):
-        # Rule: adding a new transport requires adding its conformance harness here so ADR 0023 is verified.
-        self.assertEqual(set(worker_transport.names()), set(TRANSPORT_HARNESSES))
+        # Rule: adding a new transport requires adding its conformance fixture here so ADR 0023 is verified.
+        self.assertEqual(set(worker_transport.names()), set(TRANSPORT_FIXTURES))
 
 
-class _HerdrHarness:
-    """Fixture harness driving Herdr through a stub `herdr` CLI."""
+class _HerdrFixture:
+    """Test fixture driving Herdr through a stub `herdr` CLI."""
 
     name = 'herdr'
 
@@ -161,11 +162,11 @@ class _HerdrHarness:
             case.herdr_fixture()
             closed_marker.write_text('closed\n')
         elif state == 'idle':
-            case.herdr_fixture(agent_status='idle')
+            case.herdr_fixture(agent_status='idle', probe_status='idle')
         elif state == 'busy':
-            case.herdr_fixture(agent_status='working')
+            case.herdr_fixture(agent_status='working', probe_status='working')
         elif state == 'waiting':
-            case.herdr_fixture(agent_status='blocked')
+            case.herdr_fixture(agent_status='blocked', probe_status='blocked')
         elif state == 'silent':
             directory = case.root / 'silent-bin'
             directory.mkdir(exist_ok=True)
@@ -188,8 +189,8 @@ class _HerdrHarness:
         return {'HERDR_ENV': ''}
 
 
-class _T3Harness:
-    """Fixture harness driving T3 through a stub `t3` CLI."""
+class _T3Fixture:
+    """Test fixture driving T3 through a stub `t3` CLI."""
 
     name = 't3'
 
@@ -225,7 +226,8 @@ if args[:2] == ['thread', 'list'] and '--json' in args:
 sys.exit(3)
 ''')
         stub.chmod(stat.S_IRWXU)
-        env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'])
+        base_env = getattr(case, 'native_env', None) or os.environ
+        env = dict(base_env, PATH=str(directory) + os.pathsep + base_env['PATH'])
         for marker in ('T3CODE_CLI_PATH', 'T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
             env.pop(marker, None)
         case.native_env = env
@@ -312,7 +314,7 @@ sys.exit(3)
         return {'T3CODE_HOME': str(case.root / 'missing-t3-home'), 'HERDR_ENV': ''}
 
 
-TRANSPORT_HARNESSES = {'herdr': _HerdrHarness(), 't3': _T3Harness()}
+TRANSPORT_FIXTURES = {'herdr': _HerdrFixture(), 't3': _T3Fixture()}
 
 
 class SharedTransportLifecycleConformance(WorkerLifecycleCase):
@@ -323,10 +325,10 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
         for marker in ('T3CODE_CLI_PATH', 'T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'HERDR_ENV'):
             os.environ.pop(marker, None)
 
-    def _register_and_ready(self, harness, *, owned: bool = True):
-        harness.setup_route(self)
-        self.register(**harness.register_fields(self, owned=owned))
-        native = harness.write_native(self)
+    def _register_and_ready(self, fixture, *, owned: bool = True):
+        fixture.setup_route(self)
+        self.register(**fixture.register_fields(self, owned=owned))
+        native = fixture.write_native(self)
         self.record('startup', native=str(native))
         self.record('submitted', evidence=['transport: accepted'])
         return self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]
@@ -334,11 +336,11 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
     def test_routing_and_preflight_follow_transport_capabilities(self):
         # Rule: resolved routes use each transport's guide and emit launch controls iff controls_argv is True;
         # unavailable environments fail preflight.
-        for name, harness in TRANSPORT_HARNESSES.items():
+        for name, fixture in TRANSPORT_FIXTURES.items():
             with self.subTest(transport=name):
                 self.setUp()
                 transport = worker_transport.get(name)
-                config, env = harness.route_config(self)
+                config, env = fixture.route_config(self)
                 user = self.root / 'executors.json'
                 user.write_text(json.dumps(config))
                 machine = tempfile.TemporaryDirectory(prefix='zloop conformance ')
@@ -351,23 +353,23 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
                     self.assertEqual(route['executor_guide'], str(support.ROOT / transport.guide_path))
                     self.assertEqual('launch' in route, transport.capabilities.controls_argv)
                 with patch.dict(os.environ, support.isolated_env(machine.name, ZLOOP_PROFILE='',
-                                                                 **harness.unavailable_env(self))):
+                                                                 **fixture.unavailable_env(self))):
                     with self.assertRaises(TransportUnavailable):
                         transport.preflight(self.root, {'type': name}, {}, {'model': 'sonnet'}, writes='worktree')
 
     def test_registration_stores_placement_and_enforces_packet_attempt_capability(self):
-        # Rule: submits_after_register=True prepends attempt: to a packet lacking it; False refuses missing attempt:.
-        for name, harness in TRANSPORT_HARNESSES.items():
+        # Rule: stamps_packet_attempt=True prepends attempt: to a packet lacking it; False refuses missing attempt:.
+        for name, fixture in TRANSPORT_FIXTURES.items():
             with self.subTest(transport=name):
                 self.setUp()
                 transport = worker_transport.get(name)
-                harness.setup_route(self)
+                fixture.setup_route(self)
                 full_packet = self.packet('ticket-1/1').read_text()
                 bare_packet = self.root / 'bare-packet.txt'
                 bare_packet.write_text('\n'.join(
                     line for line in full_packet.splitlines() if not line.startswith('attempt:')) + '\n')
-                fields = dict(harness.register_fields(self), packet=str(bare_packet))
-                if transport.capabilities.submits_after_register:
+                fields = dict(fixture.register_fields(self), packet=str(bare_packet))
+                if transport.capabilities.stamps_packet_attempt:
                     self.register(**fields)
                     saved = self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]
                     self.assertIn(name, saved)
@@ -375,24 +377,58 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
                 else:
                     error = self.register(code=2, **fields)
                     self.assertIn('attempt: ticket-1/1', error)
-                    self.register(**harness.register_fields(self))
+                    self.register(**fixture.register_fields(self))
                     saved = self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]
                     self.assertIn(name, saved)
 
+    def test_cross_transport_registration_and_submit_mismatches_are_refused(self):
+        # Rule: a registration field cannot override a resolved route's transport, Antigravity requires a T3 route,
+        # and a worker registered on one transport cannot submit through another transport's argv.
+        herdr_fix, t3_fix = TRANSPORT_FIXTURES['herdr'], TRANSPORT_FIXTURES['t3']
+
+        # 1. T3 placement on a resolved Herdr route is refused.
+        herdr_fix.setup_route(self)
+        t3_fix.write_t3_stub(self)
+        error = self.register(code=2, **t3_fix.register_fields(self))
+        self.assertIn('resolved route requires herdr', error)
+
+        # 2. T3 placement on a non-T3 Antigravity route is refused.
+        execution = json.loads(self.execution.read_text())
+        execution.update(host='antigravity', executor='bash', executor_context='antigravity', executor_type='bash')
+        self.execution.write_text(json.dumps(execution))
+        self.native_env['ANTIGRAVITY_CONVERSATION_ID'] = 'conv-1'
+        error = self.register(code=2, **t3_fix.register_fields(self))
+        self.assertIn('Antigravity requires a T3 worker', error)
+
+        # 3. Herdr attempt submitted with a T3 thread send argv is refused.
+        self.setUp()
+        herdr_fix.setup_route(self)
+        t3_fix.write_t3_stub(self)
+        self.register(**herdr_fix.register_fields(self))
+        native = herdr_fix.write_native(self)
+        bad_cross = self.root / 'bad-cross-submit.json'
+        bad_cross.write_text(json.dumps({
+            'argv': ['t3', 'thread', 'send', 'th-OTHER', 'not the packet'],
+            'timeout': 10,
+            'native': str(native),
+        }))
+        error = self.cli('submit', '--attempt', 'ticket-1/1', '--input', str(bad_cross), code=2)
+        self.assertIn('cannot submit through t3 argv', error)
+
     def test_submit_validates_packet_and_blocking_wait_flags_uniformly(self):
         # Rule: submit refuses blocking wait flags and mismatched packet text, and accepts the registered packet.
-        for name, harness in TRANSPORT_HARNESSES.items():
+        for name, fixture in TRANSPORT_FIXTURES.items():
             with self.subTest(transport=name):
                 self.setUp()
-                harness.setup_route(self)
-                self.register(**harness.register_fields(self))
-                native = harness.write_native(self)
+                fixture.setup_route(self)
+                self.register(**fixture.register_fields(self))
+                native = fixture.write_native(self)
                 packet = self.packet()
 
                 # Blocking wait flag is refused before submission.
                 bad_wait = self.root / 'bad-wait.json'
                 bad_wait.write_text(json.dumps({
-                    'argv': harness.bad_wait_submit_argv(self, packet),
+                    'argv': fixture.bad_wait_submit_argv(self, packet),
                     'timeout': 10,
                     'native': str(native),
                 }))
@@ -403,7 +439,7 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
                 other_packet.write_text('not the registered packet\n')
                 bad_packet = self.root / 'bad-packet.json'
                 bad_packet.write_text(json.dumps({
-                    'argv': harness.valid_submit_argv(self, other_packet),
+                    'argv': fixture.valid_submit_argv(self, other_packet),
                     'timeout': 10,
                     'native': str(native),
                 }))
@@ -412,7 +448,7 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
                 # Registered packet succeeds and records submitted.
                 good = self.root / 'good-submit.json'
                 good.write_text(json.dumps({
-                    'argv': harness.valid_submit_argv(self, packet),
+                    'argv': fixture.valid_submit_argv(self, packet),
                     'timeout': 10,
                     'native': str(native),
                 }))
@@ -420,22 +456,25 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
                 self.assertEqual(receipt['reason'], 'settled')
                 self.assertTrue(self.cli('status', '--attempt', 'ticket-1/1')['attempts'][0]['verified'])
 
-    def test_poll_state_converges_on_the_five_state_vocabulary(self):
-        # Rule: every registered transport maps live worker status onto (gone | idle | busy | waiting | silent).
-        for name, harness in TRANSPORT_HARNESSES.items():
+    def test_poll_state_and_is_working_converge_on_the_five_state_vocabulary(self):
+        # Rule: every registered transport maps live worker status onto (gone | idle | busy | waiting | silent)
+        # and reports is_working=True when busy and False when idle or silent.
+        for name, fixture in TRANSPORT_FIXTURES.items():
             with self.subTest(transport=name):
                 self.setUp()
                 transport = worker_transport.get(name)
-                saved = self._register_and_ready(harness)
+                saved = self._register_and_ready(fixture)
                 with closing(worker_lifecycle.connect(self.state)) as db:
                     full_saved = worker_lifecycle.get(db, 'ticket-1/1')
                 for expected in POLL_STATES:
                     with self.subTest(transport=name, state=expected):
-                        harness.set_poll_state(self, expected)
+                        fixture.set_poll_state(self, expected)
                         with patch.dict(os.environ, self.native_env, clear=True):
                             line, state, raw = transport.poll_state(full_saved)
+                            working = transport.is_working(full_saved, timeout=1.0)
                         self.assertIn(state, POLL_STATES)
                         self.assertEqual(state, expected, f'{name} returned {state!r} ({line})')
+                        self.assertEqual(working, expected == 'busy')
                         self.assertIsInstance(line, str)
                         self.assertIsInstance(raw, dict)
                         exit_code = transport.wait_exit_code(state, raw)
@@ -447,15 +486,32 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
                             self.assertEqual(exit_code, 1)
                 self.assertIn(name, saved)
 
+    def test_herdr_poll_state_treats_undetermined_and_exited_statuses_as_silent(self):
+        # Rule: only confirmed idle or done Herdr agents map to idle; unknown, missing, or exited map to silent.
+        herdr_fix = TRANSPORT_FIXTURES['herdr']
+        transport = worker_transport.get('herdr')
+        self._register_and_ready(herdr_fix)
+        with closing(worker_lifecycle.connect(self.state)) as db:
+            full_saved = worker_lifecycle.get(db, 'ticket-1/1')
+        for label, kwargs in (('unknown', {'agent_status': 'unknown'}),
+                              ('missing', {'agent_status': None}),
+                              ('exited', {'agent_exited': True})):
+            with self.subTest(case=label):
+                self.herdr_fixture(**kwargs)
+                with patch.dict(os.environ, self.native_env, clear=True):
+                    _, state, raw = transport.poll_state(full_saved)
+                self.assertEqual(state, 'silent')
+                self.assertIsNone(transport.wait_exit_code(state, raw))
+
     def test_record_observation_and_collect_follow_owns_session_record_capability(self):
         # Rule: transports with owns_session_record=True handle observe_record, packet_reply, and collect_check;
         # transports with owns_session_record=False leave observation to the agent runtime.
-        for name, harness in TRANSPORT_HARNESSES.items():
+        for name, fixture in TRANSPORT_FIXTURES.items():
             with self.subTest(transport=name):
                 self.setUp()
                 transport = worker_transport.get(name)
-                self._register_and_ready(harness)
-                evidence = harness.complete_native(self)
+                self._register_and_ready(fixture)
+                evidence = fixture.complete_native(self)
                 report = self.root / 'ticket-1-1.md'
                 report.write_text('## Implemented\n\ndone\n')
                 with closing(worker_lifecycle.connect(self.state)) as db:
@@ -487,53 +543,53 @@ class SharedTransportLifecycleConformance(WorkerLifecycleCase):
     def test_retirement_unowned_release_require_ended_and_reap(self):
         # Rule: unowned workers record release with resource_noun; hand-closed attempts are refused while present;
         # owned workers retire through the transport; reap closes collected owned workers once gone.
-        for name, harness in TRANSPORT_HARNESSES.items():
+        for name, fixture in TRANSPORT_FIXTURES.items():
             with self.subTest(transport=name, mode='unowned'):
                 self.setUp()
                 transport = worker_transport.get(name)
-                self._register_and_ready(harness, owned=False)
+                self._register_and_ready(fixture, owned=False)
                 report = self.root / 'ticket-1-1.md'
                 report.write_text('## Implemented\n\ndone\n')
                 self.record('result', status='completed', head='head-1', report=str(report),
-                            evidence=['checks.log@head-1'], **harness.complete_native(self))
+                            evidence=['checks.log@head-1'], **fixture.complete_native(self))
                 self.acknowledge()
-                retired = self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(harness.retire_request(self)))
+                retired = self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(fixture.retire_request(self)))
                 self.assertTrue(retired['closed'])
                 self.assertIn(f'its {transport.resource_noun} is left open', retired['evidence'][0])
 
             with self.subTest(transport=name, mode='require-ended-and-retire'):
                 self.setUp()
-                self._register_and_ready(harness, owned=True)
+                self._register_and_ready(fixture, owned=True)
                 report = self.root / 'ticket-1-1.md'
                 report.write_text('## Implemented\n\ndone\n')
                 self.record('result', status='completed', head='head-1', report=str(report),
-                            evidence=['checks.log@head-1'], **harness.complete_native(self))
+                            evidence=['checks.log@head-1'], **fixture.complete_native(self))
                 self.acknowledge()
                 # Hand-recorded closed is refused while worker is still idle/listed.
                 self.record('closed', code=2, evidence=['manual close'],
                             acceptance={'decision': 'deferred', 'reason': 'later'})
-                retired = self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(harness.retire_request(self)))
+                retired = self.cli('retire', '--attempt', 'ticket-1/1', '--input', str(fixture.retire_request(self)))
                 self.assertTrue(retired['closed'])
 
             with self.subTest(transport=name, mode='reap'):
                 self.setUp()
-                self._register_and_ready(harness, owned=True)
+                self._register_and_ready(fixture, owned=True)
                 report = self.root / 'ticket-1-1.md'
                 report.write_text('## Implemented\n\ndone\n')
                 self.record('result', status='completed', head='head-1', report=str(report),
-                            evidence=['checks.log@head-1'], **harness.complete_native(self))
+                            evidence=['checks.log@head-1'], **fixture.complete_native(self))
                 self.acknowledge()
-                harness.set_poll_state(self, 'idle')
+                fixture.set_poll_state(self, 'idle')
                 self.assertEqual(self.cli('reap')['closed'], [])
-                harness.set_poll_state(self, 'gone')
+                fixture.set_poll_state(self, 'gone')
                 self.assertEqual([row['attempt'] for row in self.cli('reap')['closed']], ['ticket-1/1'])
 
 
 class _SyntheticRemoteTransport:
     """In-memory transport modeling a future CLI-driven local+remote transport (e.g. Orca).
 
-    Used strictly inside tests to prove that adding a new WorkerTransport requires no edits
-    to executor_config, agent_models, native_settings, native_wait, or worker_lifecycle.
+    Exercises executor_config, agent_models, native_settings, native_wait, and worker_lifecycle
+    (including collect_check, retire, and reap) through the WorkerTransport registry alone.
     """
 
     name = 'synth'
@@ -545,11 +601,10 @@ class _SyntheticRemoteTransport:
         controls_argv=False,
         controls_worktree_path=False,
         owns_session_record=True,
-        supports_stop=True,
         supports_effort_readback=True,
         supports_remote_env=True,
         ambient_session=False,
-        submits_after_register=False,
+        stamps_packet_attempt=False,
     )
 
     def __init__(self):
@@ -691,36 +746,64 @@ class SyntheticTransportExtensibility(WorkerLifecycleCase):
         worker_transport.register(self.synth)
         self.addCleanup(worker_transport.unregister, self.synth.name)
 
-    def test_new_transport_works_across_config_lifecycle_native_settings_and_wait(self):
-        # 1. Config validation hooks into executor_config without edits.
+    def test_new_transport_works_across_config_routing_lifecycle_native_settings_and_wait(self):
+        # 1. Config validation hooks into executor_config without edits (including rejecting invalid synth config).
         executor_config.validate_execution_config({}, 'test')
         self.assertGreaterEqual(self.synth.validated_configs, 1)
+        with patch.object(executor_config, 'validate_schema', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'forbidden synth binding'):
+                executor_config.validate_execution_config({
+                    'models': {'bad': {'description': 'x',
+                                       'bindings': [{'transport': 'synth', 'provider': 'claude', 'id': 'forbidden'}]}},
+                }, 'test')
 
-        # 2. Native wait helper polls any registered transport with supports_native_wait=True.
+        # 2. agent_models expands both transport entries and direct bindings and runs preflight generically.
+        catalog = {
+            'entry-model': ({'description': 'Via entry', 'bindings': [{'runtime': 'claude', 'id': 'sonnet'}]}, 'u'),
+            'direct-model': ({'description': 'Via binding', 'bindings': [
+                {'transport': 'synth', 'provider': 'claude', 'id': 'sonnet', 'environment': 'remote-1'}]}, 'u'),
+        }
+        transports = {'claude': ([{'type': 'synth', 'environment': 'remote-1'}], 'u')}
+        entry_inst, entry_meta = agent_models.expand_model('entry-model', catalog, transports, 'claude')
+        self.assertEqual((entry_inst['executor'], entry_meta['executor_context']),
+                         ({'type': 'synth', 'environment': 'remote-1'}, 'synth'))
+        direct_inst, direct_meta = agent_models.expand_model('direct-model', catalog, {}, 'claude')
+        self.assertEqual((direct_inst['executor'], direct_meta['executor_context']),
+                         ({'type': 'synth', 'environment': 'remote-1'}, 'synth'))
+
+        user_cfg = self.root / 'synth-executors.json'
+        user_cfg.write_text(json.dumps({
+            'models': {'direct-model': {'description': 'Via binding', 'bindings': [
+                {'transport': 'synth', 'provider': 'claude', 'id': 'sonnet', 'environment': 'remote-1'}]}},
+            'agents': {'builder': {'model': 'direct-model'}},
+        }))
+        machine = tempfile.TemporaryDirectory(prefix='zloop synth route ')
+        self.addCleanup(machine.cleanup)
+        with patch.object(executor_config, 'validate_schema', return_value=None), \
+                patch.dict(os.environ, support.isolated_env(machine.name, ZLOOP_PROFILE='', HERDR_ENV='')):
+            resolved = agent_models.resolve_execution(self.root, user_cfg, 'claude', 'builder', {}, job='ticket')
+            self.assertEqual((resolved['executor_type'], resolved['environment']), ('synth', 'remote-1'))
+            self.assertNotIn('launch', resolved)
+            user_cfg.write_text(json.dumps({
+                'models': {'direct-model': {'description': 'Via binding', 'bindings': [
+                    {'transport': 'synth', 'provider': 'claude', 'id': 'sonnet', 'environment': 'bad-env'}]}},
+                'agents': {'builder': {'model': 'direct-model'}},
+            }))
+            with self.assertRaises(agent_models.NoRoute):
+                agent_models.resolve_execution(self.root, user_cfg, 'claude', 'builder', {}, job='ticket')
+
+        # 3. Native wait helper polls any registered transport with supports_native_wait=True.
         self.synth.state, self.synth.status = 'busy', 'running'
         self.assertEqual(native_wait.transport_turn(self.synth, 's-1')[0], None)
         self.synth.state, self.synth.status = 'idle', 'completed'
         self.assertEqual(native_wait.transport_turn(self.synth, 's-1')[0], 0)
 
-        # 3. Full lifecycle (register -> startup -> submit -> collect -> retire & reap) runs in-process.
-        execution = {
-            'host': 'claude',
-            'target_runtime': 'claude',
-            'executor': 'synth',
-            'executor_context': 'synth',
-            'executor_type': 'synth',
-            'executor_config': {'environment': 'remote-1'},
-            'environment': 'remote-1',
-            'native_dispatch': False,
-            'agent': 'builder',
-            'job': 'ticket',
-            'settings': {'model': 'sonnet', 'effort': 'high', 'provider': 'claude'},
-        }
-        self.execution.write_text(json.dumps(execution))
+        # 4. Full lifecycle (register -> startup -> submit -> collect -> retire & reap) runs through the registry.
+        self.execution.write_text(json.dumps(resolved))
         packet = self.packet('ticket-1/1')
         native_file = self.root / 'synth-record.json'
         native_file.write_text(json.dumps({
-            'session': 's-1', 'model': 'sonnet', 'provider': 'claude', 'effort': 'high',
+            'session': 's-1', 'model': 'sonnet', 'provider': 'claude',
             'messages': [{'role': 'user', 'text': packet.read_text()},
                          {'role': 'assistant', 'text': 'finished'}],
         }))
@@ -754,6 +837,8 @@ class SyntheticTransportExtensibility(WorkerLifecycleCase):
             })
             with db:
                 db.execute("UPDATE events SET acknowledged = 1 WHERE attempt = 'ticket-1/1'")
+            collected = worker_lifecycle.status(db, 'ticket-1/1')['attempts'][0]['result']
+            self.assertIn('synth show s-1: settled', collected['evidence'])
 
             # Hand-closed is refused while still idle.
             with self.assertRaisesRegex(ValueError, 'synth session still active'):
@@ -765,6 +850,33 @@ class SyntheticTransportExtensibility(WorkerLifecycleCase):
             })
             self.assertTrue(retired['closed'])
             self.assertEqual(self.synth.stopped, ['s-1'])
+
+            # Reap leaves an idle synthetic attempt open and closes it once gone.
+            self.synth.state = 'idle'
+            packet2 = self.packet('ticket-2/1')
+            native2 = self.root / 'synth-record-2.json'
+            native2.write_text(json.dumps({
+                'session': 's-2', 'model': 'sonnet', 'provider': 'claude',
+                'messages': [{'role': 'user', 'text': packet2.read_text()},
+                             {'role': 'assistant', 'text': 'finished'}],
+            }))
+            worker_lifecycle.record(db, dict(kind='register', attempt='ticket-2/1', **self.registration(
+                attempt='ticket-2/1', assignment='ticket-2', worker='s-2', runtime='synth', session='s-2',
+                synth={'session': 's-2'}, packet=str(packet2),
+            )))
+            worker_lifecycle.record(db, {'kind': 'startup', 'attempt': 'ticket-2/1', 'native': str(native2)})
+            worker_lifecycle.record(db, {'kind': 'submitted', 'attempt': 'ticket-2/1', 'evidence': ['sent']})
+            worker_lifecycle.record(db, {
+                'kind': 'result', 'attempt': 'ticket-2/1', 'status': 'completed',
+                'head': 'head-1', 'report': str(report), 'native': str(native2),
+                'evidence': ['checks.log'],
+            })
+            with db:
+                db.execute("UPDATE events SET acknowledged = 1 WHERE attempt = 'ticket-2/1'")
+            self.assertEqual(worker_lifecycle.reap(db, self.state)['closed'], [])
+            self.synth.state = 'gone'
+            self.assertEqual([row['attempt'] for row in worker_lifecycle.reap(db, self.state)['closed']],
+                             ['ticket-2/1'])
 
 
 if __name__ == '__main__':

@@ -32,8 +32,6 @@ WORKER_RUNTIMES = ('claude', 'codex', 'pi', 'opencode')
 HOSTS = tuple(native_settings.HOST_SESSIONS)
 OPENCODE_NATIVE_REFUSAL = ('native OpenCode dispatch is not supported; use the Herdr route '
                            'in hosts/opencode/workers.md (top-level workers)')
-# Built-in worker transports register their guides and capabilities in worker_transport.py.
-BUILT_IN_GUIDES = {transport.name: transport.guide_path for transport in worker_transport.all_transports()}
 EXTENSION_DELEGATION = ('pi',)
 DEFINITIONS = agent_defs.load()
 AGENTS = tuple(sorted(DEFINITIONS['agents']))

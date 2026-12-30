@@ -247,16 +247,16 @@ def _unified_state(detail: str, held: Mapping[str, Any]) -> str:
     """Map Herdr's detailed pane/tab state into the shared 5-state vocabulary."""
     if detail in ('gone', 'replaced'):
         return 'gone'
-    if detail in ('silent', 'unknown', 'unsure'):
+    if detail != 'mine':
         return 'silent'
-    if detail == 'exited':
-        return 'idle'
     agent_status = held.get('agent_status')
+    if agent_status in ('idle', 'done'):
+        return 'idle'
     if agent_status in ('working', 'starting'):
         return 'busy'
     if agent_status == 'blocked':
         return 'waiting'
-    return 'idle'
+    return 'silent'
 
 
 class HerdrTransport:
@@ -271,11 +271,10 @@ class HerdrTransport:
         controls_argv=True,
         controls_worktree_path=True,
         owns_session_record=False,
-        supports_stop=True,
         supports_effort_readback=False,
         supports_remote_env=False,
         ambient_session=True,
-        submits_after_register=True,
+        stamps_packet_attempt=True,
     )
 
     def detect_session(self, env: Mapping[str, str] | None = None) -> bool:
