@@ -771,7 +771,10 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             if on_grant:
                 source = dict(kind='grant', reference='grant:' + values['grant-binding'], card=str(card.resolve()))
             elif authorize:
-                if os.environ.get('T3CODE_THREAD_ID') and not binds_here(values) and not provider_sessions:
+                # Headless non-grant calls with no exported session or thread stay allowed; granted runs and any shell
+                # exporting a thread or malformed host ID must bind a host session before spending an owner approval.
+                exported = any(os.environ.get(variable) for variable in (*SESSION_VARIABLES, 'T3CODE_THREAD_ID'))
+                if (exported or pre_grant.declared(values)) and not binds_here(values) and not provider_sessions:
                     raise ValueError(
                         f'no host session ID is exported here ({", ".join(SESSION_VARIABLES)}): run '
                         'resume --authorize from the shell of the host session that runs this autopilot')

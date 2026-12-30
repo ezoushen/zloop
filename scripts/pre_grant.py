@@ -36,11 +36,32 @@ def fields_of(text):
 
 def section(text, name):
     words = r'[ \t]+'.join(re.escape(word) for word in name.split())
-    heading = rf'^ {{0,3}}##[ \t]+{words}(?:[ \t]+#+)?[ \t]*\r?$'
-    matches = list(re.finditer(heading, text, re.M | re.I))
-    if len(matches) > 1:
+    heading = re.compile(rf'^ {{0,3}}##[ \t]+{words}(?:[ \t]+#+)?[ \t]*$', re.I)
+    fenced, count, body, collecting = None, 0, [], False
+    for raw in re.findall(r'[^\n]*\n|[^\n]+', text):
+        line = raw.rstrip('\r\n')
+        fence = re.match(r' *(`{3,}|~{3,})(.*)$', line)
+        if fenced is None and fence and not (fence.group(1)[0] == '`' and '`' in fence.group(2)):
+            fenced = fence.group(1)
+            if collecting:
+                body.append(line)
+        elif fenced is None:
+            if collecting and line.startswith('## '):
+                collecting = False
+            if heading.fullmatch(line):
+                count += 1
+                collecting = count == 1
+            elif collecting:
+                body.append(line)
+        else:
+            if collecting:
+                body.append(line)
+            if (fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced)
+                    and not fence.group(2).strip()):
+                fenced = None
+    if count > 1:
         raise ValueError(f'Duplicate ## {name} section in card')
-    return re.split(r'^## ', text[matches[0].end():], maxsplit=1, flags=re.M)[0].strip() if matches else ''
+    return '\n'.join(body).strip()
 
 
 def declared(fields):

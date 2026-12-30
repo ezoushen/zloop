@@ -110,23 +110,29 @@ def confirmation_binding(card, fields):
     return {'card': str(Path(card).resolve()), **{key: fields.get(key, '') for key in keys}, **grant}
 
 
-def receipt_grant(card):
-    """The grant lines recorded in `local-confirmation.json`, or {} when absent or unreadable."""
+def receipt_binding(card):
+    """The `binding` dict of `local-confirmation.json`, or None when absent or unreadable."""
     try:
         binding = json.loads(Path(card).with_name('local-confirmation.json').read_text()).get('binding')
     except (OSError, ValueError, AttributeError):
-        return {}
-    return {key: binding[key] for key in pre_grant.LINES if isinstance(binding, dict) and key in binding}
+        return None
+    return binding if isinstance(binding, dict) else None
 
 
 def local_grant_problem(card, fields):
-    """Why the card's grant, which lists local delivery, no longer covers it, or None: no grant, one that does not list
-    local delivery (the confirmation receipt decides), or one that covers it. The delivery check (`--local-evidence`)
-    judges it now, before the end is recorded; an ended delivery is judged at its passing publish probe, so it stays
-    delivered once the grant expires."""
-    saved = receipt_grant(card)
-    if saved and {key: fields.get(key, '') for key in pre_grant.LINES} != saved:
-        return "the card's grant lines changed since the owner confirmed it"
+    """Why the card's grant no longer covers local delivery, or None: no grant (with no grant lines in the receipt), a
+    grant that does not list local delivery and matches the receipt, or a local-delivery grant that covers it. Adding,
+    changing or deleting grant lines after confirmation — or a receipt written before grant lines were bound — refuses
+    local delivery. The delivery check (`--local-evidence`) judges it now, before the end is recorded; an ended
+    delivery is judged at its passing publish probe, so it stays delivered once the grant expires."""
+    binding = receipt_binding(card)
+    if binding is not None:
+        saved = {key: binding[key] for key in pre_grant.LINES if key in binding}
+        if saved and {key: fields.get(key, '') for key in pre_grant.LINES} != saved:
+            return "the card's grant lines changed since the owner confirmed it"
+        if not saved and pre_grant.declared(fields):
+            return ("the local confirmation receipt does not bind the card's grant lines "
+                    '(added after confirmation or written before grant lines were bound)')
     if not pre_grant.declared(fields):
         return None
     try:

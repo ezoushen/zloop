@@ -279,17 +279,23 @@ class InsideGrant(CardCase):
         self.assertIsNone(pre_grant.covers(card, state['card_text'], 'local-delivery'))
 
     def test_a_shell_with_only_a_t3_thread_cannot_spend_an_authorized_resume_without_binding_a_session(self):
-        # Rule: an unbound shell exporting only T3CODE_THREAD_ID is refused before calling external authorization.
+        # Rule: an unbound shell exporting only T3CODE_THREAD_ID, no session IDs, or a malformed host ID is refused
+        # before calling external authorization on a granted run.
         card = managed(self, confirmed(DRAFT, 'take-over, local-delivery', 'local'))
-        env = support.without_host_sessions()
-        env['T3CODE_THREAD_ID'] = 'thread-2'
-        with patch.dict(os.environ, env, clear=True), \
-                patch.object(external_authorization, 'authorized',
-                             side_effect=AssertionError('must not spend an approval')) as authorized:
-            with self.assertRaisesRegex(ValueError, 'no host session ID is exported here'):
-                run_control.transition(card, '', {'kind': 'authorized'}, 'approved take-over', 1, 'resume-1',
-                                       authorize=True)
-        authorized.assert_not_called()
+        for name, extra in (('t3 thread only', {'T3CODE_THREAD_ID': 'thread-2'}),
+                            ('no session IDs', {}),
+                            ('malformed host ID', {'CLAUDE_CODE_SESSION_ID': 'bad session!'})):
+            with self.subTest(shell=name):
+                env = support.without_host_sessions()
+                env.pop('T3CODE_THREAD_ID', None)
+                env.update(extra)
+                with patch.dict(os.environ, env, clear=True), \
+                        patch.object(external_authorization, 'authorized',
+                                     side_effect=AssertionError('must not spend an approval')) as authorized:
+                    with self.assertRaisesRegex(ValueError, 'no host session ID is exported here'):
+                        run_control.transition(card, '', {'kind': 'authorized'}, 'approved take-over', 1, 'resume-1',
+                                               authorize=True)
+                authorized.assert_not_called()
         self.assertEqual(run_control.card_fields(card)['session'], 'claude-1')
         # Rule: with T3CODE_THREAD_ID set alongside a new host session, authorized resume binds that session.
         proof = {'request': '1' * 32, 'statement': '2' * 64, 'origin': 'account-only', 'human_presence_proved': False}
@@ -440,6 +446,42 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
                 self.assertFalse(state_files.local_eligible(self.card, fields))
                 self.assertIn('grant lines changed since the owner confirmed', state_files.local_problem(self.card, fields))
         self.card.write_text(original)
+
+    def test_a_pre_pr_receipt_without_grant_keys_is_refused_accurately_for_active_and_ended_runs(self):
+        # Rule: a receipt without grant keys (from before grant lines were bound, or when grant lines were added after
+        # confirmation) is refused with an accurate message on both active and ended runs, never a generic remote error.
+        self.card.write_text(granted(self.card.read_text(), 'take-over, local-delivery', 'local'))
+        self.confirm()
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.cli('publish_probe', self.card)
+        receipt_path = self.card.with_name('local-confirmation.json')
+        receipt = json.loads(receipt_path.read_text())
+        for key in pre_grant.LINES:
+            receipt['binding'].pop(key, None)
+        receipt_path.write_text(json.dumps(receipt))
+        probe = support.load_script('publish_probe.py', 'publish_probe_pre_pr_receipt')
+        # Active legacy run.
+        fields = state_files.state_fields(self.card.read_text())
+        self.assertFalse(state_files.local_eligible(self.card, fields))
+        self.assertIn("does not bind the card's grant lines", state_files.local_problem(self.card, fields))
+        ok, detail = probe.probe(self.card)
+        self.assertFalse(ok)
+        self.assertIn("does not bind the card's grant lines", detail)
+        # Ended delivered-local run (what the Stop hook checks).
+        ended = dict(fields, terminal='delivered-local')
+        self.assertFalse(state_files.local_eligible(self.card, ended))
+        self.assertIn("does not bind the card's grant lines",
+                      state_files.local_problem(self.card, ended, 'delivered-local'))
+
+    def test_adding_grant_lines_after_confirmation_without_a_grant_voids_the_local_receipt(self):
+        # Rule: adding grant lines to a card confirmed without a grant voids its local receipt with an accurate refusal.
+        self.confirm()
+        self.cli('autopilot_card', 'phase', self.card, 'refine')
+        self.cli('publish_probe', self.card)
+        self.card.write_text(granted(self.card.read_text(), 'take-over', f'{test_pr_safety.REPO} main'))
+        fields = state_files.state_fields(self.card.read_text())
+        self.assertFalse(state_files.local_eligible(self.card, fields))
+        self.assertIn("does not bind the card's grant lines", state_files.local_problem(self.card, fields))
 
     def test_a_card_routed_to_local_delivery_after_its_confirmation_is_confirmed_anew_with_a_receipt(self):
         # Rule: a changed route is outside the grant, so the owner's new confirmation writes the receipt it needs.
@@ -593,6 +635,17 @@ class OutsideGrant(CardCase):
         kept = confirmed(fenced, 'merge')
         self.assertIsNone(covers(kept, 'merge'))
         self.assertIn('as it now reads', covers(kept.replace('second strict', 'second weakened'), 'merge'))
+        # Rule: bound section headings inside backtick or tilde fenced code blocks do not count as duplicates and do
+        # not truncate the enclosing section body.
+        for name, block in (
+                ('column-0 backtick fence', '```markdown\n## Goal\nexample\n```\nKeep shipping.'),
+                ('indented backtick fence', '- [ ] example\n  ```markdown\n  ## Goal\n  ```\n  Keep shipping.'),
+                ('tilde fence', '~~~\n## Pause list\n~~~\nKeep shipping.')):
+            with self.subTest(fence=name):
+                with_fence = DRAFT.replace('Ship it.', f'Ship it.\n{block}')
+                kept = confirmed(with_fence, 'merge')
+                self.assertIsNone(covers(kept, 'merge'))
+                self.assertIn('as it now reads', covers(kept.replace('Keep shipping.', 'Stop shipping.'), 'merge'))
         # Rule: an owner's typed take-over still resumes a card with a duplicate section and leaves its grant broken.
         dup = confirmed(DRAFT, 'take-over', terminal='waiting-on-user') + '\n## Pause list\nExtra.\n'
         code, after, error = self.run_card('take-over', dup, record=['/zloop:autopilot --take-over'])
@@ -931,6 +984,8 @@ class Docs(unittest.TestCase):
                       self.read('runtime/workers/control.md'))
         self.assertIn("or a run card's grant that lists `merge`", self.read('runtime/board/approval-path.md'))
         self.assertIn("The owner's confirmation of the card is the one ask for the actions its `grant:` lists.",
+                      self.read('skills/autopilot/run-card.md'))
+        self.assertIn('Adding, changing or deleting grant lines after confirmation voids the local receipt',
                       self.read('skills/autopilot/run-card.md'))
         self.assertIn('merging without `--auto-merge` or a covering grant', self.read('skills/autopilot/SKILL.md'))
 
