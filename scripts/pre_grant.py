@@ -4,7 +4,7 @@ The card's State names it in three lines the owner sees before confirming: `gran
 merge at most, which `run_control.merge` enforces),
 `grant-scope:` is `<owner/repo> <base>` for a merge or `local` for local delivery, and `grant-until:` is a UTC time,
 `YYYY-MM-DDTHH:MM:SSZ`. When the owner's own word confirms the card, `confirm` writes `grant-binding:`, the digest of
-what they confirmed: the run (the card's `.scratch/<slug>` folder, so a copy grants nothing), SECTIONS, the confirmation,
+what they confirmed: the run (the card's `.scratch/<slug>` folder, so a copy to another run grants nothing), SECTIONS, the confirmation,
 the ROUTE lines and the three grant lines. `covers` says whether an action may proceed on the grant, or why it asks the
 owner as it would without one; a local delivery the grant lists is refused instead. Deploy and publish are never
 covered: they are asked per action at the exact head.
@@ -35,8 +35,39 @@ def fields_of(text):
 
 
 def section(text, name):
-    match = re.search(rf'^## {re.escape(name)}[ \t]*\n(.*?)(?=^## |\Z)', text, re.M | re.S)
-    return match[1].strip() if match else ''
+    words = r'[ \t]+'.join(re.escape(word) for word in name.split())
+    heading = re.compile(rf'^ {{0,3}}##[ \t]+{words}(?:[ \t]+#+)?[ \t]*$', re.I)
+    fenced, count, in_fence, body, collecting = None, 0, False, [], False
+    for raw in re.findall(r'[^\n]*\n|[^\n]+', text):
+        line = raw.rstrip('\r\n')
+        fence = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
+        if fenced is None and fence and not (fence.group(1)[0] == '`' and '`' in fence.group(2)):
+            fenced = fence.group(1)
+            if collecting:
+                body.append(line)
+        elif fenced is None:
+            if collecting and line.startswith('## '):
+                collecting = False
+            if heading.fullmatch(line):
+                count += 1
+                collecting = count == 1
+            elif collecting:
+                body.append(line)
+        else:
+            if collecting:
+                body.append(line)
+            if heading.fullmatch(line):
+                in_fence = True
+            if (fence and fence.group(1)[0] == fenced[0] and len(fence.group(1)) >= len(fenced)
+                    and not fence.group(2).strip()):
+                fenced = None
+    if fenced is not None:
+        raise ValueError('Unclosed code fence in card')
+    if count > 1:
+        raise ValueError(f'Duplicate ## {name} section in card')
+    if count == 0 and in_fence:
+        raise ValueError(f'## {name} section appears only inside a code fence')
+    return '\n'.join(body).strip()
 
 
 def declared(fields):
@@ -87,7 +118,13 @@ def binding(card, text):
 def rebound(card, before, after):
     """The binding line for `after`, a take-over or re-confirmation of `before` that changed its sessions, or {}: a
     binding that did not hold on `before` is not renewed."""
-    if fields_of(before).get('grant-binding') != binding(card, before):
+    recorded = fields_of(before).get('grant-binding')
+    if not recorded:
+        return {}
+    try:
+        if recorded != binding(card, before):
+            return {}
+    except ValueError:
         return {}
     return {'grant-binding': binding(card, after)}
 
@@ -102,9 +139,10 @@ def covers(card, text, action, *, scope=None, at=None):
         return 'the card carries no pre-authorization'
     try:
         actions, granted, until = parse(fields)
+        expected = binding(card, text)
     except ValueError as error:
         return str(error)
-    if fields.get('grant-binding') != binding(card, text):
+    if fields.get('grant-binding') != expected:
         return "the owner's confirmation does not cover this card as it now reads"
     if action not in actions:
         return f'the grant does not list {action}'
