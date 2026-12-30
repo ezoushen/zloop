@@ -1091,6 +1091,62 @@ class OutsideGrant(CardCase):
         self.assertIsNone(covers(kept, 'merge'))
         self.assertIsNone(covers(kept.replace('PR merged.', 'PR opened.'), 'merge'))
 
+    def test_unbackticked_angle_bracket_placeholders_in_signed_sections_stay_accepted_and_bound(self):
+        # Rule: unbackticked angle-bracket placeholders such as `<slug>` in signed sections remain accepted by
+        # confirm and covers and keep the surrounding section text bound.
+        draft = (
+            granted(DRAFT, 'confirm, take-over, merge')
+            .replace(
+                '- [ ] Given x, then y.\n      Verify (agent): read it',
+                '- [ ] Given ticket `NN-<title>.md` of workstream <slug>, when dispatch cuts its branch, '
+                'then it is `<slug>/<title>`.\n      Verify (agent): read it',
+            )
+            .replace('## Pause list\nAny deploy.', '## Pause list\nAny deploy to <env>.\nKeep pause.')
+        )
+        code, after, error = self.run_card('confirm', draft, '--words', 'go', record=['go'])
+        self.assertEqual(code, 0, error)
+        self.assertIsNone(covers(after, 'merge'))
+        for old, new in (
+            ('then it is `<slug>/<title>`.', 'then it is `other`.'),
+            ('Keep pause.', 'Drop pause.'),
+        ):
+            with self.subTest(edit=new):
+                refusal = covers(after.replace(old, new), 'merge')
+                self.assertIsNotNone(refusal)
+                self.assertIn('as it now reads', refusal)
+
+    def test_unsanitized_raw_html_routes_outside_commonmark_block_boundaries_are_accepted(self):
+        # Rule: pre_grant.section() enforces CommonMark block boundaries plus nested type 1-5 openers inside
+        # type-6/type-7 HTML blocks; unsanitized HTML rendering of other raw HTML is accepted/out of scope, so
+        # confirm accepts these shapes and cuts the bound section at the CommonMark `## Example` heading while
+        # binding the text before it.
+        accepted_cases = (
+            ('paragraph inline script', 'x <script>', '</script>'),
+            ('list-item script opener', '- <script>', '</script>'),
+            ('non-type-1-5 title inside type-6 div', '<div><title>', '</title></div>'),
+            ('unclosed attribute spanning blank line', '<div title="', '"></div>'),
+            ('opener after closed type-1 block', '<pre></pre><script>', '</script>'),
+            ('blockquote wrapping div and script', '> <div><script>', '</script></div>'),
+            ('iframe type-6 block ending at blank line', '<iframe>', '</iframe>'),
+            ('noframes type-6 block ending at blank line', '<noframes>', '</noframes>'),
+            ('non-type-1-5 xmp inside type-6 div', '<div><xmp>', '</xmp></div>'),
+            ('bogus comment inside type-6 div', '<div></!', '></div>'),
+            ('form-feed after script tag name inside type-6 div', '<div><script\x0c>', '</script></div>'),
+        )
+        for name, opener, closer in accepted_cases:
+            with self.subTest(accepted=name):
+                pause_body = f'Keep before.\n\n{opener}\n\n## Example\n\n{closer}\n\nAny deploy.'
+                draft = granted(DRAFT, 'confirm, take-over, merge').replace(
+                    '## Pause list\nAny deploy.', f'## Pause list\n{pause_body}')
+                code, after, error = self.run_card('confirm', draft, '--words', 'go', record=['go'])
+                self.assertEqual(code, 0, error)
+                self.assertEqual(pre_grant.section(after, 'Pause list'), f'Keep before.\n\n{opener}')
+                self.assertIsNone(covers(after, 'merge'))
+                refusal = covers(after.replace('Keep before.', 'Changed before.'), 'merge')
+                self.assertIsNotNone(refusal)
+                self.assertIn('as it now reads', refusal)
+                self.assertIsNone(covers(after.replace('Any deploy.', 'Nothing.'), 'merge'))
+
     def test_the_grant_never_resumes_a_run_the_user_paused(self):
         card = managed(self, confirmed(DRAFT, 'take-over', terminal='paused-by-user'))
         with bound('claude-1'), self.assertRaisesRegex(Exception, 'paused'):

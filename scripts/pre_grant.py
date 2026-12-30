@@ -109,6 +109,21 @@ BOUND_HEADINGS = tuple((section_name, _heading_pattern(section_name)) for sectio
 
 
 def section(text, name):
+    """Body of bound `## <name>` section in `text`, trimmed, or empty when absent.
+
+    Tracks CommonMark fenced code blocks and type 1-7 HTML blocks so non-bound `## ` lines inside
+    them do not cut a bound section short, and refuses duplicate bound headings, bound headings
+    inside a code fence or HTML block, unclosed code fences or type 1-5 HTML blocks, code fences
+    opened on list-item lines, dedented indented fences or HTML blocks, code fences inside type-7
+    HTML blocks, and nested type 1-5 HTML openers inside type-6/type-7 HTML blocks.
+
+    Enforces CommonMark block boundaries plus that nested-opener fail-safe; other raw HTML
+    (including inline HTML, raw HTML on list or blockquote lines, unclosed tag attributes,
+    non-type-1-5 tags, HTML5 bogus comments, openers after a closed type-1 block, and tag-name
+    separators outside space, tab, `/`, and `>` such as form feed) is accepted rather than refused,
+    so unsanitized HTML rendering of cards is out of scope and unbackticked angle-bracket
+    placeholders such as `<slug>` remain valid.
+    """
     heading = _heading_pattern(name)
     fenced, html_block = None, None
     count, in_fence, in_html = 0, False, False
