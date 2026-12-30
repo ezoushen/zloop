@@ -1054,9 +1054,10 @@ class IntentProbe(unittest.TestCase):
                                       'message': {'role': 'user', 'content': 'hello'}}) + '\n')
         env = support.without_host_sessions()
         env.update({'CLAUDE_CODE_SESSION_ID': 'claude-1'} if sessions is None else sessions)
-        for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN'):
+        for name in ('T3CODE_THREAD_ID', 'T3_MCP_URL', 'T3_MCP_BEARER_TOKEN',
+                     'T3_ACP_MCP_ENDPOINT', 'T3_ACP_MCP_AUTHORIZATION'):
             env.pop(name, None)
-        host = T3Read(self, Path(tmp.name), env, 'thread-1') if t3 else None
+        host = T3Read(self, Path(tmp.name), env, 'thread-1', acp=t3 == 'acp') if t3 else None
         empty = Path(tmp.name) / 'empty'
         empty.write_text('')
         args = ['intent-probe', *({'RECORD': str(record), 'EMPTY': str(empty)}.get(arg, arg) for arg in args)]
@@ -1104,6 +1105,10 @@ class IntentProbe(unittest.TestCase):
         # A question answered earlier in the turn leaves several messages in it; the conversation is still readable.
         several = lambda host, env: host.readback(host.item('autopilot'), host.item('yes', item='answer'))
         self.assertEqual(self.probe(t3=several)[:2], (0, {'proof': 't3', 'ask': self.T3_ASK}))
+        # Antigravity hosted by T3 receives its loopback credential in T3_ACP_MCP_* instead of T3_MCP_*.
+        code, answer, host = self.probe(sessions={'ANTIGRAVITY_CONVERSATION_ID': 'agy-1'}, t3='acp')
+        self.assertEqual((code, answer), (0, {'proof': 't3', 'ask': self.T3_ASK}))
+        self.assertEqual([read['arguments']['threadId'] for read in host.reads], ['thread-1'])
 
     def test_only_the_probe_runs_without_a_card(self):
         # Rule: the probe runs before a card exists; every other command names the card it changes.

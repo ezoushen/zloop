@@ -25,7 +25,7 @@ def fixture_trust(home, pid, port):
 
 
 class T3Read:
-    def __init__(self, test, root, env, thread='host-1'):
+    def __init__(self, test, root, env, thread='host-1', *, acp=False):
         self.thread = thread
         self.run = 'fixture-active-run'
         self.answer = {}
@@ -83,8 +83,11 @@ class T3Read:
         self.runtime.parent.mkdir(parents=True)
         self.runtime.write_text(json.dumps({'origin': origin, 'pid': os.getpid(), 'port': server.server_port}))
         self.runtime.chmod(0o600)
-        env.update(HOME=str(root), T3CODE_THREAD_ID=thread, T3_MCP_URL=origin + '/mcp',
-                   T3_MCP_BEARER_TOKEN='fixture-token')
+        for key in ('T3_MCP_URL', 'T3_MCP_BEARER_TOKEN', 'T3_ACP_MCP_ENDPOINT', 'T3_ACP_MCP_AUTHORIZATION'):
+            env.pop(key, None)
+        creds = ({'T3_ACP_MCP_ENDPOINT': origin + '/mcp', 'T3_ACP_MCP_AUTHORIZATION': 'Bearer fixture-token'}
+                 if acp else {'T3_MCP_URL': origin + '/mcp', 'T3_MCP_BEARER_TOKEN': 'fixture-token'})
+        env.update(HOME=str(root), T3CODE_THREAD_ID=thread, **creds)
         # A turn begins with the message that started it, which is never the text the gate asks for.
         self.readback(self.item('autopilot', item='fixture-turn-start'))
 

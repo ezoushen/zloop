@@ -113,18 +113,30 @@ def local_runtime():
     return origin.rstrip('/')
 
 
+def acp_bearer(value):
+    """The bearer token in `T3_ACP_MCP_AUTHORIZATION` (`Bearer <token>`), or None when absent or malformed."""
+    parts = (value or '').split()
+    return parts[1] if len(parts) == 2 and parts[0].lower() == 'bearer' else None
+
+
 def t3_credential():
     """Whether this session holds T3's credential, which lets it read who sent a message in its T3 conversation."""
-    return bool(os.environ.get('T3_MCP_BEARER_TOKEN'))
+    return bool(os.environ.get('T3_MCP_BEARER_TOKEN') or os.environ.get('T3_ACP_MCP_AUTHORIZATION'))
 
 
 def local_mcp():
     """Give the host's local MCP endpoint and inherited credential, or refuse the transport."""
-    token = os.environ.get('T3_MCP_BEARER_TOKEN')
-    if not token:
+    if token := os.environ.get('T3_MCP_BEARER_TOKEN'):
+        url = os.environ.get('T3_MCP_URL')
+    elif auth := os.environ.get('T3_ACP_MCP_AUTHORIZATION'):
+        token = acp_bearer(auth)
+        if not token:
+            raise ValueError('the local T3 read credential is malformed')
+        url = os.environ.get('T3_ACP_MCP_ENDPOINT')
+    else:
         raise ValueError('the local T3 read credential is unavailable')
     endpoint = local_runtime() + '/mcp'
-    if os.environ.get('T3_MCP_URL') != endpoint:
+    if url != endpoint:
         raise ValueError('the MCP endpoint does not match the local T3 runtime')
     return endpoint, token
 
@@ -134,7 +146,7 @@ def current_item(thread):
     import t3_mcp
 
     endpoint, token = local_mcp()
-    args = {'threadId': thread, 'limit': PAGE_LIMIT, 'view': 'messages'}
+    args = {'threadId': thread, 'limit': PAGE_LIMIT, 'runLimit': 50, 'view': 'messages'}
     snapshot = candidate = None
     seen = set()
     deadline = time.monotonic() + 12
@@ -205,14 +217,16 @@ def human_turn(bound_thread, is_command, after=None):
                 or item['creationSource'] not in ORIGINS or item['visibility'] != 'local'
                 or not is_command(item['text'])):
             raise ValueError('a person did not start the current T3 turn from the T3 app with that command')
-        if after is not None:
-            requested = datetime.fromisoformat(run['requestedAt'])
-            if requested.tzinfo is None or requested.timestamp() <= after:
-                raise ValueError("the command came before the card's last change")
+        requested = datetime.fromisoformat(run['requestedAt'].replace('Z', '+00:00'))
+        if requested.tzinfo is None:
+            raise ValueError('the current T3 turn has no timestamp')
+        at = requested.timestamp()
+        if after is not None and at <= after:
+            raise ValueError("the command came before the card's last change")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         raise WaitingOnUser(f'the typed command could not be traced to a person in T3 ({refusal(error)}). The user '
                             'types it in the bound T3 conversation') from None
-    return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource']}
+    return {'thread': thread, 'run': run['runId'], 'item': item_id, 'origin': item['creationSource'], 'at': at}
 
 
 def verify(card, text, action, words, bound_thread, *, provider_sessions=(), consumed=()):
@@ -231,7 +245,7 @@ def verify(card, text, action, words, bound_thread, *, provider_sessions=(), con
         if not thread or thread != bound_thread:
             raise ValueError('no current T3 thread is bound to this card')
         run, item = current_item(thread)
-        requested = datetime.fromisoformat(run['requestedAt'])
+        requested = datetime.fromisoformat(run['requestedAt'].replace('Z', '+00:00'))
         at = requested.timestamp()
         now = time.time()
         item_id = item['itemId']
