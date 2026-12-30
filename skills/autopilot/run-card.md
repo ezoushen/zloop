@@ -71,7 +71,7 @@ Decisions made without the user are rows in `.scratch/<slug>/ledger.md`; open on
 confirmed: no | <date> "<the user's words>"
 session: <bound host session IDs, comma-separated>
 auto-merge: no
-mode: full | direct | assume   (`direct`: one or two tickets, no interview; `assume`: the user's `--assume`, no interview; both default to `by rule`, but local direct delivery requires `--confirmed-by human`)
+mode: full | direct | assume   (`direct`: one or two tickets, no interview; `assume`: the user's `--assume`, no interview; both default to `by rule`, but local direct delivery and `--auto-merge` require `--confirmed-by human`)
 board: local | <the tracker's URL>
 dispatch-effort: medium
 review-effort: high   (`low` on a direct card unless a level flag sets another)

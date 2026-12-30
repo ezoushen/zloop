@@ -69,6 +69,29 @@ class MergeSubmission(unittest.TestCase):
         self.assertEqual(self.state()['merge_submission']['outcome'], 'merged')
         self.assertIn('terminal:\n', self.card.read_text())
 
+    def test_by_rule_direct_card_refuses_auto_merge(self):
+        # Rule: a card confirmed by rule was never confirmed by the user, so the command they type grants it no merge,
+        # and a grant such a card already holds submits none.
+        refusal = 'a card confirmed by rule delivers its PR for the user to merge'
+        card = support.run_card(self.github.root / 'by-rule' / 'autopilot.md', phase='pr', mode='direct',
+                                confirmed='2026-12-01 by rule "fix the typo"')
+        adopted = self.github.run_cli('run_control.py', 'adopt', str(card), '--source', 'direct run')
+        self.assertEqual(adopted.returncode, 0, adopted.stderr)
+        record = card.with_name('autopilot-control.json')
+        before = card.read_bytes(), record.read_bytes()
+        self.assert_waiting(self.github.approve_resume(card), refusal)
+        self.assertEqual((card.read_bytes(), record.read_bytes()), before)
+        self.grant('held')
+        self.github.structure_delivered(self.card)
+        self.github.mergeable()
+        state = self.state()
+        state['card_text'] = state['card_text'].replace('confirmed: 2026-10-27 "go"',
+                                                        'confirmed: 2026-10-27 by rule "go"')
+        self.control.write_text(json.dumps(state))
+        self.card.write_text(state['card_text'])
+        self.assert_waiting(self.merge(2), refusal)
+        self.assertNotIn(SUBMIT.split(), self.calls())
+
     def test_nothing_is_submitted_unless_github_reports_the_reviewed_head_clean(self):
         self.grant('not-ready')
         before = self.card.read_bytes(), self.control.read_bytes()
