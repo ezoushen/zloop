@@ -12,7 +12,8 @@ Contents:
 - [Establish the design](#establish-the-design)
 - [Save the current alignment](#save-the-current-alignment)
 
-First read: the runtime bootstrap (`../../bootstrap.md`), the host session part.
+First read: the runtime bootstrap (`../../bootstrap.md`), the host session part, then the project's
+`docs/principles.md` and `docs/goals.md`, when present.
 
 Goal: a settled mandate, then a plan from it sufficient to split and verify. Reuse
 the conversation and existing alignment; a mandate the user already stated need
