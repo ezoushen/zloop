@@ -100,7 +100,7 @@ class ArchitectureDocs(unittest.TestCase):
                       ('hosts', 'executors', 'skill.md')):
             self.assertFalse(ROOT.joinpath(*parts).exists(), '/'.join(parts))
         readme = (ROOT / 'hosts/executors/README.md').read_text()
-        for link in ('(subagent.md)', '(../herdr.md)', '(../t3.md)'):
+        for link in ('(subagent.md)', '(../herdr.md)', '(../t3.md)', '(../orca.md)'):
             self.assertIn(link, readme)
 
     def test_the_dispatch_reference_sends_no_reader_up_to_a_skill(self):

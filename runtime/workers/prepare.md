@@ -26,8 +26,8 @@ session-bound native settings before invoking a productive prompt command. It
 neither launches workers, parses assignment output nor approves a design.
 Its wait can deliver durable receipts through a declared native parent callback;
 it cannot wake a sleeping host. `collect` requires retirement or explicit retention; `retire`
-closes a Herdr worker's pane through Herdr's native lifecycle interface and confirms it absent, or takes a T3
-worker's archived thread.
+closes a Herdr worker's pane through Herdr's native lifecycle interface and confirms it absent,
+takes a T3 worker's archived thread, or releases an Orca worker through `worker-release`.
 Native tools own those operations. Their callbacks are useful delivery signals;
 the retained state remains the collection source after a callback or context is lost.
 The wait wrapper needs a POSIX host with `ps` and process-group controls; without
@@ -78,6 +78,10 @@ After preparing an attempt, [wait](wait.md), [collect](collect.md) and [retire](
    A worker started through T3 Code registers with `"runtime": "t3"`, adds `"t3": {"thread": "<thread id>"}`,
    naming the thread T3 reports, and gives that thread id as `native_session`; registration confirms the thread
    with T3 (its CLI, or a linked environment's MCP server). hosts/t3.md names the rest of the T3 flow.
+   A worker started through Orca registers with `"runtime": "orca"`, adds `"orca": {"dispatch": "<root dispatch id>"}`
+   (plus `"environment"` for a paired remote server), and gives that root dispatch ID as `native_session`;
+   registration confirms the settled root dispatch and local worktree path with Orca. hosts/orca.md names the rest
+   of the Orca flow.
 
    An owned worker on a direct local Bash route with a backend slot may add
    `"local_owner": {"pid": 123, "stamp": "<start stamp>"}`. The launcher supplies the PID
@@ -85,7 +89,7 @@ After preparing an attempt, [wait](wait.md), [collect](collect.md) and [retire](
    `LC_ALL=C TZ=UTC ps -p <pid> -o lstart=`. Supply this evidence only when the process's
    lifetime bounds the work. A wrapper that can leave work running, the registration
    CLI, and a watch provide no such evidence. Registration records the owner only
-   when its local start stamp matches. Native children, Herdr, T3 and other routes
+   when its local start stamp matches. Native children, Herdr, T3, Orca and other routes
    without this proof keep their slots until collection, closure or state removal.
 
    When the snapshot applied a decision-model recommendation, the helper records
@@ -95,7 +99,7 @@ After preparing an attempt, [wait](wait.md), [collect](collect.md) and [retire](
    so record an override yourself. An unbound forwarding executor needs an explicitly verified
    destination; a known destination must agree with the resolver.
 3. Name the attempt (`attempt: <attempt>`) in a packet the worker gets before registration (a native child,
-   a T3 thread, another skill route); registration adds that line to a Herdr worker's packet, so submit the file as
+   a T3 thread, an Orca worker, another skill route); registration adds that line to a Herdr worker's packet, so submit the file as
    registration leaves it. Collection needs its worker's reply;
    Codex native children prove parentage through rollout metadata.
    Use `submit` for transport commands. Native children use `worker_lifecycle.py record

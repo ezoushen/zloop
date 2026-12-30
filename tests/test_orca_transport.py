@@ -6,17 +6,23 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import support
 from lifecycle_case import WorkerLifecycleCase
 
+import agent_models
+import dispatch_state
 import executor_config
 import native_settings
 import native_wait
 import refresh_executors
+import run_control
+import transport_orca
 import worker_transport
 from worker_transport import TransportUnavailable
 
@@ -38,13 +44,20 @@ def _show_payload(
     agent_wait: dict | None = None,
     attention: dict | None = None,
     last_report: str | None = 'READY',
+    worktree_id: str = 'repo-1::/tmp/wt',
+    requested_only: bool = False,
 ) -> dict:
     effective = {'agent': agent}
     if model is not None:
         effective['model'] = model
     if effort is not None:
         effective['effort'] = effort
-    start_options: dict = {'launch': {'effective': effective, 'requested': dict(effective)}}
+    if requested_only:
+        start_options: dict = {'launch': {'requested': dict(effective)}}
+        provider_obj: dict = {'id': agent}
+    else:
+        start_options = {'launch': {'effective': effective, 'requested': dict(effective)}}
+        provider_obj = {'id': agent, 'model': model}
     if admitted_model is not None or admitted_effort is not None:
         runtime_cfg: dict = {'source': 'admitted'}
         if admitted_model is not None:
@@ -67,13 +80,13 @@ def _show_payload(
             'stage': stage,
             'startOptions': start_options,
             'agentTerminalHandle': 'term_1',
-            'worktreeId': 'repo-1::/tmp/wt',
+            'worktreeId': worktree_id,
         },
         'projection': {
             'runId': 'run-1',
-            'provider': {'id': agent, 'model': model},
+            'provider': provider_obj,
             'host': {'id': 'local'},
-            'workspace': {'id': 'repo-1::/tmp/wt'},
+            'workspace': {'id': worktree_id},
             'liveness': {'verdict': 'exited' if release_state == 'released' else 'live'},
             'stage': {'activity': 'idle' if worker_state in ('succeeded', 'failed') else 'working'},
             'nextAction': {'argv': []},
@@ -95,6 +108,8 @@ def _read_payload(
     *,
     messages: list[dict] | None = None,
     agent: str = 'claude',
+    next_cursor: str = 'cursor-1',
+    limited: bool = False,
 ) -> dict:
     return {
         'ok': True,
@@ -105,11 +120,11 @@ def _read_payload(
             'provider': agent,
             'transcript': {
                 'messages': messages if messages is not None else [],
-                'nextCursor': 'cursor-1',
-                'limited': False,
+                'nextCursor': next_cursor,
+                'limited': limited,
                 'returnedMessageCount': len(messages or []),
             },
-            'cursor': 'cursor-1',
+            'cursor': next_cursor,
             'status': {'worker': 'succeeded', 'terminal': 'live'},
             'fallbackReason': None,
             'warnings': [],
@@ -120,20 +135,26 @@ def _read_payload(
 def _write_orca_stub(
     directory: Path,
     *,
+    name: str = 'orca',
     shows: dict[str, dict] | None = None,
     reads: dict[str, dict] | None = None,
+    paged_reads: dict[str, dict[str, dict]] | None = None,
+    briefs: dict[str, dict] | None = None,
     status_body: dict | None = None,
     installed_agents: list[str] | None = None,
     environments: list[dict] | None = None,
     release_result: dict | None = None,
     send_result: dict | None = None,
+    start_result: dict | None = None,
     fail_with: str | None = None,
     log_path: Path | None = None,
 ) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
-    stub = directory / 'orca'
+    stub = directory / name
     shows_map = shows if shows is not None else {'dsp-1': _show_payload('dsp-1')}
-    reads_map = reads if reads is not None else {'dsp-1': _read_payload('dsp-1')}
+    reads_map = reads if reads is not None else {'dsp-1': _read_payload('dsp-1'), 'dsp-2': _read_payload('dsp-2')}
+    paged_map = paged_reads if paged_reads is not None else {}
+    briefs_map = briefs if briefs is not None else {}
     status_obj = status_body if status_body is not None else {
         'ok': True,
         'result': {
@@ -153,6 +174,10 @@ def _write_orca_stub(
     snd_obj = send_result if send_result is not None else {
         'ok': True,
         'result': {'dispatchId': 'dsp-2', 'followUpOf': 'dsp-1', 'delivery': 'follow_up'},
+    }
+    srt_obj = start_result if start_result is not None else {
+        'ok': True,
+        'result': {'dispatchId': 'dsp-1', 'state': 'ready'},
     }
     stub.write_text('#!' + sys.executable + '\n' + f'''
 import json, sys
@@ -183,6 +208,9 @@ if args[:2] == ['agent', 'installed']:
 if args[:2] == ['environment', 'list']:
     print(json.dumps({envs_obj!r}))
     sys.exit(0)
+if args[:2] == ['orchestration', 'worker-start']:
+    print(json.dumps({srt_obj!r}))
+    sys.exit(0)
 if args[:2] == ['orchestration', 'worker-show']:
     dsp = flag_val('--dispatch')
     shows = {shows_map!r}
@@ -194,11 +222,24 @@ if args[:2] == ['orchestration', 'worker-show']:
     sys.exit(1)
 if args[:2] == ['orchestration', 'worker-read']:
     dsp = flag_val('--dispatch')
+    cur = flag_val('--cursor') or '__none__'
+    paged = {paged_map!r}
+    if dsp in paged and cur in paged[dsp]:
+        print(json.dumps(paged[dsp][cur]))
+        sys.exit(0)
     reads = {reads_map!r}
     if dsp in reads:
         print(json.dumps(reads[dsp]))
         sys.exit(0)
     print(json.dumps({{'ok': False, 'error': {{'code': 'dispatch_not_found', 'message': 'missing'}}}}))
+    sys.exit(1)
+if args[:2] == ['orchestration', 'brief']:
+    dsp = flag_val('--dispatch')
+    briefs = {briefs_map!r}
+    if dsp in briefs:
+        print(json.dumps(briefs[dsp]))
+        sys.exit(0)
+    print(json.dumps({{'ok': False, 'error': {{'code': 'not_found', 'message': 'no brief'}}}}))
     sys.exit(1)
 if args[:2] == ['orchestration', 'send']:
     print(json.dumps({snd_obj!r}))
@@ -223,22 +264,55 @@ class OrcaTransportRules(WorkerLifecycleCase):
                     'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE', 'ZLOOP_ORCA_ENVIRONMENT'):
             os.environ.pop(var, None)
 
-    def test_cli_discovery_prefers_orca_cli_command_then_path_then_macos_bundle(self):
-        # Rule: CLI resolution checks ORCA_CLI_COMMAND, then PATH (orca, orca-ide), then macOS Orca.app unless disabled.
-        import transport_orca
+    def _set_orca_route(self, stub: Path, *, model: str = 'claude-sonnet-4-6', effort: str | None = 'high') -> dict:
+        settings = {'model': model, 'provider': 'claude', **({'effort': effort} if effort else {})}
+        execution = {
+            'host': 'claude',
+            'target_runtime': 'claude',
+            'executor': 'orca',
+            'executor_context': 'orca',
+            'executor_type': 'orca',
+            'executor_config': {},
+            'native_dispatch': False,
+            'agent': 'builder',
+            'job': 'ticket',
+            'settings': settings,
+        }
+        self.execution.write_text(json.dumps(execution))
+        self.native_env = dict(os.environ, ORCA_CLI_COMMAND=str(stub), PATH=str(stub.parent) + os.pathsep + os.environ['PATH'])
+        return execution
 
+    def test_cli_discovery_prefers_orca_cli_command_then_path_then_macos_bundle(self):
+        # Rule: CLI resolution checks ORCA_CLI_COMMAND ahead of PATH (`orca` then `orca-ide`), then macOS Orca.app.
         custom = self.root / 'custom-orca'
         custom.write_text('#!/bin/sh\nexit 0\n')
         custom.chmod(stat.S_IRWXU)
-        self.assertEqual(transport_orca.orca_bin({'ORCA_CLI_COMMAND': str(custom), 'PATH': ''}), str(custom))
 
         bin_dir = self.root / 'path-bin'
         bin_dir.mkdir()
-        ide = bin_dir / 'orca-ide'
-        ide.write_text('#!/bin/sh\nexit 0\n')
-        ide.chmod(stat.S_IRWXU)
-        self.assertEqual(transport_orca.orca_bin({'PATH': str(bin_dir), 'ORCA_CLI_COMMAND': ''}), str(ide))
-        self.assertIsNone(transport_orca.orca_bin({'PATH': '', 'ORCA_CLI_COMMAND': ''}))
+        path_orca = bin_dir / 'orca'
+        path_orca.write_text('#!/bin/sh\nexit 0\n')
+        path_orca.chmod(stat.S_IRWXU)
+        path_ide = bin_dir / 'orca-ide'
+        path_ide.write_text('#!/bin/sh\nexit 0\n')
+        path_ide.chmod(stat.S_IRWXU)
+
+        # With BOTH ORCA_CLI_COMMAND and PATH present, ORCA_CLI_COMMAND must win.
+        self.assertEqual(
+            transport_orca.orca_bin({'ORCA_CLI_COMMAND': str(custom), 'PATH': str(bin_dir)}),
+            str(custom),
+        )
+        # Without ORCA_CLI_COMMAND, PATH `orca` wins over `orca-ide`.
+        self.assertEqual(transport_orca.orca_bin({'PATH': str(bin_dir)}), str(path_orca))
+        # When `orca` is absent from PATH, `orca-ide` is found.
+        path_orca.unlink()
+        self.assertEqual(transport_orca.orca_bin({'PATH': str(bin_dir)}), str(path_ide))
+        # When PATH is empty and ORCA_CLI_COMMAND is unset on macOS, the Orca.app bundle is used.
+        with patch.object(transport_orca.sys, 'platform', transport_orca.MACOS_PLATFORM), \
+                patch.object(transport_orca.os, 'access', side_effect=lambda p, m: p == transport_orca.MACOS_ORCA_BIN):
+            self.assertEqual(transport_orca.orca_bin({'PATH': ''}), transport_orca.MACOS_ORCA_BIN)
+            # An explicit empty ORCA_CLI_COMMAND disables the bundle fallback.
+            self.assertIsNone(transport_orca.orca_bin({'PATH': '', 'ORCA_CLI_COMMAND': ''}))
 
     def test_session_detection_requires_orchestration_identity_marker(self):
         # Rule: ORCA_TERMINAL_HANDLE or ORCA_AGENT_SESSION_ID proves an ambient Orca session; ORCA_CLI_COMMAND alone does not.
@@ -271,6 +345,56 @@ class OrcaTransportRules(WorkerLifecycleCase):
         executor_config.validate_execution_config(config, 'test')
         models, complete, source = refresh_executors.lookup({}, config['models']['sonnet-orca']['bindings'][0])
         self.assertEqual((models, complete, source), (None, False, 'orca:claude'))
+
+    def test_claude_host_with_effort_uses_ambient_orca_and_antigravity_skips_direct_orca_binding(self):
+        # Rule: a Claude host inside Orca with explicit effort resolves ambiently to Orca; Antigravity never resolves
+        # direct Orca bindings (preventing a launch that registration would later refuse).
+        stub = _write_orca_stub(self.root / 'orca-bin', installed_agents=['claude'])
+        machine = tempfile.TemporaryDirectory(prefix='zloop orca route ')
+        self.addCleanup(machine.cleanup)
+
+        # 1. Claude host + Claude model with effort + ORCA_TERMINAL_HANDLE -> ambient Orca route.
+        claude_cfg = self.root / 'claude-effort.json'
+        claude_cfg.write_text(json.dumps({
+            'models': {
+                'sonnet': {
+                    'description': 'Sonnet with effort',
+                    'thinking': {'default': 'high', 'allowed': ['high']},
+                    'bindings': [{'runtime': 'claude', 'id': 'claude-sonnet-4-6'}],
+                },
+            },
+            'agents': {'builder': {'model': 'sonnet'}},
+        }))
+        env = support.isolated_env(
+            machine.name,
+            ZLOOP_PROFILE='',
+            HERDR_ENV='',
+            ORCA_TERMINAL_HANDLE='term_coord',
+            ORCA_CLI_COMMAND=str(stub),
+        )
+        with patch.dict(os.environ, env, clear=True):
+            route = agent_models.resolve_execution(
+                self.root, claude_cfg, 'claude', 'builder', {}, job='ticket',
+                worktree=self.root, reports=self.root / 'reports')
+        self.assertEqual(route['executor_type'], 'orca')
+        self.assertEqual(route['settings']['effort'], 'high')
+
+        # 2. Antigravity host + direct transport: "orca" binding must not resolve to Orca.
+        ag_cfg = self.root / 'ag-direct-orca.json'
+        ag_cfg.write_text(json.dumps({
+            'models': {
+                'sonnet-orca': {
+                    'description': 'Direct Orca binding',
+                    'bindings': [{'transport': 'orca', 'agent': 'claude', 'id': 'claude-sonnet-4-6'}],
+                },
+            },
+            'agents': {'builder': {'model': 'sonnet-orca'}},
+        }))
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(ValueError):
+                agent_models.resolve_execution(
+                    self.root, ag_cfg, 'antigravity', 'builder', {}, job='ticket',
+                    worktree=self.root, reports=self.root / 'reports')
 
     def test_preflight_refuses_offline_unreachable_uninstalled_agent_and_unknown_environment(self):
         # Rule: Orca preflight fails closed on offline mode, unreachable runtime, missing agent, or missing remote environment.
@@ -307,6 +431,261 @@ class OrcaTransportRules(WorkerLifecycleCase):
                 orca.preflight(self.root, {'type': 'orca'}, {'orca_agent': 'claude'}, {'model': 'sonnet'},
                                writes='worktree')
 
+    def test_placement_refuses_follow_up_registration_and_local_worktree_mismatch(self):
+        # Rule: follow-up dispatches cannot register as a fresh identity (preserving same-conversation and
+        # independent_of guards), and local workers must match the assigned worktree path.
+        shows = {
+            'dsp-1': _show_payload('dsp-1', worker_state='succeeded', followed_by='dsp-2',
+                                   worktree_id=f'repo-1::{self.root}'),
+            'dsp-2': _show_payload('dsp-2', worker_state='succeeded', follow_up_of='dsp-1',
+                                   worktree_id=f'repo-1::{self.root}'),
+            'dsp-wrong-wt': _show_payload('dsp-wrong-wt', worker_state='succeeded',
+                                          worktree_id='repo-1::/tmp/some-other-worktree'),
+        }
+        stub = _write_orca_stub(self.root / 'orca-bin', shows=shows)
+        self._set_orca_route(stub)
+
+        # Follow-up dispatch dsp-2 is refused as a new registration identity.
+        err = self.register(code=2, worker='dsp-2', runtime='orca', session='dsp-2', orca={'dispatch': 'dsp-2'})
+        self.assertIn('follow-up', err)
+
+        # Local worktree mismatch is refused at registration.
+        err_wt = self.register(code=2, worker='dsp-wrong-wt', runtime='orca', session='dsp-wrong-wt',
+                               orca={'dispatch': 'dsp-wrong-wt'})
+        self.assertIn('does not match assigned worktree', err_wt)
+
+        # Root dispatch dsp-1 registers cleanly (even with settled follow-up dsp-2).
+        self.register(worker='dsp-1', runtime='orca', session='dsp-1', orca={'dispatch': 'dsp-1'})
+
+    def test_submit_enforces_absolute_body_file_resolves_bare_orca_and_verifies_follow_up_receipt(self):
+        # Rule: submit refuses relative --body-file paths, resolves bare `orca` via ORCA_CLI_COMMAND (including
+        # `orca-dev`) when PATH is empty, and fails closed if send exits 0 without a follow-up dispatchId.
+        orca = worker_transport.get('orca')
+        shows = {'dsp-1': _show_payload('dsp-1', worktree_id=f'repo-1::{self.root}')}
+        dev_stub = _write_orca_stub(self.root / 'dev-bin', name='orca-dev', shows=shows)
+        self._set_orca_route(dev_stub)
+        self.register(worker='dsp-1', runtime='orca', session='dsp-1', orca={'dispatch': 'dsp-1'})
+        packet = self.packet('ticket-1/1')
+        native = self.root / 'startup-orca.json'
+        native.write_text(json.dumps({'show': shows['dsp-1'], 'read': _read_payload('dsp-1')}))
+
+        # Relative --body-file is refused even if it exists in cwd.
+        rel_copy = Path('relative-packet.txt')
+        saved = {'orca': {'dispatch': 'dsp-1'}, 'packet': str(packet), 'runtime': 'orca', 'native_session': 'dsp-1'}
+        with self.assertRaisesRegex(ValueError, 'absolute'):
+            orca.prepare_submit(saved, {
+                'argv': ['orca', 'orchestration', 'send', '--to', 'dispatch:dsp-1', '--subject', 'work',
+                         '--body-file', str(rel_copy), '--json'],
+            })
+
+        # Bare `orca` works via ORCA_CLI_COMMAND=orca-dev even when `orca` is absent from PATH.
+        self.native_env = dict(os.environ, ORCA_CLI_COMMAND=str(dev_stub), PATH='/usr/bin:/bin')
+        submit_in = self.root / 'submit-bare.json'
+        submit_in.write_text(json.dumps({
+            'native': str(native),
+            'argv': ['orca', 'orchestration', 'send', '--to', 'dispatch:dsp-1', '--subject', 'work',
+                     '--body-file', str(packet), '--json'],
+            'timeout': 10,
+        }))
+        receipt = self.cli('submit', '--attempt', 'ticket-1/1', '--input', str(submit_in))
+        self.assertEqual(receipt['reason'], 'settled')
+
+        # If send exits 0 without a follow-up dispatchId, submit-send exits non-zero (fail closed).
+        no_followup_stub = _write_orca_stub(
+            self.root / 'no-followup-bin',
+            shows=shows,
+            send_result={'ok': True, 'result': {'delivery': 'queued'}},
+        )
+        proc = subprocess.run(
+            [sys.executable, str(support.ROOT / 'scripts/transport_orca.py'), 'submit-send',
+             '--root-dispatch', 'dsp-1', '--', str(no_followup_stub), 'orchestration', 'send',
+             '--to', 'dispatch:dsp-1', '--body-file', str(packet), '--json'],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('follow-up', proc.stderr)
+
+    def test_submit_send_and_capture_preserve_packet_across_60_message_cursor_paged_turn(self):
+        # Rule: Orca's unpaged worker-read returns only the newest 40 messages; submit-send seeds the opening page
+        # and capture pages forward via --cursor so long turns keep the packet message for ADR 0016 verification.
+        packet = self.packet('ticket-1/1')
+        packet_text = packet.read_text()
+        all_msgs = [{'id': 'm-0', 'role': 'user',
+                     'blocks': [{'type': 'text', 'text': f'=== TASK ===\n{packet_text}\n=== END ==='}]}]
+        all_msgs.extend({'id': f'm-{i}', 'role': 'assistant', 'blocks': [{'type': 'text', 'text': f'step {i}'}]}
+                        for i in range(1, 61))
+
+        # First, prove unpaged newest-40 alone fails packet_reply.
+        unpaged_path = self.root / 'unpaged.json'
+        unpaged_path.write_text(json.dumps({
+            'show': _show_payload('dsp-2', follow_up_of='dsp-1', worktree_id=f'repo-1::{self.root}'),
+            'read': _read_payload('dsp-2', messages=all_msgs[-40:]),
+        }))
+        self.assertEqual(
+            native_settings.packet_reply(unpaged_path, 'orca', 'dsp-1', 'ticket-1/1', packet=packet_text),
+            (False, False),
+        )
+
+        # Now run submit-send when dsp-2 has only message 0 (initial seed), then capture after 60 assistant turns.
+        shows = {
+            'dsp-1': _show_payload('dsp-1', followed_by='dsp-2', worktree_id=f'repo-1::{self.root}'),
+            'dsp-2': _show_payload('dsp-2', follow_up_of='dsp-1', worktree_id=f'repo-1::{self.root}',
+                                   last_report='Done after 60 turns'),
+        }
+        seed_stub = _write_orca_stub(
+            self.root / 'seed-bin',
+            shows=shows,
+            paged_reads={'dsp-2': {'__none__': _read_payload('dsp-2', messages=all_msgs[:1],
+                                                             next_cursor='cur-1', limited=False)}},
+        )
+        record = self.root / 'long-record.json'
+        record.write_text(json.dumps({'show': shows['dsp-1'], 'read': _read_payload('dsp-1')}))
+        with patch.dict(os.environ, {'ORCA_CLI_COMMAND': str(seed_stub)}):
+            proc = subprocess.run(
+                [sys.executable, str(support.ROOT / 'scripts/transport_orca.py'), 'submit-send',
+                 '--root-dispatch', 'dsp-1', '--record', str(record), '--',
+                 str(seed_stub), 'orchestration', 'send', '--to', 'dispatch:dsp-1',
+                 '--body-file', str(packet), '--json'],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        # After 60 assistant messages: unpaged returns only newest 40, cursor pages forward 1..50 then 51..60.
+        capture_stub = _write_orca_stub(
+            self.root / 'capture-bin',
+            shows=shows,
+            paged_reads={
+                'dsp-2': {
+                    '__none__': _read_payload('dsp-2', messages=all_msgs[-40:], next_cursor='cur-end', limited=True),
+                    'cur-1': _read_payload('dsp-2', messages=all_msgs[1:51], next_cursor='cur-2', limited=True),
+                    'cur-2': _read_payload('dsp-2', messages=all_msgs[51:], next_cursor='cur-end', limited=False),
+                },
+            },
+        )
+        with patch.dict(os.environ, {'ORCA_CLI_COMMAND': str(capture_stub)}):
+            transport_orca.capture_record('dsp-1', record)
+
+        self.assertEqual(
+            native_settings.packet_reply(record, 'orca', 'dsp-1', 'ticket-1/1', packet=packet_text),
+            (True, True),
+        )
+
+    def test_multi_hop_follow_up_lineage_observed_and_tampered_chain_refused(self):
+        # Rule: capture_record records the multi-hop lineage (dsp-1 -> dsp-2 -> dsp-3) so observe_record and
+        # packet_reply verify dsp-3 against registered session dsp-1, while broken links fail closed.
+        packet_text = self.packet('ticket-1/1').read_text()
+        shows = {
+            'dsp-1': _show_payload('dsp-1', followed_by='dsp-2', worktree_id=f'repo-1::{self.root}'),
+            'dsp-2': _show_payload('dsp-2', follow_up_of='dsp-1', followed_by='dsp-3',
+                                   worktree_id=f'repo-1::{self.root}'),
+            'dsp-3': _show_payload('dsp-3', follow_up_of='dsp-2', worktree_id=f'repo-1::{self.root}',
+                                   last_report='Third hop done'),
+        }
+        reads = {
+            'dsp-3': _read_payload('dsp-3', messages=[
+                {'id': 'u1', 'role': 'user', 'blocks': [{'type': 'text', 'text': f'=== TASK ===\n{packet_text}'}]},
+                {'id': 'a1', 'role': 'assistant', 'blocks': [{'type': 'text', 'text': 'Done on hop 3.'}]},
+            ]),
+        }
+        stub = _write_orca_stub(self.root / 'hop-bin', shows=shows, reads=reads)
+        record = self.root / 'hop3.json'
+        with patch.dict(os.environ, {'ORCA_CLI_COMMAND': str(stub)}):
+            transport_orca.capture_record('dsp-1', record)
+        obs = native_settings.observe(record, 'orca', 'dsp-1', None)
+        self.assertEqual(obs['observed']['model'], 'claude-sonnet-4-6')
+        self.assertEqual(
+            native_settings.packet_reply(record, 'orca', 'dsp-1', 'ticket-1/1', packet=packet_text),
+            (True, True),
+        )
+
+        # Tampering with the middle link breaks lineage verification.
+        broken = json.loads(record.read_text())
+        broken['lineage'][1]['result']['dispatch']['followUpOf'] = 'dsp-OTHER'
+        broken_path = self.root / 'hop3-broken.json'
+        broken_path.write_text(json.dumps(broken))
+        with self.assertRaisesRegex(ValueError, 'lineage'):
+            native_settings.observe(broken_path, 'orca', 'dsp-1', None)
+
+    def test_observe_record_never_reports_host_typed_requested_settings(self):
+        # Rule: ADR 0016 forbids treating host-typed `requested` settings as observed evidence.
+        record = self.root / 'requested-only.json'
+        record.write_text(json.dumps({
+            'show': _show_payload('dsp-1', model='typed-model', effort='high', requested_only=True),
+            'read': _read_payload('dsp-1'),
+        }))
+        obs = native_settings.observe(record, 'orca', 'dsp-1', None)['observed']
+        self.assertNotIn('model', obs)
+        self.assertNotIn('effort', obs)
+
+    def test_managed_start_records_launch_claim_and_passes_resolved_settings(self):
+        # Rule: `transport_orca.py start` records a real managed dispatch_state claim before calling worker-start
+        # with the resolved agent, model, effort, --keep-open, and --worktree path:<worktree>.
+        repo = self.root / 'managed-repo'
+        repo.mkdir()
+        self.git(repo, 'init', '-q', '-b', 'main')
+        with (repo / '.git/info/exclude').open('a') as excludes:
+            excludes.write('\n.scratch/\n.worktrees/\n')
+        self.git(repo, 'commit', '-qm', 'base', '--allow-empty')
+        wt = repo / '.worktrees/a'
+        self.git(repo, 'worktree', 'add', '-q', '--detach', str(wt), 'HEAD')
+        card = support.run_card(repo / '.scratch/run/autopilot.md', phase='dispatch',
+                                **{'intent-thread': 'host-1'})
+        run_control.adopt(card, 'approved managed orca launch', allow_resume=True)
+        support.research_fixture(card.parent, ['run/01'])
+        support.ticket_file(repo, 'run/01', touches='a')
+
+        packet = repo / 'a.txt'
+        route_path = repo / 'a.json'
+        complete = support.assignment_file(wt, 'ticket', attempt='a/1').read_text().replace('ticket: fx/01', 'ticket: run/01')
+        packet.write_text(f'assignment: a  attempt: a/1\ndispatch_card: {card}\nexecution: {route_path}\n{complete}\n')
+        execution = {
+            'host': 'claude',
+            'target_runtime': 'claude',
+            'executor': 'orca',
+            'executor_context': 'orca',
+            'executor_type': 'orca',
+            'executor_config': {},
+            'native_dispatch': False,
+            'agent': 'builder',
+            'job': 'ticket',
+            'settings': {'provider': 'claude', 'model': 'claude-sonnet-4-6', 'effort': 'high'},
+        }
+        routed = dispatch_state.issue_route(card, repo, 'a/1', packet, wt, execution, [])
+        route_path.write_text(json.dumps(routed))
+        proof = repo / 'capacity.txt'
+        proof.write_text('capacity verified: 1 free slot\n')
+        dispatch_state.plan(
+            card,
+            {
+                'assignments': [{'assignment': 'a', 'attempt': 'a/1', 'job': 'ticket',
+                                 'packet': str(packet), 'execution': str(route_path),
+                                 'worktree': str(wt), 'depends_on': [], 'touches': ['a']}],
+                'launch': ['a/1'],
+                'deferred': {},
+                'capacity': {'limit': 1, 'evidence': [str(proof)]},
+                'decomposition': 'one approved managed Orca ticket',
+                'integration_owner': 'host-1',
+            },
+            expected_revision=run_control.read(card)['revision'],
+        )
+
+        log = self.root / 'start-calls.jsonl'
+        stub = _write_orca_stub(self.root / 'start-bin', log_path=log)
+        with patch.dict(os.environ, {'ORCA_CLI_COMMAND': str(stub)}):
+            code = transport_orca.main(['start', '--route', str(route_path), '--worktree', str(wt),
+                                        '--call-id', 'orca-call-1'])
+        self.assertEqual(code, 0)
+        claim = dispatch_state.matching_claim(card, 'a/1', {'assignment': 'a'}, routed)
+        self.assertIsNotNone(claim)
+        self.assertEqual(claim['call_id'], 'orca-call-1')
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(calls[0][:3], ['orchestration', 'worker-start', '--keep-open'])
+        self.assertIn('--model', calls[0])
+        self.assertIn('claude-sonnet-4-6', calls[0])
+        self.assertIn('--effort', calls[0])
+        self.assertIn('high', calls[0])
+        self.assertIn(f'path:{wt.resolve()}', calls[0])
+
     def test_follow_up_lineage_tracks_submit_poll_wait_collect_and_retire(self):
         # Rule: submitting a packet via `orca orchestration send --to dispatch:<id> --body-file <packet>` onto a settled
         # --keep-open worker creates a follow-up dispatch linked by `followedBy`, and poll/wait/collect/retire follow it.
@@ -331,6 +710,7 @@ class OrcaTransportRules(WorkerLifecycleCase):
                      '--body-file', str(packet), '--json'],
         })
         self.assertIn('--body-file', prepared['argv'])
+        self.assertIn('submit-send', prepared['argv'])
 
         # Poll follows dsp-1 -> dsp-2 and sees dsp-2 busy while ready.
         with patch.dict(os.environ, {'ORCA_CLI_COMMAND': str(stub)}):
@@ -386,8 +766,14 @@ class OrcaTransportRules(WorkerLifecycleCase):
             self.assertIn('dsp-2', answer)
             evidence = orca.collect_check(saved)
             self.assertTrue(any('dsp-2' in item for item in evidence))
-            ev, _ = orca.retire(saved, self.state, {}, require_closable=lambda: None,
+            # Retirement refuses missing, empty, or non-list evidence.
+            for bad_req in ({}, {'evidence': []}, {'evidence': 'not-a-list'}):
+                with self.assertRaisesRegex(ValueError, 'evidence'):
+                    orca.retire(saved, self.state, bad_req, require_closable=lambda: None,
                                 recheck_closable=lambda: None, script_path=Path(__file__))
+            ev, _ = orca.retire(saved, self.state, {'evidence': ['worker-show dsp-2: succeeded']},
+                                require_closable=lambda: None, recheck_closable=lambda: None,
+                                script_path=Path(__file__))
             self.assertTrue(any('dsp-2' in item and 'released' in item for item in ev))
 
         calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -395,7 +781,7 @@ class OrcaTransportRules(WorkerLifecycleCase):
         self.assertTrue(release_calls and 'dsp-2' in release_calls[-1])
 
     def test_observe_record_and_packet_reply_verify_admitted_settings_lineage_and_preamble_wrapped_packet(self):
-        # Rule: observe_record prefers admitted runtime settings over configured/requested, validates follow-up lineage,
+        # Rule: observe_record prefers admitted runtime settings over effective/configured, validates follow-up lineage,
         # and packet_reply accepts packets wrapped inside Orca's dispatch preamble when attempt header matches.
         packet_text = self.packet('ticket-1/1').read_text()
         record = self.root / 'orca-record.json'
@@ -501,8 +887,9 @@ class OrcaTransportRules(WorkerLifecycleCase):
             self.assertEqual(state, 'idle')
             self.assertEqual(orca.wait_exit_code(state, raw), 1)
             with self.assertRaisesRegex(ValueError, 'release_unknown|unconfirmed'):
-                orca.retire(saved, self.state, {}, require_closable=lambda: None,
-                            recheck_closable=lambda: None, script_path=Path(__file__))
+                orca.retire(saved, self.state, {'evidence': ['worker-show dsp-1: failed']},
+                            require_closable=lambda: None, recheck_closable=lambda: None,
+                            script_path=Path(__file__))
 
 
 if __name__ == '__main__':

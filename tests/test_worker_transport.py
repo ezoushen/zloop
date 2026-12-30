@@ -77,7 +77,7 @@ class RegistryAndProtocolConformance(unittest.TestCase):
         ))
         self.assertEqual(orca.capabilities, TransportCapabilities(
             controls_argv=False,
-            controls_worktree_path=False,
+            controls_worktree_path=True,
             owns_session_record=True,
             supports_effort_readback=True,
             supports_remote_env=True,
@@ -343,6 +343,7 @@ class _OrcaFixture:
         directory = case.root / 'orca-bin'
         directory.mkdir(exist_ok=True)
         stub = directory / 'orca'
+        workspace_id = f'repo-1::{case.root}'
         show_payload = {
             'ok': True,
             'result': {
@@ -351,9 +352,9 @@ class _OrcaFixture:
                              'followUpOf': None, 'followedBy': None},
                 'worker': {'dispatchId': 'dsp-1', 'state': worker_state, 'stage': 'settled',
                            'startOptions': {'launch': {'effective': {'agent': 'claude', 'model': 'sonnet'}}},
-                           'agentTerminalHandle': 'term_1', 'worktreeId': 'repo-1::/tmp/wt'},
+                           'agentTerminalHandle': 'term_1', 'worktreeId': workspace_id},
                 'projection': {'runId': 'run-1', 'provider': {'id': 'claude', 'model': 'sonnet'},
-                               'host': {'id': 'local'}, 'workspace': {'id': 'repo-1::/tmp/wt'},
+                               'host': {'id': 'local'}, 'workspace': {'id': workspace_id},
                                'liveness': {'verdict': 'exited' if release_state == 'released' else 'live'},
                                'stage': {'activity': 'idle' if worker_state == 'succeeded' else 'working'},
                                'nextAction': {'argv': []}},
@@ -366,6 +367,10 @@ class _OrcaFixture:
         status_payload = {'ok': True, 'result': {'runtime': {'reachable': True, 'state': 'ready'},
                                                  'graph': {'state': 'ready'}}}
         agents_payload = {'ok': True, 'result': {'agents': [{'id': 'claude', 'name': 'Claude'}]}}
+        read_payload = {'ok': True, 'result': {'dispatchId': 'dsp-2', 'source': 'transcript',
+                                               'transcript': {'messages': [], 'nextCursor': 'cur-1',
+                                                              'limited': False, 'returnedMessageCount': 0},
+                                               'cursor': 'cur-1'}}
         release_payload = {'ok': True, 'result': {'dispatchId': 'dsp-1', 'state': 'released',
                                                   'processAction': 'closed_agent_terminal'}}
         send_payload = {'ok': True, 'result': {'dispatchId': 'dsp-2', 'followUpOf': 'dsp-1', 'delivery': 'follow_up'}}
@@ -383,6 +388,9 @@ if args[:2] == ['agent', 'installed']:
     sys.exit(0)
 if args[:2] == ['orchestration', 'worker-show']:
     print(json.dumps({show_payload!r}))
+    sys.exit(0)
+if args[:2] == ['orchestration', 'worker-read']:
+    print(json.dumps({read_payload!r}))
     sys.exit(0)
 if args[:2] == ['orchestration', 'send']:
     print(json.dumps({send_payload!r}))

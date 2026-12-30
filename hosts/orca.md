@@ -32,50 +32,73 @@ using absolute paths for the adapter, agent and job files.
 
 ## Start each worker with orchestration
 
-1. Start each worker with a fixed startup-only probe and `--keep-open`, so Orca does
-   not auto-release the worker before zloop submits the productive packet:
+1. Start each worker with the helper so managed runs record their launch claim, the
+   resolved agent/model/effort and `--keep-open` are passed consistently, and bare CLI
+   resolution works when `orca` is outside `PATH`:
 
    ```sh
-   orca orchestration worker-start --keep-open --agent <agent> --model <model> \
-     [--effort <level>] --worktree <selector> \
-     --spec 'Startup probe: reply READY and call orca orchestration send --type worker_done --subject READY --outcome succeeded --body READY.' \
-     --json
+   python3 <plugin_root>/scripts/transport_orca.py start \
+     --route <resolved-execution.json> --worktree <worktree-path>
    ```
 
-   Record the returned `dispatchId`. Wait until `worker-show --dispatch <id> --json --full`
-   reports `worker.state == "succeeded"`.
+   Pass `--worktree-selector <selector>` only when targeting a remote paired environment
+   whose workspace is not a local path. The helper runs `orca orchestration worker-start
+   --keep-open --worktree path:<worktree>` with a fixed startup-only probe. Record the
+   returned root `dispatchId`, and wait until `worker-show --dispatch <id> --json --full`
+   reports `worker.state == "succeeded"` and `projection.stage.activity` is no longer working.
 2. Register the worker through [worker attempts](../runtime/workers/prepare.md) with
-   `runtime: "orca"`, `native_session: "<dispatchId>"`, and `orca: {"dispatch": "<dispatchId>"}`
-   (plus `environment` when targeting a saved paired server).
-3. Save the combined startup record JSON (`{"show": <worker-show --json --full>, "read": <worker-read --json>}`)
-   as the attempt's `native` record. The lifecycle reads `provider`, `model`, and
-   `effort` from Orca's `worker.startOptions` (`runtime` admitted, then effective/configured).
+   `runtime: "orca"`, `native_session: "<rootDispatchId>"`, and
+   `orca: {"dispatch": "<rootDispatchId>"}` (plus `environment` when targeting a saved
+   paired server). Registration refuses follow-up dispatch IDs (`followUpOf != null`),
+   so one Orca conversation keeps one root identity across retries and independent jobs,
+   and verifies that a local worker's workspace path matches the assigned `worktree`.
+3. Capture the startup record JSON with:
+
+   ```sh
+   python3 <plugin_root>/scripts/transport_orca.py capture \
+     --dispatch <rootDispatchId> --record <native-record.json>
+   ```
+
+   The lifecycle reads observed `provider`, `model`, and `effort` only from Orca's
+   admitted runtime or effective/configured start options (never host-typed `requested`
+   values).
 
 ## Wait and recover
 
-Submit the registered productive packet with `--body-file <packet>` and no
-`--delivery immediate` (default `queue` starts a follow-up dispatch on the settled
-`--keep-open` worker):
+Submit the registered productive packet with an absolute `--body-file <packet-path>`
+and no `--delivery immediate` (default `queue` starts a follow-up dispatch on the
+settled `--keep-open` worker):
 
 ```sh
-orca orchestration send --to dispatch:<dispatchId> --subject '<assignment>' \
-  --body-file <packet-path> --json
+orca orchestration send --to dispatch:<rootDispatchId> --subject '<assignment>' \
+  --body-file <absolute-packet-path> --json
 ```
 
-Acknowledge its receipt, record `reconciled`, then arm `watch` on
-`python3 <plugin_root>/scripts/native_wait.py orca <dispatchId>`. The transport follows
-`dispatch.followedBy` and `handedOnTo` to monitor the active follow-up dispatch.
-`native_wait.py orca` exits 0 once the follow-up dispatch settles `succeeded`, and 1
-when it fails, waits on a human prompt (`observation.agentWait` or `attention`), or is
-released.
+`worker_lifecycle.py submit` resolves `orca` via `ORCA_CLI_COMMAND`, `PATH`, or the
+macOS app bundle, wraps the send through `transport_orca.py submit-send` to confirm the
+follow-up `dispatchId` receipt, and seeds the initial `worker-read` page and cursor in
+the `native` record file so long turns (>40/50 messages) never lose the opening packet.
+Acknowledge the submit receipt, record `reconciled`, then arm `watch` on
+`python3 <plugin_root>/scripts/native_wait.py orca <rootDispatchId>`. The transport
+follows `dispatch.followedBy` and `handedOnTo` to monitor the active follow-up dispatch.
+`native_wait.py orca` exits 0 once the follow-up dispatch settles `succeeded` and goes
+idle, and 1 when it fails, waits on a human prompt (`observation.agentWait` or
+`attention`), or is released.
 
 Instruct each Orca worker to conclude its turn after writing its zloop report by
 calling `orca orchestration send --type worker_done --subject '<assignment>' --outcome succeeded --body '<summary>'`.
-Before collection, overwrite that same `native` record file with the active follow-up
-dispatch's `worker-show --json --full`, `worker-read --json`, and
-`orca orchestration brief --dispatch <activeId> --json` (under `"brief"`, because
-`worker-read` truncates long preamble-wrapped user messages); the lifecycle verifies
-`dispatch.followUpOf` against the registered `dispatchId`.
+Before collection, refresh that same `native` record file using `transport_orca.py capture`:
+
+```sh
+python3 <plugin_root>/scripts/transport_orca.py capture \
+  --dispatch <rootDispatchId> --record <native-record.json>
+```
+
+`capture` records the full `worker-show --full` lineage chain, pages `worker-read`
+forward from the saved submit cursor so long transcripts keep the packet message, and
+attaches `orca orchestration brief --dispatch <activeId> --json` (because `worker-read`
+truncates long preamble-wrapped user messages). The lifecycle verifies the lineage back
+to `<rootDispatchId>`.
 
 After a timeout or failed wait, inspect `orca orchestration worker-show --dispatch <id> --json --full`
 and lifecycle `status` before waiting again or resubmitting.
@@ -83,16 +106,18 @@ and lifecycle `status` before waiting again or resubmitting.
 ## Sandbox stance and session identity
 
 Orca spawns the provider itself under its own host/project settings, so zloop cannot
-wrap `launch.argv` or bind an arbitrary external worktree path: verify the assigned
-worktree identity from the worker's report, and follow Orca's workspace settings.
-Register the initial `dispatchId` as `native_session`; Orca's `worker-show --full`
-and `worker-read` records prove settings, follow-up lineage, packet delivery, and reply.
+wrap `launch.argv`, while local launches bind the assigned git worktree via
+`--worktree path:<worktree>` and verify `worktreeId` at registration. Register the root
+`dispatchId` as `native_session`; Orca's `worker-show --full`, cursor-paged
+`worker-read`, and `brief` records prove settings, follow-up lineage, packet delivery,
+and reply.
 
 ## Retire a worker
 
 After accepting or deferring an owned worker's final result, retire it through the
-[retirement contract](../runtime/resources/retire.md). `retire` resolves the active
-follow-up dispatch and runs `orca orchestration worker-release --dispatch <activeId> --json`,
-confirming `released` or `already_released` (and refusing `busy`, `waiting`, or
-`release_unknown`). Never release a worker the orchestrator does not own; unowned
-workers record release and leave their worker open.
+[retirement contract](../runtime/resources/retire.md), supplying non-empty `evidence`
+naming how the worker was reconciled. `retire` resolves the active follow-up dispatch
+and runs `orca orchestration worker-release --dispatch <activeId> --json`, confirming
+`released` or `already_released` (and refusing `busy`, `waiting`, or `release_unknown`).
+Never release a worker the orchestrator does not own; unowned workers record release
+and leave their worker open.

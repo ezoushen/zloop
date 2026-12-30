@@ -28,10 +28,10 @@ must support the requested model/label pair; do not substitute a prompt instruct
 or approximate label. Settings are requested, not confirmed, until native metadata
 establishes them. Do not infer the destination from model names or skill prose alone:
 inspect the installed invocation contract. Resolved `target_runtime` and `target_provider`
-record the chosen destination. Named sub-agent bridges, Herdr workers, and T3 workers
-retain `native_dispatch: false` rather than claiming default native execution.
+record the chosen destination. Named sub-agent bridges, Herdr workers, T3 workers,
+and Orca workers retain `native_dispatch: false` rather than claiming default native execution.
 
 `native_dispatch: true` uses the caller's default native sub-agent (`executor_type: "subagent"`
 with empty `executor_config`) and permits native profile rendering. Named sub-agents,
-Herdr workers, and T3 workers use their transport's controls. Never also spawn a
+Herdr workers, T3 workers, and Orca workers use their transport's controls. Never also spawn a
 default native worker after selecting another transport or binding.
