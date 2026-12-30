@@ -86,7 +86,7 @@ assert.equal(await labels("remediate", "tautological-tests src/ "), null);
 assert.equal(await labels("remediate", "tests/ --p"), null);
 assert.deepEqual(await labels("setup", "--config-profile calibration "), ["show", "set", "reset", "calibrate",
   "calibration", "check", "retro", "replay", "--scope", "host=claude", "host=codex", "host=pi",
-  "host=opencode", "--candidate", "thinking="]);
+  "host=opencode", "host=antigravity", "--candidate", "thinking="]);
 assert.equal(await labels("setup", "thinking=high th"), null);
 // A mode word comes before the free text after it in the hint; flags may come anywhere.
 assert.equal(await labels("brief", "main m"), null);
@@ -97,7 +97,7 @@ assert.deepEqual(await labels("remediate", '"make tests clearer" '), ["--base", 
 // A word is a literal only where the hint allows that literal: elsewhere it is free text.
 assert.deepEqual(await labels("review", "draft --comments "), ["draft", "confirm", "post"]);
 assert.deepEqual(await labels("setup", "why calibration "), ["--scope", "--config-profile", "host=claude",
-  "host=codex", "host=pi", "host=opencode", "--candidate", "thinking="]);
+  "host=codex", "host=pi", "host=opencode", "host=antigravity", "--candidate", "thinking="]);
 
 // Every hint lists only real flags and modes as bare words, placeholders in <>, so a blank argument offers exactly
 // these and never a word of prose.
@@ -109,7 +109,7 @@ const START = {
   remediate: ["tautological-tests", "misleading-comments", "stale-docs", "--base", "--project"], research: null,
   review: ["--effort", "--autofix", "--comments", "--base"],
   setup: ["show", "set", "reset", "calibrate", "calibration", "check", "retro", "replay", "--scope",
-    "--config-profile", "host=claude", "host=codex", "host=pi", "host=opencode", "--candidate",
+    "--config-profile", "host=claude", "host=codex", "host=pi", "host=opencode", "host=antigravity", "--candidate",
     "thinking="],
   "system-design": null, tdd: null,
 };
