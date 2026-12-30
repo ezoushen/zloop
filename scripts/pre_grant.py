@@ -117,12 +117,13 @@ def section(text, name):
     opened on list-item lines, dedented indented fences or HTML blocks, code fences inside type-7
     HTML blocks, and nested type 1-5 HTML openers inside type-6/type-7 HTML blocks.
 
-    Enforces CommonMark block boundaries plus that nested-opener fail-safe; other raw HTML
-    (including inline HTML, raw HTML on list or blockquote lines, unclosed tag attributes,
-    non-type-1-5 tags, HTML5 bogus comments, openers after a closed type-1 block, and tag-name
-    separators outside space, tab, `/`, and `>` such as form feed) is accepted rather than refused,
-    so unsanitized HTML rendering of cards is out of scope and unbackticked angle-bracket
-    placeholders such as `<slug>` remain valid.
+    An opener on the same line after a type 1-5 HTML block closes does not start a new block.
+    Other accepted raw HTML includes inline HTML, raw HTML on list or blockquote lines, unclosed
+    tag attributes, non-type-1-5 tags, HTML5 bogus comments, and tag-name separators outside
+    space, tab, `/`, and `>` such as form feed. Unsanitized HTML rendering of cards is out of scope.
+
+    Inline placeholders such as `<slug>` need no backticks. A standalone `<slug>` opens a type-7
+    HTML block subject to the checks above.
     """
     heading = _heading_pattern(name)
     fenced, html_block = None, None
