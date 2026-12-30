@@ -6,7 +6,7 @@ argument-hint: "<question>"
 
 # Research a question
 
-First read: the runtime bootstrap (`../../bootstrap.md`), the host session part, then the project's
+First read: the runtime bootstrap (`../../bootstrap.md`), the host session part. Then the project's
 `docs/principles.md` and `docs/goals.md`, when present.
 
 The procedure gathers evidence; the caller decides what to do with it.
