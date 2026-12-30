@@ -14,13 +14,15 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 import agent_defs  # noqa: E402
-from worker_transport import (LOOKUP_SECONDS, TransportCapabilities, TransportUnavailable,  # noqa: E402
-                              has_attempt, require, text)
+from worker_transport import (LOOKUP_SECONDS, TransportCapabilities, TransportRefused,  # noqa: E402
+                              TransportUnavailable, has_attempt, require, text)
 
 DEFAULT_T3_PROVIDERS = dict(codex='codex', claude='claudeAgent', pi='pi', opencode='opencode')
 T3_OPTIONS = dict(codex='reasoningEffort', claude='effort', claudeAgent='effort',
                   pi='thinking', opencode='variant',
                   antigravity='thought_level', cursor='reasoning_effort')
+OPENCODE_T3_REFUSAL = ('OpenCode workers never run on T3: they need the OS sandbox only the Herdr route '
+                       'provides (ADRs 0021 and 0022); see hosts/opencode/workers.md (top-level workers)')
 T3_UNSETTLED = ('running', 'queued', 'starting', 'preparing', 'waiting')  # A T3 thread whose turn has not ended.
 PREFLIGHT_LOOKUP_SECONDS = 20
 
@@ -29,6 +31,11 @@ PREFLIGHT_LOOKUP_SECONDS = 20
 # a worktree-writing worker needs edits accepted, which approval-required does not cover.
 ACCESS_RANK = {'read-only': 0, 'approval-required': 1, 'auto-accept-edits': 2, 'auto': 3, 'full-access': 4}
 NEED_FLOOR = {'none': 'approval-required', 'worktree': 'auto-accept-edits'}
+
+
+def opencode_provider(provider: str | None) -> bool:
+    """Whether a T3 provider instance id names OpenCode: `opencode` or an `opencode_` instance of it."""
+    return provider == 'opencode' or bool(provider) and provider.startswith('opencode_')
 
 
 def t3_option(provider: str | None = None, runtime: str | None = None) -> str | None:
@@ -380,9 +387,16 @@ class T3Transport:
         return isinstance(argv, list) and len(argv) >= 5 and argv[0] == 't3' and argv[1:3] == ['thread', 'send']
 
     def validate_config(self, data: dict[str, Any], location: str) -> None:
+        for runtime, entries in data.get('transports', {}).items():
+            for entry in entries:
+                entry = {'type': entry} if isinstance(entry, str) else entry
+                if entry['type'] == 't3' and (runtime == 'opencode' or opencode_provider(entry.get('provider'))):
+                    raise ValueError(f'{location}: transports.{runtime}: {OPENCODE_T3_REFUSAL}')
         for name, definition in data.get('models', {}).items():
             model_thinking = definition.get('thinking')
             for index, binding in enumerate(definition['bindings']):
+                if binding.get('transport') == 't3' and opencode_provider(binding.get('provider')):
+                    raise ValueError(f'{location}: models.{name}.bindings[{index}]: {OPENCODE_T3_REFUSAL}')
                 thinking = binding['thinking'] if 'thinking' in binding else model_thinking
                 if binding.get('transport') == 't3' and thinking is not None:
                     if not (binding.get('thinking_option') or t3_option(binding['provider'])):
@@ -395,6 +409,8 @@ class T3Transport:
         provider = binding['provider']
         if target_provider is not None and provider != target_provider:
             return None
+        if opencode_provider(provider):
+            raise TransportRefused(OPENCODE_T3_REFUSAL)
         t3_opt = binding.get('thinking_option') or t3_option(provider)
         executor = {'type': 't3', **({'environment': binding['environment']} if binding.get('environment') else {})}
         instance = {'executor': executor, 'description': definition['description'], 'models': models_policy}
@@ -409,6 +425,8 @@ class T3Transport:
         provider = entry.get('provider') or DEFAULT_T3_PROVIDERS[runtime]
         if target_provider is not None and provider != target_provider:
             return None
+        if runtime == 'opencode' or opencode_provider(provider):
+            raise TransportRefused(OPENCODE_T3_REFUSAL)
         t3_opt = entry.get('thinking_option') or t3_option(provider, runtime)
         executor = {'type': 't3',
                     **({'environment': entry['environment']} if entry.get('environment') else {})}

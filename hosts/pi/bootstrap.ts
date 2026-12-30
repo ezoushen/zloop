@@ -342,7 +342,8 @@ export default function (pi) {
       wakes.set(id, setTimeout(() => {
         wakes.delete(id);
         try {
-          pi.sendUserMessage(command, { deliverAs: "followUp", expandPromptTemplates: true });
+          // Marked so run_control.py never reads a timer's message as the user's own command.
+          pi.sendUserMessage(`${command} [zloop_wake]`, { deliverAs: "followUp", expandPromptTemplates: true });
         } catch {
           // Pi replaced this extension (/reload, a new session) and invalidated its API: the timer's session is gone.
         }
@@ -423,7 +424,10 @@ export default function (pi) {
     || ctx.sessionManager.getSessionId();
 
   pi.on("tool_call", (event, ctx) => {
-    if (!/(?:^|__|\.)(?:subagent|spawn_agent|followup_task|delegate_task)$/.test(event.toolName)) return undefined;
+    const command = event.input?.command;
+    // A shell call launches a T3 worker only with `t3 thread start`.
+    const starts = ["bash", "bg_run"].includes(event.toolName) && typeof command === "string" && /\bthread\s+start\b/.test(command);
+    if (!starts && !/(?:^|__|\.)(?:subagent|spawn_agent|followup_task|delegate_task|t3_thread_launch)$/.test(event.toolName)) return undefined;
     try {
       const verdict = JSON.parse(execFileSync("python3", [`${root}/hooks/managed_launch.py`, "check"], {
         input: JSON.stringify({ tool_name: event.toolName, tool_input: event.input,

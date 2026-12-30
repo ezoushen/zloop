@@ -70,9 +70,8 @@ Supported transport mechanisms are `"subagent"`, `"herdr"`, and `"t3"`:
 - **Subagent (`subagent`):** uses the active host's native delegation tool. Provide
   `agent` for a named delegate (`{"type": "subagent", "agent": "<plugin>:<agent>"}`)
   and optional `callers` when bridging from another host (for example,
-  [caller-specific routes](catalog.md#caller-specific-routes)). OpenCode refuses
-  `subagent` transport (use `herdr` or `t3`, since OpenCode workers run inside an OS
-  sandbox).
+  [caller-specific routes](catalog.md#caller-specific-routes)). OpenCode workers use
+  `herdr` only, never `subagent` or `t3`: only that route runs them inside an OS sandbox.
 - **Herdr (`herdr`):** built-in transport active when `HERDR_ENV=1` outside Antigravity. Each worker
   runtime falls back to `herdr` inside a Herdr session even if not listed, though
   listing `subagent` first prefers native children when same-host.

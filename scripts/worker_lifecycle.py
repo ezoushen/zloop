@@ -737,6 +737,18 @@ def autofix_on(db):
         return False
 
 
+def readiness_missing(reports, saved_attempts):
+    """Whether the workstream reporting into `reports` still needs a completed readiness attempt: its dispatch binding
+    authorized repairs and planned E2E (a binding without `e2e_planned` planned it)."""
+    try:
+        binding = json.loads((reports / 'orchestrator.json').read_text())
+    except (OSError, ValueError):
+        return False
+    return (binding.get('autofix') is True and binding.get('e2e_planned', True)
+            and not any(saved.get('job') == 'readiness' and saved.get('result', {}).get('status') == 'completed'
+                        for saved in saved_attempts))
+
+
 def ledger(db, saved, waiting=30):
     """Write a collected attempt's outcome to the machine-wide ledger, waiting up to `waiting` seconds for it; a failed
     write is reported, never fatal."""
@@ -1693,10 +1705,11 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                             or saved['execution_snapshot'].get('native_dispatch')),
                             'Completion requires verified settings, accepted prompt and resolved design hold')
                     require(not unmet_needs(saved, data.get('evidence')), unmet_needs(saved, data.get('evidence')))
-                    require(saved['job'] != 'ticket' or not autofix_on(db)
-                            or any(previous['job'] == 'readiness' for previous in attempts(db)),
-                            'Under --autofix the readiness verifier starts with the first builders: launch and register '
-                            'its readiness attempt, then record this result again (dispatch Setup)')
+                    require(saved['job'] != 'ticket'
+                            or not readiness_missing(Path(state_path(db)).parent, attempts(db)),
+                            'Under --autofix with E2E planned a ticket result waits for a completed readiness attempt: '
+                            'launch and register the verifier, collect it, then record this result again '
+                            '(dispatch Setup)')
                 require(not saved.get('result'), 'Result already collected; use a new attempt for further work')
                 require(report_bytes is not None, 'Result report must be an existing absolute file')
                 collected, collected_text = report_bytes, report_text

@@ -7,6 +7,18 @@
         "timeout": 5
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|mcp_.*|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 hooks/managed_launch.py antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "type": "command",

@@ -42,6 +42,23 @@ class T3Schema(unittest.TestCase):
                 'description': 'x', 'thinking': {'default': 'high', 'allowed': ['high']},
                 'bindings': [{'transport': 't3', 'provider': 'custom_provider', 'id': 'm1'}]}}}, 'test')
 
+    def test_opencode_t3_route_refused(self):
+        # Rule: resolution never picks T3 for an OpenCode worker, even for a catalog that skipped validation.
+        def expand(host, bindings, transports):
+            catalog = {'worker': ({'description': 'Worker', 'bindings': bindings}, 'test')}
+            return models.expand_model('worker', catalog, transports, host)
+
+        native = [{'runtime': 'opencode', 'id': 'openai/gpt-new'}]
+        direct = [{'transport': 't3', 'provider': 'opencode', 'id': 'openai/gpt-new'}]
+        cases = [(native, {'opencode': (['t3'], 'test')}),
+                 (direct, {}),
+                 ([{'runtime': 'pi', 'id': 'pi-model'}], {'pi': ([{'type': 't3', 'provider': 'opencode'}], 'test')})]
+        for host in ('antigravity', 'claude', 'opencode'):
+            for bindings, transports in cases:
+                instance, reason = expand(host, bindings, transports)
+                self.assertIsNone(instance, (host, bindings, transports))
+                self.assertRegex(reason, r'OS sandbox.*Herdr.*ADRs 0021 and 0022')
+
 
 class ExplicitGate(unittest.TestCase):
     """T3 routing activates only by transports or direct T3 bindings, never by environment detection."""

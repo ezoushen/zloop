@@ -33,6 +33,148 @@ class RunControl(unittest.TestCase):
         path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
         return self.control.user_source(path, 'codex', ['host-1'], 'pause', 0)
 
+    def test_managed_end_timer_and_narrow_timed_resume(self):
+        # Rule: only an allowance pause that still waits on its timer resumes on `--timed`, from a bound session.
+        command = [sys.executable, '-B', str(support.SCRIPTS / 'run_control.py')]
+        support.run_card(self.card, phase='align', **{'dispatch-effort': 'medium', 'review-effort': 'high'})
+        self.control.adopt(self.card, 'confirmed run')
+
+        def run(*args, session='host-1'):
+            env = support.without_host_sessions()
+            env.pop('T3CODE_THREAD_ID', None)
+            env['CODEX_SESSION_ID'] = session
+            return subprocess.run([*command, *args], capture_output=True, text=True, timeout=30, env=env)
+
+        def state():
+            return self.control.state_files.state_fields(self.control.read(self.card)['card_text'])
+
+        def request(name):
+            revision = self.control.read(self.card)['revision']
+            return '--expect', str(revision), '--request-id', name, '--reason', name
+
+        def end(terminal, name, *extra):
+            result = run('end', str(self.card), '--terminal', terminal, '--source', 'gate', *request(name), *extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        def resume(name, *extra, session='host-1'):
+            return run('resume', str(self.card), '--timed', *request(name), *extra, session=session)
+
+        def refused(name, message, *extra, session='host-1'):
+            before = self.card.read_bytes()
+            result = resume(name, *extra, session=session)
+            self.assertEqual((result.returncode, self.card.read_bytes()), (2, before), result.stderr)
+            self.assertIn(message, result.stderr)
+
+        refused('active', 'not paused-allowance')
+        end('paused-allowance', 'no-timer')
+        refused('empty', 'no `timer:`')
+        end('paused-allowance', 'timed', '--timer', '2027-01-01T06:05Z job-1', '--resume', '`autopilot --take-over`')
+        self.assertEqual((state()['timer'], state()['resume']), ('2027-01-01T06:05Z job-1', '`autopilot --take-over`'))
+        refused('unbound', 'does not bind', session='another')
+        refused('merge', '--timed', '--merge-base', 'main')
+        result = resume('wake')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((state()['terminal'], state()['timer'], state()['auto-merge']), ('', '', 'no'))
+        self.assertEqual((state()['dispatch-effort'], state()['review-effort']), ('medium', 'high'))
+        for terminal in ('waiting-on-user', 'blocked'):
+            end(terminal, terminal, '--timer', '2027-01-01T06:05Z job-1')
+            refused(f'{terminal}-wake', 'not paused-allowance')
+
+    def test_a_timed_resume_refuses_every_other_ended_state_and_an_unreconciled_merge(self):
+        values = dict(terminal='paused-allowance', timer='job-1', session='host-1')
+        with mock.patch.dict(os.environ, {'CODEX_SESSION_ID': 'host-1'}):
+            self.assertIsNone(self.control.timed_problem(values))
+            for terminal in ('paused-by-user', 'waiting-on-user', 'blocked', 'delivered', 'delivered-local', 'merged', ''):
+                self.assertIn('not paused-allowance', self.control.timed_problem(dict(values, terminal=terminal)) or '')
+        self.control.adopt(self.card, 'confirmed run')
+        self.control.transition(self.card, 'paused-allowance', {'kind': 'host', 'reference': 'gate'}, 'low', 1, 'p',
+                                {'timer': 'job-1'})
+        record = self.card.with_name('autopilot-control.json')
+        state = json.loads(record.read_text())
+        record.write_text(json.dumps(dict(state, merge_submission={'outcome': 'uncertain'})))
+        with mock.patch.dict(os.environ, {'CODEX_SESSION_ID': 'host-1'}):
+            with self.assertRaisesRegex(ValueError, 'not reconciled'):
+                self.control.transition(self.card, '', {'kind': 'timed', 'reference': 'timed'}, 'wake', 2, 'w')
+
+    def test_only_an_active_or_allowance_paused_run_pauses_for_allowance(self):
+        # Rule: a run waiting on the user or blocked is never relabelled into one a resume timer reopens.
+        self.control.adopt(self.card, 'confirmed run')
+        host = {'kind': 'host', 'reference': 'gate'}
+
+        def end(terminal, timer=None):
+            state = self.control.read(self.card)
+            return self.control.transition(self.card, terminal, host, 'gate', state['revision'],
+                                           f'end-{state["revision"]}', {'timer': timer} if timer else None)
+
+        end('paused-allowance', 'job-1')
+        end('paused-allowance', 'job-2')
+        self.assertIn('\ntimer: job-2\n', self.card.read_text())
+        for terminal in ('waiting-on-user', 'blocked'):
+            end(terminal)
+            before = self.card.read_bytes()
+            with self.assertRaisesRegex(ValueError, f'Run is {terminal}; only an active or allowance-paused run'):
+                end('paused-allowance', 'job-3')
+            self.assertEqual(self.card.read_bytes(), before)
+
+    def test_level_options_on_a_typed_or_timed_resume_never_replace_the_typed_levels(self):
+        # Rule: a typed take-over takes only the levels its command gave; a timer and an ending take none.
+        self.card = support.run_card(self.root / 'levels' / 'autopilot.md', phase='align',
+                                     **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
+        self.control.adopt(self.card, 'confirmed run')
+        env = support.without_host_sessions()
+        env.pop('T3CODE_THREAD_ID', None)
+
+        def run(command, *args):
+            revision = self.control.read(self.card)['revision']
+            return subprocess.run([sys.executable, '-B', str(support.SCRIPTS / 'run_control.py'), command,
+                                   str(self.card), '--expect', str(revision), '--request-id', 'levels',
+                                   '--reason', 'levels', *args], capture_output=True, text=True, timeout=30, env=env)
+
+        native = str(self.typed('autopilot --take-over --effort high'))
+        before = self.card.read_bytes()
+        for command, args, message in (
+                ('resume', ('--runtime', 'codex', '--native', native, '--effort', 'low'), "not the typed command's"),
+                ('resume', ('--runtime', 'codex', '--native', native, '--review-effort', 'high'),
+                 "not the typed command's"),
+                ('resume', ('--timed', '--effort', 'high'), 'level options are only supported'),
+                ('resume', ('--wake', 'queue', '--event-id', 'e', '--dispatch-effort', 'high'),
+                 'level options are only supported'),
+                ('end', ('--terminal', 'blocked', '--source', 'gate', '--review-effort', 'high'),
+                 'level options are only supported')):
+            with self.subTest(command=command, args=args):
+                result = run(command, *args)
+                self.assertEqual((result.returncode, self.card.read_bytes()), (2, before), result.stderr)
+                self.assertIn(message, result.stderr)
+        result = run('resume', '--runtime', 'codex', '--native', native, '--effort', 'high')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('\ndispatch-effort: high\nreview-effort: high\n', self.card.read_text())
+
+    def test_a_wake_the_pi_timer_typed_neither_proves_nor_withdraws_a_take_over(self):
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        row = lambda ident, parent, args: {
+            'type': 'message', 'id': ident, 'parentId': parent, 'timestamp': stamp,
+            'message': {'role': 'user',
+                        'content': f'<skill name="autopilot" location="/p/SKILL.md">\nbody\n</skill>\n\n{args}'}}
+        path = self.root / 'pi.jsonl'
+
+        def proof(*commands):
+            rows = [{'type': 'session', 'id': 'host-1'}]
+            rows += [row(f'm{i}', f'm{i - 1}' if i else None, args) for i, args in enumerate(commands)]
+            path.write_text(''.join(json.dumps(line) + '\n' for line in rows))
+            return self.control.user_source(path, 'pi', ['host-1'], 'resume', 0)
+
+        wake = '--take-over --timed [zloop_wake]'
+        self.assertEqual(proof('--take-over --auto-merge', wake)['flags'], ['--take-over', '--auto-merge'])
+        with self.assertRaisesRegex(ValueError, 'No recent explicit user command'):
+            proof('--take-over [zloop_wake]')
+
+    def test_double_space_timed_is_rejected_by_take_over_flags(self):
+        flags = self.control.take_over_flags
+        self.assertIsNone(flags('/zloop:autopilot --take-over  --timed'))
+        self.assertIsNone(flags('/zloop:autopilot --take-over --effort high \t --timed'))
+        self.assertIsNone(flags('/zloop:autopilot  --take-over  --timed --auto-merge'))
+        self.assertEqual(flags('/zloop:autopilot --take-over  keep going'), ['--take-over'])
+
     def test_only_the_bound_users_explicit_command_can_pause(self):
         self.control.adopt(self.card, 'confirmed run')
         for text, role, session in [('Stopping now leaves gaps', 'user', 'host-1'),
@@ -514,6 +656,34 @@ class RunControl(unittest.TestCase):
         self.assertEqual(resumed['events'][-1]['source']['origin'], 'unverified')
         self.control.require_active(self.card)
 
+    def test_managed_resume_applies_validated_effort_flags(self):
+        # Rule: the level flags the user typed with a take-over set the card's levels, a split flag winning over
+        # `--effort` for its own step; a word outside the five levels takes nothing over.
+        self.card = support.run_card(self.root / 'effort' / 'autopilot.md', phase='align',
+                                     **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
+        self.control.adopt(self.card, 'confirmed run')
+        before = self.card.read_text()
+        for flags in ('--effort ultra', '--auto-merge --review-effort hihg'):
+            refused = None
+            try:
+                self.resume(self.typed(f'autopilot --take-over {flags}'), 1)
+            except ValueError as error:
+                refused = str(error)
+            self.assertIn('No recent explicit user command --take-over', str(refused), flags)
+        self.assertEqual(self.card.read_text(), before)
+        host = {'kind': 'host', 'reference': 'report'}
+        revision = 1
+        for flags, dispatch, review in (('--effort high --dispatch-effort low', 'low', 'high'),
+                                        ('--review-effort max --effort xhigh', 'xhigh', 'max'),
+                                        ('--dispatch-effort medium', 'medium', 'max'),
+                                        ('', 'medium', 'max')):
+            resumed = self.resume(self.typed(f'autopilot --take-over {flags}'.strip()), revision, f'resume-{revision}')
+            text = self.card.read_text()
+            self.assertIn(f'\ndispatch-effort: {dispatch}\n', text, flags)
+            self.assertIn(f'\nreview-effort: {review}\n', text, flags)
+            self.control.transition(self.card, 'blocked', host, 'next round', resumed['revision'], f'block-{revision}')
+            revision = resumed['revision'] + 1
+
     def test_an_empty_native_record_waits_on_the_user_instead_of_failing(self):
         # Rule: a native record that cannot be read is no take-over; the run waits on the user's typed command.
         self.control.adopt(self.card, 'confirmed run')
@@ -704,7 +874,7 @@ class RunControl(unittest.TestCase):
 
         self.assertEqual(flags('$zloop:autopilot --take-over --auto-merge'), ['--take-over', '--auto-merge'])
         self.assertEqual(flags('autopilot --take-over --effort high --auto-merge'),
-                         ['--take-over', '--effort', '--auto-merge'])
+                         ['--take-over', '--effort', 'high', '--auto-merge'])
         # Words the user adds after a take-over's flags are instructions, not flags.
         self.assertEqual(flags('$zloop:autopilot --take-over --auto-merge - Ensure the PR has an adversarial review'),
                          ['--take-over', '--auto-merge'])

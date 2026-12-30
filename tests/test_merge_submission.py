@@ -55,6 +55,7 @@ class MergeSubmission(unittest.TestCase):
 
     def test_a_grant_merges_the_reviewed_head_once_and_records_it_before_asking_github(self):
         self.grant('merged')
+        self.github.structure_delivered(self.card)
         during = self.github.root / 'during.json'
         self.github.mergeable(keep=[(self.control, during)])
         result = self.merge(2)
@@ -67,6 +68,29 @@ class MergeSubmission(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)['outcome'], 'merged')
         self.assertEqual(self.state()['merge_submission']['outcome'], 'merged')
         self.assertIn('terminal:\n', self.card.read_text())
+
+    def test_by_rule_direct_card_refuses_auto_merge(self):
+        # Rule: a card confirmed by rule was never confirmed by the user, so the command they type grants it no merge,
+        # and a grant such a card already holds submits none.
+        refusal = 'a card confirmed by rule delivers its PR for the user to merge'
+        card = support.run_card(self.github.root / 'by-rule' / 'autopilot.md', phase='pr', mode='direct',
+                                confirmed='2026-12-01 by rule "fix the typo"')
+        adopted = self.github.run_cli('run_control.py', 'adopt', str(card), '--source', 'direct run')
+        self.assertEqual(adopted.returncode, 0, adopted.stderr)
+        record = card.with_name('autopilot-control.json')
+        before = card.read_bytes(), record.read_bytes()
+        self.assert_waiting(self.github.approve_resume(card), refusal)
+        self.assertEqual((card.read_bytes(), record.read_bytes()), before)
+        self.grant('held')
+        self.github.structure_delivered(self.card)
+        self.github.mergeable()
+        state = self.state()
+        state['card_text'] = state['card_text'].replace('confirmed: 2026-10-27 "go"',
+                                                        'confirmed: 2026-10-27 by rule "go"')
+        self.control.write_text(json.dumps(state))
+        self.card.write_text(state['card_text'])
+        self.assert_waiting(self.merge(2), refusal)
+        self.assertNotIn(SUBMIT.split(), self.calls())
 
     def test_nothing_is_submitted_unless_github_reports_the_reviewed_head_clean(self):
         self.grant('not-ready')
@@ -115,8 +139,33 @@ class MergeSubmission(unittest.TestCase):
             self.assertEqual(json.loads(run_control.merge(self.card, 2, 12, SHA, 'squash'))['outcome'], 'merged')
             proven.assert_called_with(self.card, completion=True)
 
+    def test_post_open_merge_requires_reviewed_head_and_structural_delivery(self):
+        # Rule: a user who typed the command once the PR was open waives only the unproven criteria: the delivery's
+        # structural checks and the reviewed head still hold.
+        self.grant('.scratch/post-open')
+        self.github.pull_from(self.card)
+        self.github.mergeable()
+        before = self.card.read_bytes(), self.control.read_bytes()
+        unreviewed = self.merge(2)
+        self.assertNotEqual(unreviewed.returncode, 0, unreviewed.stdout)
+        self.assertIn('delivery verification failed', unreviewed.stderr)
+        self.assertNotIn(SUBMIT.split(), self.calls())
+        self.assertEqual((self.card.read_bytes(), self.control.read_bytes()), before)
+        report = self.card.with_name('reports') / 'spec-review.md'
+        report.parent.mkdir()
+        unproven = lambda card, completion=False: 'criterion 1 is not proven' if completion else None
+        with patch.dict(os.environ, self.github.env, clear=True), contextlib.chdir(self.github.root), \
+                patch.object(run_control, 'delivery_problem', side_effect=unproven):
+            report.write_text(f'---\nreview_head: {"b" * 40}\n---\n')
+            with self.assertRaisesRegex(ValueError, 'not the reviewed head'):
+                run_control.merge(self.card, 2, 12, SHA, 'squash')
+            self.assertNotIn(SUBMIT.split(), self.calls())
+            report.write_text(f'---\nreview_head: {SHA}\n---\n')
+            self.assertEqual(json.loads(run_control.merge(self.card, 2, 12, SHA, 'squash'))['outcome'], 'merged')
+
     def test_a_submission_github_refuses_is_spent_and_never_sent_again(self):
         self.grant('refused')
+        self.github.structure_delivered(self.card)
         card = self.card.read_bytes()
         self.github.mergeable()
         del self.github.replies[SUBMIT]
@@ -140,6 +189,7 @@ class MergeSubmission(unittest.TestCase):
                 ('confirmed', None, 'merged', None)):
             with self.subTest(scenario=scenario):
                 self.grant(scenario)
+                self.github.structure_delivered(self.card)
                 self.github.mergeable(after=after)
                 used = self.merge(2)
                 before = self.card.read_bytes(), self.control.read_bytes()

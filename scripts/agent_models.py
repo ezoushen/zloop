@@ -371,6 +371,7 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
     if target_runtime is not None:
         ordered = [pair for pair in ordered if pair[1].get('runtime') == target_runtime]
     opencode_blocked = False
+    transport_refusal = None
     for index, binding in ordered:
         effective_thinking = binding['thinking'] if 'thinking' in binding else model_thinking
         thinking_source = f'{source}.bindings[{index}].thinking' if 'thinking' in binding else f'{source}.thinking'
@@ -383,8 +384,12 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
                 continue
             sources = {'model_definition_source': source, 'model_binding_source': binding_source,
                        'thinking_source': thinking_source, 'executor_source': binding_source}
-            expanded = transport.expand_binding(binding, definition, models_policy, sources,
-                                                target_provider=target_provider)
+            try:
+                expanded = transport.expand_binding(binding, definition, models_policy, sources,
+                                                    target_provider=target_provider)
+            except worker_transport.TransportRefused as error:
+                transport_refusal = transport_refusal or str(error)
+                continue
             if expanded is not None:
                 return expanded
             continue
@@ -428,10 +433,16 @@ def expand_model(name, catalog, transports, host, target_runtime=None, target_pr
                 continue
             sources = {'model_definition_source': source, 'model_binding_source': binding_source,
                        'thinking_source': thinking_source, 'executor_source': entry_source}
-            expanded = transport.expand_entry(entry, runtime, definition, models_policy, sources,
-                                              host=host, env=os.environ, target_provider=target_provider)
+            try:
+                expanded = transport.expand_entry(entry, runtime, definition, models_policy, sources,
+                                                  host=host, env=os.environ, target_provider=target_provider)
+            except worker_transport.TransportRefused as error:
+                transport_refusal = transport_refusal or str(error)
+                continue
             if expanded is not None:
                 return expanded
+    if transport_refusal:
+        return None, transport_refusal
     if opencode_blocked:
         return None, OPENCODE_NATIVE_REFUSAL
     return None, f'No configured route from {host!r} for model {name!r} in this environment'

@@ -117,6 +117,9 @@ def require_merge_authority(values):
     if values.get('mode') == 'assume':
         raise WaitingOnUser('an assume run delivers its PR for the user to merge: auto-merge takes a full run the user '
                             'confirmed')
+    if re.match(r'\S+ by rule "', values.get('confirmed', '')):
+        raise WaitingOnUser('a card confirmed by rule delivers its PR for the user to merge: auto-merge takes a card and '
+                            'criteria the user confirmed')
 
 
 def requested_target(base=None, pr=None, workstream=None):

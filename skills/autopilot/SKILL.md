@@ -36,7 +36,7 @@ types the command; a message that mentions it is not one. Never widens native pe
   and the phase it stopped in, and answer the user as an ordinary session.
 - **`autopilot --take-over --timed`:** what a resume timer runs, as the user's own take-over, authorized on the card.
   It resumes only a card that still ended `paused-allowance` with `timer:` set; for any other state it reports the
-  card's state and changes nothing. It keeps the card's levels unchanged.
+  card's state and changes nothing. It keeps the card's levels unchanged. [CLI](../../runtime/workers/control.md).
 - **`--auto-merge`:** follow the [approval path](../../runtime/board/approval-path.md).
 
 <!-- rule: autopilot.confirm-before-phases -->

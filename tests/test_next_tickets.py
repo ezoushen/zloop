@@ -2826,12 +2826,51 @@ if {first!r} in sys.argv:
                 self.assertIn(f'.scratch/fx/reports/dispatch.md: candidate `{entry}` names no row ID of '
                               f'{ledger.resolve()}\n', self.cli('fx', '--delivery', code=1).stderr + '\n')
 
+    def delivered_fx(self, *bind, **fields):
+        """fx bound by host-1 with `bind`, its one ticket done and delivered with no readiness attempt."""
+        self.write_ticket('fx/01', 'done')
+        start = self.commit('start')
+        self.git('checkout', '-b', 'feat/fx')
+        head = self.commit('reviewed work')
+        self.bind('fx', 'host-1', *bind)
+        review, _ = self.deliver('fx', 'feat/fx', start, head, readiness=False, **fields)
+        return review, start
+
+    def test_autofix_with_no_e2e_needs_no_readiness(self):
+        # Rule: a dispatch that planned no E2E needs no readiness attempt, for a builder's result or for delivery.
+        from jsonschema import Draft202012Validator
+        review, start = self.delivered_fx('--autofix', '--no-e2e', 'no observable path', autofix=True)
+        self.cli('fx', '--delivery')
+        support.collected_attempt(self.root, 'fx', 'ticket-1/1', review, head=start)
+        binding = json.loads((self.root / '.scratch/fx/reports/orchestrator.json').read_text())
+        Draft202012Validator(json.loads((support.ROOT / 'schemas/orchestrator.schema.json').read_text())).validate(binding)
+        self.assertEqual((binding['e2e_planned'], binding['no_e2e_reason']), (False, 'no observable path'))
+        self.bind('fx', 'host-1', '--no-e2e', 'no autofix', code=2)
+        self.bind('fx', 'host-1', '--autofix', '--no-e2e', ' ', code=2)
+
+    def test_standalone_review_autofix_after_non_autofix_dispatch_not_deadlocked(self):
+        # Rule: readiness follows what dispatch bound, never a later review's own `autofix`.
+        self.delivered_fx(autofix=True)
+        self.cli('fx', '--delivery')
+
+    def test_delivery_rejects_failed_or_cancelled_readiness(self):
+        # Rule: only a completed readiness attempt satisfies a dispatch that planned E2E.
+        review, start = self.delivered_fx('--autofix', autofix=True)
+        for status in ('failed', 'cancelled'):
+            support.collected_attempt(self.root, 'fx', f'{status}/1', review, job='readiness', head=start, status=status)
+            self.assertIn('readiness', self.cli('fx', '--delivery', code=1).stderr, status)
+        support.collected_attempt(self.root, 'fx', 'completed/1', review, job='readiness', head=start)
+        self.cli('fx', '--delivery')
+
     def test_delivery_under_autofix_requires_a_collected_readiness_attempt(self):
+        # A binding written before `e2e_planned` existed counts as planning E2E.
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('checkout', '-b', 'feat/fx')
         head = self.commit('reviewed work')
         self.deliver('fx', 'feat/fx', start, head, autofix=True, readiness=False)
+        (self.root / '.scratch/fx/reports/orchestrator.json').write_text(
+            json.dumps({'pane': 'p1', 'sessions': ['host-1'], 'autofix': True}))
         refused = self.cli('fx', '--delivery', code=1).stderr
         self.assertIn('readiness', refused)
         self.assertIn('Setup', refused)

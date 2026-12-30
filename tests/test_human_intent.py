@@ -168,6 +168,7 @@ class HumanIntent(unittest.TestCase):
         self.control(copied).write_bytes(self.control(card).read_bytes())
         self.assert_waiting(self.merge(copied, 2), 'new merge grant')
         self.assertNotIn(SUBMIT.split(), self.github_calls())
+        self.github.structure_delivered(card)
         self.github.mergeable()
         submitted = self.merge(card, 2)
         self.assertEqual(submitted.returncode, 0, submitted.stderr)
@@ -302,6 +303,8 @@ class HumanIntent(unittest.TestCase):
             host.readback(bad)
             self.assert_waiting(self.cli(*resume_args), 'traced to a person')
         host.readback(host.item(self.COMMAND, source='web', item='agy-merge-turn'))
+        mismatch = self.cli(*resume_args, '--effort', 'low')
+        self.assert_waiting(mismatch, "level flags passed here are not the typed command's")
         resumed = self.cli(*resume_args)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         source = json.loads(self.control(card).read_text())['events'][-1]['source']
@@ -314,6 +317,7 @@ class HumanIntent(unittest.TestCase):
         same_item = self.cli('run_control.py', 'resume', card, '--expect', '2', '--request-id', 'agy-replay-2',
                              '--reason', 'replay same item', '--merge-pr', '12')
         self.assert_waiting(same_item, 'already changed a run')
+        self.github.structure_delivered(card)
         self.github.mergeable()
         merged = self.merge(card, 2)
         self.assertEqual(merged.returncode, 0, merged.stderr)
@@ -357,6 +361,7 @@ class HumanIntent(unittest.TestCase):
         resumed = self.cli('run_control.py', 'resume', card, '--expect', '1', '--request-id', 't3-only',
                            '--reason', 'resume via T3', '--merge-pr', '12')
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.github.structure_delivered(card)
         self.github.mergeable()
         self.assertEqual(self.merge(card, 2).returncode, 0)
         # Replaying the same T3 turn via --native with a newer native timestamp must be refused.

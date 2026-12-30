@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -104,6 +105,37 @@ class DispatchFixture:
                    str(revision), '--request-id', request, '--reason', 'reconciled', '--native', str(native),
                    '--runtime', 'codex']
         return subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+
+    def t3_routes(self):
+        """Re-route both assignments to a T3 worker and plan them; each launch then carries its startup probe."""
+        probes = {}
+        for item in self.items:
+            execution = json.loads(Path(item['execution']).read_text())
+            execution.update(executor_type='t3', native_dispatch=False, target_runtime='codex',
+                             settings=dict(provider='codex', model='sol'))
+            routed = self.dispatch.issue_route(self.card, self.repo, item['attempt'], Path(item['packet']),
+                                              Path(item['worktree']), execution, [])
+            Path(item['execution']).write_text(json.dumps(routed))
+            probes[item['assignment']] = self.dispatch.startup_probe(self.card, item['execution'], routed['dispatch'])
+        self.plan()
+        return probes
+
+    def assert_registers_claimed(self, item):
+        """Register the launched thread as the lifecycle does, with only T3's answer about the thread stood in."""
+        import transport_t3
+        import worker_lifecycle as life
+        db = life.connect(self.card.parent / 'reports/workers.sqlite')
+        self.addCleanup(db.close)
+        thread = f'th-{item["assignment"]}'
+        answer = (0, {'thread': {'threadId': thread, 'status': 'completed'}})
+        with patch.object(transport_t3, 't3_show', return_value=answer), \
+                patch.dict(os.environ, support.without_host_sessions(), clear=True), \
+                patch.dict(os.environ, CODEX_SESSION_ID='host-1'):
+            os.environ.pop('T3CODE_CLI_PATH', None)
+            life.record(db, dict(self.registration(item), runtime='t3', native_session=thread, t3=dict(thread=thread)))
+        status = self.lifecycle('status', None, '--attempt', item['attempt'])
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertNotIn('unclaimed-launch', json.loads(status.stdout)['attempts'][0]['attention'])
 
 
 class ManagedDispatch(DispatchFixture, unittest.TestCase):
@@ -748,6 +780,104 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
                  for item in self.items if item['assignment'] in names]
         return dict(tool_name='subagent', tool_input=dict(tasks=tasks), session_id='host-1',
                     cwd=str(self.repo), tool_call_id=call)
+
+    def test_antigravity_pre_tool_use_records_t3_claim(self):
+        # Rule: Antigravity's own PreToolUse registration and payload claim a managed T3 launch, and refuse an unrouted one.
+        probes = self.t3_routes()
+        [events] = json.loads((support.ROOT / 'hooks.json').read_text()).values()
+        [entry] = events.get('PreToolUse', [None])
+        self.assertIsNotNone(entry, 'hooks.json registers no PreToolUse hook')
+        [handler] = entry['hooks']
+
+        def run(name, args, step):
+            ran = subprocess.run(['sh', '-c', handler['command']], cwd=support.ROOT, capture_output=True, text=True,
+                                 check=True, input=json.dumps(dict(
+                                     hookEventName='PreToolUse', conversationId='host-1', workspacePaths=[str(self.repo)],
+                                     cwd=str(self.repo), stepIdx=step, toolCall=dict(name=name, args=args))))
+            return json.loads(ran.stdout)
+
+        def mcp(tool, arguments):
+            return 'call_mcp_tool', dict(ServerName='t3-code', ToolName=tool, Arguments=arguments)
+
+        target = dict(providerInstanceId='codex', model='sol')
+        refused = run(*mcp('delegate_task', dict(task='unrouted')), 1)
+        self.assertEqual(refused.get('decision'), 'deny', refused)
+        self.assertIn('dispatch_card:', refused['reason'])
+        calls = (mcp('delegate_task', dict(task=probes['a'], isolation='worktree', target=target)),
+                 ('mcp_t3-code_t3_thread_launch', dict(title='b', message=probes['b'],
+                  modelSelection=dict(instanceId='codex', model='sol'), workspaceStrategy=dict(type='worktree'))))
+        for step, ((name, args), item) in enumerate(zip(calls, self.items), 2):
+            self.assertRegex(name, entry['matcher'])
+            self.assertEqual(run(name, args, step), {})
+            self.assert_registers_claimed(item)
+        self.assertEqual(run('run_command', dict(CommandLine='git status'), 4), {})
+
+    def test_t3_thread_launch_and_cli_start_record_claim(self):
+        # Rule: a linked-environment launch and a shell `t3 thread start` claim their attempt, or are refused.
+        probes = self.t3_routes()
+
+        def check(name, data, call):
+            ran = subprocess.run([sys.executable, str(support.HOOKS / 'managed_launch.py'), 'check'], check=True,
+                                 capture_output=True, text=True, input=json.dumps(dict(
+                                     tool_name=name, tool_input=data, session_id='host-1', cwd=str(self.repo),
+                                     tool_use_id=call)))
+            return json.loads(ran.stdout)
+
+        launch = dict(title='a', message=probes['a'], modelSelection=dict(instanceId='codex', model='other'),
+                      workspaceStrategy=dict(type='worktree'))
+        self.assertIn('model differs', check('mcp__t3-code__t3_thread_launch', launch, 'one').get('reason', ''))
+        launch['modelSelection']['model'] = 'sol'
+        self.assertEqual(check('mcp__t3-code__t3_thread_launch', launch, 'one'), dict(block=False))
+        self.assert_registers_claimed(self.items[0])
+
+        start = ['t3', 'thread', 'start', str(self.repo), probes['b'], '--title', 'b', '--provider=codex',
+                 '--model', 'sol', '--json']
+        shared = check('Bash', dict(command=shlex.join(start)), 'two')
+        self.assertIn('worktree', shared.get('reason', ''))
+        command = 'cd /tmp && env A=1 ' + shlex.join([*start, '--worktree', 'main'])
+        self.assertEqual(check('Bash', dict(command=command), 'two'), dict(block=False))
+        self.assert_registers_claimed(self.items[1])
+        for harmless in ('t3 thread start --help', 'git log --grep "t3 thread start"', 't3 thread send th-1 hello'):
+            self.assertEqual(check('Bash', dict(command=harmless), 'three'), dict(block=False), harmless)
+
+        for manifest in (support.HOOKS / 'hooks.json', support.ROOT / 'hosts/codex/hooks.json'):
+            matcher, = [entry['matcher'] for entry in json.loads(manifest.read_text())['hooks']['PreToolUse']
+                        if any('managed_launch.py' in hook['command'] for hook in entry['hooks'])]
+            for name in ('Bash', 'mcp__t3-code__t3_thread_launch'):
+                self.assertRegex(name, matcher)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node runs the Pi extension')
+    def test_pi_claims_a_shell_and_linked_t3_launch(self):
+        # Rule: Pi's extension passes both T3 launch shapes to the admission hook before the tool runs.
+        probes = self.t3_routes()
+        start = shlex.join(['t3', 'thread', 'start', str(self.repo), probes['b'], '--provider', 'codex', '--model',
+                            'sol', '--worktree', 'main'])
+        launch = dict(title='a', message=probes['a'], modelSelection=dict(instanceId='codex', model='sol'),
+                      workspaceStrategy=dict(type='worktree'))
+        calls = [dict(toolName=name, toolCallId=call, input=data) for name, call, data in (
+            ('bash', 'call-0', dict(command=start.replace('--model sol', '--model other'))),
+            ('mcp__t3-code__t3_thread_launch', 'call-1', launch), ('bash', 'call-2', dict(command=start)))]
+        script = f'''
+const handlers = [];
+(await import({json.dumps((support.ROOT / 'hosts/pi/bootstrap.ts').as_uri())})).default({{
+  on: (name, handler) => name === 'tool_call' && handlers.push(handler), registerTool() {{}}, registerCommand() {{}},
+  registerShortcut() {{}} }});
+const ctx = {{ cwd: {json.dumps(str(self.repo))}, sessionManager: {{ getSessionId: () => 'host-1' }} }};
+const refused = [];
+for (const call of {json.dumps(calls)}) {{
+  let verdict;
+  for (const handler of handlers) verdict ??= await handler({{ type: 'tool_call', ...call }}, ctx);
+  refused.push(verdict?.reason ?? null);
+}}
+console.log(JSON.stringify(refused));
+'''
+        ran = subprocess.run(['node', '--input-type=module', '-e', script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        refused = json.loads(ran.stdout)
+        self.assertIn('model differs', refused[0] or '')
+        self.assertEqual(refused[1:], [None, None])
+        for item in self.items:
+            self.assert_registers_claimed(item)
 
     def test_tracker_handoff_across_processes(self):
         board = 'https://tracker.example/run'
@@ -1517,6 +1647,7 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
             'collaboration.followup_task': {'message': 'missing packet'},
             'mcp__t3_code__delegate_task': {'task': 'missing packet'},
             'mcp__t3_code_direct__delegate_task': {'task': 'missing packet'},
+            'mcp__t3_code__t3_thread_launch': {'message': 'missing packet'},
             'subagent': {'task': 'missing packet'},
         }
         for manifest in (support.HOOKS / 'hooks.json', support.ROOT / 'hosts/codex/hooks.json'):
@@ -1527,7 +1658,7 @@ class NativeAdmission(DispatchFixture, unittest.TestCase):
             names = {*tools, 'AgentStatus', 'respawn_agent', 'mcp__t3_code__task_status'}
             self.assertEqual({name for name in names if re.search(matcher, name)}, expected, manifest)
         pi = (support.ROOT / 'hosts/pi/bootstrap.ts').read_text()
-        matcher, = re.findall(r'if \(!/(.+subagent.+)/\.test\(event\.toolName\)\)', pi)
+        matcher, = re.findall(r'!/(.+subagent.+)/\.test\(event\.toolName\)\) return', pi)
         self.assertEqual({name for name in names if re.search(matcher, name)},
                          set(tools) - {'Agent', 'Task'})
         for name, data in tools.items():

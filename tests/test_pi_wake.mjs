@@ -28,7 +28,8 @@ assert.match(text(scheduled), /timer \S+/);
 await sleep(40);
 assert.equal(sent.length, 0, "nothing is sent before its time");
 await sleep(400);
-assert.deepEqual(sent, [[COMMAND, { deliverAs: "followUp", expandPromptTemplates: true }]]);
+// The mark tells the take-over proof that the timer typed it, not the user.
+assert.deepEqual(sent, [[`${COMMAND} [zloop_wake]`, { deliverAs: "followUp", expandPromptTemplates: true }]]);
 
 // A cancelled timer never fires, and cancelling says which timer it dropped.
 const second = await tool.execute("call-2", { at: inMs(60), command: COMMAND });

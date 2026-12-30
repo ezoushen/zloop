@@ -163,7 +163,7 @@ An empty tracker permits refine only before alignment maps the first ticket.
 For a native tool call, read the tracker again after planning. Add `observed_at`
 (Unix seconds with fractions at read time) and `attempts` (exact IDs in this
 call, e.g. `["a/1","b/1"]`) to the snapshot JSON. Run
-`python3 scripts/dispatch_state.py refresh --card "$card" --input "$snapshot"`
+`python3 "<plugin_root>/scripts/dispatch_state.py" refresh --card "$card" --input "$snapshot"`
 immediately before invoking the tool. The hook consumes this read once under
 the card lock. It expires after 60 seconds or on replan. Refresh again for
 each retry. The host's startup environment cannot authorize a native call.

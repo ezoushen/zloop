@@ -49,11 +49,11 @@ class RegistrationSkills(WorkerLifecycleCase):
 
 
 class ReadinessWithTheFirstBuilders(WorkerLifecycleCase):
-    # Rule: under autofix the readiness verifier starts with the first builders: it may register before or after a
-    # builder, and a builder's completed result waits for it. The review report's own `autofix` overrides the
-    # orchestrator binding's.
-    def bind(self, autofix, report=None):
-        (self.root / 'orchestrator.json').write_text(json.dumps({'pane': 'p', 'sessions': [], 'autofix': autofix}))
+    # Rule: under a dispatch bound with autofix and E2E planned, the readiness verifier may register before or after a
+    # builder, and a builder's completed result waits until it completed. The review report's `autofix` changes neither.
+    def bind(self, autofix, report=None, **fields):
+        (self.root / 'orchestrator.json').write_text(json.dumps({'pane': 'p', 'sessions': [], 'autofix': autofix,
+                                                                 **fields}))
         if report is not None:
             (self.root / 'spec-review.md').write_text(f'---\nautofix: {report}\n---\n')
 
@@ -64,13 +64,13 @@ class ReadinessWithTheFirstBuilders(WorkerLifecycleCase):
         self.register('readiness/1', assignment='readiness', session='native-r', worker='pane-r')
         self.execution.write_text(builder)
 
-    def finish(self, code=0):
+    def finish(self, attempt='ticket-1/1', code=0):
         report = self.root / 'ticket-1-1.md'
         report.write_text('## Implemented\n\nVerified assignment report at head-1\n')
-        return self.completed(status='completed', head='head-1', report=str(report), evidence=['checks.log@head-1'],
-                              code=code)
+        return self.completed(attempt, status='completed', head='head-1', report=str(report),
+                              evidence=['checks.log@head-1'], code=code)
 
-    def test_under_autofix_a_builder_result_waits_for_the_readiness_verifier_in_either_launch_order(self):
+    def test_under_autofix_a_builder_result_waits_for_a_completed_readiness_verifier(self):
         self.bind(True)
         self.register()
         self.ready()
@@ -78,25 +78,23 @@ class ReadinessWithTheFirstBuilders(WorkerLifecycleCase):
         self.assertIn('readiness', refused)
         self.assertIn('dispatch Setup', refused)
         self.readiness()
+        self.assertIn('readiness', self.finish(code=2))
+        self.ready('readiness/1')
+        self.finish('readiness/1')
         self.finish()
 
-    def test_without_autofix_a_builder_completes_with_no_readiness_verifier(self):
+    def test_without_autofix_or_planned_e2e_a_builder_completes_with_no_readiness_verifier(self):
         self.bind(False)
         self.register()
         self.ready()
+        self.bind(True, e2e_planned=False)
         self.finish()
 
-    def test_the_review_reports_autofix_false_overrides_a_binding_that_authorized_it(self):
-        self.bind(True, report='false')
-        self.register()
-        self.ready()
-        self.finish()
-
-    def test_the_review_reports_autofix_true_overrides_a_binding_that_did_not(self):
+    def test_the_review_reports_autofix_does_not_require_readiness_dispatch_did_not_bind(self):
         self.bind(False, report='true')
         self.register()
         self.ready()
-        self.assertIn('readiness', self.finish(code=2))
+        self.finish()
 
 
 if __name__ == '__main__':

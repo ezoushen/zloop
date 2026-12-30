@@ -22,7 +22,7 @@ never runs a command. Exit 0 when clean, 1 with findings, 2 for an invalid invoc
 --blockers prints a workstream's failing-gate evidence (reports/blockers.json, written by run_check.py --blockers).
 --factory prints every workstream's phase, owner, blockers and live workers as JSON (schemas/factory.schema.json), whatever
 session asks, and writes nothing; it takes no slug.
---delivery names each failing field. --orchestrate [--autofix] [--take-over] publishes the calling session (its Herdr
+--delivery names each failing field. --orchestrate [--autofix [--no-e2e <reason>]] [--take-over] publishes the calling session (its Herdr
 pane and host session IDs) and the repair authorization as the lease in .scratch/<slug>/reports/orchestrator.json for the
 stop hooks (schemas/orchestrator.schema.json): the holder's bind renews it, another owner's is refused unless --take-over
 transfers it; with no slug only workstreams with active work (a live workstream branch, or a ticket not done), and it
@@ -443,10 +443,9 @@ def structural_problems(slug, *, local_evidence=None):
         problems.append(f'{profile} does not name {slug}: write its entry in the handoff step that updates the crew '
                         f'profile (runtime/workers/skills.md, record and learn)')
     problems += adr_candidate_problems(slug)
-    if fm.get('autofix') == 'true' and not any(saved.get('job') == 'readiness' and saved.get('result')
-                                               for saved in workstream_attempts(slug)):
-        problems.append('autofix: true but no collected readiness attempt; launch the readiness verifier named in '
-                        'dispatch Setup')
+    if worker_lifecycle.readiness_missing(ISSUES / slug / 'reports', workstream_attempts(slug)):
+        problems.append('dispatch planned E2E under --autofix but no readiness attempt completed; launch the readiness '
+                        'verifier named in dispatch Setup')
     branch = run_control.workstream_branch(ISSUES / slug, fm)
     if local_evidence is not None and local_evidence != f"{branch}: {fm.get('review_head')} delivery passed":
         problems.append('local delivery evidence must match the branch, reviewed head and passing delivery result')
@@ -1567,11 +1566,12 @@ def write_fields(fm, fields, text):
     state_files.write_atomic(path, head + rest)
 
 
-def orchestrate(slug, autofix, take_over):
+def orchestrate(slug, autofix, take_over, no_e2e=None):
     """Publish the session running this command as the workstream's orchestrator, which the stop hooks hold, as a
     lease (schemas/orchestrator.schema.json): its owner, its Herdr pane, the session IDs its hosts export (a host
     started inside another's shell inherits the outer one's), whether repairs are authorized until the review report
-    records its own `autofix`, the heartbeat and a revision. The holder's bind renews it; another owner's is refused,
+    records its own `autofix`, whether E2E is planned (under `autofix` without `no_e2e`, the reason none is), the
+    heartbeat and a revision. The holder's bind renews it; another owner's is refused,
     leaving the file as it was, unless `take_over` transfers it and records both owners. The read, the refusal and
     the publication happen under one lock; nothing expires on its own. Returns the refusal, if any."""
     pane, sessions = os.environ.get("HERDR_PANE_ID"), worker_lifecycle.host_sessions()
@@ -1588,6 +1588,9 @@ def orchestrate(slug, autofix, take_over):
         owner = sessions[0] if sessions else f"pane:{pane}"
         lease = {"owner": owner, "sessions": sessions, "pane": pane, "autofix": autofix, "heartbeat": now,
                  "revision": 1}
+        lease["e2e_planned"] = autofix and no_e2e is None
+        if no_e2e is not None:
+            lease["no_e2e_reason"] = no_e2e
         if held is not None:
             lease["revision"] = held["revision"] + 1
             if state_files.held_by(held, sessions, pane):
@@ -1652,7 +1655,10 @@ def run(argv):
     parser.add_argument("--counts", action="store_true")
     parser.add_argument("--autofix", action="store_true", help="with --orchestrate: repairs are authorized")
     parser.add_argument("--take-over", action="store_true", help="with --orchestrate: transfer a workstream another owner holds")
+    parser.add_argument("--no-e2e", metavar="REASON", help="with --orchestrate --autofix: no E2E is planned, and why")
     args = parser.parse_args(argv)
+    if args.no_e2e is not None and not (args.orchestrate and args.autofix and args.no_e2e.strip()):
+        parser.error("--no-e2e requires --orchestrate --autofix and a nonblank reason")
     if args.local_evidence is not None and not (args.delivery and args.slug):
         parser.error("--local-evidence requires --delivery and a workstream")
     if args.counts and any((args.check, args.lint, args.board, args.accept, args.can_verify, args.delivery, args.blockers, args.factory, args.orchestrate)):
@@ -1777,7 +1783,7 @@ def run(argv):
                      or any(fm['status'] != 'done' for t, fm in selected.items() if spec_of(t) == slug)]
             if not slugs:
                 sys.exit('no selected workstream has work left to orchestrate')
-        refused = [message for slug in slugs if (message := orchestrate(slug, args.autofix, args.take_over))]
+        refused = [message for slug in slugs if (message := orchestrate(slug, args.autofix, args.take_over, args.no_e2e))]
         if refused:
             sys.exit("\n".join(refused))
         return

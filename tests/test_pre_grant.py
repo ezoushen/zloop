@@ -22,7 +22,7 @@ import external_authorization
 import test_local_delivery
 import test_pr_safety
 from t3_intent_fixture import T3Read
-from test_external_authorization import FakeService
+from test_external_authorization import APPROVED, FakeService
 from test_pr_safety import BASE, PULL, REPO, SHA, SUBMIT
 
 COMMAND = support.script('autopilot_card.py')
@@ -213,6 +213,44 @@ class InsideGrant(CardCase):
             state = run_control.transition(card, '', {'kind': 'grant'}, 'resume on the grant', 1, 'resume-1')
         self.assertEqual(state_files.state_fields(state['card_text'])['session'], 'claude-1, claude-2')
         self.assertIsNone(pre_grant.covers(card, state['card_text'], 'take-over'))
+
+    def test_a_managed_resume_on_the_grant_applies_the_level_options(self):
+        # Rule: a level option on a granted take-over sets that step's level, a split option winning over `--effort`.
+        card = managed(self, confirmed(DRAFT, 'take-over', terminal='waiting-on-user'))
+        argv = [str(support.script('run_control.py')), 'resume', str(card), '--grant', '--expect', '1',
+                '--request-id', 'resume', '--reason', 'continue', '--effort', 'low', '--review-effort', 'max']
+        with bound('claude-1'), patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()):
+            run_control.main()
+        values = run_control.card_fields(card)
+        self.assertEqual((values['dispatch-effort'], values['review-effort']), ('low', 'max'))
+
+    def test_a_managed_resume_the_owner_approves_applies_the_levels_the_request_names(self):
+        # Rule: the levels are part of what the owner approves, and only an approved request applies them.
+        card = managed(self, confirmed(DRAFT, 'take-over', terminal='waiting-on-user'))
+        argv = [str(support.script('run_control.py')), 'resume', str(card), '--authorize', '--expect', '1',
+                '--request-id', 'resume', '--reason', 'continue', '--dispatch-effort', 'xhigh']
+        service = FakeService()
+
+        def run():
+            error = io.StringIO()
+            with bound('claude-1'), patch.object(external_authorization, 'client', return_value=service), \
+                    patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(error):
+                try:
+                    run_control.main()
+                except SystemExit as stopped:
+                    return stopped.code, error.getvalue()
+            return 0, error.getvalue()
+
+        code, error = run()
+        self.assertEqual(code, 2, error)
+        self.assertEqual(service.opened[-1][0]['target'], {'dispatch_effort': 'xhigh'})
+        self.assertEqual(run_control.card_fields(card)['dispatch-effort'], 'medium')
+        service.answer = dict(APPROVED, statement='5' * 64)
+        code, error = run()
+        self.assertEqual(code, 0, error)
+        values = run_control.card_fields(card)
+        self.assertEqual((values['dispatch-effort'], values['review-effort']), ('xhigh', 'high'))
 
     def test_an_answer_the_owner_gives_inside_the_grant_is_recorded_not_dropped(self):
         # Rule: the grant answers only a bare confirm; words the owner typed are proven and replace the confirmation.
@@ -564,6 +602,13 @@ class LocalUnderGrant(test_local_delivery.LocalDelivery):
 
 
 class OutsideGrant(CardCase):
+    def test_stop_condition_edit_invalidates_grant(self):
+        # Rule: the owner confirms the stop rule too, so changing it afterwards voids the grant.
+        draft = DRAFT.replace('## Granted actions', '## Stop condition\nDelivered with a PR.\n\n## Granted actions')
+        kept = confirmed(draft, 'merge')
+        self.assertIsNone(covers(kept, 'merge'))
+        self.assertIn('as it now reads', covers(kept.replace('Delivered with a PR.', 'Merged.'), 'merge') or '')
+
     def test_an_action_the_grant_does_not_list_asks_the_owner(self):
         text = confirmed(DRAFT, 'confirm', terminal='waiting-on-user')
         self.assertIn('does not list take-over', covers(text, 'take-over'))
@@ -624,9 +669,10 @@ class OutsideGrant(CardCase):
 
     def test_duplicate_bound_sections_are_refused(self):
         # Rule: a second heading for any bound section breaks the grant and is refused at confirmation.
+        card = DRAFT.replace('## Granted actions', '## Stop condition\nDelivered.\n\n## Granted actions')
         for heading in pre_grant.SECTIONS:
             with self.subTest(heading=heading):
-                text = confirmed(DRAFT, 'confirm, take-over, merge') + f'\n## {heading}\nExtra.\n'
+                text = confirmed(card, 'confirm, take-over, merge') + f'\n## {heading}\nExtra.\n'
                 self.assertIn(f'Duplicate ## {heading} section', covers(text, 'merge'))
                 self.assertIn(f'Duplicate ## {heading} section', covers(text, 'confirm'))
                 code, after, error = self.run_card('confirm', text)
@@ -634,7 +680,7 @@ class OutsideGrant(CardCase):
                 self.assertIn(f'Duplicate ## {heading} section', error)
                 self.assertEqual(after, text)
                 # Confirmation of a draft carrying duplicate bound sections is refused before recording anything.
-                draft = granted(DRAFT, 'confirm, take-over') + f'\n## {heading}\nExtra.\n'
+                draft = granted(card, 'confirm, take-over') + f'\n## {heading}\nExtra.\n'
                 code, after, error = self.run_card('confirm', draft, '--words', 'go', record=['go'])
                 self.assertNotEqual(code, 0)
                 self.assertIn(f'Duplicate ## {heading} section', error)
@@ -1085,11 +1131,6 @@ class OutsideGrant(CardCase):
         self.assertNotEqual(code, 0)
         self.assertIn('## Pause list section appears inside an HTML block', error)
         self.assertEqual(after, hidden_pause)
-        # Rule: Stop condition remains outside the bound sections.
-        with_stop = DRAFT.replace('## Granted actions\n', '## Stop condition\nPR merged.\n\n## Granted actions\n')
-        kept = confirmed(with_stop, 'merge')
-        self.assertIsNone(covers(kept, 'merge'))
-        self.assertIsNone(covers(kept.replace('PR merged.', 'PR opened.'), 'merge'))
 
     def test_unbackticked_angle_bracket_placeholders_in_signed_sections_stay_accepted_and_bound(self):
         # Rule: unbackticked angle-bracket placeholders such as `<slug>` in signed sections remain accepted by

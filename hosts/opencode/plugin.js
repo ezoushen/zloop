@@ -20,6 +20,35 @@ async function check(cwd, session) {
   return JSON.parse(stdout);
 }
 
+// A subagent is never held, so its launches go under its root session, whose stop answers for them.
+async function rootSession(ctx, sessionID) {
+  let info = await ctx.session.get({ sessionID });
+  for (const seen = new Set([info.id]); info.parentID && !seen.has(info.parentID); seen.add(info.id)) {
+    info = await ctx.session.get({ sessionID: info.parentID });
+  }
+  return info;
+}
+
+// Claim a managed run's T3 worker launch before it runs, or refuse it by throwing, as the PreToolUse hooks deny it on
+// Claude and Codex. OpenCode names an MCP tool `<server>_<tool>`.
+async function claim(ctx, { tool, sessionID, id, input }) {
+  const name = /(?:^|_|\.)(delegate_task|t3_thread_launch)$/.exec(tool)?.[1]
+    ?? (tool === "shell" && /\bthread\s+start\b/.test(input?.command ?? "") ? "shell" : null);
+  if (!name) return;
+  let verdict;
+  try {
+    const info = await rootSession(ctx, sessionID);
+    const checker = run("python3", [`${root}/hooks/managed_launch.py`, "check"], { timeout: 10000 });
+    checker.child.stdin.on("error", () => {});
+    checker.child.stdin.end(JSON.stringify({ tool_name: name, tool_input: input, tool_call_id: id,
+      cwd: info.location.directory, session_id: info.id }));
+    verdict = JSON.parse((await checker).stdout);
+  } catch (error) {
+    throw new Error(`Could not check managed dispatch: ${error.message}`);
+  }
+  if (verdict.block) throw new Error(verdict.reason);
+}
+
 // The events that end a session's turn, one per busy period.
 const ENDS = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
@@ -105,17 +134,15 @@ export default {
       }
     })();
 
-    // Log each Herdr agent launch for the gate before the shell tool runs it, as the Bash PreToolUse hook does on Claude
-    // and Codex.
-    const launches = await ctx.tool.hook("execute.before", async ({ tool, sessionID, input }) => {
+    // Before a tool runs: claim or refuse a managed T3 launch, and log each Herdr agent launch for the gate, as the
+    // PreToolUse hooks do on Claude and Codex.
+    const launches = await ctx.tool.hook("execute.before", async (event) => {
+      await claim(ctx, event);
+      const { tool, sessionID, input } = event;
       const command = input?.command;
       if (tool !== "shell" || !command?.includes("herdr")) return;  // The logger finds each launch, however written.
       try {
-        // A subagent is never held, so its launch goes under its root session, whose stop answers for it.
-        let info = await ctx.session.get({ sessionID });
-        for (const seen = new Set([info.id]); info.parentID && !seen.has(info.parentID); seen.add(info.id)) {
-          info = await ctx.session.get({ sessionID: info.parentID });
-        }
+        const info = await rootSession(ctx, sessionID);
         const logger = run("python3", [`${root}/hooks/herdr_launch.py`], { timeout: 10000 });
         logger.child.stdin.on("error", () => {});  // A logger that exits early must not take the server down.
         logger.child.stdin.end(JSON.stringify({ tool_input: { command }, cwd: info.location.directory, session_id: info.id }));

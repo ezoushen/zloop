@@ -386,7 +386,7 @@ def starter(sources):
             if model['status'] == 'available':
                 add(model, {'runtime': runtime, 'id': model['id']}, runtime)
     for provider, entry in sorted(sources['t3']['providers'].items()):
-        if provider in T3_RUNTIMES:
+        if provider in T3_RUNTIMES or entry['driver'] == 'opencode':
             continue
         for model in entry['models']:
             if model['status'] == 'available':

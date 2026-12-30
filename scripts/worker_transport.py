@@ -21,6 +21,10 @@ class TransportUnavailable(ValueError):
     """Raised by transport preflight when the transport environment is unavailable."""
 
 
+class TransportRefused(ValueError):
+    """Raised when a transport permanently refuses a binding or entry by policy."""
+
+
 def require(value: Any, message: str) -> None:
     if not value:
         raise ValueError(message)

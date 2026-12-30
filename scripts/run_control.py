@@ -328,6 +328,16 @@ def binds_here(values):
     return bool((here & held) - {None, ''})
 
 
+def timed_problem(values):
+    """Why `--timed` cannot resume the run whose State fields these are, or None."""
+    if values.get('terminal') != 'paused-allowance':
+        return f"--timed: the run is {values.get('terminal') or 'active'}, not paused-allowance"
+    if not values.get('timer'):
+        return '--timed: the card records no `timer:`'
+    if not binds_here(values):
+        return '--timed: the card does not bind this session; resume from one it binds'
+
+
 def unbound_local_end(values):
     """Why this shell cannot end the run locally on its grant, or None. An end already recorded is not judged again, and
     a grant that does not list local delivery leaves it to the confirmation receipt."""
@@ -418,21 +428,32 @@ CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
 T3_DELIVERED = '[T3 Code: '
 AUTOPILOT = re.compile(PREFIX + r'?autopilot(?:\s.*)?', re.S)
 PAUSE = re.compile(PREFIX + r'?autopilot\s+--pause')
-OPTIONS = r'(?:\s+(?:--auto-merge|--(?:dispatch-|review-)?effort\s+\w+))*'
+# What `zloop_wake` in hosts/pi/bootstrap.ts appends to each message it types into the session.
+WAKE_MARK = ' [zloop_wake]'
+LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
+OPTIONS = r'(?:\s+(?:--auto-merge|--(?:dispatch-|review-)?effort\s+(?:' + '|'.join(LEVELS) + ')))*'
 TAKE_OVER = re.compile(r'(?P<prefix>' + PREFIX + r')?autopilot\s+--take-over(?P<options>' + OPTIONS
-                       + r')(?P<words>\s+(?!--).*)?', re.S)
-START = re.compile(PREFIX + r'autopilot(?P<before>' + OPTIONS + r')\s+(?!--).*?(?P<after>' + OPTIONS + ')', re.S)
+                       + r')(?P<words>\s+(?!\s|--).*)?', re.S)
+START = re.compile(PREFIX + r'autopilot(?P<before>' + OPTIONS + r')\s+(?!\s|--).*?(?P<after>' + OPTIONS + ')', re.S)
 
 
 def take_over_flags(text):
-    """Flags of a typed autopilot command that takes a run over or grants its merge, None for any other text. Words
+    """Flags of a typed autopilot command that takes a run over or grants its merge, None for any other text; a
+    take-over's level flags are each followed by their level, one of LEVELS. Words
     after a take-over's flags are the user's instructions and need the skill's prefix before the name. A command that
     starts a run carries only `--auto-merge`, typed before or after its goal: the goal's own words are never flags."""
     take_over = TAKE_OVER.fullmatch(text)
     if take_over and (take_over['prefix'] or not take_over['words']):
-        return ['--take-over', *(word for word in take_over['options'].split() if word.startswith('--'))]
+        return ['--take-over', *take_over['options'].split()]
     start = START.fullmatch(text)
     return ['--auto-merge'] if start and '--auto-merge' in (start['before'] + start['after']).split() else None
+
+
+def effort_levels(flags):
+    """The dispatch and review levels `take_over_flags`' flags set, None for a step they leave alone: a split flag
+    overrides `--effort` for its own step."""
+    given = {flag: level for flag, level in zip(flags, flags[1:]) if flag.endswith('effort')}
+    return tuple(given.get(f'--{step}-effort', given.get('--effort')) for step in ('dispatch', 'review'))
 
 
 def user_messages(path, runtime, sessions):
@@ -590,8 +611,8 @@ def user_source(path, runtime, sessions, action, after):
     flag = '--pause' if action == 'pause' else '--take-over'
     for row in user_messages(path, runtime, sessions):
         text, at = row['text'], row['at']
-        if at < after:
-            continue
+        if at < after or runtime == 'pi' and text.endswith(WAKE_MARK):
+            continue  # A timer typed it, not the user: it neither proves nor withdraws a command.
         typed = (TAGGED_COMMAND.fullmatch(text) if runtime == 'claude'
                  else EXPANDED_COMMAND.fullmatch(text) if runtime == 'pi' else None)
         if typed:
@@ -730,9 +751,10 @@ def t3_take_over(card, state, values, ended, grant_merge):
 
 
 def transition(card, terminal, source, reason, expected, request_id, updates=None, *, merge_base=None, merge_pr=None,
-               authorize=False, message=None):
+               authorize=False, message=None, levels=(None, None)):
     """Commit a transition at the expected revision. Native requests are idempotent; external
-    authorizations are single-use."""
+    authorizations are single-use. `levels` are a take-over's dispatch and review levels, None keeping the card's: a
+    typed take-over refuses any that differ from its command's, and an authorized one names them in its request."""
     if terminal not in ('', *TERMINAL_STATES) or not reason.strip() or not request_id:
         raise ValueError('Transition requires a known state, reason and request ID')
     card = Path(card)
@@ -744,6 +766,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             raise ValueError('external authorization can only authorize take-over here')
     if grant_merge:
         request['merge_target'] = {'base': merge_base, 'pr': merge_pr}
+    if any(levels):
+        request['levels'] = list(levels)
     if set(updates or {}) - {'timer', 'resume', 'phase'}:
         raise ValueError('Control updates cannot change grants, criteria or bound sessions')
     with state_files.locked(card):
@@ -766,6 +790,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
         provider_sessions = []
         if old == 'paused-by-user' and terminal not in ('', 'paused-by-user'):
             raise ValueError('Run is paused-by-user; a new user resume is required')
+        if terminal == 'paused-allowance' and old not in ('', 'paused-allowance'):
+            raise ValueError(f'Run is {old}; only an active or allowance-paused run pauses for allowance')
         if terminal == 'merged':
             if problem := state_files.local_problem(card, values, terminal):
                 raise ValueError(problem)
@@ -787,23 +813,29 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                     or event['request']['control_revision'] != state['revision']):
                 raise ValueError('Wake no longer owns this allowance pause')
         elif terminal == '':
+            timed = source.get('kind') == 'timed'
+            if timed:
+                if grant_merge:
+                    raise human_intent.WaitingOnUser('an allowance wake cannot authorize a merge grant')
+                if problem := timed_problem(values):
+                    raise human_intent.WaitingOnUser(problem)
             on_grant = source.get('kind') == 'grant'
+            if (on_grant and old != 'paused-by-user' or timed) and 'merge_submission' in state and old != 'merged':
+                raise human_intent.WaitingOnUser(
+                    'the merge submitted on this run is not reconciled: read the PR on GitHub and record a merged '
+                    'one with `end --terminal merged`; otherwise the user types `autopilot --take-over`')
             if on_grant:
                 if old == 'paused-by-user':
                     raise human_intent.WaitingOnUser('the user paused this run: only their own `autopilot --take-over` '
                                                      'resumes it')
                 if grant_merge:
                     raise ValueError('a merge under the grant records no target: submit it with merge')
-                if 'merge_submission' in state and old != 'merged':
-                    raise human_intent.WaitingOnUser(
-                        'the merge submitted on this run is not reconciled: read the PR on GitHub and record a merged '
-                        'one with `end --terminal merged`; otherwise the user types `autopilot --take-over`')
                 if not binds_here(values):
                     raise human_intent.WaitingOnUser('a session the card does not bind cannot take the run over; take '
                                                      'it over from one it binds')
                 if refusal := pre_grant.covers(card, state['card_text'], 'take-over'):
                     raise human_intent.WaitingOnUser(f'{refusal}; the user types `autopilot --take-over`')
-            elif not authorize and (source.get('kind') != 'user' or source.get('command') != 'resume'):
+            elif not (authorize or timed) and (source.get('kind') != 'user' or source.get('command') != 'resume'):
                 raise human_intent.WaitingOnUser("take-over requires the bound user's typed autopilot command")
             if updates:
                 raise ValueError('Take-over retains the bound session, phase and pending instructions')
@@ -822,6 +854,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                                    and re.fullmatch(r'[\w.-]+', session)))
             if on_grant:
                 source = dict(kind='grant', reference='grant:' + values['grant-binding'], card=str(card.resolve()))
+            elif timed:
+                source = dict(kind='timed', reference='timer:' + values['timer'], card=str(card.resolve()))
             elif authorize:
                 # Headless non-grant calls with no exported session or thread stay allowed; granted runs and any shell
                 # exporting a thread or malformed host ID must bind a host session before spending an owner approval.
@@ -832,15 +866,20 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                         'resume --authorize from the shell of the host session that runs this autopilot')
                 if target is not None:
                     target = pr_safety.verify_target(target)[0]  # Before the owner's decision is spent on it.
+                asked = dict(target, merge=True) if target else {}
+                asked.update(dispatch_effort=levels[0], review_effort=levels[1])
                 proof = external_authorization.authorized(
-                    card, 'take-over', f'rev-{expected:04d}', run=state['run_id'], message=message,
-                    target=dict(target, merge=True) if target else None)
+                    card, 'take-over', f'rev-{expected:04d}', run=state['run_id'], message=message, target=asked)
                 source = dict(kind='authorized', reference=external_authorization.source(proof), card=str(card))
                 recover(card, state)
             elif not source.get('native') and not source.get('runtime') and human_intent.t3_credential():
                 source = t3_take_over(card, state, values, bool(old), grant_merge)
+                if any(levels) and effort_levels(source['flags']) != levels:
+                    raise human_intent.WaitingOnUser("the level flags passed here are not the typed command's")
             else:
                 proof = typed_take_over(card, state, source, bool(old), grant_merge)
+                if any(levels) and effort_levels(proof['flags']) != levels:
+                    raise human_intent.WaitingOnUser("the level flags passed here are not the typed command's")
                 origin = human_intent.human_turn(values.get('intent-thread'),
                                                  lambda text: take_over_flags(text.strip()) == proof['flags'])
                 if origin and (origin['thread'], origin['item']) in used_t3_turns(card, state):
@@ -879,6 +918,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
             ended = f'{old} {datetime.date.today().isoformat()}' if old else ''
             changes['history'] = '; '.join(filter(None, [history, ended]))
             changes['timer'] = ''
+            applied = levels if source['kind'] in ('grant', 'authorized') else effort_levels(source.get('flags', ()))
+            changes.update({key: level for key, level in zip(('dispatch-effort', 'review-effort'), applied) if level})
         before = state['card_text']
         state['card_text'] = fields(before, changes)
         if provider_sessions:
@@ -1216,11 +1257,11 @@ def merge(card, expected, pr, head, method):
             # Whether its user could see the PR's list of what is unproven. GitHub gives only the second the PR opened
             # in; a decision from the authorization service follows its request, which names the PR only once open.
             listed = opened and source['at'] >= opened + 1 if 'at' in source else grant['pr'] is not None
-        if not listed:
-            if problem := delivery_problem(card, completion=True):
-                raise ValueError(problem)
-            if head != review_fields(card.parent).get('review_head'):
-                raise ValueError(f'PR head {head} is not the reviewed head; review and prove it before merging')
+        # A user who saw the PR's list of what is unproven waives only the unproven criteria.
+        if problem := delivery_problem(card, completion=not listed):
+            raise ValueError(problem)
+        if head != review_fields(card.parent).get('review_head'):
+            raise ValueError(f'PR head {head} is not the reviewed head; review and prove it before merging')
         recover(card, state)
         if not recorded:  # The checks above take time: a grant that ended during them submits nothing.
             grant = still_granted(card, state, grant)
@@ -1354,12 +1395,19 @@ def main():
     parser.add_argument('--terminal', choices=TERMINAL_STATES)
     parser.add_argument('--wake', type=Path)
     parser.add_argument('--event-id')
+    parser.add_argument('--timer', help='end: the `timer:` value, the resume time and its handle')
+    parser.add_argument('--resume', help='end: the `resume:` value')
+    parser.add_argument('--timed', action='store_true',
+                        help='resume: what a resume timer runs, only on a `paused-allowance` card with `timer:` set')
     parser.add_argument('--authorize', action='store_true',
                         help="resume: wait on the external authorization service's decision")
     parser.add_argument('--grant', action='store_true',
                         help="resume: take the run over on the owner's pre-authorization, with no typed command")
     parser.add_argument('--message', type=Path, help="resume: the owner's relayed message that answers the request "
                         '--authorize opened, a JSON file of its messageId, replyTo and text')
+    parser.add_argument('--effort', choices=LEVELS, help='resume: set both steps to this level')
+    parser.add_argument('--dispatch-effort', choices=LEVELS, help="resume: set the dispatch's verification level")
+    parser.add_argument('--review-effort', choices=LEVELS, help="resume: set the review's level")
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')
     target.add_argument('--merge-pr', type=int, help='open PR for an auto-merge request')
@@ -1373,8 +1421,18 @@ def main():
             if args.command != 'resume' or args.native or args.runtime or args.wake:
                 parser.error('--authorize and --message are only supported by resume without --native, --runtime or --wake')
             args.card = args.card.resolve()
+        updates = {key: value for key, value in (('timer', args.timer), ('resume', args.resume)) if value is not None}
+        if updates and args.command != 'end':
+            parser.error('--timer and --resume are only supported by end')
+        if args.timed and (args.command != 'resume' or args.authorize or args.grant or args.native or args.runtime
+                           or args.wake or args.merge_base is not None or args.merge_pr is not None):
+            parser.error('--timed is only supported by resume, without --authorize, --message, --grant, --native, '
+                         '--runtime, --wake, --merge-base or --merge-pr')
         if args.grant and (args.command != 'resume' or args.authorize or args.native or args.runtime or args.wake):
             parser.error('--grant is only supported by resume, without --authorize, --message, --native, --runtime or --wake')
+        levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
+        if any(levels) and (args.command != 'resume' or args.timed or args.wake):
+            parser.error('level options are only supported by resume, without --timed or --wake')
         if args.command == 'merge':
             print(merge(args.card, args.expect, args.merge_pr, args.head, args.method), end='')
             return
@@ -1402,6 +1460,8 @@ def main():
                 source = {'kind': 'authorized'}
             elif args.command == 'resume' and args.grant:
                 source = {'kind': 'grant'}
+            elif args.command == 'resume' and args.timed:
+                source = {'kind': 'timed'}
             elif args.command == 'resume' and args.wake:
                 source = timer_source(args.wake, args.event_id)
             elif args.command == 'resume':
@@ -1412,9 +1472,9 @@ def main():
                           if args.native and args.runtime
                           else reported_pause(args.source, state_files.state_fields(state['card_text'])))
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
-            state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
+            state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id, updates,
                                merge_base=args.merge_base, merge_pr=args.merge_pr,
-                               authorize=args.authorize,
+                               authorize=args.authorize, levels=levels,
                                message=external_authorization.read_message(args.message) if args.message else None)
         result = {'managed': state is not None}
         if state:

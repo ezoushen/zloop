@@ -65,12 +65,48 @@ class TakeOver(unittest.TestCase):
             return subprocess.run(command, capture_output=True, text=True, timeout=20, env=env)
 
         if host:
-            host.readback(host.item('autopilot --take-over'))
+            host.readback(host.item(' '.join(['autopilot --take-over', *flags])))
         result = run()
         self.assertEqual(result.returncode, code, result.stderr)
         if error is not None:
             self.assertIn(error, result.stderr)
         return '\n'.join(line for line in path.read_text().split('\n') if not line.startswith('take-over-item:'))
+
+    def test_legacy_narrow_timed_resume_and_timer_clear(self):
+        # Rule: `take-over --timed` needs no grant or command, only a waiting allowance pause in a bound session.
+        paused = (CARD.replace('terminal: merged', 'terminal: paused-allowance')
+                  .replace('resume:', 'mode: assume\ntimer: job-1\nresume:'))
+        bound = {'PI_SESSION_ID': 'host-1'}
+        today = datetime.date.today().isoformat()
+
+        def timed(card, *flags, sessions=bound, code=0, error=None):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            path = Path(tmp.name) / 'autopilot.md'
+            path.write_text(card)
+            env = support.without_host_sessions()
+            env.pop('T3CODE_THREAD_ID', None)
+            env.update(sessions)
+            result = subprocess.run([sys.executable, '-B', str(COMMAND), 'take-over', str(path), '--timed', *flags],
+                                    capture_output=True, text=True, timeout=20, env=env)
+            self.assertEqual(result.returncode, code, result.stderr)
+            if error is not None:
+                self.assertIn(error, result.stderr)
+                self.assertEqual(path.read_text(), card)
+            return path.read_text()
+
+        self.assertEqual(timed(paused), paused.replace('auto-merge: yes', 'auto-merge: no')
+                         .replace('terminal: paused-allowance', 'terminal:').replace('timer: job-1', 'timer:')
+                         .replace('history: waiting-on-user 2026-10-24',
+                                  f'history: waiting-on-user 2026-10-24; paused-allowance {today}'))
+        for terminal in ('paused-by-user', 'waiting-on-user', 'blocked', 'delivered', 'merged', ''):
+            timed(paused.replace('terminal: paused-allowance', f'terminal: {terminal}'.rstrip()), code=2,
+                  error='not paused-allowance')
+        timed(paused.replace('timer: job-1', 'timer:'), code=2, error='no `timer:`')
+        timed(paused, sessions={'PI_SESSION_ID': 'host-2'}, code=2, error='does not bind')
+        for flags in (('--auto-merge',), ('--effort', 'high'), ('--review-effort', 'low'), ('--merge-base', 'main')):
+            timed(paused, *flags, code=2, error='--timed takes no')
+        self.assertIn('\ntimer:\n', self.take_over(card=paused))  # An ordinary take-over drops the timer too.
 
     def test_legacy_take_over_refuses_a_new_merge_grant_and_preserves_history(self):
         self.assertEqual(self.take_over('--auto-merge', code=2, error='requires a managed run'), CARD)
@@ -81,7 +117,7 @@ class TakeOver(unittest.TestCase):
                          .replace('history: waiting-on-user 2026-10-24',
                                   f'history: waiting-on-user 2026-10-24; merged {today}'))
 
-    def typed_take_over(self, text, *, written_after=False, **item):
+    def typed_take_over(self, text, *flags, written_after=False, **item):
         """Take over a copy of CARD from Pi session host-2 in T3, whose current turn a message `text` started (with
         `item`'s fields); with `written_after` the card last changed after that turn was requested. Returns the result, the
         card's text without its take-over item, and that item."""
@@ -96,7 +132,7 @@ class TakeOver(unittest.TestCase):
         if written_after:
             later = time.time() + 60
             os.utime(path, (later, later))
-        result = subprocess.run(host.command(COMMAND, 'take-over', str(path)), env=env,
+        result = subprocess.run(host.command(COMMAND, 'take-over', str(path), *flags), env=env,
                                 capture_output=True, text=True, timeout=20)
         lines = path.read_text().split('\n')
         items = [line for line in lines if line.startswith('take-over-item:')]
@@ -181,6 +217,20 @@ class TakeOver(unittest.TestCase):
         self.assertIn('dispatch-effort: low\n', text)
         self.assertIn('review-effort: xhigh\n', text)
 
+    def test_the_level_flags_are_the_ones_the_user_typed(self):
+        # Rule: a take-over proven by the user's typed command sets the levels that command gave, no others.
+        for typed, flags, accepted in (('--effort high', ('--effort', 'high'), True),
+                                       ('--effort high', ('--dispatch-effort', 'high', '--review-effort', 'high'), True),
+                                       ('--effort high', ('--effort', 'low'), False),
+                                       ('--effort high', (), False),
+                                       ('', ('--review-effort', 'low'), False)):
+            result, text, items = self.typed_take_over(f'autopilot --take-over {typed}'.strip(), *flags)
+            self.assertEqual(result.returncode, 0 if accepted else 2, f'{typed} {flags} {result.stderr}')
+            if accepted:
+                self.assertIn('\ndispatch-effort: high\n', text)
+            else:
+                self.assertEqual((text, items), (CARD, []), f'{typed} {flags}')
+
     def test_a_card_level_line_that_is_not_a_level_is_refused(self):
         # Rule: both card level lines must hold one of the five levels, blank or misspelled alike.
         lines = {'dispatch-effort': ('dispatch-effort: low', 'dispatch-effort:'),
@@ -256,11 +306,11 @@ class TakeOver(unittest.TestCase):
         self.assertEqual(self.take_over(card=without, code=1), without)
 
     def native_take_over(self, *commands, card=CARD, session='claude-1', thread=None, age=60, code=0, flags=None,
-                         moment=None):
+                         moment=None, extra=()):
         """Take over a copy of `card`, last changed `age` seconds ago, from Claude session `session` holding no T3
         credential, hosted by T3 conversation `thread` if given, passing its record in which the user typed each of
         `commands` just now, in order. `moment` is instead the one time, in whole seconds, of both the card's last
-        change and the typing. `flags` replaces the `--native <record> --runtime claude` arguments. Returns the
+        change and the typing. `flags` replaces the `--native <record> --runtime claude` arguments, `extra` follows them. Returns the
         card's text after it and what it printed to stderr."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -282,7 +332,7 @@ class TakeOver(unittest.TestCase):
         if thread:
             env['T3CODE_THREAD_ID'] = thread
         flags = ('--native', str(record), '--runtime', 'claude') if flags is None else flags
-        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'take-over', str(path), *flags],
+        result = subprocess.run([sys.executable, '-B', str(COMMAND), 'take-over', str(path), *flags, *extra],
                                 capture_output=True, text=True, timeout=20, env=env)
         self.assertEqual(result.returncode, code, result.stderr)
         return path.read_text(), result.stderr
@@ -302,6 +352,21 @@ class TakeOver(unittest.TestCase):
         # A new host session in the T3 conversation the card binds takes it over and replaces the old one.
         text, _ = self.native_take_over('/zloop:autopilot --take-over', thread='host-1')
         self.assertIn('\nsession: claude-1, host-1\n', text)
+
+    def test_the_level_flags_are_the_ones_the_sessions_record_shows_typed(self):
+        # Rule: a take-over proven by the session's record sets the levels the typed command gave, no others.
+        for typed, flags, accepted in (('--effort high', ('--effort', 'high'), True),
+                                       ('--effort high', ('--effort', 'low'), False),
+                                       ('--effort high', (), False),
+                                       ('', ('--review-effort', 'low'), False)):
+            with self.subTest(typed=typed, flags=flags):
+                text, error = self.native_take_over(f'/zloop:autopilot --take-over {typed}'.strip(), thread='host-1',
+                                                    code=0 if accepted else 2, extra=flags)
+                if accepted:
+                    self.assertIn('\ndispatch-effort: high\nreview-effort: high\n', text)
+                else:
+                    self.assertEqual(text, CARD)
+                    self.assertIn("the level flags passed here are not the typed command's", error)
 
     def test_a_take_over_nobody_typed_here_after_the_card_changed_takes_nothing_over(self):
         # Rule: the latest autopilot command the user typed in a bound session decides, and only one typed after
@@ -1284,6 +1349,19 @@ class Phase(unittest.TestCase):
         # The stop hook names this command for a card with no `phase:` line too, so it writes one.
         text, _ = self.phase('align', phase_line=False)
         self.assertIn('\nreview-effort: high\nterminal:\nhistory:\nevidence:\ntimer:\nresume: `autopilot --take-over`\nphase: align\n', text)
+
+    def test_paused_legacy_card_refuses_phase_change(self):
+        # Rule: a card the user paused, or whose run ended, takes no phase until a take-over clears `terminal:`.
+        for terminal in ('paused-by-user', 'blocked'):
+            text = DRAFT.replace('confirmed: no', 'confirmed: 2026-11-06 "go"').replace('terminal:\n',
+                                                                                      f'terminal: {terminal}\n')
+            self.card.write_text(text)
+            for phase in ('align', 'refine'):
+                result = subprocess.run([sys.executable, '-B', str(COMMAND), 'phase', str(self.card), phase],
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual((result.returncode, result.stderr.strip()),
+                                 (1, f'Run is {terminal}; an authorized resume is required'), phase)
+                self.assertEqual(self.card.read_text(), text, phase)
 
     def test_empty_tracker_only_allows_pre_cut_refine(self):
         board = 'https://tracker.example/run'

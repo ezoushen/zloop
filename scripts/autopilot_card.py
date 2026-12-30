@@ -10,14 +10,19 @@ last change. Elsewhere the proof is the session's own conversation record, passe
 <host>`: the user's message equal to the words, or their typed `autopilot --take-over`, newer than the card's last
 change.
 
-A phase needs no one's approval, so it takes neither `--authorize` nor `--message`.
+`take-over --timed` is what a resume timer runs: it needs no command, grant or approval, only a `paused-allowance` card
+with `timer:` set and a session or T3 conversation the card binds. Every take-over clears `timer:`.
+
+A phase needs no one's approval, so it takes neither `--authorize` nor `--message`. A paused or ended run takes none
+until a take-over.
 
 A card whose State lists `grant:`, `grant-scope:` and `grant-until:` is pre-authorized by the owner's own confirmation,
-which writes `grant-binding:` over the run, the goal, criteria, granted actions, pause list, confirmation, mode, board,
-delivery, bound sessions and grant lines (see `pre_grant.py`). While that grant has not expired and those are unchanged,
-`confirm` with no `--words` and a `take-over` it lists need no proof from a session or T3 conversation the card binds,
-except the take-over of a run the user paused; otherwise they ask as below. `--words`, `--native`, `--authorize` and
-`--message` bring an answer of the owner's, so `confirm` proves and records that one. `confirm` refuses grant lines that
+which writes `grant-binding:` over the run, the goal, criteria, stop condition, granted actions, pause list,
+confirmation, mode, board, delivery, bound sessions and grant lines (see `pre_grant.py`). While that grant has not
+expired and those are unchanged, `confirm` with no `--words` and a `take-over` it lists need no proof from a session or
+T3 conversation the card binds, except the take-over of a run the user paused; otherwise they ask as below. `--words`,
+`--native`, `--authorize` and `--message` bring an answer of the owner's, so `confirm` proves and records that one.
+`confirm` refuses grant lines that
 list deploy or publish, expire already, or come with a by-rule, assume or unproven relayed confirmation.
 
 A phase of dispatch or pr needs the tickets of the board the card names on `board:`: a tracker's URL holds its own; a
@@ -41,7 +46,8 @@ recorded: a run that ends keeps the phase it stopped in.
 
 `dispatch-effort:` and `review-effort:` keep the levels the card confirmed unless a level flag is given: `--effort`
 sets both, and a split flag overrides it for its own step. A card without either line, or with a level outside
-`low|medium|high|xhigh|max`, is refused.
+`low|medium|high|xhigh|max`, is refused. Where the typed command is the proof, the level flags passed must give the
+levels that command's flags give.
 """
 import argparse
 import datetime
@@ -52,6 +58,7 @@ import re
 import shlex
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -66,7 +73,7 @@ import run_control  # noqa: E402
 import run_criteria  # noqa: E402
 from worker_lifecycle import SESSION_VARIABLES, card_sessions, host_sessions, state_fields  # noqa: E402
 
-LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
+LEVELS = run_control.LEVELS
 # The lines of the run card format's State, every one written before the user confirms the card.
 STATE_LINES = ('confirmed', 'session', 'auto-merge', 'mode', 'board', 'dispatch-effort', 'review-effort', 'phase', 'terminal',
                'history', 'evidence', 'timer', 'resume')
@@ -328,6 +335,7 @@ def take_over_state(text, dispatch_effort, review_effort, today):
     if ended:
         text = set_field(set_field(text, 'terminal', ''), 'history', '; '.join(filter(None, [history, f'{ended} {today}'])))
     text = set_field(set_field(text, 'auto-merge', 'no'), 'dispatch-effort', dispatch)
+    text = set_field(text, 'timer', '')
     return set_field(text, 'review-effort', review)
 
 
@@ -392,24 +400,31 @@ def intent_probe(args):
     print(json.dumps({'proof': proof, 'ask': ask}, indent=2))
 
 
-def take_over_command(native, runtime, sessions, changed):
-    """The take-over the user typed in this session after the card last changed: its latest autopilot command."""
+def take_over_command(levels, native, runtime, sessions, changed):
+    """The take-over the user typed in this session after the card last changed: its latest autopilot command, whose
+    level flags give `levels`."""
     proof = run_control.user_source(native, runtime, sessions, 'resume', math.nextafter(changed, math.inf))
     if '--take-over' not in proof['flags']:
         raise ValueError('the latest typed autopilot command does not take a run over')
+    if run_control.effort_levels(proof['flags']) != levels:
+        raise ValueError("the level flags passed here are not the typed command's")
     return proof
 
 
-def typed_take_over(text):
-    """Whether `text` is an autopilot command the user typed to take a run over."""
-    return '--take-over' in (run_control.take_over_flags(text.strip()) or ())
+def typed_take_over(levels, text):
+    """Whether `text` is an autopilot command the user typed to take a run over, whose level flags give `levels`."""
+    flags = run_control.take_over_flags(text.strip()) or ()
+    return '--take-over' in flags and run_control.effort_levels(flags) == levels
 
 
 def advance(card, value):
     with state_files.locked(card):
         managed = run_control.read(card)
         if managed is None:
-            state_files.write_atomic(card, phase(card, card.read_text(), value))
+            text = card.read_text()
+            if terminal := field(state_section(text)[0], 'terminal'):
+                sys.exit(f'Run is {terminal}; an authorized resume is required')
+            state_files.write_atomic(card, phase(card, text, value))
         else:
             proposed = phase(card, managed['card_text'], value)
     if managed is not None:
@@ -433,6 +448,8 @@ def main():
     parser.add_argument('--native', type=Path,
                         help="this session's own conversation record, the proof where it holds no T3 credential")
     parser.add_argument('--runtime', choices=run_control.NATIVE_RUNTIMES, help='the host that wrote --native')
+    parser.add_argument('--timed', action='store_true',
+                        help='take-over: what a resume timer runs, only on a `paused-allowance` card with `timer:` set')
     parser.add_argument('--auto-merge', action='store_true', help='merge authorization requires managed control')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')
@@ -450,6 +467,10 @@ def main():
         return
     if args.card is None:
         parser.error(f'{args.command} takes the run card')
+    if args.timed and (args.command != 'take-over' or args.auto_merge or args.authorize or args.message or args.native
+                       or args.runtime or args.effort or args.dispatch_effort or args.review_effort
+                       or args.merge_base is not None or args.merge_pr is not None):
+        parser.error('--timed takes no other flag and only goes with take-over')
     if args.message and args.confirmed_by is not None:
         parser.error('--message is its own proof: leave --confirmed-by out')
     args.authorize = args.authorize or args.message is not None
@@ -562,6 +583,11 @@ def main():
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
                 proposed = run_control.fields(proposed, pre_grant.rebound(args.card, original, proposed))
+                if args.timed:  # The card's own timer is the authority: no grant, command or approval.
+                    if problem := run_control.timed_problem(values):
+                        raise human_intent.WaitingOnUser(problem)
+                    state_files.write_atomic(args.card, proposed)
+                    return
                 target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
                 if (not args.authorize and bound and values.get('terminal') != 'paused-by-user'
                         and pre_grant.covers(args.card, original, 'take-over') is None):
@@ -571,9 +597,11 @@ def main():
                                                               run=args.card.parent.name, target=target, message=message)
                     item = external_authorization.source(proof)
                 elif human_intent.t3_credential():
-                    item = human_intent.human_turn(bound_thread, typed_take_over, args.card.stat().st_mtime)['item']
+                    item = human_intent.human_turn(bound_thread, partial(typed_take_over, levels),
+                                                   args.card.stat().st_mtime)['item']
                 else:
-                    proof = native_proof(args, 'take-over', values, thread, provider_sessions, take_over_command)
+                    proof = native_proof(args, 'take-over', values, thread, provider_sessions,
+                                         partial(take_over_command, levels))
                     item = 'native:' + proof['key']
                 proposed = run_control.fields(proposed, {'take-over-item': item})
             state_files.write_atomic(args.card, proposed)

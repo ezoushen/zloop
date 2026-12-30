@@ -290,7 +290,12 @@ class RelayedMessage(fixtures.ExternalAuthorization):
                     self.ask(*resume, '--authorize')
                     code, _, err = self.run_cli(*resume, '--message', self.relay(f'{GRANT} {self.card.parent.name}', name))
                 self.assertEqual(code, 0, err)
-                with (patch.object(pr_safety, 'merge_target', return_value=dict(target, pr=12, head='a' * 40, method='squash')),
+                report = self.card.with_name('reports') / 'spec-review.md'
+                report.parent.mkdir(exist_ok=True)
+                report.write_text(f'---\nreview_head: {"a" * 40}\n---\n')
+                unproven = lambda card, completion=False: 'delivery verification failed' if completion else None
+                with (patch.object(run_control, 'delivery_problem', side_effect=unproven),
+                      patch.object(pr_safety, 'merge_target', return_value=dict(target, pr=12, head='a' * 40, method='squash')),
                       patch.object(pr_safety, 'require_passing', return_value=float(self.start - 60)),
                       patch.object(pr_safety, 'submit_merge') as submitted,
                       patch.object(pr_safety, 'read_merge_state', return_value='merged')):

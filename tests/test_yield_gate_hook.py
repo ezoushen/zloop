@@ -2135,6 +2135,8 @@ class DeliveryHold(GateRepo):
                       f'{self.repo}/.scratch/audit/reports/dispatch.md has no `## Candidate ADRs` section: list each '
                       'ledger row that qualifies as a candidate ADR on a line naming its ID, or write `None: <reason>` '
                       "(runtime/domain/adr.md, deliver a workstream's decisions)",
+                      'dispatch planned E2E under --autofix but no readiness attempt completed; launch the readiness '
+                      'verifier named in dispatch Setup',
                       'workstream branch feat/audit is not an existing branch'),
             self.gap()])
 
