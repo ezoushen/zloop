@@ -72,6 +72,42 @@ class TakeOver(unittest.TestCase):
             self.assertIn(error, result.stderr)
         return '\n'.join(line for line in path.read_text().split('\n') if not line.startswith('take-over-item:'))
 
+    def test_legacy_narrow_timed_resume_and_timer_clear(self):
+        # Rule: `take-over --timed` needs no grant or command, only a waiting allowance pause in a bound session.
+        paused = (CARD.replace('terminal: merged', 'terminal: paused-allowance')
+                  .replace('resume:', 'mode: assume\ntimer: job-1\nresume:'))
+        bound = {'PI_SESSION_ID': 'host-1'}
+        today = datetime.date.today().isoformat()
+
+        def timed(card, *flags, sessions=bound, code=0, error=None):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            path = Path(tmp.name) / 'autopilot.md'
+            path.write_text(card)
+            env = support.without_host_sessions()
+            env.pop('T3CODE_THREAD_ID', None)
+            env.update(sessions)
+            result = subprocess.run([sys.executable, '-B', str(COMMAND), 'take-over', str(path), '--timed', *flags],
+                                    capture_output=True, text=True, timeout=20, env=env)
+            self.assertEqual(result.returncode, code, result.stderr)
+            if error is not None:
+                self.assertIn(error, result.stderr)
+                self.assertEqual(path.read_text(), card)
+            return path.read_text()
+
+        self.assertEqual(timed(paused), paused.replace('auto-merge: yes', 'auto-merge: no')
+                         .replace('terminal: paused-allowance', 'terminal:').replace('timer: job-1', 'timer:')
+                         .replace('history: waiting-on-user 2026-10-24',
+                                  f'history: waiting-on-user 2026-10-24; paused-allowance {today}'))
+        for terminal in ('paused-by-user', 'waiting-on-user', 'blocked', 'delivered', 'merged', ''):
+            timed(paused.replace('terminal: paused-allowance', f'terminal: {terminal}'.rstrip()), code=2,
+                  error='not paused-allowance')
+        timed(paused.replace('timer: job-1', 'timer:'), code=2, error='no `timer:`')
+        timed(paused, sessions={'PI_SESSION_ID': 'host-2'}, code=2, error='does not bind')
+        for flags in (('--auto-merge',), ('--effort', 'high'), ('--review-effort', 'low'), ('--merge-base', 'main')):
+            timed(paused, *flags, code=2, error='--timed takes no')
+        self.assertIn('\ntimer:\n', self.take_over(card=paused))  # An ordinary take-over drops the timer too.
+
     def test_legacy_take_over_refuses_a_new_merge_grant_and_preserves_history(self):
         self.assertEqual(self.take_over('--auto-merge', code=2, error='requires a managed run'), CARD)
         today = datetime.date.today().isoformat()

@@ -342,7 +342,8 @@ export default function (pi) {
       wakes.set(id, setTimeout(() => {
         wakes.delete(id);
         try {
-          pi.sendUserMessage(command, { deliverAs: "followUp", expandPromptTemplates: true });
+          // Marked so run_control.py never reads a timer's message as the user's own command.
+          pi.sendUserMessage(`${command} [zloop_wake]`, { deliverAs: "followUp", expandPromptTemplates: true });
         } catch {
           // Pi replaced this extension (/reload, a new session) and invalidated its API: the timer's session is gone.
         }

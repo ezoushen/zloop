@@ -328,6 +328,16 @@ def binds_here(values):
     return bool((here & held) - {None, ''})
 
 
+def timed_problem(values):
+    """Why `--timed` cannot resume the run whose State fields these are, or None."""
+    if values.get('terminal') != 'paused-allowance':
+        return f"--timed: the run is {values.get('terminal') or 'active'}, not paused-allowance"
+    if not values.get('timer'):
+        return '--timed: the card records no `timer:`'
+    if not binds_here(values):
+        return '--timed: the card does not bind this session; resume from one it binds'
+
+
 def unbound_local_end(values):
     """Why this shell cannot end the run locally on its grant, or None. An end already recorded is not judged again, and
     a grant that does not list local delivery leaves it to the confirmation receipt."""
@@ -418,11 +428,13 @@ CLAUDE_HOST_ROWS = ('isMeta', 'isCompactSummary', 'sourceToolUseID')
 T3_DELIVERED = '[T3 Code: '
 AUTOPILOT = re.compile(PREFIX + r'?autopilot(?:\s.*)?', re.S)
 PAUSE = re.compile(PREFIX + r'?autopilot\s+--pause')
+# What `zloop_wake` in hosts/pi/bootstrap.ts appends to each message it types into the session.
+WAKE_MARK = ' [zloop_wake]'
 LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
 OPTIONS = r'(?:\s+(?:--auto-merge|--(?:dispatch-|review-)?effort\s+(?:' + '|'.join(LEVELS) + ')))*'
 TAKE_OVER = re.compile(r'(?P<prefix>' + PREFIX + r')?autopilot\s+--take-over(?P<options>' + OPTIONS
-                       + r')(?P<words>\s+(?!--).*)?', re.S)
-START = re.compile(PREFIX + r'autopilot(?P<before>' + OPTIONS + r')\s+(?!--).*?(?P<after>' + OPTIONS + ')', re.S)
+                       + r')(?P<words>\s+(?!\s|--).*)?', re.S)
+START = re.compile(PREFIX + r'autopilot(?P<before>' + OPTIONS + r')\s+(?!\s|--).*?(?P<after>' + OPTIONS + ')', re.S)
 
 
 def take_over_flags(text):
@@ -595,8 +607,8 @@ def user_source(path, runtime, sessions, action, after):
     flag = '--pause' if action == 'pause' else '--take-over'
     for row in user_messages(path, runtime, sessions):
         text, at = row['text'], row['at']
-        if at < after:
-            continue
+        if at < after or runtime == 'pi' and text.endswith(WAKE_MARK):
+            continue  # A timer typed it, not the user: it neither proves nor withdraws a command.
         typed = (TAGGED_COMMAND.fullmatch(text) if runtime == 'claude'
                  else EXPANDED_COMMAND.fullmatch(text) if runtime == 'pi' else None)
         if typed:
@@ -744,23 +756,29 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                     or event['request']['control_revision'] != state['revision']):
                 raise ValueError('Wake no longer owns this allowance pause')
         elif terminal == '':
+            timed = source.get('kind') == 'timed'
+            if timed:
+                if grant_merge:
+                    raise human_intent.WaitingOnUser('an allowance wake cannot authorize a merge grant')
+                if problem := timed_problem(values):
+                    raise human_intent.WaitingOnUser(problem)
             on_grant = source.get('kind') == 'grant'
+            if (on_grant and old != 'paused-by-user' or timed) and 'merge_submission' in state and old != 'merged':
+                raise human_intent.WaitingOnUser(
+                    'the merge submitted on this run is not reconciled: read the PR on GitHub and record a merged '
+                    'one with `end --terminal merged`; otherwise the user types `autopilot --take-over`')
             if on_grant:
                 if old == 'paused-by-user':
                     raise human_intent.WaitingOnUser('the user paused this run: only their own `autopilot --take-over` '
                                                      'resumes it')
                 if grant_merge:
                     raise ValueError('a merge under the grant records no target: submit it with merge')
-                if 'merge_submission' in state and old != 'merged':
-                    raise human_intent.WaitingOnUser(
-                        'the merge submitted on this run is not reconciled: read the PR on GitHub and record a merged '
-                        'one with `end --terminal merged`; otherwise the user types `autopilot --take-over`')
                 if not binds_here(values):
                     raise human_intent.WaitingOnUser('a session the card does not bind cannot take the run over; take '
                                                      'it over from one it binds')
                 if refusal := pre_grant.covers(card, state['card_text'], 'take-over'):
                     raise human_intent.WaitingOnUser(f'{refusal}; the user types `autopilot --take-over`')
-            elif not authorize and (source.get('kind') != 'user' or source.get('command') != 'resume'):
+            elif not (authorize or timed) and (source.get('kind') != 'user' or source.get('command') != 'resume'):
                 raise human_intent.WaitingOnUser("take-over requires the bound user's typed autopilot command")
             if updates:
                 raise ValueError('Take-over retains the bound session, phase and pending instructions')
@@ -779,6 +797,8 @@ def transition(card, terminal, source, reason, expected, request_id, updates=Non
                                                    and re.fullmatch(r'[\w.-]+', session)))
             if on_grant:
                 source = dict(kind='grant', reference='grant:' + values['grant-binding'], card=str(card.resolve()))
+            elif timed:
+                source = dict(kind='timed', reference='timer:' + values['timer'], card=str(card.resolve()))
             elif authorize:
                 # Headless non-grant calls with no exported session or thread stay allowed; granted runs and any shell
                 # exporting a thread or malformed host ID must bind a host session before spending an owner approval.
@@ -1306,6 +1326,10 @@ def main():
     parser.add_argument('--terminal', choices=TERMINAL_STATES)
     parser.add_argument('--wake', type=Path)
     parser.add_argument('--event-id')
+    parser.add_argument('--timer', help='end: the `timer:` value, the resume time and its handle')
+    parser.add_argument('--resume', help='end: the `resume:` value')
+    parser.add_argument('--timed', action='store_true',
+                        help='resume: what a resume timer runs, only on a `paused-allowance` card with `timer:` set')
     parser.add_argument('--authorize', action='store_true',
                         help="resume: wait on the external authorization service's decision")
     parser.add_argument('--grant', action='store_true',
@@ -1325,6 +1349,13 @@ def main():
             if args.command != 'resume' or args.native or args.runtime or args.wake:
                 parser.error('--authorize and --message are only supported by resume without --native, --runtime or --wake')
             args.card = args.card.resolve()
+        updates = {key: value for key, value in (('timer', args.timer), ('resume', args.resume)) if value is not None}
+        if updates and args.command != 'end':
+            parser.error('--timer and --resume are only supported by end')
+        if args.timed and (args.command != 'resume' or args.authorize or args.grant or args.native or args.runtime
+                           or args.wake or args.merge_base is not None or args.merge_pr is not None):
+            parser.error('--timed is only supported by resume, without --authorize, --message, --grant, --native, '
+                         '--runtime, --wake, --merge-base or --merge-pr')
         if args.grant and (args.command != 'resume' or args.authorize or args.native or args.runtime or args.wake):
             parser.error('--grant is only supported by resume, without --authorize, --message, --native, --runtime or --wake')
         if args.command == 'merge':
@@ -1354,6 +1385,8 @@ def main():
                 source = {'kind': 'authorized'}
             elif args.command == 'resume' and args.grant:
                 source = {'kind': 'grant'}
+            elif args.command == 'resume' and args.timed:
+                source = {'kind': 'timed'}
             elif args.command == 'resume' and args.wake:
                 source = timer_source(args.wake, args.event_id)
             elif args.command == 'resume':
@@ -1364,7 +1397,7 @@ def main():
                           if args.native and args.runtime
                           else reported_pause(args.source, state_files.state_fields(state['card_text'])))
             terminal = {'pause': 'paused-by-user', 'resume': ''}.get(args.command, args.terminal)
-            state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id,
+            state = transition(args.card, terminal, source, args.reason or '', args.expect, args.request_id, updates,
                                merge_base=args.merge_base, merge_pr=args.merge_pr,
                                authorize=args.authorize,
                                message=external_authorization.read_message(args.message) if args.message else None)

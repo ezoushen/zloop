@@ -10,6 +10,9 @@ last change. Elsewhere the proof is the session's own conversation record, passe
 <host>`: the user's message equal to the words, or their typed `autopilot --take-over`, newer than the card's last
 change.
 
+`take-over --timed` is what a resume timer runs: it needs no command, grant or approval, only a `paused-allowance` card
+with `timer:` set and a session or T3 conversation the card binds. Every take-over clears `timer:`.
+
 A phase needs no one's approval, so it takes neither `--authorize` nor `--message`. A paused or ended run takes none
 until a take-over.
 
@@ -331,6 +334,7 @@ def take_over_state(text, dispatch_effort, review_effort, today):
     if ended:
         text = set_field(set_field(text, 'terminal', ''), 'history', '; '.join(filter(None, [history, f'{ended} {today}'])))
     text = set_field(set_field(text, 'auto-merge', 'no'), 'dispatch-effort', dispatch)
+    text = set_field(text, 'timer', '')
     return set_field(text, 'review-effort', review)
 
 
@@ -443,6 +447,8 @@ def main():
     parser.add_argument('--native', type=Path,
                         help="this session's own conversation record, the proof where it holds no T3 credential")
     parser.add_argument('--runtime', choices=run_control.NATIVE_RUNTIMES, help='the host that wrote --native')
+    parser.add_argument('--timed', action='store_true',
+                        help='take-over: what a resume timer runs, only on a `paused-allowance` card with `timer:` set')
     parser.add_argument('--auto-merge', action='store_true', help='merge authorization requires managed control')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--merge-base', help='explicit base of a planned auto-merge PR')
@@ -460,6 +466,10 @@ def main():
         return
     if args.card is None:
         parser.error(f'{args.command} takes the run card')
+    if args.timed and (args.command != 'take-over' or args.auto_merge or args.authorize or args.message or args.native
+                       or args.runtime or args.effort or args.dispatch_effort or args.review_effort
+                       or args.merge_base is not None or args.merge_pr is not None):
+        parser.error('--timed takes no other flag and only goes with take-over')
     if args.message and args.confirmed_by is not None:
         parser.error('--message is its own proof: leave --confirmed-by out')
     args.authorize = args.authorize or args.message is not None
@@ -572,6 +582,11 @@ def main():
                 levels = (args.dispatch_effort or args.effort, args.review_effort or args.effort)
                 proposed = take_over(original, *levels, today, sessions)
                 proposed = run_control.fields(proposed, pre_grant.rebound(args.card, original, proposed))
+                if args.timed:  # The card's own timer is the authority: no grant, command or approval.
+                    if problem := run_control.timed_problem(values):
+                        raise human_intent.WaitingOnUser(problem)
+                    state_files.write_atomic(args.card, proposed)
+                    return
                 target = {'dispatch_effort': levels[0], 'review_effort': levels[1]}
                 if (not args.authorize and bound and values.get('terminal') != 'paused-by-user'
                         and pre_grant.covers(args.card, original, 'take-over') is None):

@@ -4,32 +4,32 @@ Use managed controls for a merge grant, explicit pause provenance or an
 external continuation supervisor. Existing cards remain legacy until explicitly adopted;
 their declarations do not authorize automated recovery.
 
-After the existing card is confirmed, adopt its current decisions:
+Adopt a confirmed card's current decisions:
 
 ```sh
 python3 <plugin_root>/scripts/run_control.py adopt <card> --source <confirmation-reference>
 ```
 
-Add `--allow-resume` only when the card already permits unattended allowance
+Add `--allow-resume` only if the card already permits unattended allowance
 recovery. Adoption records existing decisions. A merge grant is recorded by a
 [take-over](#take-over-a-managed-run). A `waiting-on-user` exit leaves the pending
 transition and delivery evidence intact.
-Inspect managed state with `run_control.py status <card>`. Before launch and after
+Inspect state with `run_control.py status <card>`. Before launch and after
 completion or resume, follow [dispatch inspection](dispatch.md). Both inspections
 use the control record when its Markdown projection is missing or matches the exact
 view left by an interrupted publication. Inspection is read-only; a retried
 control command republishes the Markdown and finishes the decision.
 
 The control record owns the run's grants and phase. For other mismatches, inspect
-the saved record and the observed edits before reconciliation. Keep the control
-record in place. Removing it to return the run to legacy mode is prohibited.
-After deciding to restore the canonical view, use `restore-view <card>
+the saved record and observed edits before reconciliation. Keep the control
+record in place: removing it to return the run to legacy mode is prohibited.
+To restore the canonical view, use `restore-view <card>
 --expect-view <reviewed-card-sha256> --source <review-reference> --request-id <id>`.
-Supply the SHA-256 of the exact bytes reviewed. The command checks that hash before
-it replaces the view and retains the displaced bytes in the private control record.
+`<reviewed-card-sha256>` hashes the exact bytes reviewed; the command checks it before
+replacing the view and retains the displaced bytes in the private control record.
 Supervisors must leave divergent views for explicit reconciliation.
 
-To hand a workstream to another orchestrator, run `run_control.py pack <card>`. It writes
+`run_control.py pack <card>` hands a workstream to another orchestrator. It writes
 `handoff.json` beside the card: the revision (`control:<n>` of a managed run, `card:<SHA-256 of the
 card bytes>` of a legacy card) and the SHA-256 of the exact bytes of the card, the alignment brief, the ledger,
 `issues/*.md` and every file under `reports/` of any extension, such as machine state, receipts and the
@@ -39,10 +39,10 @@ atomic-write staging file. Durable files under a directory ending in `.lock` are
 `run_control.py verify <card>`: it prints `ok`, `stale`, `changed`, `missing` and `extra` and exits 1
 unless the revision matches and no file differs. A symlink in scope or a manifest path outside that scope exits 2.
 This includes empty or dangling symlinks at either optional directory root. Missing `issues/` or
-`reports/` directories are allowed. An error listing either directory or a nested reports directory
-exits 2 and leaves the previous manifest intact.
+`reports/` is allowed. Failing to list one, or a nested reports directory,
+exits 2 and keeps the previous manifest.
 
-For an actual user pause, use the bound host's native conversation record:
+For an actual user pause, use the bound host's native record:
 
 ```sh
 python3 <plugin_root>/scripts/run_control.py pause <card> \
@@ -50,7 +50,7 @@ python3 <plugin_root>/scripts/run_control.py pause <card> \
   --request-id <unique-id> --reason 'user took control'
 ```
 
-Use the actual user command from the bound host's native record. A stop-hook
+A stop-hook
 diagnostic is not user intent. The script checks provenance and ordering; unrestricted
 filesystem access still prevents that record being a cryptographic authority.
 
@@ -64,10 +64,10 @@ never passes.
 **Where the session holds T3's credential,** a legacy take-over is the `autopilot --take-over` the user typed
 in the T3 app to start the current turn, after the card last changed: run the take-over in that turn and ask
 nothing more. On a refusal, show its reason and wait for them to type it again.
-For a full-card confirmation, run the gate with the intended card. When it returns a scoped request, show the
-card and any proposed provider sessions to the user. Ask them to
+For a full-card confirmation, run the gate with the intended card. When it returns a scoped request, show the user
+the card and any proposed provider sessions. Ask them to
 send the exact text from the gate, including the `zloop-intent:` line, in the
-bound T3 conversation. Retry the same gate on their reply
+bound T3 conversation. Retry the gate on their reply
 and continue once it succeeds. A refusal that prints no text to send names why the session
 cannot read its conversation; no message passes until that is fixed.
 
@@ -153,8 +153,11 @@ while retaining the original routing session. Host decisions cannot override a
 user pause. `autopilot_card.py phase` records validated phase changes through the
 control record.
 
+A resume timer runs `resume <card> --timed` (with `--expect`, `--request-id`, `--reason`) or legacy
+`take-over <card> --timed`, no typed command or grant; `end --timer/--resume` records those lines.
+
 Host decisions use `end <card> --terminal <state> --source <evidence-reference>`
-with the same expected revision, request ID and reason. A user pause
+with the same revision, request ID and reason. A user pause
 needs the `pause` command; delivery passes the existing gates. A card with
 `delivery: pr-only` refuses the `delivered-local` transition.
 
@@ -167,7 +170,7 @@ lock, then makes one merge call to GitHub with the reviewed SHA and approved
 method: no queue, automatic merge or admin override.
 
 The submission records a fresh GitHub readback. To record terminal `merged`, read the
-current revision and use `end --terminal merged`. The gate reads the PR again and
+revision and use `end --terminal merged`. The gate reads the PR again and
 requires matching repository, number, base, head and merged state. GitHub enforces
 the head at submission, while the base is verified by readbacks on either side of the
 call. On an uncertain result, use readback to reconcile the existing submission. A new
@@ -175,7 +178,7 @@ submission requires a fresh grant.
 
 While paused, collect running work and keep its evidence; continuation waits for resume.
 
-For a due unattended continuation, use the [external supervisor](supervisor.md).
+For due unattended continuation, use the [external supervisor](supervisor.md).
 For evidence recovery use authorize_recovery on the bound owner command, then
 reserve_recovery under the control lock. Reconcile interrupted reservations as
 spent. Only the exact probe may run, once. No readiness follows.

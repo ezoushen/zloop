@@ -33,6 +33,95 @@ class RunControl(unittest.TestCase):
         path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
         return self.control.user_source(path, 'codex', ['host-1'], 'pause', 0)
 
+    def test_managed_end_timer_and_narrow_timed_resume(self):
+        # Rule: only an allowance pause that still waits on its timer resumes on `--timed`, from a bound session.
+        command = [sys.executable, '-B', str(support.SCRIPTS / 'run_control.py')]
+        support.run_card(self.card, phase='align', **{'dispatch-effort': 'medium', 'review-effort': 'high'})
+        self.control.adopt(self.card, 'confirmed run')
+
+        def run(*args, session='host-1'):
+            env = support.without_host_sessions()
+            env.pop('T3CODE_THREAD_ID', None)
+            env['CODEX_SESSION_ID'] = session
+            return subprocess.run([*command, *args], capture_output=True, text=True, timeout=30, env=env)
+
+        def state():
+            return self.control.state_files.state_fields(self.control.read(self.card)['card_text'])
+
+        def request(name):
+            revision = self.control.read(self.card)['revision']
+            return '--expect', str(revision), '--request-id', name, '--reason', name
+
+        def end(terminal, name, *extra):
+            result = run('end', str(self.card), '--terminal', terminal, '--source', 'gate', *request(name), *extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        def resume(name, *extra, session='host-1'):
+            return run('resume', str(self.card), '--timed', *request(name), *extra, session=session)
+
+        def refused(name, message, *extra, session='host-1'):
+            before = self.card.read_bytes()
+            result = resume(name, *extra, session=session)
+            self.assertEqual((result.returncode, self.card.read_bytes()), (2, before), result.stderr)
+            self.assertIn(message, result.stderr)
+
+        refused('active', 'not paused-allowance')
+        end('paused-allowance', 'no-timer')
+        refused('empty', 'no `timer:`')
+        end('paused-allowance', 'timed', '--timer', '2027-01-01T06:05Z job-1', '--resume', '`autopilot --take-over`')
+        self.assertEqual((state()['timer'], state()['resume']), ('2027-01-01T06:05Z job-1', '`autopilot --take-over`'))
+        refused('unbound', 'does not bind', session='another')
+        refused('merge', '--timed', '--merge-base', 'main')
+        result = resume('wake')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((state()['terminal'], state()['timer'], state()['auto-merge']), ('', '', 'no'))
+        self.assertEqual((state()['dispatch-effort'], state()['review-effort']), ('medium', 'high'))
+        for terminal in ('waiting-on-user', 'blocked'):
+            end(terminal, terminal, '--timer', '2027-01-01T06:05Z job-1')
+            refused(f'{terminal}-wake', 'not paused-allowance')
+
+    def test_a_timed_resume_refuses_every_other_ended_state_and_an_unreconciled_merge(self):
+        values = dict(terminal='paused-allowance', timer='job-1', session='host-1')
+        with mock.patch.dict(os.environ, {'CODEX_SESSION_ID': 'host-1'}):
+            self.assertIsNone(self.control.timed_problem(values))
+            for terminal in ('paused-by-user', 'waiting-on-user', 'blocked', 'delivered', 'delivered-local', 'merged', ''):
+                self.assertIn('not paused-allowance', self.control.timed_problem(dict(values, terminal=terminal)) or '')
+        self.control.adopt(self.card, 'confirmed run')
+        self.control.transition(self.card, 'paused-allowance', {'kind': 'host', 'reference': 'gate'}, 'low', 1, 'p',
+                                {'timer': 'job-1'})
+        record = self.card.with_name('autopilot-control.json')
+        state = json.loads(record.read_text())
+        record.write_text(json.dumps(dict(state, merge_submission={'outcome': 'uncertain'})))
+        with mock.patch.dict(os.environ, {'CODEX_SESSION_ID': 'host-1'}):
+            with self.assertRaisesRegex(ValueError, 'not reconciled'):
+                self.control.transition(self.card, '', {'kind': 'timed', 'reference': 'timed'}, 'wake', 2, 'w')
+
+    def test_a_wake_the_pi_timer_typed_neither_proves_nor_withdraws_a_take_over(self):
+        stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        row = lambda ident, parent, args: {
+            'type': 'message', 'id': ident, 'parentId': parent, 'timestamp': stamp,
+            'message': {'role': 'user',
+                        'content': f'<skill name="autopilot" location="/p/SKILL.md">\nbody\n</skill>\n\n{args}'}}
+        path = self.root / 'pi.jsonl'
+
+        def proof(*commands):
+            rows = [{'type': 'session', 'id': 'host-1'}]
+            rows += [row(f'm{i}', f'm{i - 1}' if i else None, args) for i, args in enumerate(commands)]
+            path.write_text(''.join(json.dumps(line) + '\n' for line in rows))
+            return self.control.user_source(path, 'pi', ['host-1'], 'resume', 0)
+
+        wake = '--take-over --timed [zloop_wake]'
+        self.assertEqual(proof('--take-over --auto-merge', wake)['flags'], ['--take-over', '--auto-merge'])
+        with self.assertRaisesRegex(ValueError, 'No recent explicit user command'):
+            proof('--take-over [zloop_wake]')
+
+    def test_double_space_timed_is_rejected_by_take_over_flags(self):
+        flags = self.control.take_over_flags
+        self.assertIsNone(flags('/zloop:autopilot --take-over  --timed'))
+        self.assertIsNone(flags('/zloop:autopilot --take-over --effort high \t --timed'))
+        self.assertIsNone(flags('/zloop:autopilot  --take-over  --timed --auto-merge'))
+        self.assertEqual(flags('/zloop:autopilot --take-over  keep going'), ['--take-over'])
+
     def test_only_the_bound_users_explicit_command_can_pause(self):
         self.control.adopt(self.card, 'confirmed run')
         for text, role, session in [('Stopping now leaves gaps', 'user', 'host-1'),
