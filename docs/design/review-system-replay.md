@@ -1,10 +1,13 @@
 # Phase 3 replay: two full reads, then deltas
 
 Phase 3 of the [plan](review-system-dev-plan.md), measured on 2026-12-31 and 2027-01-01 on the
-[eleven reviews](review-system-baseline.md#the-eleven-reviews), with Opus at effort `medium` and level `high`, three runs a side,
-scored blind. The bar was no fewer finds and at least 25% fewer tokens as the host reports them. If the host's figure and real
-usage disagreed about the 25%, the owner would decide. Today's rule is the review text of `cdfcda82`. The new rule is
-`1fbe561f`, a local commit that isn't published.
+[eleven reviews](review-system-baseline.md#the-eleven-reviews), with `claude-opus-5-6` at effort `medium` and level `high`, three
+runs a side, scored blind. Today's rule is the review text of `cdfcda82`. The new rule is `1fbe561f`, a local commit that
+isn't published.
+
+The plan's bar is no fewer finds and at least 25% fewer tokens as the host reports them. **The new rule missed it: 22.5%.**
+The replay's own pass rule, fixed before the first run and not part of the plan, adds: "Real usage (cache writes, cache reads
+and output, summed over each run's calls) is reported beside it. If the two disagree about the 25%, the owner decides."
 
 **The new rule found more, and the two token figures disagree.** Today's rule stays until the owner decides.
 
@@ -15,10 +18,23 @@ usage disagreed about the 25%, the owner would decide. Today's rule is the revie
 | Tokens the host reports | 60,974,489 | 47,241,908 | **−22.5%** |
 | Real usage, weighted | 170,362,487 | 124,136,419 | **−27.1%** |
 
-The host's figure is a pass's final context size. Real usage sums each call: cache writes times 1.25, cache reads times 0.1,
-output times 5. The pass rule set no weights; unweighted, usage falls by 30.3%. Rounds that are full reads under both rules
-ran once and count on both sides. Those both rules read differently took 247,186 host tokens and 6.5 minutes under today's
-rule, and 168,264 and 4.3 minutes as delta passes (mean tokens, median minutes).
+The host's figure is a pass's final context size. Rounds that are full reads under both rules ran once and count on both
+sides. Those both rules read differently took 247,186 host tokens and 6.5 minutes under today's rule, and 168,264 and 4.3
+minutes as delta passes (mean tokens, median minutes).
+
+Real usage sums each call: cache writes times 1.25, cache reads times 0.1, output times 5. The pass rule set no weights. These
+are the usual ratios of [Claude's API prices](https://platform.claude.com/docs/en/about-claude/pricing) to uncached input,
+with five-minute cache writes, the only kind used. Uncached input is left out: 10,662 tokens over all 426 passes. The saving
+depends on the weights:
+
+| Weights | All | Without `zloop-19` |
+|---|---|---|
+| As above | −27.1% | −20.1% |
+| Cache reads at 0.05, the listed ratio for this model | −26.4% | −19.9% |
+| Cache writes at 2, the ratio for one-hour writes | −26.6% | −19.7% |
+| Cache reads at 0 | −25.2% | −19.4% |
+| Cache writes alone | −24.4% | −18.1% |
+| No weights | −30.3% | −21.3% |
 
 | Review | Finds possible | Today | New | Host tokens today | Host tokens new | Change | Usage change |
 |---|---|---|---|---|---|---|---|
@@ -41,17 +57,26 @@ rule, and 168,264 and 4.3 minutes as delta passes (mean tokens, median minutes).
 | Same class | 39 | 13 | 15 |
 | Missed | 9 | 3 | 4 |
 
+- **How finds count:** an open row counts when it names the finding's place, or its cause and wrong result, in the finding's own
+  round or an earlier one. A finding whose ID an earlier round had already reported counts only in its own round.
+  - Earlier rounds give 69 of the 142 and 66 of the 168. Counting only the finding's own round gives 73 and 102.
+  - Passes shared by both sides give 65 finds to each. The passes that differ give 77 and 103.
+  - `zloop-20` D3 and `zloop-28` R12 are labelled introduced by a repair, yet count as found in round 1. There, rows named the
+    same wrong result at another line, which the rule accepts. Every run of both sides also found them in round 3.
 - **One review carries much of it.** `zloop-19`, the longest, gives 15 of the 26 extra finds. Without it the counts are 125
-  and 136 of 198, host tokens fall by 15.9% and real usage by 20.1%.
+  and 136 of 198, and host tokens fall by 15.9%. No weighting above then reaches 25%.
 - **One review went the other way.** In `zloop-28`, today's rule found R14 in two of three runs, the new rule in none.
 - **Neither rule finds everything:** 56% and 67% of the possible finds.
 - **A moved merge base starts again with a full read,** as the plan says. That left 58 delta rounds, not 62, and
-  426 passes. This was corrected after `zloop-27` was counted and before the other ten ran. It raises the new rule's tokens.
+  426 passes. This amended the pass rule after `zloop-27` was counted and before the other ten ran. `zloop-27` is unaffected,
+  since its merge base never moved. The change raises the new rule's tokens.
 - **Reruns:** two usage limits cut off 27 more passes, and each ran again once with the same assignment. The tokens of the
   cut-off attempts are not counted.
+- **Shortened contexts:** 8 passes of `private-11` had their context shortened, which makes the host's figure too low. With
+  their largest context instead, the total falls by 22.7%.
 - **Limits:** one model. Repairs are the historical ones on both sides, and only the 84 known findings are scored, so false or
-  other new findings aren't compared. The author of the new text had read them, and a row's wording could hint at its side. In `private-11`, 8 passes had their context
-  shortened, which makes the host's figure too low. With each pass's largest context instead, the total falls by 22.7%.
+  other new findings aren't compared. The author of the new text had read them, and a row's wording could hint at its side.
 
-[review-system-replay.json](review-system-replay.json) holds every counted pass and every find. The runs in `finds` give the round that found
-the defect, or `null`.
+[review-system-replay.json](review-system-replay.json) holds every counted pass and every find, the largest context of the 8
+shortened passes and the number of cut-off passes per review. The three values under `today` and `new` give the round in which
+each run found the defect, or `null`. Uncached input is not in it.

@@ -515,5 +515,17 @@
   ["zloop-28", "R12", 3, "introduced", [1, 2, 1], [1, 2, 1]],
   ["zloop-28", "R13", 3, "incomplete", [1, 1, 1], [1, 1, 1]],
   ["zloop-28", "R14", 3, "introduced", [null, 3, 3], [null, null, null]]
- ]
+ ],
+ "shortened_columns": ["review", "run", "round", "side", "largest_context"],
+ "shortened": [
+  ["private-11", 1, 1, "both", 459997],
+  ["private-11", 1, 2, "both", 461130],
+  ["private-11", 1, 3, "today", 460195],
+  ["private-11", 2, 1, "both", 467983],
+  ["private-11", 2, 2, "both", 463775],
+  ["private-11", 3, 1, "both", 468316],
+  ["private-11", 3, 2, "both", 460604],
+  ["private-11", 3, 3, "today", 462776]
+ ],
+ "cut_off": {"zloop-10": 14, "private-31": 9, "zloop-17": 4}
 }
