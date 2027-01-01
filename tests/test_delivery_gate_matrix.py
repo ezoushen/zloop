@@ -733,57 +733,8 @@ class DeliveryGateMatrix(unittest.TestCase):
                  {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
                  {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
              ]),
-            ('diamond_dag_paired_loss_review_defers_settle_past_target_unverified_repro',
-             {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ['p/4'], [
-                 {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
-                 {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
-                 {'kind': 'review', 'name': 'p/2', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
-                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
-                 {'kind': 'reproduce', 'name': 'p/3b', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
-                 {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
-             ]),
-            ('diamond_dag_paired_loss_repro_defers_settle_past_target_unverified_repro',
-             {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ['p/4'], [
-                 {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
-                 {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
-                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
-                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
-                 {'kind': 'reproduce', 'name': 'p/3b', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
-                 {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
-             ]),
-            ('lost_held_diff_review_clears_inherited_followup_before_target_repro',
-             kept4, 'c4', ['p/6'], [
-                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'follow-up')]},
-                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
-                 {'kind': 'review', 'name': 'p/3', 'session': 'S3', 'since': 'c0', 'to': 'c2', 'angle': 'Security',
-                  'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
-                 {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': []},
-                 {'kind': 'reproduce', 'name': 'p/5', 'to': 'c3', 'verdicts': [('F-1', 'CONFIRMED')]},
-                 {'kind': 'review', 'name': 'p/6', 'session': 'S2', 'since': 'c0', 'to': 'c4', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
-             ]),
-            ('diamond_drop_blocker_unverified_repro_after_lost_review_and_incomparable_overwrite',
-             {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ['p/8'], [
-                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
-                 {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
-                 {'kind': 'review', 'name': 'p/6', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
-                 {'kind': 'reproduce', 'name': 'p/7', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
-                 {'kind': 'review', 'name': 'p/8', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
-             ]),
-            ('confirmed_dismissed_stripped_by_lost_fp_repro_at_target',
-             kept2, 'c2', ['p/4'], [
-                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
-                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
-                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
-                 {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
-             ]),
-            ('confirmed_dismissed_stripped_by_lost_fp_repro_at_blocker',
-             kept3, 'c3', ['p/5'], [
-                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
-                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
-                 {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
-                 {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
-                 {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
-             ]),
+            *((label, ancestors, head, review_by, events)
+              for label, ancestors, head, review_by, _, events in self.settlement_gap_scenarios()),
             ('diamond4_non_target_lost_repro_feeds_target_unverified_repro',
              {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}, 'c4', ['p/8'], [
                  {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'angle': 'Security',
@@ -968,15 +919,15 @@ class DeliveryGateMatrix(unittest.TestCase):
         self.assertEqual(violations[:3], [], f'{len(violations)} fuzz monotonicity violations: {violations[:3]}')
         self.assertGreaterEqual(loss_checks, 1500)
 
-    def test_settlement_gap_loss_modes_and_fresh_controls(self):
-        """Each settlement-gap repro rejects under deleted, emptied, and corrupt loss while fresh-session reads pass."""
+    @staticmethod
+    def settlement_gap_scenarios():
         diamond3 = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}
         diamond_drop = {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
         kept2 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}}
         kept3 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
         kept4 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
-
-        scenarios = (
+        return (
             ('diamond_paired_review', diamond3, 'c3', ['p/4'], ('p/2', 'p/3b'), [
                 {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
                 {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
@@ -1022,17 +973,43 @@ class DeliveryGateMatrix(unittest.TestCase):
                 {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
                 {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
             ]),
+            ('diamond_confirmed_dismissed_reopened_via_other_commit_unv_fp_c2', diamond3, 'c3', ['p/5'], ('p/2',), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c2', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+            ]),
+            ('diamond_confirmed_dismissed_reopened_via_other_commit_unv_fp_c1', diamond3, 'c3', ['p/5'], ('p/2',), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+            ]),
+            ('dropped_target_settled_started_commit_defers_early_lost_review', drop1, 'c2', ['p/6'], ('p/3', 'p/5'), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'UNVERIFIED', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'UNVERIFIED', 'follow-up')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'follow-up')]},
+                {'kind': 'reproduce', 'name': 'p/5', 'to': 'cd', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/6', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+            ]),
         )
 
-        for label, ancestors, head, review_by, lost_names, events in scenarios:
-            self.assertTrue(self.fixture.evaluate(ancestors, 'c0', head, events, review_by),
-                            f'{label} must refuse intact')
+    def test_settlement_gap_loss_modes_and_fresh_controls(self):
+        """Each settlement-gap repro rejects for a missing second read under deleted, emptied, and corrupt loss while
+        fresh-session reads pass."""
+        for label, ancestors, head, review_by, lost_names, events in self.settlement_gap_scenarios():
+            intact = self.fixture.evaluate(ancestors, 'c0', head, events, review_by)
+            self.assertTrue(any('no other session read the whole change' in p for p in intact),
+                            f'{label} must refuse intact for missing second read: {intact}')
             fresh = events[:-1] + [dict(events[-1], session='S9')]
             for how in ('deleted', 'emptied', 'corrupt'):
                 lose = [(name, how) for name in lost_names]
+                after = self.fixture.evaluate(ancestors, 'c0', head, events, review_by, lose=lose)
                 self.assertTrue(
-                    self.fixture.evaluate(ancestors, 'c0', head, events, review_by, lose=lose),
-                    f'{label} failed open under {how} loss of {lost_names}')
+                    any('no other session read the whole change' in p for p in after),
+                    f'{label} failed open under {how} loss of {lost_names}: {after}')
                 self.assertEqual(
                     self.fixture.evaluate(ancestors, 'c0', head, fresh, review_by, lose=lose), [],
                     f'{label} fresh-session control falsely refused under {how} loss of {lost_names}')
@@ -1052,7 +1029,7 @@ class DeliveryGateMatrix(unittest.TestCase):
         violations = []
         fresh_false_refusals = []
         loss_checks = 0
-        for case_idx in range(360):
+        for case_idx in range(420):
             ancestors, head, commits = dags[case_idx % len(dags)]
             fids_pool = ('F-1',) if case_idx % 2 == 0 else ('F-1', 'F-2')
             events = []
@@ -1062,8 +1039,9 @@ class DeliveryGateMatrix(unittest.TestCase):
                 'since': 'c0', 'to': first_commit, 'angle': rng.choice(('all', 'all', 'Security')),
                 'rows': [(fid, *ori) for fid in fids_pool if (ori := rng.choice(ORIENTATIONS)) is not None],
             })
+            repro_prob = 0.65 if case_idx % 3 == 0 else 0.45
             for idx in range(2, rng.randint(5, 8)):
-                if rng.random() < 0.45:
+                if rng.random() < repro_prob:
                     fids = [f for f in fids_pool if rng.random() < 0.75] or ['F-1']
                     events.append({
                         'kind': 'reproduce', 'name': f'p/{idx}', 'to': rng.choice(commits),

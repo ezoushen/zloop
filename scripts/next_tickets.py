@@ -968,20 +968,33 @@ def chain_problems(slug, fm):
                 return opens_cache[name]
 
             def target_has_later_confirmed_repro(name, after_pos):
-                """Whether `target` has a later readable CONFIRMED or lost assigned reproduce for `name` before any
-                held diff-review resets `latest_in_view[name]`."""
+                """Whether stripping `CONFIRMED dismissed` at `after_pos` lets a later CONFIRMED reproduce open `target`
+                (directly at `target`, or at another commit whose reopened state a later UNVERIFIED reproduce at held
+                `target` inherits) before any held diff-review resets `latest_in_view[name]`."""
+                reopened = False
                 for r_eid, r_at, r_job, r_rec in ordered_raw[after_pos + 1:]:
                     if r_eid in lost_eids:
-                        if r_at == target and r_job == 'reproduce' and name in (lost_assigned[r_eid] or ()):
-                            return True
+                        if r_job == 'reproduce' and name in (lost_assigned[r_eid] or ()):
+                            if r_at == target:
+                                return True
+                            if held[target] and r_at not in blockers and r_at not in started_set:
+                                reopened = True
                         continue
                     for row in r_rec:
                         if row['id'] != name:
                             continue
                         if r_job == 'diff-review' and held[r_at]:
                             return False
-                        if r_at == target and r_job == 'reproduce' and row['verdict'] == 'CONFIRMED':
-                            return True
+                        if r_job == 'reproduce':
+                            if row['verdict'] == 'CONFIRMED':
+                                if r_at == target:
+                                    return True
+                                if held[target] and r_at not in blockers:
+                                    reopened = True
+                            elif row['verdict'] == 'FALSE-POSITIVE' and held[r_at]:
+                                reopened = False
+                            elif row['verdict'] == 'UNVERIFIED' and r_at == target and held[target] and reopened:
+                                return True
                 return False
 
             def target_relies_on_repro(name, after_pos):
@@ -1040,14 +1053,14 @@ def chain_problems(slug, fm):
                         if name in (lost_assigned[r_eid] or listed):
                             if r_job == 'diff-review':
                                 return True
-                            if r_job == 'reproduce' and not any(
-                                    o_eid not in lost_eids and o_at in started_set and o_job == 'diff-review'
-                                    and any(row['id'] == name and (
-                                        not finding_record.settles(row)
-                                        or (not held[o_at] and (row['verdict'] == 'CONFIRMED'
-                                                                or row.get('disposition') == 'fixed')))
-                                        for row in o_rec)
-                                    for o_eid, o_at, o_job, o_rec in raw_entries):
+                            if r_job == 'reproduce' and all(
+                                    can_clear_review(o_at, name) if (not held[o_at] or o_at in blockers)
+                                    else (not any(o_eid not in lost_eids and at == o_at and o_job == 'diff-review'
+                                                  and any(row['id'] == name for row in o_rec)
+                                                  for o_eid, at, o_job, o_rec in raw_entries)
+                                          or name not in finding_record.still_open(
+                                              [rec for _, at, _, rec in readable_ordered if at == o_at], {name}))
+                                    for o_at in started_set):
                                 return True
                 return False
 
