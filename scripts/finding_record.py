@@ -261,9 +261,10 @@ def follow(rows, earlier, clean=False, settled=(), number=1, held=None):
     for record in earlier:
         for old in record:
             seen_traces.setdefault(old['id'], set()).add(old['trace'].strip())
+    unsettled = still_open(earlier, held=held)
     listed = {row['id'] for row in rows}  # Closed or not, these stand at places of their own in this report.
     if clean and earlier:
-        left = [name for name in still_open(earlier, held=held) if name not in settled]
+        left = [name for name in unsettled if name not in settled]
         omitted = [name for name in left if name not in listed]
         require(not omitted, 'review_status is clean, but earlier open CONFIRMED findings are left out: '
                              + ', '.join(omitted) + '; report each as fixed, dismissed or follow-up')
@@ -283,6 +284,6 @@ def follow(rows, earlier, clean=False, settled=(), number=1, held=None):
                           and same_finding(row, old)), None)
             require(other is None, f'{name}: this is {other}, closed in an earlier round; report it as {other} with '
                                    f'new evidence, or, for another place, list {other} at its own')
-        elif closed(last):
+        elif closed(last) and name not in unsettled:  # Dismissing a confirmed one as unproven closed nothing.
             require(row['trace'].strip() not in seen_traces[name],
                     f'{name}: closed in an earlier round; its trace must give the new evidence')

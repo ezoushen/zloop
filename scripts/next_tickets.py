@@ -564,15 +564,15 @@ def chain_problems(slug, fm):
               for saved, commit in reviews
               if not saved.get('declined') and saved['result']['status'] == 'completed'
               and commit == worker_lifecycle.resolve_commit(str(ROOT), saved['head'])
-              and all(saved['result'].get('verdict', {}).get(field) in finished for field, finished in
+              and all((saved['result'].get('verdict') or {}).get(field) in finished for field, finished in
                       (('review_status', ('clean', 'findings')), ('documentation_status', ('passed', 'findings'))))]
     # An amend, a rebase or a reset can drop a reviewed commit: what was confirmed there stays, what was settled or read
     # there is no evidence for this branch.
     held = {commit: commit == head or worker_lifecycle.is_ancestor(str(ROOT), commit, head) for _, commit in collected}
     finished = [item for item in passes if item['since'] == base and item['whole']]
     full = [item for item in finished if held[item['head']]]
-    records, lost, disputed = [], [], set()
-    for saved, commit in collected:
+    records, places, lost, disputed = [], [], [], set()
+    for place, (saved, commit) in enumerate(collected):
         if (saved['job'] not in ('diff-review', 'reproduce') or saved['result']['status'] != 'completed'
                 or saved.get('declined') and saved['job'] == 'reproduce'):
             continue
@@ -591,6 +591,7 @@ def chain_problems(slug, fm):
         if record is None and not saved.get('reproduces'):
             lost.append((saved, commit))
         records.append((commit, record, saved.get('reproduces')))
+        places.append(place)
     # A lost report is judged by the worst it may have said: that each finding it was assigned, or for a review each one a
     # readable report lists or the state holds as planned, is confirmed and open.
     listed = list(dict.fromkeys([*(row['id'] for _, record, _ in records for row in record or ()), *planned,
@@ -648,8 +649,9 @@ def chain_problems(slug, fm):
     problems += [f'review_by: {name} is confirmed and still open, and no review lists it: a pass at {head} must settle it'
                  + ('' if name in disputed else ', or a completed repair whose commit, or the one whose hash was recorded '
                     'when it was `accepted`, is in the branch') for name in unlisted]
-    confirmed_at = {commit: finding_record.still_open([record for at, record in ordered if at == commit], confirmed)
-                    for commit, _ in ordered}
+    confirmed_at = {commit: finding_record.still_open(
+        [record for at, record in ordered if at == commit], confirmed, [held[at] for at, _ in ordered if at == commit])
+        for commit, _ in ordered}
     started = worker_lifecycle.order_earlier_records(
         [(commit, commit) for saved, commit in reviews if saved.get('diff_base') == base and not saved.get('declined')],
         str(ROOT))
@@ -657,7 +659,9 @@ def chain_problems(slug, fm):
     for first in dict.fromkeys(next(filter(found, started), None) for found in (
             confirmed_at.get, {item['head'] for item in finished}.__contains__)):
         readers = {saved['native_session'] for saved, commit in reviews if commit == first}
-        since = next((place for place, (_, commit) in enumerate(collected) if commit == first), None)
+        # The last report there on what it confirmed: a read collected before that one cannot follow the repairs.
+        since = max((place for place, (commit, record) in zip(places, records) if commit == first
+                     and any(row['id'] in confirmed_at[first] for row in record)), default=None)
         if confirmed_at.get(first) and not any(item['session'] not in readers and (
                 worker_lifecycle.is_ancestor(str(ROOT), first, item['head']) if held[first]
                 else item['head'] == head and order.index(item['name']) > since) for item in full):

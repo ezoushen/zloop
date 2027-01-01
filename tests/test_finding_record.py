@@ -779,6 +779,20 @@ class FindingRecord(WorkerLifecycleCase):
         # It was never closed here, so it needs no new evidence.
         self.review('review/3', row('F-1', cause='incomplete-repair', anchor=moved), front=findings, head=kept)
 
+    def test_a_confirmed_finding_dismissed_as_unproven_needs_no_new_evidence(self):
+        # Rule: that dismissal closed nothing, whether its commit is still in the branch or not.
+        findings = '---\nreview_status: findings\n---\n'
+        moved = dict(row()['anchor'], line=3)
+        self.review('review/1', row('F-1'), front=findings, head=self.first)
+        self.git(self.checkout, 'checkout', '-q', '-b', 'dropped')
+        dropped = self.commit('import os\n' + SOURCE)
+        self.review('review/2', row('F-1', verdict='UNVERIFIED', disposition='dismissed', anchor=moved), head=dropped)
+        again = row('F-1', cause='missed', anchor=moved)
+        self.review('review/3', dict(again, anchor=dict(moved, line=4)), front=findings,
+                    head=self.commit('import re\nimport os\n' + SOURCE))
+        self.git(self.checkout, 'checkout', '-q', '-b', 'kept', self.first)
+        self.review('review/4', dict(again, common_cause='unread callers', approach='read each caller'), front=findings, head=self.commit('import sys\n' + SOURCE))
+
     def test_reopening_uses_pinned_resolved_head_after_branch_advances(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
         # Pin review/1 at self.first via symbolic HEAD.

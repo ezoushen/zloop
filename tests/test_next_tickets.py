@@ -3278,6 +3278,42 @@ if {first!r} in sys.argv:
     def test_a_finding_of_a_dropped_first_read_needs_a_later_full_read_of_the_final_commit(self):
         self.assertEqual(self.chain((0, 3, 'findings'), (0, 2, 'clean', CLOSED), commits='ab', dropped=0), '')
 
+    def settled_there(self, settling):
+        """Rule: a settlement on a dropped commit cannot spare the branch its second reader."""
+        same = {'session': 'same'}
+        self.assertIn('the full read at <3> confirmed F-1, and no other session read the whole change', self.chain(
+            (0, 3, 'findings', dict(same, retain=True)), (0, 3, 'clean', settling), (3, 2, 'clean', dict(CLOSED, **same)),
+            commits='ab', dropped=1))
+
+    def test_a_finding_disproved_on_a_dropped_first_read_needs_the_second_full_read(self):
+        self.settled_there({'job': 'reproduce', 'verdict': 'FALSE-POSITIVE'})
+
+    def test_a_finding_dismissed_on_a_dropped_first_read_needs_the_second_full_read(self):
+        self.settled_there({'rows': [('F-1', 'dismissed')]})
+
+    def test_a_finding_fixed_on_a_dropped_first_read_needs_the_second_full_read(self):
+        self.settled_there(CLOSED)
+
+    def read_too_early(self, earliest, *confirming):
+        """Rule: a read collected before the finding was confirmed on the dropped commit does not follow its repair,
+        whatever else was collected there before."""
+        self.assertIn('the full read at <3> confirmed F-1, and no other session read the whole change', self.chain(
+            earliest, (0, 2, 'clean'), *confirming, (0, 2, 'clean', dict(CLOSED, session='same')), commits='ab', dropped=0))
+
+    def test_a_full_read_between_a_check_and_the_finding_of_a_dropped_commit_is_no_second_one(self):
+        self.read_too_early((0, 3, 'clean', {'job': 'e2e-gate'}), (0, 3, 'findings', {'session': 'same', 'retain': True}))
+
+    def test_a_full_read_between_a_clean_angle_and_the_finding_of_a_dropped_commit_is_no_second_one(self):
+        self.read_too_early((0, 3, 'clean', {'angle': 'Standards'}), (0, 3, 'findings', {'session': 'same', 'retain': True}))
+
+    def test_a_late_report_of_a_dropped_commit_that_names_no_finding_asks_for_no_new_read(self):
+        self.assertEqual(self.chain((0, 3, 'findings'), (0, 2, 'clean', CLOSED), (0, 3, 'clean', {'angle': 'Standards'}),
+                                    commits='ab', dropped=0), '')
+
+    def test_a_full_read_between_an_unproven_finding_and_its_proof_on_a_dropped_commit_is_no_second_one(self):
+        self.read_too_early((0, 3, 'findings', {'verdict': 'UNVERIFIED', 'session': 'same', 'retain': True}),
+                            (0, 3, 'clean', {'job': 'reproduce'}))
+
     def test_the_second_reader_after_a_dropped_first_read_may_read_again(self):
         # Rule: the dropped read was the first, so what the second reader confirms asks for no third one.
         same = {'session': 'same'}
@@ -3312,6 +3348,11 @@ if {first!r} in sys.argv:
         self.repaired('repaired', *BY_HAND)
         self.change('fix/1', '$.result.findings', None)
         self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_review_with_an_empty_verdict_is_no_read(self):
+        self.assertEqual(self.chain((0, 1, 'clean'), (1, 2, 'clean'), commits='ab'), '')
+        self.change('pass/1', '$.result.verdict', None)
+        self.assertIn('no collected passes join', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_a_review_with_a_blank_angle_is_no_read_of_the_whole_range(self):
         self.assertEqual(self.chain((0, 1, 'clean'), commits='a'), '')
