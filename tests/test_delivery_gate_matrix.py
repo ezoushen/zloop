@@ -508,7 +508,6 @@ class DeliveryGateMatrix(unittest.TestCase):
         kept3 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
         kept4 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
         drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
-        drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
         drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
 
         refused_cases = [
@@ -1279,7 +1278,6 @@ class DeliveryGateMatrix(unittest.TestCase):
         diamond_drop = {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
         fork = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
         drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
-        drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
         drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
         drop2 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'cd': {'c0', 'c1'}}
         modes = ('deleted', 'emptied', 'corrupt')
@@ -1592,8 +1590,10 @@ class DeliveryGateMatrix(unittest.TestCase):
                                     fresh_false_refusals.append(('p2_23', dag_name, lose_spec, how))
 
         # Part B: Exact brute-force world-oracle differential fuzz over 10 DAG topologies (including double_drop,
-        # incomplete full reads, plan/replace, and legacy plans). Whenever `chain_problems` accepts under paired loss,
-        # exhaustively verify every valid representative assignment to the lost reports also accepts intact.
+        # incomplete full reads, plan/replace, and legacy plans). Bias final sessions to reuse earlier review sessions
+        # and include clean (non-settling) final reviews to exercise `still_open` fail-opens while skipping trivial
+        # fresh-session settling tails. Whenever `chain_problems` accepts under paired loss (and `F-1` remains known to
+        # the gate), exhaustively verify every valid representative assignment to the lost reports also accepts intact.
         rev_reps = (
             None,
             ('UNVERIFIED', 'comment'),
@@ -1605,6 +1605,7 @@ class DeliveryGateMatrix(unittest.TestCase):
             ('CONFIRMED', 'follow-up'),
         )
         repro_reps = ('CONFIRMED', 'FALSE-POSITIVE', 'UNVERIFIED')
+        final_oris = (('CONFIRMED', 'fixed'), ('FALSE-POSITIVE', 'dismissed'), None, None)
         oracle_dags = (
             ('linear3', linear3, 'c3', ('c1', 'c2', 'c3')),
             ('linear4', linear4, 'c4', ('c1', 'c2', 'c3', 'c4')),
@@ -1620,7 +1621,8 @@ class DeliveryGateMatrix(unittest.TestCase):
         rng = random.Random(20270116)
         oracle_cases = 0
         oracle_worlds = 0
-        for case_idx in range(300):
+        still_open_worlds = 0
+        for case_idx in range(600):
             dag_name, anc, head, commits = oracle_dags[case_idx % len(oracle_dags)]
             use_legacy = (case_idx % 10 == 0)
             planned_legacy = ('F-1',) if use_legacy else ()
@@ -1643,11 +1645,18 @@ class DeliveryGateMatrix(unittest.TestCase):
                         'status': rng.choice((None, None, None, 'incomplete')),
                         'rows': [('F-1', *ori)] if ori else [],
                     })
+            earlier_sessions = sorted({ev['session'] for ev in evs if ev['kind'] == 'review'})
+            final_ori = rng.choice(final_oris)
+            final_settling = is_settling(final_ori)
+            if earlier_sessions and (final_settling or rng.random() < 0.7):
+                final_session = rng.choice(earlier_sessions)
+            else:
+                final_session = rng.choice(('S1', 'S2', 'S3'))
             final_name = f'p/{n_ev}'
             evs.append({
-                'kind': 'review', 'name': final_name, 'session': rng.choice(('S1', 'S2', 'S3')),
+                'kind': 'review', 'name': final_name, 'session': final_session,
                 'since': 'c0', 'to': head, 'angle': 'all',
-                'rows': [('F-1', *rng.choice((('CONFIRMED', 'fixed'), ('FALSE-POSITIVE', 'dismissed'))))],
+                'rows': [('F-1', *final_ori)] if final_ori else [],
             })
             report_idxs = [i for i, ev in enumerate(evs[:-1]) if ev['kind'] in ('review', 'reproduce')]
             if len(report_idxs) < 2:
@@ -1661,6 +1670,22 @@ class DeliveryGateMatrix(unittest.TestCase):
             oracle_cases += 1
             if res_lost:
                 continue
+            # A settling full read at head from a session absent from earlier reviews accepts every world trivially.
+            if final_settling and final_session not in earlier_sessions:
+                continue
+            # Skip cases where no surviving report, reproduce, or final plan mentions F-1 (only lost review knew).
+            planned_final = set(planned_legacy)
+            for ev in evs:
+                if ev['kind'] == 'plan':
+                    planned_final = (set(ev.get('findings', ())) if ev.get('replace')
+                                     else planned_final | set(ev.get('findings', ())))
+            f1_known = (
+                'F-1' in planned_final
+                or any(ev['kind'] == 'reproduce' for ev in evs)
+                or any(ev['kind'] == 'review' and ev['name'] not in lost_names and ev.get('rows') for ev in evs)
+            )
+            if not f1_known:
+                continue
             domains = [repro_reps if evs[i]['kind'] == 'reproduce' else rev_reps for i in lost_idxs]
             for vals in product(*domains):
                 w_events = [dict(ev) for ev in evs]
@@ -1669,10 +1694,9 @@ class DeliveryGateMatrix(unittest.TestCase):
                         w_events[i]['verdicts'] = [('F-1', val)]
                     else:
                         w_events[i]['rows'] = [('F-1', *val)] if val else []
-                        if w_events[i].get('status') is None:
-                            w_events[i]['status'] = ('findings' if (val and val[0] == 'CONFIRMED' and val[1] == 'comment')
-                                                     else 'clean')
                 oracle_worlds += 1
+                if not final_settling:
+                    still_open_worlds += 1
                 w_res = self.fixture.evaluate(anc, 'c0', head, w_events, [final_name], planned_legacy=planned_legacy)
                 if w_res:
                     violations.append(('oracle', case_idx, dag_name, planned_legacy, lost_names, how, vals, w_res))
@@ -1681,8 +1705,9 @@ class DeliveryGateMatrix(unittest.TestCase):
         self.assertEqual(fresh_false_refusals[:3], [], f'Fresh-session false refusals: {fresh_false_refusals[:3]}')
         self.assertEqual(violations[:3], [], f'{len(violations)} cross-commit fuzz violations: {violations[:3]}')
         self.assertGreaterEqual(family_checks, 350)
-        self.assertGreaterEqual(oracle_cases, 250)
-        self.assertGreaterEqual(oracle_worlds, 400)
+        self.assertGreaterEqual(oracle_cases, 500)
+        self.assertGreaterEqual(oracle_worlds, 1200)
+        self.assertGreaterEqual(still_open_worlds, 200)
 
 
 if __name__ == '__main__':
