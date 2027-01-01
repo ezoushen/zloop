@@ -1776,6 +1776,9 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 if data['status'] == 'completed' and autofix_on(db):
                     saved['result']['planned'] = finding_record.to_repair(findings)
                     add_findings(db, saved['result']['planned'])
+                    if saved['result']['planned']:
+                        event(db, attempt, 'plan-findings',
+                              {'job': 'repair', 'findings': list(saved['result']['planned']), 'replace': False})
                 started = submitted_at(db, attempt)
                 if started:
                     saved['result']['metrics'] = {'worker_seconds': round(time.time() - started, 3)}

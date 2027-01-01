@@ -575,7 +575,7 @@ def chain_problems(slug, fm):
     held = {commit: commit == head or worker_lifecycle.is_ancestor(str(ROOT), commit, head) for _, commit in collected}
     finished = [item for item in passes if item['since'] == base and item['whole']]
     full = [item for item in finished if held[item['head']]]
-    records, record_eids, lost, disputed = [], [], [], set()
+    records, record_eids, record_jobs, lost, disputed = [], [], [], [], set()
     for eid, (saved, commit) in zip(result_eids, collected):
         if (saved['job'] not in ('diff-review', 'reproduce') or saved['result']['status'] != 'completed'
                 or saved.get('declined') and saved['job'] == 'reproduce'):
@@ -596,6 +596,7 @@ def chain_problems(slug, fm):
             lost.append((saved, commit))
         records.append((commit, record, saved.get('reproduces')))
         record_eids.append(eid)
+        record_jobs.append(saved['job'])
     # A lost report is judged by the worst it may have said: that each finding it was assigned, or for a review each one a
     # readable report lists or the state holds as planned, is confirmed and open.
     listed = list(dict.fromkeys([*(row['id'] for _, record, _ in records for row in record or ()), *planned,
@@ -632,14 +633,16 @@ def chain_problems(slug, fm):
             problems.append(f"review_by: {item['name']} was assigned {item['since']}..{head}, and no collected passes join "
                             f"{base} to {item['since']}: review the commits between, or the whole change from {base} when "
                             'its merge base moved')
+    raw_entries = [(eid, commit, job, record)
+                   for eid, job, (commit, record) in zip(record_eids, record_jobs, records)]
     ordered = worker_lifecycle.order_earlier_records(
-        [(commit, (eid, commit, record)) for eid, (commit, record) in zip(record_eids, records)], str(ROOT))
-    counts = [held[commit] for _, commit, _ in ordered]
-    ordered = [(eid, commit, rows) for (eid, commit, _), rows in zip(
-        ordered, finding_record.with_dispositions([rows for _, _, rows in ordered], counts))]
+        [(commit, entry) for entry in raw_entries for commit in (entry[1],)], str(ROOT))
+    counts = [held[commit] for _, commit, _, _ in ordered]
+    ordered = [(eid, commit, job, rows) for (eid, commit, job, _), rows in zip(
+        ordered, finding_record.with_dispositions([rows for _, _, _, rows in ordered], counts))]
     # A finding confirmed by any report, planned for repair or repaired was confirmed from the start, also where the
     # first read called it unproven.
-    rows = [row for _, _, record in ordered for row in record]
+    rows = [row for _, _, _, record in ordered for row in record]
     confirmed = {*planned, *(row['id'] for row in rows if row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed')}
     # An audit's findings are planned by hand and stand in no review: the last repair to hold one settles it, when it
     # completed and its commit, or the one it was accepted as, is in the delivered branch. One a declined review raised
@@ -649,64 +652,94 @@ def chain_problems(slug, fm):
     unlisted = [name for name in planned if name not in {row['id'] for row in rows}
                 and (name in disputed or not repaired.get(name))]
     problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
-                 for name in finding_record.still_open([record for _, _, record in ordered], confirmed, counts)]
+                 for name in finding_record.still_open([record for _, _, _, record in ordered], confirmed, counts)]
     problems += [f'review_by: {name} is confirmed and still open, and no review lists it: a pass at {head} must settle it'
                  + ('' if name in disputed else ', or a completed repair whose commit, or the one whose hash was recorded '
                     'when it was `accepted`, is in the branch') for name in unlisted]
 
-    local_at = {commit: {row['id'] for _, at, record in ordered if at == commit for row in record
-                         if row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed'}
-                for _, commit, _ in ordered}
+    started = worker_lifecycle.order_earlier_records(
+        [(commit, commit) for saved, commit in reviews if saved.get('diff_base') == base and not saved.get('declined')],
+        str(ROOT))
+    review_ids = {}
+    for _, commit, job, record in raw_entries:
+        if job == 'diff-review':
+            review_ids.setdefault(commit, set()).update(row['id'] for row in record)
+    started_review_ids = {name for commit in started for name in review_ids.get(commit, ())}
 
     def open_at(commit):
-        at_commit = [record for _, at, record in ordered if at == commit]
+        at_commit = [record for _, at, _, record in ordered if at == commit]
+        # A reproduce verdict counts from the round whose review listed the finding, not from an earlier clean commit
+        # that never raised it; only when no full-read review listed it does a confirming reproduce stand for that commit.
+        reproduced_here = {row['id'] for _, at, job, record in raw_entries
+                           if at == commit and job == 'reproduce'
+                           for row in record if row['verdict'] == 'CONFIRMED'}
+        eligible = review_ids.get(commit, set()) | (reproduced_here - started_review_ids)
         if held[commit]:
-            return finding_record.still_open(at_commit, confirmed)
-        # On a dropped commit, settlements there cannot waive what that commit itself confirmed; a finding only
-        # disproved there (and confirmed on another commit) was never confirmed at this commit.
-        unsettled = set(finding_record.still_open(at_commit, confirmed))
-        return [name for name in dict.fromkeys(row['id'] for record in at_commit for row in record)
-                if name in local_at[commit] or name in unsettled]
+            return [name for name in finding_record.still_open(at_commit, confirmed) if name in eligible]
+        # On a dropped commit, settlements there cannot waive what was opened or confirmed there; a finding only
+        # disproved or deferred as unproven there (and confirmed on another commit) was never raised open here.
+        raised_here = {row['id'] for _, at, job, record in raw_entries
+                       if at == commit and job == 'diff-review'
+                       for row in record
+                       if not finding_record.settles(row) or row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed'}
+        active = (raised_here | (reproduced_here - started_review_ids)) & confirmed
+        return [name for name in dict.fromkeys(row['id'] for record in at_commit for row in record) if name in active]
 
-    confirmed_at = {commit: open_at(commit) for _, commit, _ in ordered}
+    confirmed_at = {commit: open_at(commit) for _, commit, _, _ in ordered}
     planned_at = {}
+    replaced_at = 0
     for eid, payload in plan_events:
         planned_ids = payload.get('findings') or []
         if payload.get('replace'):
+            replaced_at = eid
             planned_at = {name: planned_at.get(name, eid) for name in planned_ids}
         else:
             for name in planned_ids:
                 planned_at.setdefault(name, eid)
 
     def confirm_eid(name):
-        eids = [eid for eid, (_, record) in zip(record_eids, records)
+        eids = [eid for eid, _, _, record in raw_entries
                 if any(row['id'] == name and (row['verdict'] == 'CONFIRMED' or row.get('disposition') == 'fixed')
                        for row in record)]
-        if name in planned and name in planned_at:
-            eids.append(planned_at[name])
-        return min(eids, default=float('inf'))
+        if name in planned:
+            if name in planned_at:
+                eids.append(planned_at[name])
+            else:
+                eids += [eid for eid, (saved, _) in zip(result_eids, collected)
+                         if eid > replaced_at and name in (saved['result'].get('planned') or ())]
+        if eids:
+            return min(eids)
+        # Legacy states without plan-findings events: hold earlier reads to the settling event rather than deadlocking.
+        return max((eid for eid, at, _, record in ordered
+                    if held[at] and any(row['id'] == name and finding_record.settles(row) for row in record)), default=0)
 
     def opened_at(commit, name):
         opened = None
-        for eid, at, record in ordered:
+        if held[commit]:
+            for eid, at, _, record in ordered:
+                if at != commit:
+                    continue
+                for row in record:
+                    if row['id'] != name:
+                        continue
+                    if finding_record.settles(row):
+                        opened = None
+                    elif opened is None:
+                        opened = eid
+            return opened
+        for eid, at, job, record in raw_entries:
             if at != commit:
                 continue
             for row in record:
                 if row['id'] != name:
                     continue
-                if held[commit] or name not in local_at[commit]:
-                    if finding_record.settles(row):
-                        opened = None
-                    elif opened is None:
-                        opened = eid
-                elif opened is None and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
-                                         or row['disposition'] == 'fixed'):
-                    opened = eid
+                if job == 'diff-review' and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
+                                             or row['disposition'] == 'fixed'):
+                    return eid
+                if job == 'reproduce' and row['verdict'] == 'CONFIRMED' and name not in started_review_ids:
+                    return eid
         return opened
 
-    started = worker_lifecycle.order_earlier_records(
-        [(commit, commit) for saved, commit in reviews if saved.get('diff_base') == base and not saved.get('declined')],
-        str(ROOT))
     finished_heads = {item['head'] for item in finished}
     # The oldest full read that confirmed something, finished or not, and the oldest finished one that did.
     for first in dict.fromkeys(next(filter(found, started), None) for found in (

@@ -3424,6 +3424,89 @@ if {first!r} in sys.argv:
         self.assertIn('review_by: pass/1 returned review_status: missing, not clean', refused)
         self.assertIn('e2e_by: e2e/fx/1 returned e2e_status: missing, not passed', refused)
 
+    def test_a_declined_autofix_review_does_not_deadlock_a_later_disproof_or_follow_up(self):
+        # Rule: autofix records when it planned a finding, so declining that review never deadlocks later reads.
+        binding = self.root / '.scratch/fx/reports/orchestrator.json'
+        binding.parent.mkdir(parents=True, exist_ok=True)
+        binding.write_text(json.dumps({'autofix': True}))
+        same = {'session': 'same', 'checked': True}
+        self.chain(
+            (0, 1, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (0, 2, 'findings', {'checked': True, 'declined': True}),
+            (0, 2, 'clean', {'checked': True, 'verdict': 'FALSE-POSITIVE', 'rows': [('F-1', 'dismissed')]}),
+            commits='ab')
+        binding.unlink()
+        with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db:
+            self.assertEqual([row[0] for row in db.execute('SELECT finding FROM findings')], ['F-1'])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE kind = 'plan-findings'").fetchone()[0], 1)
+        self.cli('fx', '--delivery')
+        # A pre-fix state without plan-findings events still reads saved['result']['planned'] without deadlocking.
+        with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
+            db.execute("DELETE FROM events WHERE kind = 'plan-findings'")
+        self.cli('fx', '--delivery')
+
+    def test_a_legacy_planned_finding_without_a_plan_event_does_not_deadlock_delivery(self):
+        # Rule: a pre-plan-event state still refuses an earlier clean read, and a new full read clears it.
+        same = {'session': 'same'}
+        refused = self.chain(
+            (0, 1, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (0, 2, 'clean'),
+            (2, 3, 'clean', dict(same, planned='F-1', verdict='FALSE-POSITIVE', rows=[('F-1', 'dismissed')])),
+            commits='abc')
+        self.assertIn('no other session read the whole change', refused)
+        with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
+            db.execute("DELETE FROM events WHERE kind = 'plan-findings'")
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+        head, base = self.git('rev-parse', 'HEAD'), self.git('rev-parse', 'HEAD~3')
+        review = self.root / '.scratch/fx/reports/spec-review.md'
+        report = review.with_name('remedy.md')
+        report.write_text(f'---\nreview_status: clean\ndocumentation_status: passed\nreview_head: {head}\n'
+                          f'review_diff_base: {base}\n---\n## Findings\n')
+        support.collected_attempt(self.root, 'fx', 'remedy/1', report, job='diff-review', head=head, since=base)
+        self.cli('fx', '--delivery')
+
+    def dropped_unproven_settled(self, settling):
+        same = {'session': 'same'}
+        refused = self.chain(
+            (0, 3, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (0, 3, 'clean', settling),
+            (3, 2, 'clean', dict(CLOSED, **same)), commits='ab', dropped=0)
+        self.assertIn('the full read at <3> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_dropped_disproof_of_an_unproven_finding_still_needs_the_second_full_read(self):
+        self.dropped_unproven_settled({'job': 'reproduce', 'verdict': 'FALSE-POSITIVE'})
+
+    def test_a_dropped_follow_up_of_an_unproven_finding_still_needs_the_second_full_read(self):
+        self.dropped_unproven_settled({'verdict': 'UNVERIFIED', 'rows': [('F-1', 'follow-up')]})
+
+    def reproduce_on_clean_earlier(self, verdict, *, dropped):
+        # Rule: a reproduce run at an earlier clean commit does not steal `first` from the session that raised F-1.
+        same = {'session': 'same', 'checked': True}
+        earlier, confirming, final, commits = (3, 1, 2, 'ab') if dropped else (1, 2, 3, 'abc')
+        refused = self.chain(
+            (0, earlier, 'clean', {'checked': True}),
+            (0, confirming, 'findings', dict(same, retain=True)),
+            (0, earlier, 'clean', {'job': 'reproduce', 'verdict': verdict, 'checked': True}),
+            (0, final, 'clean', dict(CLOSED, **same)), commits=commits, dropped=0 if dropped else None)
+        self.assertIn(f'the full read at <{confirming}> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_an_unproven_reproduction_on_an_earlier_clean_kept_commit_does_not_spare_the_confirming_session(self):
+        self.reproduce_on_clean_earlier('UNVERIFIED', dropped=False)
+
+    def test_a_confirmed_reproduction_on_an_earlier_clean_kept_commit_does_not_spare_the_confirming_session(self):
+        self.reproduce_on_clean_earlier('CONFIRMED', dropped=False)
+
+    def test_an_unproven_reproduction_on_an_earlier_clean_dropped_commit_does_not_spare_the_confirming_session(self):
+        self.reproduce_on_clean_earlier('UNVERIFIED', dropped=True)
+
+    def test_a_confirmed_reproduction_on_an_earlier_clean_dropped_commit_does_not_spare_the_confirming_session(self):
+        self.reproduce_on_clean_earlier('CONFIRMED', dropped=True)
+
+    def test_a_confirmed_reproduction_on_the_only_full_read_still_needs_a_second_full_read(self):
+        refused = self.chain(
+            (0, 1, 'clean'), (0, 1, 'clean', {'job': 'reproduce'}), (1, 2, 'clean', CLOSED), commits='ab')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
     def read_too_early(self, earliest, *confirming):
         """Rule: a read collected before the finding was confirmed on the dropped commit does not follow its repair,
         whatever else was collected there before."""
