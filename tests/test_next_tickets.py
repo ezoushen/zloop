@@ -3591,6 +3591,39 @@ if {first!r} in sys.argv:
         self.lose('pass/3', 'deleted')
         self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
 
+    def paired_clean_and_reproduce_loss(self, first_lost, second_lost):
+        # Rule (issue #112): paired loss of an earlier clean review and an assigned reproduce report cannot let the
+        # retained session act as its own second reader, in either deletion order.
+        refused = self.chain(
+            (0, 1, 'clean', dict(checked=True)),
+            (0, 2, 'clean', dict(checked=True, session='same', retain=True)),
+            (0, 2, 'clean', dict(checked=True, job='reproduce')),
+            (0, 3, 'clean', dict(CLOSED, checked=True, session='same')),
+            commits='abc')
+        self.assertIn('the full read at <2> confirmed F-1', refused)
+        self.lose(first_lost, 'deleted')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+        self.lose(second_lost, 'deleted')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_losing_a_clean_read_then_an_assigned_reproduction_keeps_the_second_read_obligation(self):
+        self.paired_clean_and_reproduce_loss('pass/1', 'pass/3')
+
+    def test_losing_an_assigned_reproduction_then_a_clean_read_keeps_the_second_read_obligation(self):
+        self.paired_clean_and_reproduce_loss('pass/3', 'pass/1')
+
+    def test_losing_a_clean_read_and_an_assigned_reproduction_permits_a_fresh_final_session(self):
+        # Control for issue #112: when a fresh session performs the final full read, paired loss stays permitted.
+        self.assertEqual(self.chain(
+            (0, 1, 'clean', dict(checked=True)),
+            (0, 2, 'clean', dict(checked=True, session='same', retain=True)),
+            (0, 2, 'clean', dict(checked=True, job='reproduce')),
+            (0, 3, 'clean', dict(CLOSED, checked=True)),
+            commits='abc'), '')
+        self.lose('pass/1', 'deleted')
+        self.lose('pass/3', 'deleted')
+        self.cli('fx', '--delivery')
+
     def test_a_legacy_planned_finding_stays_accepted_when_a_later_delta_repeats_the_disproof(self):
         # Rule: legacy fallback picks the first held settlement after opening, so a later delta repeating it stays valid.
         disproved = {'verdict': 'FALSE-POSITIVE', 'rows': [('F-1', 'dismissed')]}
