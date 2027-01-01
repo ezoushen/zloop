@@ -88,7 +88,8 @@ requests coordination. Ownership transfer does not authorize duplicate work or
 publication on the other session's behalf.
 
 Before accepting a worker result, the orchestrator reconciles its jobs and evidence.
-Retain a reviewer needed for an upcoming repair check, recording that next use.
+Retain a reviewer needed for an upcoming repair check, recording that next use, unless the review needs another
+session for it.
 Once no assignment remains, preserve its report and retire the owned worker handle
 through the executor's supported close operation. If capacity requires earlier
 retirement, preserve evidence, clear the handle and resolve a replacement normally.

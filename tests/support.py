@@ -1,5 +1,5 @@
 """Shared test helpers: plugin paths, script loading and machine-state isolation."""
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import importlib.util
 import io
 import json
@@ -307,9 +307,11 @@ def assignment_file(root, job, text='', *, attempt='ticket-1/1'):
     import agent_defs
     definition = agent_defs.load()['jobs'][job]
     # The ticket is a tracker ID, not a path: an absolute path to a missing ticket file is refused at collection.
-    # A ticket assignment needs no capability and no skill.
-    lines = [f'{name}: ' + {'ticket': 'fx/01', 'needs': '[]', 'skills': '[]'}.get(name, f'/fixture/{name.replace(" ", "-")}')
+    # A ticket assignment needs no capability and no skill; a review's diff_base must be a commit.
+    lines = [f'{name}: ' + {'ticket': 'fx/01', 'needs': '[]', 'skills': '[]', 'diff_base': 'HEAD'}.get(name, f'/fixture/{name.replace(" ", "-")}')
              for name in (*agent_defs.COMMON_INPUTS, *definition['inputs'])]
+    if job == 'reproduce':
+        lines = [line.replace('/fixture/findings', 'F-1') for line in lines]
     path = Path(root) / f'{job}-assignment.txt'
     path.write_text(f'attempt: {attempt}\n' + '\n'.join(lines) + '\n' + text)
     return path
@@ -458,15 +460,22 @@ def lifecycle_setup(state, env, action, *args):
     return json.loads(output.getvalue())
 
 
-def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False):
+def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False,
+                      angle='all', session=None, retain=False, since=None,
+                      assigned=None, checked=False, settled=None, accepted=None):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
-    lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded."""
+    lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded. A
+    review reads `angle` from commit `since`, by default its report's review_diff_base, to `assigned`, by
+    default the head it returns, and its findings record is checked only when `checked`; a repair holds the findings `settled` maps to
+    what became of them, and was `accepted` as that commit; `session` is the worker's native session, its own by default, and `retain` keeps the worker
+    for another attempt in that session."""
     from unittest.mock import patch
     import agent_defs
     state = Path(repo) / '.scratch' / slug / 'reports' / 'workers.sqlite'
     state.parent.mkdir(parents=True, exist_ok=True)
     work = state.parent / 'fixture' / attempt.replace('/', '-')
     work.mkdir(parents=True, exist_ok=True)
+    session = session or f'native-{attempt}'
     execution = work / 'execution.json'
     execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': agent_defs.load()['jobs'][job]['agent'], 'job': job,
                                      'settings': {'model': 'sonnet', 'effort': 'high'}}))
@@ -478,19 +487,34 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
         event.write_text(json.dumps(dict(kind=kind, attempt=attempt, **fields)))
         return lifecycle_setup(state, env, 'record', '--input', str(event))
 
+    packet = assignment_file(work, job, attempt=attempt)
+    if job == 'diff-review':
+        import worker_lifecycle
+        content = Path(report).read_text()
+        if '## Findings' not in content:  # Every collected review ends with its record.
+            Path(report).write_text(content + '\n## Findings\n')
+        since = since or worker_lifecycle.report_verdict(report).get('review_diff_base', 'HEAD')
+        packet.write_text(packet.read_text().replace('/fixture/angle', angle).replace('diff_base: HEAD', f'diff_base: {since}'))
+    if settled:
+        packet.write_text(packet.read_text().replace('/fixture/findings', ', '.join(settled)))
     record('register', assignment=attempt.rpartition('/')[0] or attempt, repo=str(repo), worktree=str(repo),
-           head=head, execution=str(execution), runtime='claude', worker=f'pane-{attempt}',
-           native_session=f'native-{attempt}', owned=True, packet=str(assignment_file(work, job, attempt=attempt)))
-    native = session_record(work / 'native.jsonl', 'claude', f'native-{attempt}', repo)
+           head=assigned or head, execution=str(execution), runtime='claude', worker=f'pane-{attempt}',
+           native_session=session, owned=True, packet=str(packet))
+    native = session_record(work / 'native.jsonl', 'claude', session, repo)
     record('startup', native=str(native))
     record('submitted', evidence=['native.jsonl:2:accepted prompt'])
     user_message(native, 'claude', f'assignment: {attempt.rpartition("/")[0] or attempt}  attempt: {attempt}')
     assistant_turn(native, 'claude')
     # The report's findings record is not this fixture's subject: its commit may not even exist.
-    with patch('worker_lifecycle.check_record', return_value=[]):
-        result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'])
+    with nullcontext() if checked else patch('worker_lifecycle.check_record', return_value=[]):
+        result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'],
+                        **({'findings': settled} if settled else {}))
     # Collection acknowledges the result receipt; a record that left it would be a yield gap of its own.
     lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
+    if accepted:
+        record('accepted', commit=accepted, evidence=['checks.log'])
     if declined:
         record('declined', reason='the orchestrator disagrees', evidence=['checks.log'])
+    if retain:
+        record('retain', reason='the next round', next_use='review the repairs', evidence=['checks.log'])
     return state

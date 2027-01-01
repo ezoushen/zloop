@@ -56,6 +56,7 @@ import capability_probe  # noqa: E402
 import check_receipts  # noqa: E402
 import dispatch_state  # noqa: E402
 import factory_state  # noqa: E402
+import finding_record  # noqa: E402
 import front_matter  # noqa: E402
 import pr_safety  # noqa: E402
 import run_control  # noqa: E402
@@ -466,8 +467,8 @@ def structural_problems(slug, *, local_evidence=None):
             ['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', reviewed, sha]).returncode == 0:
         sha = reviewed
     problems += [f'{key}: {fm.get(key) or "missing"} is stale against {branch} head {sha}, so {step}'
-                 for key, step in (('review_head', 'review the whole range at that head and name its reviewer attempts '
-                                                   'in review_by'),
+                 for key, step in (('review_head', 'have that head reviewed, as the review levels say, and '
+                                                   'name its reviewer attempts in review_by'),
                                    ('e2e_head', 'name in e2e_by a passing E2E run at that head, rerunning only the '
                                                 'checks the commits since the last run can affect'))
                  if fm.get(key) != sha]
@@ -475,10 +476,11 @@ def structural_problems(slug, *, local_evidence=None):
         problems.append(f'review_head: {sha} is review_base, so nothing was reviewed')
     merge_base = subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--all', base, sha],
                                 capture_output=True, text=True)
-    if merge_base.returncode or merge_base.stdout.splitlines() != [fm.get('review_diff_base')]:
+    found = merge_base.stdout.splitlines()
+    if merge_base.returncode or found != [fm.get('review_diff_base')]:
         problems.append(f'review_diff_base: {fm.get("review_diff_base") or "missing"} is not the merge base of '
-                        f'review_base and {branch} head {sha}; run a whole-range final review from review_base '
-                        f'{base} at head {sha}, collect its reviewer attempts and set review_by to them')
+                        f'review_base and {branch} head {sha}; record {", ".join(found) or "the one they have"}; when it '
+                        'moved, the review starts again with a full read')
     return problems
 
 
@@ -513,8 +515,7 @@ def adr_candidate_problems(slug):
 
 
 # The statuses each worker field vouches for: a required value, or None for the value the review report records.
-VERDICTS = {"review_by": {"review_status": "clean", "documentation_status": "passed", "review_head": None,
-                          "review_diff_base": None},
+VERDICTS = {"review_by": {"review_status": "clean", "documentation_status": "passed", "review_head": None},
             "e2e_by": {"e2e_status": "passed", "e2e_head": None}}
 
 
@@ -536,6 +537,289 @@ def review_by_problems(fm, attempts, binding=None):
         elif saved['result'].get('head') != fm.get('review_head'):
             problems.append(f"review_by: {name} head {saved['result'].get('head')} is not review_head {fm.get('review_head')}")
     return problems
+
+
+def chain_problems(slug, fm):
+    """Why the collected review passes do not cover the change from its merge base to review_head with the full reads and
+    delta passes the review levels ask for, or leave a confirmed finding open. A pass covers the commits from the
+    `diff_base` to the head it was assigned."""
+    base, head = fm.get('review_diff_base'), fm['review_head']
+    names = fm['review_by'] if isinstance(fm['review_by'], list) else [str(fm['review_by']).strip()]
+    state = ISSUES / slug / 'reports/workers.sqlite'
+    try:
+        with closing(sqlite3.connect(f'{state.resolve().as_uri()}?mode=ro', uri=True, timeout=10)) as db:
+            results = db.execute("SELECT id, attempt FROM events WHERE kind = 'result' ORDER BY id").fetchall()
+            collected = [worker_lifecycle.get(db, name) for _, name in results]
+            planned = worker_lifecycle.planned_findings(db)
+            plan_events = [(eid, json.loads(payload)) for eid, payload in
+                           db.execute("SELECT id, payload FROM events WHERE kind = 'plan-findings' ORDER BY id")]
+            registered = [worker_lifecycle.get(db, name) for (name,) in
+                          db.execute("SELECT attempt FROM events WHERE kind = 'register' ORDER BY id")]
+        collected = [(saved, saved['result'].get('resolved_head') or saved['result'].get('head')) for saved in collected]
+        result_eids = [eid for eid, _ in results]
+        eid_of = {name: eid for eid, name in results}
+    except (OSError, sqlite3.Error) as error:
+        return [f'review_by: the earlier reviews in {state} cannot be read ({error}): they need a new full read']
+    reviews = [(saved, commit) for saved, commit in collected if saved['job'] == 'diff-review']
+    if declined := [saved['attempt'] for saved, _ in reviews if saved['attempt'] in names and saved.get('declined')]:
+        return [f"review_by: {', '.join(declined)} was declined"]
+    passes = [dict(name=saved['attempt'], session=saved['native_session'], since=saved.get('diff_base'), head=commit,
+                   whole=worker_lifecycle.text(saved.get('angle')) and worker_lifecycle.is_whole_range(saved))
+              for saved, commit in reviews
+              if not saved.get('declined') and saved['result']['status'] == 'completed'
+              and commit == worker_lifecycle.resolve_commit(str(ROOT), saved['head'])
+              and all((saved['result'].get('verdict') or {}).get(field) in finished for field, finished in
+                      (('review_status', ('clean', 'findings')), ('documentation_status', ('passed', 'findings'))))]
+    # An amend, a rebase or a reset can drop a reviewed commit: what was confirmed there stays, what was settled or read
+    # there is no evidence for this branch.
+    held = {commit: commit == head or worker_lifecycle.is_ancestor(str(ROOT), commit, head) for _, commit in collected}
+    finished = [item for item in passes if item['since'] == base and item['whole']]
+    full = [item for item in finished if held[item['head']]]
+    records, record_eids, record_jobs, lost, disputed = [], [], [], [], set()
+    for eid, (saved, commit) in zip(result_eids, collected):
+        if (saved['job'] not in ('diff-review', 'reproduce') or saved['result']['status'] != 'completed'
+                or saved.get('declined') and saved['job'] == 'reproduce'):
+            continue
+        try:
+            report = Path(saved['result']['report_copy']).read_text(errors='replace')
+            if saved['job'] == 'reproduce':
+                record = finding_record.verdict_rows(report)
+                finding_record.check_verdicts(record, saved['reproduces'])
+            else:
+                record = finding_record.read(report, strict=False)
+        except (KeyError, OSError, TypeError, ValueError):
+            record = None
+        if saved.get('declined'):
+            disputed.update(planned if record is None else (row['id'] for row in record))
+            continue
+        if record is None and not saved.get('reproduces'):
+            lost.append((saved, commit))
+        records.append((commit, record, saved.get('reproduces')))
+        record_eids.append(eid)
+        record_jobs.append(saved['job'])
+    lost_eids = {eid for eid, (_, record, _) in zip(record_eids, records) if record is None}
+    # A lost report is judged by the worst it may have said: that each finding it was assigned, or for a review each one a
+    # readable report lists or the state holds as planned, is confirmed and open.
+    listed = list(dict.fromkeys([*(row['id'] for _, record, _ in records for row in record or ()), *planned,
+                                 *(name for saved, _ in lost for name in saved['result'].get('planned', []))]))
+    records = [(commit, [dict(id=name, verdict='CONFIRMED', **({} if assigned else {'disposition': 'comment'}))
+                         for name in assigned or listed] if record is None else record)
+               for commit, record, assigned in records]
+    # A finding only a lost review listed needs what a confirmed one would: a later full read by a session that did not
+    # review that commit, or, at the final commit, by one that lost no findings. It reads that commit or a newer one; the
+    # final commit counts also where an amend or a rebase took that commit out of the branch.
+    losers = {saved['native_session'] for saved, _ in lost}
+    uncovered = [saved['attempt'] for saved, commit in lost if not any(
+        eid_of[item['name']] > eid_of[saved['attempt']] and item['session'] not in losers
+        and (item['head'] == head or worker_lifecycle.is_ancestor(str(ROOT), commit, item['head']))
+        and (commit == item['head'] == head
+             or item['session'] not in {other['native_session'] for other, at in reviews if at == commit})
+        for item in full)]
+    if uncovered:
+        return [f"review_by: the findings of {', '.join(uncovered)} cannot be read: collect a new full read of {base}..{head} "
+                'from a new session' + (f", which settles {', '.join(listed)}" if listed else '')]
+    named = [item for item in passes if item['name'] in names]
+    # Collection holds only such a pass to every finding still open and every criterion of the run.
+    if not any(item['whole'] for item in named):
+        return [f'review_by: no attempt with the angle `all` or `sweep` was assigned {head}']
+    problems = []
+    for item in named:
+        joined, waiting = set(), [item['since']]
+        while waiting:
+            commit = waiting.pop()
+            if commit not in joined:
+                joined.add(commit)
+                waiting += [other['since'] for other in passes if other['whole'] and other['head'] == commit]
+        if base not in joined:
+            problems.append(f"review_by: {item['name']} was assigned {item['since']}..{head}, and no collected passes join "
+                            f"{base} to {item['since']}: review the commits between, or the whole change from {base} when "
+                            'its merge base moved')
+    raw_entries = [(eid, commit, job, record)
+                   for eid, job, (commit, record) in zip(record_eids, record_jobs, records)]
+    ordered = worker_lifecycle.order_earlier_records(
+        [(commit, entry) for entry in raw_entries for commit in (entry[1],)], str(ROOT))
+    counts = [held[commit] for _, commit, _, _ in ordered]
+    ordered = [(eid, commit, job, rows) for (eid, commit, job, _), rows in zip(
+        ordered, finding_record.with_dispositions([rows for _, _, _, rows in ordered], counts))]
+    # A finding confirmed by any report, planned for repair or repaired was confirmed from the start, also where the
+    # first read called it unproven.
+    rows = [row for _, _, _, record in ordered for row in record]
+    confirmed = {*planned, *(row['id'] for row in rows if row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed')}
+    # An audit's findings are planned by hand and stand in no review: the last repair to hold one settles it, when it
+    # completed and its commit, or the one it was accepted as, is in the delivered branch. One a declined review raised
+    # still needs a reviewer.
+    repaired = {name: delivered_repair(saved, name, head) for saved in registered if not saved.get('declined')
+                for name in saved.get('findings', [])}
+    unlisted = [name for name in planned if name not in {row['id'] for row in rows}
+                and (name in disputed or not repaired.get(name))]
+    problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
+                 for name in finding_record.still_open([record for _, _, _, record in ordered], confirmed, counts)]
+    problems += [f'review_by: {name} is confirmed and still open, and no review lists it: a pass at {head} must settle it'
+                 + ('' if name in disputed else ', or a completed repair whose commit, or the one whose hash was recorded '
+                    'when it was `accepted`, is in the branch') for name in unlisted]
+
+    started = worker_lifecycle.order_earlier_records(
+        [(commit, commit) for saved, commit in reviews if saved.get('diff_base') == base and not saved.get('declined')],
+        str(ROOT))
+    planned_at = {}
+    replaced_at = 0
+    for eid, payload in plan_events:
+        planned_ids = payload.get('findings') or []
+        if payload.get('replace'):
+            replaced_at = eid
+            planned_at = {name: planned_at.get(name, eid) for name in planned_ids}
+        else:
+            for name in planned_ids:
+                planned_at.setdefault(name, eid)
+
+    def confirm_eid(name, opened):
+        # Readable confirmations (and plans) establish when `name` was confirmed without letting a lost report's
+        # synthetic row backdate confirmation before a pre-confirmation full read.
+        eids = [eid for eid, _, _, record in raw_entries if eid not in lost_eids
+                and any(row['id'] == name and (row['verdict'] == 'CONFIRMED' or row.get('disposition') == 'fixed')
+                        for row in record)]
+        if name in planned:
+            if name in planned_at:
+                eids.append(planned_at[name])
+            else:
+                legacy_autofix = [eid for eid, (saved, _) in zip(result_eids, collected)
+                                  if eid > replaced_at and name in (saved['result'].get('planned') or ())]
+                if legacy_autofix:
+                    eids += legacy_autofix
+                else:
+                    # Legacy states without plan-findings events: hold earlier reads to the first held settlement
+                    # after opening (even if a late duplicate report arrives later).
+                    floor = max(opened, replaced_at)
+                    settled_at = min((eid for eid, at, _, record in ordered if eid > floor and held[at]
+                                      and any(row['id'] == name and finding_record.settles(row) for row in record)),
+                                     default=None)
+                    if settled_at is not None:
+                        eids.append(settled_at)
+        if eids:
+            return min(eids)
+        # Confirmed only by lost report(s): take the latest so losing an earlier report never pulls `since` backwards.
+        lost_confirms = [eid for eid, _, _, record in raw_entries if eid in lost_eids
+                         and any(row['id'] == name and row['verdict'] == 'CONFIRMED' for row in record)]
+        return max(lost_confirms, default=0)
+
+    finished_heads = {item['head'] for item in finished}
+
+    def second_read_problems(entries, ordered_view):
+        review_ids, reproduced_by = {}, {}
+        for _, commit, job, record in entries:
+            if job == 'diff-review':
+                review_ids.setdefault(commit, set()).update(row['id'] for row in record)
+            elif job == 'reproduce':
+                reproduced_by.setdefault(commit, set()).update(
+                    row['id'] for row in record if row['verdict'] == 'CONFIRMED')
+
+        def review_open_at(commit):
+            at_commit = [record for _, at, _, record in ordered_view if at == commit]
+            if held[commit]:
+                return [name for name in finding_record.still_open(at_commit, confirmed)
+                        if name in review_ids.get(commit, ())]
+            # On a dropped commit, settlements there cannot waive what was opened or confirmed there; a finding only
+            # disproved or deferred as unproven there (and confirmed on another commit) was never raised open here.
+            raised = {row['id'] for _, at, job, record in entries if at == commit and job == 'diff-review'
+                      for row in record
+                      if not finding_record.settles(row) or row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed'}
+            active = raised & confirmed
+            return [name for name in dict.fromkeys(row['id'] for record in at_commit for row in record) if name in active]
+
+        # A reproduce verdict yields to a full-read review only when some started review actually left that finding open,
+        # not when a later pass merely settled it.
+        opened_by_started = {name for commit in started for name in review_open_at(commit)}
+
+        def open_at(commit):
+            found = review_open_at(commit)
+            extra = (reproduced_by.get(commit, set()) - opened_by_started) & confirmed
+            if not extra:
+                return found
+            at_commit = [record for _, at, _, record in ordered_view if at == commit]
+            still = set(finding_record.still_open(at_commit, confirmed)) if held[commit] else extra
+            return list(dict.fromkeys([*found, *(name for name in dict.fromkeys(
+                row['id'] for record in at_commit for row in record) if name in extra and name in still)]))
+
+        confirmed_at = {commit: open_at(commit) for _, commit, _, _ in ordered_view}
+
+        def opened_at(commit, name):
+            opened = None
+            if held[commit]:
+                # A lost report at `commit` may have settled `name` before a later report reopened it; if a later
+                # non-settling row exists after a lost report at `commit`, advance `opened` to it for monotonicity.
+                pending_reset = False
+                for eid, at, _, record in ordered_view:
+                    if at != commit:
+                        continue
+                    for row in record:
+                        if row['id'] != name:
+                            continue
+                        if finding_record.settles(row):
+                            opened = None
+                            pending_reset = False
+                        elif eid in lost_eids:
+                            if opened is None:
+                                opened = eid
+                            pending_reset = True
+                        elif opened is None or pending_reset:
+                            opened = eid
+                            pending_reset = False
+                return opened
+            for eid, at, job, record in entries:
+                if at != commit:
+                    continue
+                for row in record:
+                    if row['id'] != name:
+                        continue
+                    if job == 'diff-review' and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
+                                                 or row['disposition'] == 'fixed'):
+                        return eid
+                    if job == 'reproduce' and row['verdict'] == 'CONFIRMED' and name not in opened_by_started:
+                        return eid
+            return opened
+
+        found_problems = []
+        # The oldest full read that confirmed something, finished or not, and the oldest finished one that did.
+        for first in dict.fromkeys(next(filter(found, started), None) for found in (
+                confirmed_at.get, lambda commit: commit in finished_heads and bool(confirmed_at.get(commit)))):
+            if not confirmed_at.get(first):
+                continue
+            readers = {saved['native_session'] for saved, commit in reviews if commit == first}
+            # The second full read must follow both the raising at `first` and the first confirmation of each finding there.
+            since = max(max(at, confirm_eid(name, at))
+                        for name in confirmed_at[first] for at in (opened_at(first, name),))
+            if not any(item['session'] not in readers and eid_of[item['name']] >= since and (
+                    worker_lifecycle.is_ancestor(str(ROOT), first, item['head']) if held[first]
+                    else item['head'] == head) for item in full):
+                found_problems.append(
+                    f"review_by: the full read at {first} confirmed {', '.join(confirmed_at[first])}, and no other "
+                    f'session read the whole change from {base} after the repairs' + (
+                        '' if held[first] else f': {first} is no longer in the branch, so that read is of {head}'))
+        return found_problems
+
+    # Check both the worst-case view (lost reports confirmed everything) and the readable-only view (lost reports were
+    # clean) so losing an earlier report can never steal `first` from a later confirming read.
+    problems += second_read_problems(raw_entries, ordered)
+    if lost_eids:
+        readable_entries = [entry for entry in raw_entries if entry[0] not in lost_eids]
+        ordered_readable = worker_lifecycle.order_earlier_records(
+            [(entry[1], entry) for entry in readable_entries], str(ROOT))
+        readable_counts = [held[commit] for _, commit, _, _ in ordered_readable]
+        ordered_readable = [(eid, commit, job, rows) for (eid, commit, job, _), rows in zip(
+            ordered_readable,
+            finding_record.with_dispositions([rows for _, _, _, rows in ordered_readable], readable_counts))]
+        for problem in second_read_problems(readable_entries, ordered_readable):
+            if problem not in problems:
+                problems.append(problem)
+    return problems
+
+
+def delivered_repair(saved, finding, head):
+    """Whether a repair attempt completed with the finding repaired, in a commit that `head` holds."""
+    result = saved.get('result') or {}
+    return (result.get('status') == 'completed' and (result.get('findings') or {}).get(finding) == 'repaired' and any(
+        worker_lifecycle.is_ancestor(str(ROOT), commit, head)  # Only a hash: a name such as HEAD says nothing by now.
+        for commit in (result.get('resolved_head') or result.get('head'), (saved.get('accepted') or {}).get('commit'))))
 
 
 def local_review_problems(binding):
@@ -614,11 +898,13 @@ def verdict_problems(slug, key, fm):
             problems.append(f"e2e_by: {name} was collected at {saved['result'].get('head')}, not e2e_head {fm.get('e2e_head')}")
         else:
             problems += returned_verdict_problems(key, name, saved, fm)
+    if key == 'review_by' and not problems:
+        problems = chain_problems(slug, fm)
     return problems
 
 
 def returned_verdict_problems(key, name, saved, fm):
-    returned = saved["result"].get("verdict", {})
+    returned = saved["result"].get("verdict") or {}
     report = Path(saved["result"]["report"])
     now = worker_lifecycle.report_verdict(report) if report.is_file() else {}
     problems = []

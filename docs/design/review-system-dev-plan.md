@@ -80,9 +80,9 @@ From the fourth round, phase 1's record also needs the common cause and the new 
 *Lives in* `structural_problems` and `review_by_problems`, using stored fields (`worker_lifecycle.py:459`). `levels.md`
 owns the number of full reads. *New:* the common cause and approach, in phase 1's schema.
 
-Repeated full reads should fall from 184 to about 62, one per multi-round review. That is expected, not a test. It may
-not cost less: past delta passes took a median of 14.8 minutes against 4.7 for repeated full reads, and two rounds of
-them missed a regression.
+*[Result](review-system-replay.md):* shipped on the owner's decision of 2027-01-01. The new rule found 168 of 252 against
+142. Its passes used 22.5% fewer tokens as the host reports them, short of the 25%, and 27.1% less in real usage, which
+the owner chose as the measure.
 
 ### 4. Kinds say when they apply
 

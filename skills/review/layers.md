@@ -72,6 +72,6 @@ conclusions and valid verification with their original provenance.
 
 Keep stable finding IDs. Review every repair delta and its affected behavior before
 closing findings; these intermediate finding-closure rounds start no automatic new full-PR
-round. The [whole-range final pass](repair.md) before delivery still runs. Completion requires all assigned
-coverage and candidates accounted for, including explicit blocked gaps, not a
+round. [Full reads and delta passes](levels.md#full-reads-and-delta-passes) says what each round reads.
+Completion requires all assigned coverage and candidates accounted for, including explicit blocked gaps, not a
 fixed round count or a promise that no unknown defect can exist.

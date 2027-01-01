@@ -14,7 +14,8 @@ them. Review and remediation assign it; a review at `xhigh` or `max` assigns eve
 
 ## Inputs
 
-The assignment names the `worktree`, pinned `head` and `report`; the `findings`:
+The assignment names the `worktree`, pinned `head` and `report`; the `findings`, as
+their IDs alone, separated by commas, with each one described below that line:
 one finding, or a batch that shares one kind and proof procedure; a review at `xhigh` or
 `max` ([levels](../levels.md)) assigns every finding, one per job; their scope and
 priority evidence; the `proof steps` to apply; and any counter-evidence. Read the
@@ -39,6 +40,8 @@ investigate further or create issues.
 
 Append, per finding, CONFIRMED with the repro or trace, FALSE-POSITIVE with the
 disproof, or UNVERIFIED with the exact missing capability and attempted commands.
-Return each finding ID, its verdict and deciding evidence. The orchestrator owns
-priority and disposition. A review at `xhigh` or `max` keeps CONFIRMED and UNVERIFIED
+Return each finding ID, its verdict and deciding evidence. End the report
+with one line per assigned finding, as `<ID>: <verdict>`, and nothing after them:
+collection refuses a missing, repeated or unassigned ID, and the delivery gate reads the
+verdicts there. The orchestrator owns priority and disposition. A review at `xhigh` or `max` keeps CONFIRMED and UNVERIFIED
 findings and drops a FALSE-POSITIVE one, recording its verdict.

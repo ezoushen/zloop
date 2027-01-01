@@ -5,8 +5,10 @@ follow the [routing decision contract](../../runtime/routing/report.md).
 Front matter uses literal scalars, never quoted placeholders in a finished report.
 `review_by` and `e2e_by` name the collected worker attempts (one, or a list) whose own
 reports gave those statuses at those heads. Checks the orchestrator ran itself count once a reviewer or
-e2e-gate worker confirms their run_check logs; with `review_by: local`, `e2e_by` names the logs. At `xhigh` and `max`, `review_by` names every angle and sweep attempt that
-reviewed the whole range from `review_base` at the final head, not only the repair delta.
+e2e-gate worker confirms their run_check logs; with `review_by: local`, `e2e_by` names the logs.
+At `xhigh` and `max`, `review_by` names every angle and sweep attempt of the last round.
+The passes before it stay in the lifecycle state, where the gate joins them
+([full reads and delta passes](levels.md#full-reads-and-delta-passes)).
 The delivery gate takes each status only from them. A workstream the
 user ran directly on main adds `workstream_branch: main`; the gate reads `feat/<slug>` otherwise.
 `autofix` is `true` only when repairs are authorized; while it is unset, dispatch's
@@ -131,8 +133,8 @@ which under `## Criteria`, one JSON object per line:
   output counts without running the check again. Evidence from an earlier commit or another workstream counts when
   nothing it depends on differs; say why in `note`.
 
-A clean review of the whole range judges every criterion. An `unproven` row keeps no review from `clean`: a defect is a
-finding, and `incomplete` is for what the review itself did not cover.
+A clean review with the `angle` `all` or `sweep` judges every criterion, in a delta pass too.
+An `unproven` row keeps no review from `clean`: a defect is a finding, and `incomplete` is for what the review itself did not cover.
 
 ## The findings record
 
@@ -152,6 +154,7 @@ holds; read it before the first row:
   evidence by vote. An accepted exception is `dismissed`, names its deciding source in `trace` and keeps CONFIRMED.
 - `cause`, for each open row after round 1: `introduced` by a repair or merge, left by an `incomplete-repair`,
   `same-class` as an earlier finding, plainly `missed`, `new-evidence`, `changed-scope` or `unknown`.
+- `common_cause` and `approach`, for each open row from the fourth round on: a round is one reviewed commit.
 - Identify mandatory blockers separately from repair priority: for a blocker, `priority` names the exact violated
   contract or standard and its source. For a proposed change, `trace` gives its effect on the intended successful
   scenario and affected callers, with evidence or the gap.
@@ -160,8 +163,8 @@ holds; read it before the first row:
 Collection refuses a row that breaks the schema, whose anchor is not at the reviewed commit, that repeats another's
 anchor and class or whose ID another report gave to another finding (a declined review keeps its IDs so a running
 repair's ID cannot be reused for another finding), a `review_status` of `findings` without an open row, and one of
-`clean` beside an unresolved CONFIRMED row (`comment`, `question` or `blocked`) or, for a whole-range review (`angle`
-`all` or `sweep`), omitting an earlier round's open CONFIRMED finding not already settled at the same commit (one state
+`clean` beside an unresolved CONFIRMED row (`comment`, `question` or `blocked`) or, with the `angle`
+`all` or `sweep`, omitting an earlier round's open CONFIRMED finding not already settled at the same commit (one state
 file tracks one reviewed branch, so amended or rebased rounds stay in the same sequence and unrelated branches belong
 in separate state files). A closed
 finding returns only under its own ID with a `trace` not used in any earlier round (collection compares the trace text,

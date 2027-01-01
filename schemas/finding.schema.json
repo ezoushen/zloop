@@ -32,7 +32,9 @@
     "cause": {
       "enum": ["introduced", "incomplete-repair", "same-class", "missed", "new-evidence", "changed-scope", "unknown"],
       "description": "Why an open row was not settled in an earlier round."
-    }
+    },
+    "common_cause": {"type": "string", "pattern": "\\S", "description": "From the fourth round: what the earlier rounds' findings share."},
+    "approach": {"type": "string", "pattern": "\\S", "description": "From the fourth round: how this round looked that earlier ones did not."}
   },
   "if": {"properties": {"verdict": {"const": "FALSE-POSITIVE"}}, "required": ["verdict"]},
   "then": {"properties": {"disposition": {"const": "dismissed"}}}

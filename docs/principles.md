@@ -15,5 +15,5 @@ Which side wins when two good things conflict in zloop. The owner accepts and ch
 5. **Refusal over a weakened run.** If permission or isolation can't be shown, stop. This beats principle 4.
 6. **The same behaviour on every host over the best on one.**
 7. **Targeted re-checks over repeating everything.** After a late fix, rerun only the verification checks it could
-   affect. The whole-range final review remains until [phase 3](design/review-system-dev-plan.md)'s replay check
-   passes.
+   affect, and review only the changes once [the full reads](../skills/review/levels.md#full-reads-and-delta-passes)
+   are done.

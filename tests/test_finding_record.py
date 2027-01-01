@@ -85,6 +85,24 @@ class FindingRecord(WorkerLifecycleCase):
         self.review('review/1-fenced', text='\n## Findings\n```json\n' + json.dumps(row()) + '\n```\n')
         self.review('review/2')  # A review without candidates ends with the empty section.
 
+    def test_from_the_fourth_round_an_open_finding_names_the_common_cause_and_the_approach(self):
+        # Rule: a fourth round looks another way instead of repeating the request; several readers of a commit are one.
+        self.review('review/1', front='---\nreview_status: incomplete\n---\n')
+        self.review('review/1b', front='---\nreview_status: incomplete\n---\n')
+        for number in (2, 3, 4, 5):
+            head = self.commit('import os\n' * number + SOURCE)
+            found = row(f'F-{number}', cause='missed', anchor=dict(row()['anchor'], line=number + 2), **{'class': f'c{number}'})
+            new = dict(common_cause='each repair fixed one caller', approach='list every caller first')
+            if number >= 4:
+                for field in new:
+                    partial = {key: value for key, value in new.items() if key != field}
+                    self.assertIn(f'F-{number}: an open finding in round {number} needs its {field}',
+                                  self.review(f'review/{number}', dict(found, **partial), head=head, code=2))
+                # A closed finding needs neither.
+                self.review(f'review/{number}-closed', dict(found, disposition='fixed'), head=head)
+                found.update(new)
+            self.review(f'review/{number}', found, head=head)
+
     def test_a_later_round_names_causes_and_brings_a_closed_finding_back_only_as_itself(self):
         closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it',
                      anchor={'file': 'src/load.py', 'line': 1, 'text': 'def load(path)'})
@@ -530,6 +548,12 @@ class FindingRecord(WorkerLifecycleCase):
         refused = self.review('review/2', row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
                               front=clean, head=second, code=2)
         self.assertIn('review_status is clean, but earlier open CONFIRMED findings are left out: F-2, F-3', refused)
+        # Calling them unproven settles none either; a candidate nobody confirmed may still be dismissed so.
+        refused = self.review('review/2', *(row(name, verdict='UNVERIFIED', disposition=disposition, cause='missed', anchor=moved,
+                                                **{'class': kind}) for name, disposition, kind in (
+            ('F-1', 'dismissed', 'a'), ('F-2', 'comment', 'b'), ('F-3', 'fixed', 'c'), ('F-6', 'dismissed', 'f'))),
+                              front=clean, head=second, code=2)
+        self.assertIn('findings an earlier round confirmed are only called unproven: F-1, F-2; disprove each', refused)
         # A non-clean later round may focus on a new finding without repeating earlier ones.
         self.review('review/2-findings', row('F-7', cause='missed', anchor=moved, **{'class': 'g'}),
                     front=findings, head=second)
@@ -538,6 +562,11 @@ class FindingRecord(WorkerLifecycleCase):
                     front=findings, head=second)
         self.assertIn('earlier open CONFIRMED findings are left out: F-1, F-2, F-3',
                       self.review('review/2-still-open', front=clean, head=second, code=2))
+        # Nor does a reader of this commit who only calls it unproven.
+        self.review('review/2-unproven-f1', row('F-1', verdict='UNVERIFIED', cause='missed', anchor=moved, **{'class': 'a'}),
+                    front=findings, head=second)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1, F-2, F-3',
+                      self.review('review/2-after-unproven', front=clean, head=second, code=2))
         self.review('review/2-declined-fix',
                     row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
                     row('F-2', disposition='dismissed', anchor=moved, **{'class': 'b'}),
@@ -735,6 +764,52 @@ class FindingRecord(WorkerLifecycleCase):
         self.assertIn('earlier open CONFIRMED findings are left out: F-1',
                       self.review('review/2', front=clean, head=round2, code=2))
         self.review('review/2', row('F-1', disposition='fixed', anchor=moved), front=clean, head=round2)
+
+    def test_what_a_dropped_round_settled_is_open_in_the_next_one(self):
+        clean, findings = (f'---\nreview_status: {status}\n---\n' for status in ('clean', 'findings'))
+        self.review('review/1', row('F-1'), front=findings, head=self.first)
+        moved = dict(row()['anchor'], line=3)
+        self.git(self.checkout, 'checkout', '-q', '-b', 'dropped')
+        self.review('review/2', row('F-1', disposition='fixed', anchor=moved), front=clean,
+                    head=self.commit('import os\n' + SOURCE))
+        self.git(self.checkout, 'checkout', '-q', '-b', 'kept', self.first)
+        kept = self.commit('import sys\n' + SOURCE)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/3', front=clean, head=kept, code=2))
+        # It was never closed here, so it needs no new evidence.
+        self.review('review/3', row('F-1', cause='incomplete-repair', anchor=moved), front=findings, head=kept)
+
+    def test_a_confirmed_finding_dismissed_as_unproven_needs_no_new_evidence(self):
+        # Rule: that dismissal closed nothing, whether its commit is still in the branch or not.
+        findings = '---\nreview_status: findings\n---\n'
+        moved = dict(row()['anchor'], line=3)
+        self.review('review/1', row('F-1'), front=findings, head=self.first)
+        self.git(self.checkout, 'checkout', '-q', '-b', 'dropped')
+        dropped = self.commit('import os\n' + SOURCE)
+        self.review('review/2', row('F-1', verdict='UNVERIFIED', disposition='dismissed', anchor=moved), head=dropped)
+        again = row('F-1', cause='missed', anchor=moved)
+        self.review('review/3', dict(again, anchor=dict(moved, line=4)), front=findings,
+                    head=self.commit('import re\nimport os\n' + SOURCE))
+        self.git(self.checkout, 'checkout', '-q', '-b', 'kept', self.first)
+        self.review('review/4', dict(again, common_cause='unread callers', approach='read each caller'), front=findings, head=self.commit('import sys\n' + SOURCE))
+
+    def test_a_confirmed_finding_dismissed_as_unproven_is_not_called_closed_under_a_new_id(self):
+        findings = '---\nreview_status: findings\n---\n'
+        moved = dict(row()['anchor'], line=3)
+        other = {'file': 'src/load.py', 'line': 1, 'text': 'def load(path)'}
+        self.review('review/1', row('F-1'),
+                    row('F-3', verdict='UNVERIFIED', disposition='dismissed', anchor=other, **{'class': 'other'}),
+                    front=findings, head=self.first)
+        second = self.commit('import os\n' + SOURCE)
+        self.review('review/2', row('F-1', verdict='UNVERIFIED', disposition='dismissed', anchor=moved), head=second)
+        third = self.commit('import re\nimport os\n' + SOURCE)
+        moved3 = dict(moved, line=4)
+        # F-1 was never closed, so another ID at its anchor is not refused as a closed finding.
+        self.review('review/3', row('F-2', cause='missed', anchor=moved3), front=findings, head=third)
+        # A never-confirmed candidate dismissed as unproven is still closed.
+        self.assertIn('F-4: this is F-3, closed in an earlier round',
+                      self.review('review/3b', row('F-4', cause='missed', anchor=dict(other, line=3), **{'class': 'other'}),
+                                  front=findings, head=third, code=2))
 
     def test_reopening_uses_pinned_resolved_head_after_branch_advances(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')

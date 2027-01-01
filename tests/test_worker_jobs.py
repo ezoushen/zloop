@@ -47,6 +47,50 @@ class Jobs(WorkerLifecycleCase):
         report.write_text('## Coverage\n\n## Review round 1\n\n## Findings\n')
         return report
 
+    def test_a_review_is_registered_only_from_a_commit_git_knows(self):
+        # Rule: delivery joins passes by this commit, so a value it could never join is refused before the review runs.
+        head = self.checkout()
+        self.use('reviewer', 'diff-review')
+        place = dict(repo=str(self.worktree), worktree=str(self.worktree), head=head)
+        packet = self.packet('review-1/1')
+        text = packet.read_text()
+        for value in (f'merge base {head}', 'f' * 40):
+            packet.write_text(text.replace('diff_base: HEAD', f'diff_base: {value}'))
+            self.assertIn(f"diff_base is no commit: {value}", self.register('review-1/1', 'review-1', code=2,
+                                                                            packet=str(packet), **place))
+        packet.write_text(text.replace('diff_base: HEAD', f'diff_base: `{head[:12]}` (the last round)'))
+        self.register('review-1/1', 'review-1', packet=str(packet), **place)
+        with sqlite3.connect(self.state) as db:
+            (saved,) = db.execute('SELECT data FROM attempts').fetchone()
+        self.assertEqual(json.loads(saved)['diff_base'], head)
+
+    def test_a_reproduce_report_gives_each_verdict_on_a_line_a_script_reads(self):
+        head = self.checkout()
+        self.use('reviewer', 'reproduce')
+        self.register('r/1', 'r', repo=str(self.worktree), worktree=str(self.worktree), head=head)
+        self.ready('r/1')
+        report = self.root / 'reproduce.md'
+        result = dict(status='completed', head=head, report=str(report), evidence=['reproduce.md'])
+        for text, problem in (('F-1: CONFIRMED\n\nThat is all.\n', 'no verdict for F-1'),
+                              ('Verdict: CONFIRMED\n', 'no verdict for F-1; a verdict for the unassigned Verdict'),
+                              ('F-1: CONFIRMED\nF-1: UNVERIFIED\n', 'two verdicts for F-1'),
+                              ('F-1: CONFIRMED\nF-2: CONFIRMED\n', 'a verdict for the unassigned F-2')):
+            report.write_text(text)
+            self.assertIn(problem, self.completed('r/1', code=2, **result))
+        report.write_text('Ran it.\n\nF-1: CONFIRMED\n')
+        self.completed('r/1', **result)
+
+    def test_a_reproduce_assignment_names_its_findings_by_id_alone(self):
+        self.use('reviewer', 'reproduce')
+        packet = self.packet('r/1')
+        text = packet.read_text()
+        packet.write_text(text.replace('findings: F-1', 'findings: F-1, as raised in review.md'))
+        self.assertIn('takes only finding IDs', self.register('r/1', 'r', code=2, packet=str(packet)))
+        packet.write_text(text.replace('findings: F-1', 'findings: ,'))
+        self.assertIn('takes only finding IDs', self.register('r/1', 'r', code=2, packet=str(packet)))
+        packet.write_text(text.replace('findings: F-1', 'findings: F-1, security-F-2, NULL-DEREF'))
+        self.register('r/1', 'r', packet=str(packet))
+
     def test_an_untracked_file_a_read_only_agent_edits_is_a_change(self):
         head = self.checkout()
         (self.worktree / 'before.txt').write_text('there before the agent started\n')

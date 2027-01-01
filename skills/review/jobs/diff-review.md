@@ -30,7 +30,8 @@ also carries the verified findings. Read `## Scope and priorities` in the report
 
 ## Finish line
 
-Follow [review layers](../layers.md), including blocked dependencies
+When `diff_base` is an earlier round's head, this is a [delta pass](../levels.md#full-reads-and-delta-passes): that section
+sets what you read. Follow [review layers](../layers.md), including blocked dependencies
 and incremental invalidation. As implementation-review owner, apply the
 [implementation review method](../method.md) in this worker to the exact
 pinned range, spec, eligible coverage and standards supplied. If assigned only an
@@ -157,7 +158,7 @@ standards provisional and request alignment through the orchestrator. Preserve
 both axes and finding provenance. Match the [report template](../report.md): for an autopilot run, the angle `all` or
 `sweep` judges its acceptance criteria in the [criteria record](../report.md#the-criteria-record). End with the
 [findings record](../report.md#the-findings-record), with your verdict in its
-front matter (`review_status`, `documentation_status`, `review_head`, `review_diff_base`):
+front matter (`review_status`, `documentation_status`, `review_head`):
 the delivery gate takes them from your report. Don't suppress valid in-scope findings to fit
 the summary. Return coverage completion/gaps, prioritized
 finding IDs, unresolved decisions and a separate follow-up count. No repairs.

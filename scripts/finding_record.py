@@ -1,9 +1,10 @@
 """The record a review report ends with: one JSON row per candidate under its last `## Findings` heading.
 
 read(report) returns the rows; check(rows, schema, commit, lines) refuses, naming the row, what a script cannot trust;
-distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean, settled) holds a later round to
-the rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that block a
-clean status; left_out(row, report) names the instances a repair's report leaves out.
+distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean, settled, number) holds a later
+round to the rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that
+block a clean status; still_open(records) names those no later round settled; verdict_rows(report) reads a reproduce
+job's verdicts, which check_verdicts(rows, assigned) holds to its assignment and with_dispositions(records) places; left_out(row, report) names the instances a repair's report leaves out.
 """
 import json
 from pathlib import Path
@@ -15,11 +16,19 @@ MIN_ANCHOR_TEXT = 4  # Minimum trimmed characters for an anchor quote, unless qu
 
 
 SETTLED = ('fixed', 'dismissed')  # The dispositions that close a finding.
+NEW_APPROACH_ROUND = 4  # The first round that names what the earlier ones shared and looks another way.
 UNRESOLVED = ('comment', 'question', 'blocked')  # CONFIRMED dispositions that keep a report from clean.
 
 
 def closed(row):
     return row['verdict'] == 'FALSE-POSITIVE' or row['disposition'] in SETTLED
+
+
+def settles(row):
+    """Whether a row ends a finding once confirmed: as `closed`, but not as dismissed for want of proof, or as a
+    follow-up."""
+    return (row['verdict'] == 'FALSE-POSITIVE' or row.get('disposition') in ('fixed', 'follow-up')
+            or row['verdict'] == 'CONFIRMED' and row.get('disposition') == 'dismissed')
 
 
 def to_repair(rows):
@@ -28,6 +37,68 @@ def to_repair(rows):
 
 def unresolved(rows):
     return [row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and row['disposition'] in UNRESOLVED]
+
+
+def still_open(records, confirmed=(), held=None):
+    """The IDs that a row of `records`, rounds in order, or `confirmed` calls confirmed and whose latest row does not
+    settle them: losing the evidence later settles nothing, nor does a round whose commit the branch no longer has,
+    False in `held`, which answers for each record."""
+    latest = standing(records, held)
+    known = {row['id'] for record in records for row in record if row['verdict'] == 'CONFIRMED'} | set(confirmed)
+    return [name for name in dict.fromkeys(row['id'] for record in records for row in record)
+            if name in known and not (name in latest and settles(latest[name]))]
+
+
+def standing(records, held=None):
+    """Each finding's latest row that still counts: one that settles it does so only where `held` has its commit."""
+    return {row['id']: row for record, here in zip(records, held or [True] * len(records)) for row in record
+            if here or not settles(row)}
+
+
+def verdict_rows(report):
+    """The verdicts in the block of `<ID>: <verdict>` lines that ends a reproduce job's report, as rows without a
+    disposition; a line above that block is the worker's own."""
+    rows = []
+    for line in reversed(report.splitlines()):
+        plain = re.sub(r'^\s*[-+] |[*`]', '', line).strip().strip('_')
+        found = re.match(r'([^\s,:]+): (CONFIRMED|FALSE-POSITIVE|UNVERIFIED)\b', plain)
+        if found:
+            rows.insert(0, dict(id=found[1], verdict=found[2]))
+        elif plain:
+            break
+    return rows
+
+
+def check_verdicts(rows, assigned):
+    """Refuse a reproduce report's rows unless they give each assigned finding one verdict, and no other."""
+    given = [row['id'] for row in rows]
+    problems = [f'{what} {", ".join(names)}' for what, names in (
+        ('no verdict for', [name for name in assigned if name not in given]),
+        ('two verdicts for', [name for name in dict.fromkeys(given) if given.count(name) > 1]),
+        ('a verdict for the unassigned', [name for name in given if name not in assigned])) if names]
+    require(not problems, 'the block of `<ID>: <verdict>` lines that ends the report (CONFIRMED, FALSE-POSITIVE or '
+                          f'UNVERIFIED, one line per assigned finding) gives {"; ".join(problems)}')
+
+
+def with_dispositions(records, held=None):
+    """`records`, rounds in order, with a disposition for each reproduce verdict: that of the finding's last row where it
+    was made a follow-up or an accepted exception, or where the verdict proves nothing new and leaves that row as it was;
+    else open. `held` is as in `still_open`."""
+    latest, filled = {}, []
+    for record, here in zip(records, held or [True] * len(records)):
+        rows = []
+        for row in record:
+            last = latest.get(row['id'])
+            if 'disposition' not in row:
+                keep = last and (row['verdict'] == 'UNVERIFIED' or last['disposition'] == 'follow-up'
+                                 or last['disposition'] == 'dismissed' and last['verdict'] == 'CONFIRMED')
+                row = dict(row, disposition=last['disposition'] if keep else 'comment',
+                           verdict=last['verdict'] if last and row['verdict'] == 'UNVERIFIED' else row['verdict'])
+            if here or not settles(row):
+                latest[row['id']] = row
+            rows.append(row)
+        filled.append(rows)
+    return filled
 
 
 def outside_fences(report):
@@ -83,10 +154,25 @@ def require(value, message):
         raise ValueError(message)
 
 
+def intact(row):
+    """Whether an archived row still has the fields later rounds and delivery read, each of its type."""
+    def text(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    anchor, places = row.get('anchor'), row.get('instances')
+    return (all(text(row.get(key)) for key in ('id', 'class', 'trace'))
+            and row.get('verdict') in ('CONFIRMED', 'FALSE-POSITIVE', 'UNVERIFIED')
+            and row.get('disposition') in (*SETTLED, *UNRESOLVED, 'follow-up')
+            and isinstance(anchor, dict) and type(anchor.get('line')) is int and anchor['line'] > 0
+            and all(text(anchor.get(key)) for key in ('file', 'text'))
+            and isinstance(places, list) and all(map(text, places)))
+
+
 def read(report, *, strict=True):
     """The rows of a report's text, in order. With `strict` (the default, for a report being collected), an indented
     row under an earlier heading is also refused; with `strict=False` (for archived reports), only column-0 rows under
-    an earlier heading are refused."""
+    an earlier heading are refused, and a row without the fields later rounds read: `check` passed it once, so the copy
+    is damaged."""
     parts = re.split(rf'(?m)^{HEADING}[ \t]*$', report)
     require(len(parts) > 1, f'the report has no `{HEADING}` section: end it with one JSON row per candidate')
     earlier_row = (lambda line: line.lstrip().startswith('{')) if strict else (lambda line: line.startswith('{'))
@@ -101,6 +187,7 @@ def read(report, *, strict=True):
         except ValueError:
             row = None
         require(isinstance(row, dict), f'line {number} under `{HEADING}` is not a JSON object: {line[:80]}')
+        require(strict or intact(row), f'line {number} under `{HEADING}` lacks what a collected row has: {line[:80]}')
         rows.append(row)
     return rows
 
@@ -163,32 +250,40 @@ def distinct(rows, others, lines):
                     f'{note}; keep that class and file if this is the same finding, else give it an ID of its own')
 
 
-def follow(rows, earlier, clean=False, settled=()):
-    """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, one
+def follow(rows, earlier, clean=False, settled=(), number=1, held=None):
+    """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, one without
+    the earlier rounds' common cause or an approach in round `number` NEW_APPROACH_ROUND or later, one
     that brings a closed finding back under another ID or with a trace already used in an earlier round (comparing
     trace text only, not whether it proves the claim), and (when `clean`) a later clean round that omits an earlier
-    unresolved CONFIRMED finding not already settled at the same commit."""
-    latest, seen_traces = {}, {}
+    unresolved CONFIRMED finding not already settled at the same commit. What a round settled at a commit the branch no
+    longer has (`held`, as in `still_open`) is open again."""
+    latest, seen_traces = standing(earlier, held), {}
     for record in earlier:
         for old in record:
-            latest[old['id']] = old
             seen_traces.setdefault(old['id'], set()).add(old['trace'].strip())
+    unsettled = still_open(earlier, held=held)
     listed = {row['id'] for row in rows}  # Closed or not, these stand at places of their own in this report.
     if clean and earlier:
-        covered = listed | set(settled)
-        omitted = [name for name in unresolved(latest.values()) if name not in covered]
+        left = [name for name in unsettled if name not in settled]
+        omitted = [name for name in left if name not in listed]
         require(not omitted, 'review_status is clean, but earlier open CONFIRMED findings are left out: '
                              + ', '.join(omitted) + '; report each as fixed, dismissed or follow-up')
+        unproven = [row['id'] for row in rows if row['id'] in left and row['verdict'] == 'UNVERIFIED' and not settles(row)]
+        require(not unproven, 'review_status is clean, but findings an earlier round confirmed are only called unproven: '
+                              + ', '.join(unproven) + '; disprove each, or report it as fixed, follow-up or, as an '
+                              'accepted exception, dismissed and CONFIRMED')
     for row in rows:
         name, last = row['id'], latest.get(row['id'])
         if not earlier or closed(row):
             continue
         require(row.get('cause'), f'{name}: an open finding after round 1 needs its cause')
+        for field in ('common_cause', 'approach') if number >= NEW_APPROACH_ROUND else ():
+            require(row.get(field), f'{name}: an open finding in round {number} needs its {field}')
         if last is None:
-            other = next((old['id'] for old in latest.values() if closed(old) and old['id'] not in listed
-                          and same_finding(row, old)), None)
+            other = next((old['id'] for old in latest.values() if closed(old) and old['id'] not in unsettled
+                          and old['id'] not in listed and same_finding(row, old)), None)
             require(other is None, f'{name}: this is {other}, closed in an earlier round; report it as {other} with '
                                    f'new evidence, or, for another place, list {other} at its own')
-        elif closed(last):
+        elif closed(last) and name not in unsettled:  # Dismissing a confirmed one as unproven closed nothing.
             require(row['trace'].strip() not in seen_traces[name],
                     f'{name}: closed in an earlier round; its trace must give the new evidence')
