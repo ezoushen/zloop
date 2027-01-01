@@ -280,8 +280,8 @@ def follow(rows, earlier, clean=False, settled=(), number=1, held=None):
         for field in ('common_cause', 'approach') if number >= NEW_APPROACH_ROUND else ():
             require(row.get(field), f'{name}: an open finding in round {number} needs its {field}')
         if last is None:
-            other = next((old['id'] for old in latest.values() if closed(old) and old['id'] not in listed
-                          and same_finding(row, old)), None)
+            other = next((old['id'] for old in latest.values() if closed(old) and old['id'] not in unsettled
+                          and old['id'] not in listed and same_finding(row, old)), None)
             require(other is None, f'{name}: this is {other}, closed in an earlier round; report it as {other} with '
                                    f'new evidence, or, for another place, list {other} at its own')
         elif closed(last) and name not in unsettled:  # Dismissing a confirmed one as unproven closed nothing.

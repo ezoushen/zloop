@@ -3294,6 +3294,136 @@ if {first!r} in sys.argv:
     def test_a_finding_fixed_on_a_dropped_first_read_needs_the_second_full_read(self):
         self.settled_there(CLOSED)
 
+    def dropped_non_confirm(self, verdict, disposition):
+        """Rule: a dropped commit that only disproved or deferred an unproven finding never confirmed it."""
+        same = {'session': 'same', 'checked': True}
+        refused = self.chain(
+            (0, 3, 'clean', {'verdict': verdict, 'rows': [('F-1', disposition)], 'checked': True}),
+            (0, 1, 'findings', dict(same, retain=True)),
+            (0, 2, 'clean', dict(CLOSED, **same)), commits='ab', dropped=0)
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_disproved_finding_on_a_dropped_commit_does_not_spare_a_later_reader(self):
+        self.dropped_non_confirm('FALSE-POSITIVE', 'dismissed')
+
+    def test_an_unproven_follow_up_on_a_dropped_commit_does_not_spare_a_later_reader(self):
+        self.dropped_non_confirm('UNVERIFIED', 'follow-up')
+
+    def read_before_reproduce(self, at):
+        """Rule: a full read collected before confirmation did not follow the repairs, kept or dropped."""
+        same = {'session': 'same', 'checked': True}
+        refused = self.chain(
+            (0, 1, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (0, 2, 'clean', {'checked': True}),
+            (0, at, 'clean', {'job': 'reproduce', 'checked': True}),
+            (2, 3, 'clean', dict(CLOSED, **same)), commits='abc')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_full_read_before_a_kept_finding_is_reproduced_at_its_commit_is_no_second_one(self):
+        self.read_before_reproduce(1)
+
+    def test_a_full_read_before_a_kept_finding_is_reproduced_later_is_no_second_one(self):
+        self.read_before_reproduce(2)
+
+    def test_a_full_read_collected_before_the_first_kept_read_confirmed_is_no_second_one(self):
+        same = {'session': 'same', 'checked': True}
+        refused = self.chain(
+            (0, 2, 'clean', {'checked': True}),
+            (0, 1, 'findings', dict(same, retain=True)),
+            (2, 3, 'clean', dict(CLOSED, **same)), commits='abc')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def dropped_confirmed_elsewhere(self, *later):
+        same = {'session': 'same'}
+        first = (0, 3, 'findings', dict(same, retain=True, verdict='UNVERIFIED'))
+        refused = self.chain(first, (0, 2, 'clean'), *later, commits='ab', dropped=0)
+        self.assertIn('the full read at <3> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_full_read_before_a_dropped_finding_is_reproduced_on_the_branch_is_no_second_one(self):
+        same = {'session': 'same'}
+        self.dropped_confirmed_elsewhere((0, 1, 'clean', {'job': 'reproduce'}), (3, 2, 'clean', dict(CLOSED, **same)))
+
+    def test_a_full_read_before_a_dropped_finding_is_confirmed_by_a_branch_review_is_no_second_one(self):
+        same = {'session': 'same'}
+        self.dropped_confirmed_elsewhere((0, 1, 'findings', {'angle': 'Security'}), (3, 2, 'clean', dict(CLOSED, **same)))
+
+    def test_a_full_read_before_a_dropped_finding_is_planned_is_no_second_one(self):
+        same = {'session': 'same'}
+        self.dropped_confirmed_elsewhere(
+            (3, 2, 'clean', dict(same, planned='F-1', verdict='FALSE-POSITIVE', rows=[('F-1', 'dismissed')])))
+
+    def test_a_full_read_after_an_unproven_finding_is_planned_is_accepted(self):
+        # Rule: planning before the second full read lets that read settle the finding without another pass.
+        self.assertEqual(self.chain(
+            (0, 3, 'findings', {'verdict': 'UNVERIFIED'}),
+            (0, 2, 'clean', {'planned': 'F-1', 'verdict': 'FALSE-POSITIVE', 'rows': [('F-1', 'dismissed')]}),
+            commits='ab', dropped=0), '')
+
+    def test_replanning_a_finding_after_clearing_the_plan_needs_a_later_second_read(self):
+        same = {'session': 'same'}
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 3, 'findings', dict(same, retain=True, verdict='UNVERIFIED', planned='F-1')),
+            (0, 2, 'clean'), commits='ab', dropped=0))
+        state = str(self.root / '.scratch/fx/reports/workers.sqlite')
+        for args in (('--replace',), ('--finding', 'F-1')):
+            done = support.run_cli(support.script('worker_lifecycle.py'), 'plan', '--state', state,
+                                   '--job', 'repair', *args)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        # Replacing cleared the earlier plan, so re-planning after pass/2 precedes no full read.
+        head, base = self.git('rev-parse', 'HEAD'), self.git('rev-parse', 'HEAD~2')
+        review = self.root / '.scratch/fx/reports/spec-review.md'
+        report = review.with_name('pass-3.md')
+        row = dict(FINDING, id='F-1', verdict='FALSE-POSITIVE', disposition='dismissed')
+        report.write_text(f'---\nreview_status: clean\ndocumentation_status: passed\nreview_head: {head}\n'
+                          f'review_diff_base: {base}\n---\n## Findings\n{json.dumps(row)}\n')
+        support.collected_attempt(self.root, 'fx', 'pass/3', report, job='diff-review', head=head,
+                                  since=base, session='same')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_late_disproof_on_a_dropped_first_read_keeps_a_valid_second_full_read(self):
+        self.assertEqual(self.chain(
+            (0, 3, 'findings'), (0, 2, 'clean', CLOSED),
+            (0, 3, 'clean', {'job': 'reproduce', 'verdict': 'FALSE-POSITIVE'}), commits='ab', dropped=0), '')
+
+    def test_a_second_full_read_that_fixes_an_unproven_first_finding_is_accepted(self):
+        self.assertEqual(self.chain(
+            (0, 1, 'findings', {'verdict': 'UNVERIFIED'}),
+            (0, 2, 'clean', {'verdict': 'UNVERIFIED', 'rows': [('F-1', 'fixed')]}), commits='ab'), '')
+
+    def test_a_full_read_before_a_preplanned_finding_is_raised_is_no_second_one(self):
+        same = {'session': 'same'}
+        refused = self.chain(
+            (0, 2, 'clean', {'planned': 'F-1'}),
+            (0, 1, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (2, 3, 'clean', dict(CLOSED, **same)), commits='abc')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_finding_reopened_after_being_settled_at_the_first_commit_needs_a_later_second_read(self):
+        same = {'session': 'same'}
+        refused = self.chain(
+            (0, 1, 'findings', dict(same, retain=True)),
+            (0, 1, 'clean', {'job': 'reproduce', 'verdict': 'FALSE-POSITIVE'}),
+            (0, 2, 'clean'),
+            (0, 1, 'findings', dict(same, retain=True)),
+            (2, 3, 'clean', dict(CLOSED, **same)), commits='abc')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_clean_first_read_does_not_skip_a_later_finished_read_after_an_incomplete_one(self):
+        refused = self.chain(
+            (0, 1, 'clean'),
+            (0, 2, 'incomplete', {'rows': [('F-1', 'comment')]}),
+            (0, 3, 'findings', {'rows': [('F-1', 'fixed'), ('F-2', 'comment')]}),
+            (3, 4, 'clean', {'rows': [('F-2', 'fixed')]}), commits='abcd')
+        self.assertIn('the full read at <3> confirmed F-2, and no other session read the whole change', refused)
+
+    def test_a_named_attempt_with_an_empty_verdict_is_refused_without_crashing(self):
+        self.assertEqual(self.chain((0, 1, 'clean'), commits='a'), '')
+        self.change('pass/1', '$.result.verdict', None)
+        self.change('e2e/fx/1', '$.result.verdict', None)
+        refused = self.cli('fx', '--delivery', code=1).stderr
+        self.assertIn('review_by: pass/1 returned review_status: missing, not clean', refused)
+        self.assertIn('e2e_by: e2e/fx/1 returned e2e_status: missing, not passed', refused)
+
     def read_too_early(self, earliest, *confirming):
         """Rule: a read collected before the finding was confirmed on the dropped commit does not follow its repair,
         whatever else was collected there before."""

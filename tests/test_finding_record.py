@@ -793,6 +793,24 @@ class FindingRecord(WorkerLifecycleCase):
         self.git(self.checkout, 'checkout', '-q', '-b', 'kept', self.first)
         self.review('review/4', dict(again, common_cause='unread callers', approach='read each caller'), front=findings, head=self.commit('import sys\n' + SOURCE))
 
+    def test_a_confirmed_finding_dismissed_as_unproven_is_not_called_closed_under_a_new_id(self):
+        findings = '---\nreview_status: findings\n---\n'
+        moved = dict(row()['anchor'], line=3)
+        other = {'file': 'src/load.py', 'line': 1, 'text': 'def load(path)'}
+        self.review('review/1', row('F-1'),
+                    row('F-3', verdict='UNVERIFIED', disposition='dismissed', anchor=other, **{'class': 'other'}),
+                    front=findings, head=self.first)
+        second = self.commit('import os\n' + SOURCE)
+        self.review('review/2', row('F-1', verdict='UNVERIFIED', disposition='dismissed', anchor=moved), head=second)
+        third = self.commit('import re\nimport os\n' + SOURCE)
+        moved3 = dict(moved, line=4)
+        # F-1 was never closed, so another ID at its anchor is not refused as a closed finding.
+        self.review('review/3', row('F-2', cause='missed', anchor=moved3), front=findings, head=third)
+        # A never-confirmed candidate dismissed as unproven is still closed.
+        self.assertIn('F-4: this is F-3, closed in an earlier round',
+                      self.review('review/3b', row('F-4', cause='missed', anchor=dict(other, line=3), **{'class': 'other'}),
+                                  front=findings, head=third, code=2))
+
     def test_reopening_uses_pinned_resolved_head_after_branch_advances(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
         # Pin review/1 at self.first via symbolic HEAD.

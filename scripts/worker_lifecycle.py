@@ -182,6 +182,8 @@ def plan_findings(db, job, findings, replace=False):
         if replace:
             db.execute('DELETE FROM findings')
         add_findings(db, findings)
+        if findings or replace:
+            event(db, 'plan', 'plan-findings', {'job': job, 'findings': list(findings), 'replace': replace})
     return {'job': job, 'findings': planned_findings(db)}
 
 
