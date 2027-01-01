@@ -967,17 +967,44 @@ def chain_problems(slug, fm):
                     opens_cache[name] = target_review_opens(target, name)
                 return opens_cache[name]
 
+            def later_settle_after_target_unv(commit, after_pos, name):
+                """Whether a later lost or readable settling entry at held `commit` exists after `target`'s last
+                readable UNVERIFIED reproduce reachable from `after_pos`, so `commit` can feed `target`'s UNVERIFIED
+                reproduce and still settle afterward."""
+                if not held[commit]:
+                    return False
+                for r_pos in range(after_pos + 1, len(ordered_raw)):
+                    r_eid, r_at, r_job, r_rec = ordered_raw[r_pos]
+                    if r_at != commit:
+                        continue
+                    if r_eid in lost_eids:
+                        if name in (lost_assigned[r_eid] or listed) and not target_has_later_unv_repro(r_pos, name):
+                            return True
+                        continue
+                    for row in r_rec:
+                        if row['id'] != name:
+                            continue
+                        if ((r_job == 'diff-review' and finding_record.settles(row))
+                                or (r_job == 'reproduce' and row['verdict'] == 'FALSE-POSITIVE')):
+                            if not target_has_later_unv_repro(r_pos, name):
+                                return True
+                return False
+
             def target_has_later_confirmed_repro(name, after_pos):
                 """Whether stripping `CONFIRMED dismissed` at `after_pos` lets a later CONFIRMED reproduce open `target`
-                (directly at `target`, or at another commit whose reopened state a later UNVERIFIED reproduce at held
-                `target` inherits) before any held diff-review resets `latest_in_view[name]`."""
+                (directly at `target`, or at another commit—including a blocker settled afterward—whose reopened state a
+                later UNVERIFIED reproduce at held `target` inherits) before any held diff-review resets
+                `latest_in_view[name]`."""
                 reopened = False
-                for r_eid, r_at, r_job, r_rec in ordered_raw[after_pos + 1:]:
+                for r_pos in range(after_pos + 1, len(ordered_raw)):
+                    r_eid, r_at, r_job, r_rec = ordered_raw[r_pos]
                     if r_eid in lost_eids:
                         if r_job == 'reproduce' and name in (lost_assigned[r_eid] or ()):
                             if r_at == target:
                                 return True
-                            if held[target] and r_at not in blockers and r_at not in started_set:
+                            if held[target] and (
+                                    (r_at not in blockers and r_at not in started_set)
+                                    or later_settle_after_target_unv(r_at, r_pos, name)):
                                 reopened = True
                         continue
                     for row in r_rec:
@@ -989,13 +1016,75 @@ def chain_problems(slug, fm):
                             if row['verdict'] == 'CONFIRMED':
                                 if r_at == target:
                                     return True
-                                if held[target] and r_at not in blockers:
+                                if held[target] and (
+                                        r_at not in blockers
+                                        or (held[r_at] and not unsettled_readable_repro_at(r_at, r_pos - 1, name))
+                                        or (not held[r_at] and opens_target_review(name))):
                                     reopened = True
                             elif row['verdict'] == 'FALSE-POSITIVE' and held[r_at]:
                                 reopened = False
                             elif row['verdict'] == 'UNVERIFIED' and r_at == target and held[target] and reopened:
                                 return True
                 return False
+
+            def target_has_later_opener_past_max_valid(name, after_pos, at_target, initial_latest='settled'):
+                """Whether emitting an unprotected settling row at `after_pos` (at or before `max_valid_eid`) lets held
+                `target` avoid backdating `opened_at` before `max_valid_eid` and reopen after `max_valid_eid`."""
+                if not held[target] or max_valid_eid < 0:
+                    return False
+                latest = initial_latest
+                target_open_eid = None if at_target else (0 if commit_open.get((target, name), False) else None)
+                for r_pos in range(after_pos + 1, len(ordered_raw)):
+                    r_eid, r_at, r_job, r_rec = ordered_raw[r_pos]
+                    if r_eid in lost_eids:
+                        if name not in (lost_assigned[r_eid] or (listed if r_job == 'diff-review' else ())):
+                            continue
+                        if r_at == target:
+                            if r_eid <= max_valid_eid:
+                                if r_job == 'diff-review' or latest != 'follow-up':
+                                    latest = 'settled'
+                                target_open_eid = None
+                            elif r_job == 'diff-review':
+                                latest = 'open'
+                                if target_open_eid is None:
+                                    target_open_eid = r_eid
+                            elif latest == 'confirmed-dismissed':
+                                latest = 'settled'
+                            elif latest != 'follow-up':
+                                latest = 'open'
+                                if target_open_eid is None:
+                                    target_open_eid = r_eid
+                        elif held[r_at]:
+                            if r_job == 'diff-review' and latest in ('follow-up', 'confirmed-dismissed'):
+                                latest = 'settled'
+                            elif r_job == 'reproduce' and latest == 'confirmed-dismissed':
+                                latest = 'settled'
+                            elif ((r_at not in blockers and r_at not in started_set)
+                                  or later_settle_after_target_unv(r_at, r_pos, name)):
+                                if (r_job == 'diff-review' or latest not in ('follow-up', 'confirmed-dismissed')) \
+                                        and target_has_later_unv_repro(r_pos, name):
+                                    latest = 'open'
+                        continue
+                    for row in r_rec:
+                        if row['id'] != name:
+                            continue
+                        if r_job == 'diff-review':
+                            state = protected_kind(row) or ('settled' if finding_record.settles(row) else 'open')
+                        elif row['verdict'] == 'UNVERIFIED':
+                            state = latest
+                        elif row['verdict'] == 'FALSE-POSITIVE':
+                            state = 'follow-up' if latest == 'follow-up' else 'settled'
+                        else:
+                            state = latest if latest in ('follow-up', 'confirmed-dismissed') else 'open'
+                        if held[r_at] or state == 'open':
+                            latest = state
+                        if r_at == target:
+                            if state == 'open':
+                                if target_open_eid is None:
+                                    target_open_eid = r_eid
+                            else:
+                                target_open_eid = None
+                return target_open_eid is not None and target_open_eid > max_valid_eid
 
             def target_relies_on_repro(name, after_pos):
                 """Whether emitting a sticky follow-up at `after_pos` can leak into a reproduce that `target` relies on."""
@@ -1139,8 +1228,18 @@ def chain_problems(slug, fm):
                     if commit == target:
                         if job == 'diff-review' and dropped_target_has_later_lost_opener(eid, name):
                             continue
-                        if (job == 'reproduce' and held[commit] and is_confirmed_dismissed(last)
-                                and target_has_later_confirmed_repro(name, cur_pos)):
+                        initial_latest = ('follow-up' if job == 'reproduce' and protected_kind(last) == 'follow-up'
+                                          else 'settled')
+                        if (held[commit] and eid <= max_valid_eid
+                                and target_has_later_opener_past_max_valid(name, cur_pos, True, initial_latest)):
+                            if job == 'reproduce':
+                                synth.append({'id': name, 'verdict': 'FALSE-POSITIVE'})
+                            else:
+                                synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'fixed'}
+                                             if name not in fixed_confirm_eid_ids
+                                             else {'id': name, 'verdict': 'FALSE-POSITIVE', 'disposition': 'dismissed'})
+                        elif (job == 'reproduce' and held[commit] and is_confirmed_dismissed(last)
+                              and target_has_later_confirmed_repro(name, cur_pos)):
                             synth.append({'id': name, 'verdict': 'FALSE-POSITIVE'})
                         else:
                             synth.append({'id': name, 'verdict': 'CONFIRMED'} if job == 'reproduce'
@@ -1153,6 +1252,10 @@ def chain_problems(slug, fm):
                         target_has_later_unv_repro(cur_pos, name)
                         and (not last or finding_record.settles(last))
                         and not blocker_has_unv_repro_inheriting_open(cur_pos, name))
+                    target_needs_early_settle = (
+                        held[commit] and eid <= max_valid_eid
+                        and (not last or not finding_record.settles(last))
+                        and target_has_later_opener_past_max_valid(name, cur_pos, False))
                     if job == 'diff-review':
                         if held[commit]:
                             protects_blocker = (
@@ -1179,9 +1282,14 @@ def chain_problems(slug, fm):
                                 if (has_rev and commit in started_set and not opens_target_review(name)
                                         and not target_relies_on_repro(name, cur_pos)):
                                     synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'follow-up'})
-                                elif commit_needs_settle or (clear_inherited_fu and commit not in started_set):
+                                elif commit_needs_settle or target_needs_early_settle or (
+                                        clear_inherited_fu and commit not in started_set):
                                     synth.append(settle_row)
-                            elif feed_target_unv and commit not in blockers and commit not in started_set:
+                            elif target_needs_early_settle:
+                                synth.append(settle_row)
+                            elif feed_target_unv and (
+                                    (commit not in blockers and commit not in started_set)
+                                    or later_settle_after_target_unv(commit, cur_pos, name)):
                                 synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'comment'})
                             elif commit_needs_settle or clear_inherited_fu or need_confirm:
                                 synth.append(settle_row)
@@ -1203,14 +1311,18 @@ def chain_problems(slug, fm):
                             and not any(unsettled_readable_repro_at(b, cur_pos, name) for b in blockers if held[b])
                             and not (commit in started_set and not opens_target_review(name)
                                      and unsettled_readable_repro_at(commit, cur_pos, name)))
+                        can_feed_from_commit = (
+                            feed_target_unv and not last_protected
+                            and ((commit not in blockers and commit not in started_set)
+                                 or later_settle_after_target_unv(commit, cur_pos, name)))
                         if ((must_keep_closed and not defer_settle
                              and (is_op or (has_rev and (not last or not finding_record.settles(last)))))
-                                or need_settle_unv_blocker or strip_confirmed_dismissed):
+                                or need_settle_unv_blocker or strip_confirmed_dismissed or target_needs_early_settle):
                             synth.append({'id': name, 'verdict': 'FALSE-POSITIVE'})
-                        elif (((name not in fixed_confirm_eid_ids)
-                               or (feed_target_unv and not last_protected and not must_keep_closed))
-                              and not (must_keep_closed and has_rev and not last_protected)
-                              and (commit not in blockers or (opens_target_review(name) and not has_rev))):
+                        elif (can_feed_from_commit
+                              or ((name not in fixed_confirm_eid_ids)
+                                  and not (must_keep_closed and has_rev and not last_protected)
+                                  and (commit not in blockers or (opens_target_review(name) and not has_rev)))):
                             synth.append({'id': name, 'verdict': 'CONFIRMED'})
                         else:
                             synth.append({'id': name, 'verdict': 'UNVERIFIED'})

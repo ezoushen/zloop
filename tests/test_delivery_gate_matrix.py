@@ -994,6 +994,23 @@ class DeliveryGateMatrix(unittest.TestCase):
                 {'kind': 'reproduce', 'name': 'p/5', 'to': 'cd', 'verdicts': [('F-1', 'CONFIRMED')]},
                 {'kind': 'review', 'name': 'p/6', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
             ]),
+            ('diamond_blocker_confirmed_repro_reopens_target_via_unv', diamond3, 'c3', ['p/7'], ('p/3',), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'reproduce', 'name': 'p/5', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'reproduce', 'name': 'p/6', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/7', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+            ]),
+            ('linear_lost_settling_review_before_unv_repro_backdates_opened_at', kept3, 'c3', ['p/5'], ('p/1',), [
+                {'kind': 'review', 'name': 'p/0', 'session': 'S2', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
         )
 
     def test_settlement_gap_loss_modes_and_fresh_controls(self):
@@ -1100,6 +1117,184 @@ class DeliveryGateMatrix(unittest.TestCase):
         self.assertEqual(fresh_false_refusals[:3], [], f'Fresh-session false refusals: {fresh_false_refusals[:3]}')
         self.assertEqual(violations[:3], [], f'{len(violations)} diamond fuzz violations: {violations[:3]}')
         self.assertGreaterEqual(loss_checks, 2400)
+
+    def test_settlement_and_clear_family_enumerative_fuzz(self):
+        """Enumerate combinations of blocker vs target, CONFIRMED/FALSE-POSITIVE/UNVERIFIED, dropped commits,
+        diamond/linear DAGs, lost settling reviews/reproduces, and lost clears against intact evaluation and
+        fresh-session controls across deleted, emptied, and corrupt loss modes."""
+        linear3 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        linear4 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+        diamond3 = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}
+        diamond4 = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+        diamond_drop = {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
+        drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
+        modes = ('deleted', 'emptied', 'corrupt')
+        violations = []
+        fresh_false_refusals = []
+        checks = 0
+
+        # Family 1: lost clear of CONFIRMED dismissed (via FALSE-POSITIVE reproduce at blocker/target/other) or
+        # follow-up/CONFIRMED dismissed (via settling review before direct target CONFIRMED), reopened by
+        # CONFIRMED/UNVERIFIED across linear, diamond, and dropped DAGs with optional later blocker settlement.
+        for dag_name, anc, head, c_b, c_t, c_o in (
+            ('diamond3', diamond3, 'c3', 'c1', 'c2', 'c3'),
+            ('diamond4', diamond4, 'c4', 'c1', 'c2', 'c3'),
+            ('diamond_drop', diamond_drop, 'c3', 'c1', 'c2', 'cd'),
+            ('linear3', linear3, 'c3', 'c1', 'c2', 'c3'),
+            ('linear4', linear4, 'c4', 'c1', 'c3', 'c2'),
+            ('drop0', drop0, 'c2', 'c1', 'c2', 'cd'),
+            ('drop1', drop1, 'c2', 'c1', 'c2', 'cd'),
+        ):
+            for fp_at in (c_b, c_t, c_o):
+                for conf_at in (c_b, c_t, c_o):
+                    for target_repro in ('UNVERIFIED', 'CONFIRMED', None):
+                        for blocker_settle in ('fp_repro', 'fix_review', None):
+                            evs = [
+                                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': c_b,
+                                 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': c_t,
+                                 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                                {'kind': 'reproduce', 'name': 'p/3', 'to': fp_at,
+                                 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                                {'kind': 'reproduce', 'name': 'p/4', 'to': conf_at,
+                                 'verdicts': [('F-1', 'CONFIRMED')]},
+                            ]
+                            if target_repro is not None:
+                                evs.append({'kind': 'reproduce', 'name': 'p/5', 'to': c_t,
+                                            'verdicts': [('F-1', target_repro)]})
+                            if blocker_settle == 'fp_repro':
+                                evs.append({'kind': 'reproduce', 'name': 'p/6', 'to': c_b,
+                                            'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+                            elif blocker_settle == 'fix_review':
+                                evs.append({'kind': 'review', 'name': 'p/6', 'session': 'S1', 'since': 'c0', 'to': c_b,
+                                            'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                            evs.append({'kind': 'review', 'name': 'p/7', 'session': 'S2', 'since': 'c0', 'to': head,
+                                        'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                            intact = self.fixture.evaluate(anc, 'c0', head, evs, ['p/7'])
+                            if not intact:
+                                continue
+                            fresh = evs[:-1] + [dict(evs[-1], session='S9')]
+                            lose_sets = [('p/3',), ('p/4',), ('p/3', 'p/4')]
+                            if blocker_settle == 'fp_repro':
+                                lose_sets.append(('p/3', 'p/6'))
+                            for lose_spec in lose_sets:
+                                how = modes[checks % 3]
+                                lose = [(n, how) for n in lose_spec]
+                                after = self.fixture.evaluate(anc, 'c0', head, evs, ['p/7'], lose=lose)
+                                checks += 1
+                                if not after:
+                                    violations.append(('clear_fp', dag_name, fp_at, conf_at, target_repro,
+                                                       blocker_settle, lose_spec, how, intact))
+                                if self.fixture.evaluate(anc, 'c0', head, fresh, ['p/7'], lose=lose):
+                                    fresh_false_refusals.append(('clear_fp', dag_name, lose_spec, how))
+
+            # Direct lost review clear of follow-up / CONFIRMED dismissed before target CONFIRMED reproduce.
+            for prot in (('CONFIRMED', 'follow-up'), ('CONFIRMED', 'dismissed')):
+                for clear_kind in ('rev_fp', 'rev_fixed'):
+                    for clear_at in (c_b, c_t, c_o):
+                        clear_rows = ([('F-1', 'FALSE-POSITIVE', 'dismissed')] if clear_kind == 'rev_fp'
+                                      else [('F-1', 'CONFIRMED', 'fixed')])
+                        evs = [
+                            {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': c_b,
+                             'rows': [('F-1', *prot)]},
+                            {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': c_t, 'rows': []},
+                            {'kind': 'review', 'name': 'p/3', 'session': 'S3', 'since': 'c0', 'to': clear_at,
+                             'angle': 'Security', 'rows': clear_rows},
+                            {'kind': 'reproduce', 'name': 'p/4', 'to': c_t, 'verdicts': [('F-1', 'CONFIRMED')]},
+                            {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': head,
+                             'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                        ]
+                        intact = self.fixture.evaluate(anc, 'c0', head, evs, ['p/5'])
+                        if not intact:
+                            continue
+                        fresh = evs[:-1] + [dict(evs[-1], session='S9')]
+                        how = modes[checks % 3]
+                        lose = [('p/3', how)]
+                        after = self.fixture.evaluate(anc, 'c0', head, evs, ['p/5'], lose=lose)
+                        checks += 1
+                        if not after:
+                            violations.append(('clear_rev', dag_name, prot, clear_kind, clear_at, how, intact))
+                        if self.fixture.evaluate(anc, 'c0', head, fresh, ['p/5'], lose=lose):
+                            fresh_false_refusals.append(('clear_rev', dag_name, prot, clear_kind, clear_at, how))
+
+        # Family 2: lost settling review (CONFIRMED fixed / FALSE-POSITIVE dismissed) or FALSE-POSITIVE reproduce
+        # before an optional UNVERIFIED reproduce + intervening valid second read + later opener (CONFIRMED repro,
+        # CONFIRMED/UNVERIFIED review, or cross-commit CONFIRMED -> UNVERIFIED) across linear, diamond, and drop DAGs.
+        for dag_name, anc, head, c_b, c_t, c_mid, c_other in (
+            ('linear3', linear3, 'c3', None, 'c1', 'c2', 'c2'),
+            ('linear4', linear4, 'c4', 'c1', 'c2', 'c3', 'c3'),
+            ('diamond3', diamond3, 'c3', 'c1', 'c2', 'c3', 'c1'),
+            ('diamond4', diamond4, 'c4', 'c1', 'c2', 'c4', 'c3'),
+            ('diamond_drop', diamond_drop, 'c3', 'c1', 'c2', 'c3', 'cd'),
+            ('drop0', drop0, 'c2', None, 'c1', 'c2', 'cd'),
+            ('drop1', drop1, 'c2', None, 'c1', 'c2', 'cd'),
+        ):
+            settle_commits = tuple(dict.fromkeys((c_t, c_other) + ((c_b,) if c_b else ())))
+            for open0 in (('CONFIRMED', 'comment'), ('UNVERIFIED', 'comment'), None):
+                for settle_kind in ('rev_fixed', 'rev_fp', 'repro_fp'):
+                    for settle_at in settle_commits:
+                        for mid_repro in ('UNVERIFIED', None):
+                            for late_kind in ('repro_conf', 'rev_conf', 'rev_unv', 'xcommit_unv'):
+                                evs = []
+                                if c_b is not None:
+                                    evs.append({'kind': 'review', 'name': 'p/0b', 'session': 'S3', 'since': 'c0',
+                                                'to': c_b, 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                                if open0 is not None:
+                                    evs.append({'kind': 'review', 'name': 'p/0', 'session': 'S2', 'since': 'c0',
+                                                'to': c_t, 'rows': [('F-1', *open0)]})
+                                if settle_kind == 'rev_fixed':
+                                    evs.append({'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0',
+                                                'to': settle_at, 'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                                elif settle_kind == 'rev_fp':
+                                    evs.append({'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0',
+                                                'to': settle_at, 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                                else:
+                                    evs.append({'kind': 'reproduce', 'name': 'p/1', 'to': settle_at,
+                                                'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+                                if mid_repro is not None:
+                                    evs.append({'kind': 'reproduce', 'name': 'p/2', 'to': c_t,
+                                                'verdicts': [('F-1', mid_repro)]})
+                                evs.append({'kind': 'review', 'name': 'p/3', 'session': 'S1', 'since': 'c0',
+                                            'to': c_mid, 'rows': []})
+                                if late_kind == 'repro_conf':
+                                    evs.append({'kind': 'reproduce', 'name': 'p/4', 'to': c_t,
+                                                'verdicts': [('F-1', 'CONFIRMED')]})
+                                elif late_kind == 'rev_conf':
+                                    evs.append({'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0',
+                                                'to': c_t, 'rows': [('F-1', 'CONFIRMED', 'comment')]})
+                                elif late_kind == 'rev_unv':
+                                    evs.append({'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0',
+                                                'to': c_t, 'rows': [('F-1', 'UNVERIFIED', 'comment')]})
+                                else:
+                                    evs.append({'kind': 'reproduce', 'name': 'p/4a', 'to': c_other,
+                                                'verdicts': [('F-1', 'CONFIRMED')]})
+                                    evs.append({'kind': 'reproduce', 'name': 'p/4', 'to': c_t,
+                                                'verdicts': [('F-1', 'UNVERIFIED')]})
+                                    if c_other == c_b:
+                                        evs.append({'kind': 'reproduce', 'name': 'p/4b', 'to': c_b,
+                                                    'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+                                evs.append({'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0',
+                                            'to': head, 'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                                intact = self.fixture.evaluate(anc, 'c0', head, evs, ['p/5'])
+                                if not intact:
+                                    continue
+                                fresh = evs[:-1] + [dict(evs[-1], session='S9')]
+                                for lose_spec in (('p/1',), ('p/1', 'p/4')):
+                                    how = modes[checks % 3]
+                                    lose = [(n, how) for n in lose_spec]
+                                    after = self.fixture.evaluate(anc, 'c0', head, evs, ['p/5'], lose=lose)
+                                    checks += 1
+                                    if not after:
+                                        violations.append(('settle', dag_name, open0, settle_kind, settle_at,
+                                                           mid_repro, late_kind, lose_spec, how, intact))
+                                    if self.fixture.evaluate(anc, 'c0', head, fresh, ['p/5'], lose=lose):
+                                        fresh_false_refusals.append(('settle', dag_name, settle_kind, settle_at,
+                                                                     late_kind, lose_spec, how))
+
+        self.assertEqual(fresh_false_refusals[:3], [], f'Fresh-session false refusals: {fresh_false_refusals[:3]}')
+        self.assertEqual(violations[:3], [], f'{len(violations)} enumerative family violations: {violations[:3]}')
+        self.assertGreaterEqual(checks, 1800)
 
 
 if __name__ == '__main__':
