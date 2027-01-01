@@ -39,6 +39,7 @@ investigate further or create issues.
 
 Append, per finding, CONFIRMED with the repro or trace, FALSE-POSITIVE with the
 disproof, or UNVERIFIED with the exact missing capability and attempted commands.
-Return each finding ID, its verdict and deciding evidence. The orchestrator owns
+Return each finding ID, its verdict and deciding evidence. End the report with one line per
+finding, as `<ID>: <verdict>`; collection and the delivery gate read the verdicts from those lines. The orchestrator owns
 priority and disposition. A review at `xhigh` or `max` keeps CONFIRMED and UNVERIFIED
 findings and drops a FALSE-POSITIVE one, recording its verdict.

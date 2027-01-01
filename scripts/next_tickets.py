@@ -549,13 +549,17 @@ def chain_problems(slug, fm):
                                  timeout=10)) as db:
         collected = [worker_lifecycle.get(db, name) for (name,) in
                      db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
-        try:
-            records = [(commit, record) for job, commit, record, *_ in worker_lifecycle.collected_records(db)
-                       if job == 'diff-review']
-        except (OSError, ValueError) as error:
-            return [f'review_by: the findings of an earlier review cannot be read: {error}']
-    reviews = [(saved, saved['result'].get('resolved_head') or saved['result']['head'])
-               for saved in collected if saved['job'] == 'diff-review']
+        planned = worker_lifecycle.planned_findings(db)
+    collected = [(saved, saved['result'].get('resolved_head') or saved['result']['head']) for saved in collected]
+    try:
+        reports = [(saved['job'], commit, Path(saved['result']['report_copy']).read_text(errors='replace'))
+                   for saved, commit in collected if saved['job'] in ('diff-review', 'reproduce')
+                   and saved['result']['status'] == 'completed' and not saved.get('declined')]
+        records = [(commit, finding_record.verdict_rows(report) if job == 'reproduce'
+                    else finding_record.read(report, strict=False)) for job, commit, report in reports]
+    except (KeyError, OSError, ValueError) as error:
+        return [f'review_by: the findings of an earlier review cannot be read: {error}']
+    reviews = [(saved, commit) for saved, commit in collected if saved['job'] == 'diff-review']
     if declined := [saved['attempt'] for saved, _ in reviews if saved['attempt'] in names and saved.get('declined')]:
         return [f"review_by: {', '.join(declined)} was declined"]
     passes = [dict(name=saved['attempt'], session=saved['native_session'], since=saved.get('diff_base'), head=commit,
@@ -581,27 +585,29 @@ def chain_problems(slug, fm):
             problems.append(f"review_by: {item['name']} was assigned {item['since']}..{head}, and no collected passes join "
                             f"{base} to {item['since']}: review the commits between, or the whole change from {base} when "
                             'its merge base moved')
+    rows = [row for _, record in records for row in record]
+    # A finding planned for repair or repaired was confirmed, also where no report said so while it was open.
+    unrecorded = {*planned, *(row['id'] for row in rows if row['disposition'] == 'fixed')} - {
+        row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and not finding_record.closed(row)}
+
+    def still_open(found):
+        return finding_record.still_open(worker_lifecycle.order_earlier_records(found, str(ROOT)), unrecorded)
+
     problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
                  for name in still_open(records)]
     full = [item for item in passes if item['since'] == base and item['whole']]
     confirmed_at = {commit: still_open([record for record in records if record[0] == commit]) for commit, _ in records}
-    # The first read is the one of the oldest commit, and counts from its first finding, finished or not.
-    oldest = worker_lifecycle.order_earlier_records([(commit, (saved, commit)) for saved, commit in reviews], str(ROOT))
-    first = next((commit for saved, commit in oldest
-                  if saved.get('diff_base') == base and not saved.get('declined')
-                  and (confirmed_at.get(commit) or commit in {item['head'] for item in full})), None)
-    readers = {saved['native_session'] for saved, commit in reviews if commit == first}
-    confirmed = confirmed_at.get(first)
-    if confirmed and not any(item['session'] not in readers for item in full):
-        problems.append(f"review_by: the full read at {first} confirmed {', '.join(confirmed)}, and no other session read "
-                        f'the whole change from {base} after the repairs')
+    started = worker_lifecycle.order_earlier_records(
+        [(commit, commit) for saved, commit in reviews if saved.get('diff_base') == base and not saved.get('declined')],
+        str(ROOT))
+    # The oldest full read that finished, and the oldest that confirmed something, finished or not.
+    for first in dict.fromkeys(next(filter(found, started), None) for found in (
+            confirmed_at.get, {item['head'] for item in full}.__contains__)):
+        readers = {saved['native_session'] for saved, commit in reviews if commit == first}
+        if confirmed_at.get(first) and not any(item['session'] not in readers for item in full):
+            problems.append(f"review_by: the full read at {first} confirmed {', '.join(confirmed_at[first])}, and no other "
+                            f'session read the whole change from {base} after the repairs')
     return problems
-
-
-def still_open(records):
-    """The IDs whose latest row, by reviewed commit and then collection, is an unresolved confirmed finding."""
-    latest = {row['id']: row for record in worker_lifecycle.order_earlier_records(records, str(ROOT)) for row in record}
-    return finding_record.unresolved(latest.values())
 
 
 def local_review_problems(binding):

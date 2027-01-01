@@ -254,6 +254,10 @@ class PerformanceContract(unittest.TestCase):
 CLOSED = {'rows': [('F-1', 'fixed')]}  # A pass whose report settles the finding an earlier one confirmed.
 
 
+FINDING = {'axis': 'spec', 'scope': 'new here', 'priority': 'P1', 'trace': 'never closed', 'class': 'leak', 'search': 'x',
+           'anchor': {'file': 'code.py', 'line': 1, 'text': 'open(path)'}, 'instances': []}
+
+
 class BoardCLI(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='zloop-board-')
@@ -2731,6 +2735,8 @@ if {first!r} in sys.argv:
         (from, to, status[, fields]) in the order they were collected; review_by names the clean ones at the last commit.
         Each report names the merge base, whatever range its pass was assigned."""
         self.write_ticket('fx/01', 'done')
+        (self.root / 'code.py').write_text('data = open(path).read()\n')
+        self.git('add', 'code.py')
         heads = [self.commit('start')]
         self.git('checkout', '-b', 'feat/fx')
         heads += [self.commit(name) for name in commits]
@@ -2741,13 +2747,20 @@ if {first!r} in sys.argv:
             fields = dict(more[0]) if more else {}
             verdict = fields.pop('verdict', 'CONFIRMED')
             since, rows = fields.pop('since', since), [
-                dict(id=name, verdict=verdict, disposition=disposition) for name, disposition in fields.pop('rows', [('F-1', 'comment')] if status == 'findings' else [])]
+                dict(FINDING, id=name, verdict=verdict, disposition=disposition) for name, disposition in fields.pop('rows', [('F-1', 'comment')] if status == 'findings' else [])]
             report = review.with_name(f'pass-{number}.md')
             documented = fields.pop('documentation', 'passed')
             report.write_text(f'---\nreview_status: {status}\ndocumentation_status: {documented}\nreview_head: {heads[to]}\n'
                               f'review_diff_base: {heads[0]}\n---\n## Findings\n'
                               + ''.join(json.dumps(row) + '\n' for row in rows))
-            support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job='diff-review',
+            job = fields.pop('job', 'diff-review')
+            if job == 'reproduce':
+                report.write_text(f'Ran it.\n\nF-1: {verdict}\n')
+            if planned := fields.pop('planned', None):
+                done = support.run_cli(support.script('worker_lifecycle.py'), 'plan', '--state',
+                                       str(review.with_name('workers.sqlite')), '--job', 'repair', '--finding', planned)
+                self.assertEqual(done.returncode, 0, done.stderr)
+            support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job=job,
                                       head=heads[to][:fields.get('short')], since=heads[since][:fields.get('short')],
                                       assigned=heads[fields.pop('assigned', to)][:fields.pop('short', None)], **fields)
             last += [f'pass/{number}'] if to == len(commits) and status == 'clean' else []
@@ -2810,6 +2823,52 @@ if {first!r} in sys.argv:
     def test_another_session_may_read_the_whole_change_after_an_unfinished_first_read(self):
         self.assertEqual(self.chain((0, 1, 'incomplete', {'rows': [('F-1', 'comment')]}), (0, 2, 'clean', CLOSED),
                                     commits='ab'), '')
+
+    def test_an_unfinished_read_does_not_make_the_first_finished_one_the_second(self):
+        # Rule: a finished full read that confirmed something needs another reader, whatever came before it.
+        self.unfinished_then_finished('all')
+
+    def test_an_unfinished_angle_does_not_make_the_first_finished_read_the_second(self):
+        self.unfinished_then_finished('Security')
+
+    def unfinished_then_finished(self, angle):
+        refused = self.chain((0, 1, 'incomplete', {'angle': angle, 'rows': [('F-1', 'comment')]}),
+                             (0, 2, 'findings', {'rows': [('F-1', 'fixed'), ('F-2', 'comment')]}),
+                             (2, 3, 'clean', {'rows': [('F-2', 'fixed')]}))
+        self.assertIn('the full read at <2> confirmed F-2, and no other session read the whole change', refused)
+
+    def test_a_finding_a_reproduce_job_confirmed_stays_open_and_needs_the_second_full_read(self):
+        unproven, job = (0, 1, 'findings', {'verdict': 'UNVERIFIED'}), {'job': 'reproduce'}
+        refused = self.chain(unproven, (0, 1, 'clean', job), (1, 2, 'clean'), commits='ab')
+        self.assertIn('F-1 is confirmed and still open', refused)
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_finding_a_reproduce_job_disproved_is_settled(self):
+        self.assertEqual(self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean'),
+                                    (0, 1, 'clean', {'job': 'reproduce', 'verdict': 'FALSE-POSITIVE'}), commits='ab'), '')
+
+    def test_an_unverified_finding_planned_for_repair_counts_as_confirmed(self):
+        refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean', {'planned': 'F-1'}), commits='ab')
+        self.assertIn('F-1 is confirmed and still open', refused)
+
+    def test_an_unverified_finding_that_was_repaired_needs_the_second_full_read(self):
+        refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean', CLOSED), commits='ab')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_losing_the_evidence_does_not_settle_a_confirmed_finding(self):
+        refused = self.chain((0, 1, 'findings'), (0, 2, 'clean', {'verdict': 'UNVERIFIED', 'rows': [('F-1', 'comment')]}),
+                             commits='ab')
+        self.assertIn('F-1 is confirmed and still open', refused)
+
+    def test_rows_collection_accepted_fail_delivery_without_the_second_full_read(self):
+        # Rule: what collection accepts is what the gate reads; nothing here is stubbed.
+        refused = self.chain((0, 1, 'findings', {'checked': True}), (1, 2, 'clean', dict(CLOSED, checked=True)), commits='ab')
+        self.assertIn('no other session read the whole change', refused)
+
+    def test_rows_collection_accepted_pass_delivery_with_the_second_full_read(self):
+        checked = {'checked': True}
+        self.assertEqual(self.chain((0, 1, 'findings', checked), (0, 2, 'clean', dict(CLOSED, checked=True)),
+                                    (2, 3, 'clean', checked)), '')
 
     def test_another_reader_of_the_first_commit_does_not_make_its_author_a_second_reader(self):
         refused = self.chain((0, 1, 'findings', {'session': 'same', 'retain': True}), (0, 1, 'clean'),

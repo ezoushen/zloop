@@ -963,6 +963,10 @@ def check_record(db, saved, data, content=None):
     """The rows of the record a result's report ends with, refused unless sound at the reviewed commit and against the
     state's earlier rounds; none for a job that names no record schema."""
     schema, report = DEFINITIONS['jobs'][saved['job']]['record'], Path(data.get('report') or '')
+    if saved['job'] == 'reproduce' and (content is not None or report.is_file()):
+        require(finding_record.verdict_rows(report.read_text(errors='replace') if content is None else content),
+                f'{report} gives no verdict a script can read: end it with one `<ID>: <verdict>` line per finding '
+                '(CONFIRMED, FALSE-POSITIVE or UNVERIFIED) and collect again')
     if not schema or (content is None and not report.is_file()):
         return []
     head = data.get('head')
@@ -1546,7 +1550,13 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                       if 'ticket' in job['inputs'] else None)
             angle = (agent_defs.input_value(job, packet_text, 'angle')
                      if 'angle' in job['inputs'] else None)
-            diff_base = (agent_defs.input_value(job, packet_text, 'diff_base') or '').split()
+            diff_base = None
+            if 'diff_base' in job['inputs']:
+                named = agent_defs.input_value(job, packet_text, 'diff_base')
+                diff_base = _git_rev_in((named.split() or [''])[0].strip('`'), data['worktree'], data['repo'])
+                # A worktree Git cannot read is a gap of its own, reported at collection.
+                require(diff_base or not _git_rev(data['worktree'], 'HEAD'), f'The {execution["job"]} assignment\'s diff_base is no commit: {named}; write the '
+                                   'commit first, as `diff_base: <commit>`')
             problem = 'skills' in job['inputs'] and skills_problems(packet_text, ticket)
             require(not problem, f'The {execution["job"]} assignment {problem}')
             runtime = execution.get('target_runtime') or (execution.get('host') if execution.get('native_dispatch') else None)
@@ -1614,7 +1624,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             if angle is not None:
                 saved['angle'] = angle
             if diff_base:
-                saved['diff_base'] = resolve_commit(data['worktree'], diff_base[0], data['repo'])
+                saved['diff_base'] = diff_base
             if placed and reg_transport is not None:
                 # Each registered transport stores its own verified placement record under its transport name.
                 saved[reg_transport.name] = placed

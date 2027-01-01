@@ -6,7 +6,8 @@ Front matter uses literal scalars, never quoted placeholders in a finished repor
 `review_by` and `e2e_by` name the collected worker attempts (one, or a list) whose own
 reports gave those statuses at those heads. Checks the orchestrator ran itself count once a reviewer or
 e2e-gate worker confirms their run_check logs; with `review_by: local`, `e2e_by` names the logs.
-At `xhigh` and `max`, `review_by` names every angle and sweep attempt of the last round. The passes before it stay in the lifecycle state, where the gate joins them
+At `xhigh` and `max`, `review_by` names every angle and sweep attempt of the last round.
+The passes before it stay in the lifecycle state, where the gate joins them
 ([full reads and delta passes](levels.md#full-reads-and-delta-passes)).
 The delivery gate takes each status only from them. A workstream the
 user ran directly on main adds `workstream_branch: main`; the gate reads `feat/<slug>` otherwise.

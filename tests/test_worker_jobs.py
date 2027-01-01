@@ -47,6 +47,35 @@ class Jobs(WorkerLifecycleCase):
         report.write_text('## Coverage\n\n## Review round 1\n\n## Findings\n')
         return report
 
+    def test_a_review_is_registered_only_from_a_commit_git_knows(self):
+        # Rule: delivery joins passes by this commit, so a value it could never join is refused before the review runs.
+        head = self.checkout()
+        self.use('reviewer', 'diff-review')
+        place = dict(repo=str(self.worktree), worktree=str(self.worktree), head=head)
+        packet = self.packet('review-1/1')
+        text = packet.read_text()
+        for value in (f'merge base {head}', 'f' * 40):
+            packet.write_text(text.replace('diff_base: HEAD', f'diff_base: {value}'))
+            self.assertIn(f"diff_base is no commit: {value}", self.register('review-1/1', 'review-1', code=2,
+                                                                            packet=str(packet), **place))
+        packet.write_text(text.replace('diff_base: HEAD', f'diff_base: `{head[:12]}` (the last round)'))
+        self.register('review-1/1', 'review-1', packet=str(packet), **place)
+        with sqlite3.connect(self.state) as db:
+            (saved,) = db.execute('SELECT data FROM attempts').fetchone()
+        self.assertEqual(json.loads(saved)['diff_base'], head)
+
+    def test_a_reproduce_report_gives_each_verdict_on_a_line_a_script_reads(self):
+        head = self.checkout()
+        self.use('reviewer', 'reproduce')
+        self.register('r/1', 'r', repo=str(self.worktree), worktree=str(self.worktree), head=head)
+        self.ready('r/1')
+        report = self.root / 'reproduce.md'
+        report.write_text('F-1 looks CONFIRMED to me.\n')
+        result = dict(status='completed', head=head, report=str(report), evidence=['reproduce.md'])
+        self.assertIn('gives no verdict a script can read', self.completed('r/1', code=2, **result))
+        report.write_text('Ran it.\n\nF-1: CONFIRMED\n')
+        self.completed('r/1', **result)
+
     def test_an_untracked_file_a_read_only_agent_edits_is_a_change(self):
         head = self.checkout()
         (self.worktree / 'before.txt').write_text('there before the agent started\n')

@@ -3,7 +3,8 @@
 read(report) returns the rows; check(rows, schema, commit, lines) refuses, naming the row, what a script cannot trust;
 distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean, settled, number) holds a later
 round to the rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that
-block a clean status; left_out(row, report) names the instances a repair's report leaves out.
+block a clean status; still_open(records) names those no later round settled; verdict_rows(report) reads a reproduce
+job's verdicts; left_out(row, report) names the instances a repair's report leaves out.
 """
 import json
 from pathlib import Path
@@ -29,6 +30,20 @@ def to_repair(rows):
 
 def unresolved(rows):
     return [row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and row['disposition'] in UNRESOLVED]
+
+
+def still_open(records, confirmed=()):
+    """The IDs that a row of `records`, rounds in order, or `confirmed` calls confirmed and whose latest row neither
+    closes nor makes a follow-up: losing the evidence later settles nothing."""
+    latest = {row['id']: row for record in records for row in record}
+    known = {row['id'] for record in records for row in record if row['verdict'] == 'CONFIRMED'} | set(confirmed)
+    return [name for name, row in latest.items() if name in known and not closed(row) and row['disposition'] in UNRESOLVED]
+
+
+def verdict_rows(report):
+    """The verdicts a reproduce job's report gives, one `<ID>: <verdict>` line per finding, as rows of a record."""
+    found = re.findall(r'(?m)^(?:[-*] )?`?([^\s,:`]+)`?: (CONFIRMED|FALSE-POSITIVE|UNVERIFIED)\b', report)
+    return [dict(id=name, verdict=verdict, disposition='comment') for name, verdict in found]
 
 
 def outside_fences(report):
@@ -178,7 +193,7 @@ def follow(rows, earlier, clean=False, settled=(), number=1):
     listed = {row['id'] for row in rows}  # Closed or not, these stand at places of their own in this report.
     if clean and earlier:
         covered = listed | set(settled)
-        omitted = [name for name in unresolved(latest.values()) if name not in covered]
+        omitted = [name for name in still_open(earlier) if name not in covered]
         require(not omitted, 'review_status is clean, but earlier open CONFIRMED findings are left out: '
                              + ', '.join(omitted) + '; report each as fixed, dismissed or follow-up')
     for row in rows:
