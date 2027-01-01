@@ -1,0 +1,745 @@
+#!/usr/bin/env python3
+"""Exhaustive truth-table and loss-monotonicity matrix for the delivery gate (`next_tickets.chain_problems`).
+
+Runs directly against `chain_problems` with an in-memory commit DAG so thousands of permutations of sessions,
+full reads, delta passes, settle orientations, kept/dropped commits, collection orders, plans and lost reports execute
+in a few seconds.
+"""
+from contextlib import closing
+from itertools import combinations, product
+import json
+from pathlib import Path
+import random
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from support import worker_lifecycle
+import finding_record
+import next_tickets
+
+BASE_ROW = {
+    'axis': 'spec',
+    'scope': 'changed here',
+    'priority': 'correctness first',
+    'trace': 'open() is never closed',
+    'class': 'leaked handle',
+    'anchor': {'file': 'code.py', 'line': 1, 'text': 'open(path)'},
+    'instances': [],
+    'search': 'git grep -n "open("',
+}
+
+# Every (verdict, disposition) orientation a review row can take, plus None for a clean empty report.
+ORIENTATIONS = (
+    None,
+    ('CONFIRMED', 'comment'),
+    ('UNVERIFIED', 'comment'),
+    ('UNVERIFIED', 'dismissed'),
+    ('CONFIRMED', 'fixed'),
+    ('UNVERIFIED', 'fixed'),
+    ('CONFIRMED', 'dismissed'),
+    ('CONFIRMED', 'follow-up'),
+    ('UNVERIFIED', 'follow-up'),
+    ('FALSE-POSITIVE', 'dismissed'),
+)
+
+
+def make_row(fid, verdict, disposition):
+    return dict(BASE_ROW, id=fid, verdict=verdict, disposition=disposition)
+
+
+def is_settling(orientation):
+    if orientation is None:
+        return False
+    verdict, disposition = orientation
+    return (verdict == 'FALSE-POSITIVE' or disposition in ('fixed', 'follow-up')
+            or verdict == 'CONFIRMED' and disposition == 'dismissed')
+
+
+def confirms_row(orientation):
+    if orientation is None:
+        return False
+    verdict, disposition = orientation
+    return verdict == 'CONFIRMED' or disposition == 'fixed'
+
+
+class MatrixFixture:
+    """Fast SQLite + report-file fixture for invoking `next_tickets.chain_problems` against an arbitrary commit DAG."""
+
+    def __init__(self, tmpdir):
+        self.root = Path(tmpdir)
+        self.issues = self.root / '.scratch'
+        self.reports = self.issues / 'fx' / 'reports'
+        self.reports.mkdir(parents=True, exist_ok=True)
+        self.state = self.reports / 'workers.sqlite'
+        self.counter = 0
+
+    def evaluate(self, ancestors, base, head, events, review_by, *, planned_legacy=(), lose=()):
+        """Build a fresh workers.sqlite from `events`, optionally corrupt/delete attempts in `lose`, and return
+        `chain_problems('fx', fm)`."""
+        if self.state.exists():
+            self.state.unlink()
+        self.counter += 1
+        lose_map = dict(lose) if isinstance(lose, (list, tuple)) else dict(lose.items())
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute('CREATE TABLE attempts (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+            db.execute('CREATE TABLE findings (finding TEXT PRIMARY KEY)')
+            db.execute('CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, attempt TEXT NOT NULL, '
+                       'kind TEXT NOT NULL, payload TEXT NOT NULL, acknowledged INTEGER NOT NULL)')
+            for fid in planned_legacy:
+                db.execute('INSERT OR IGNORE INTO findings VALUES (?)', (fid,))
+            for index, ev in enumerate(events, 1):
+                if ev['kind'] == 'plan':
+                    fids = list(ev.get('findings', ()))
+                    replace = bool(ev.get('replace', False))
+                    if replace:
+                        db.execute('DELETE FROM findings')
+                    db.executemany('INSERT OR IGNORE INTO findings VALUES (?)', [(f,) for f in fids])
+                    if fids or replace:
+                        db.execute(
+                            "INSERT INTO events (attempt, kind, payload, acknowledged) "
+                            "VALUES ('plan', 'plan-findings', ?, 1)",
+                            (json.dumps({'job': 'repair', 'findings': fids, 'replace': replace}),))
+                    continue
+                name = ev['name']
+                report_path = self.reports / f'c{self.counter}-{index}.md'
+                if ev['kind'] == 'review':
+                    rows = [make_row(fid, v, d) for fid, v, d in ev.get('rows', ())]
+                    status = ev.get('status')
+                    if status is None:
+                        status = 'findings' if any(not finding_record.closed(r) for r in rows) else 'clean'
+                    doc_status = ev.get('documentation', 'passed')
+                    content = (f'---\nreview_status: {status}\ndocumentation_status: {doc_status}\n'
+                               f'review_head: {ev["to"]}\nreview_diff_base: {base}\n---\n## Findings\n'
+                               + ''.join(json.dumps(r) + '\n' for r in rows))
+                    report_path.write_text(content)
+                    saved = {
+                        'attempt': name,
+                        'job': 'diff-review',
+                        'native_session': ev.get('session', f'sess-{index}'),
+                        'head': ev['to'],
+                        'diff_base': ev['since'],
+                        'angle': ev.get('angle', 'all'),
+                        'declined': bool(ev.get('declined', False)),
+                        'result': {
+                            'status': 'completed',
+                            'head': ev['to'],
+                            'resolved_head': ev['to'],
+                            'report': str(report_path),
+                            'report_copy': str(report_path),
+                            'verdict': {'review_status': status, 'documentation_status': doc_status},
+                        },
+                    }
+                    if ev.get('autofix_planned'):
+                        saved['result']['planned'] = list(ev['autofix_planned'])
+                        db.executemany('INSERT OR IGNORE INTO findings VALUES (?)',
+                                       [(f,) for f in ev['autofix_planned']])
+                        if not ev.get('legacy_autofix'):
+                            db.execute(
+                                "INSERT INTO events (attempt, kind, payload, acknowledged) "
+                                "VALUES (?, 'plan-findings', ?, 1)",
+                                (name, json.dumps({'job': 'repair', 'findings': list(ev['autofix_planned']),
+                                                   'replace': False})))
+                elif ev['kind'] == 'reproduce':
+                    verdicts = ev.get('verdicts', ())
+                    assigned = list(ev.get('assigned', [fid for fid, _ in verdicts]))
+                    content = 'Ran it.\n\n' + ''.join(f'{fid}: {v}\n' for fid, v in verdicts)
+                    report_path.write_text(content)
+                    saved = {
+                        'attempt': name,
+                        'job': 'reproduce',
+                        'native_session': ev.get('session', f'repro-{index}'),
+                        'head': ev['to'],
+                        'reproduces': assigned,
+                        'declined': bool(ev.get('declined', False)),
+                        'result': {
+                            'status': 'completed',
+                            'head': ev['to'],
+                            'resolved_head': ev['to'],
+                            'report': str(report_path),
+                            'report_copy': str(report_path),
+                        },
+                    }
+                else:
+                    raise ValueError(ev['kind'])
+
+                how = lose_map.get(name)
+                if how == 'key':
+                    saved['result'].pop('report_copy', None)
+                elif how == 'null':
+                    saved['result']['report_copy'] = None
+                elif how == 'deleted':
+                    report_path.unlink()
+                elif how == 'emptied':
+                    report_path.write_text('')
+                elif how == 'corrupt':
+                    report_path.write_text('## Findings\n{}\n')
+
+                db.execute('INSERT INTO attempts VALUES (?, ?)', (name, json.dumps(saved)))
+                db.execute("INSERT INTO events (attempt, kind, payload, acknowledged) VALUES (?, 'register', '{}', 1)",
+                           (name,))
+                db.execute("INSERT INTO events (attempt, kind, payload, acknowledged) VALUES (?, 'result', '{}', 1)",
+                           (name,))
+
+        fm = {'review_diff_base': base, 'review_head': head, 'review_by': list(review_by)}
+
+        def fake_is_ancestor(_root, older, newer):
+            return older == newer or older in ancestors.get(newer, ())
+
+        def fake_resolve(_root, ref, *_args):
+            return ref
+
+        with patch.object(next_tickets, 'ISSUES', self.issues), \
+                patch.object(next_tickets, 'ROOT', self.root), \
+                patch.object(worker_lifecycle, 'is_ancestor', side_effect=fake_is_ancestor), \
+                patch.object(worker_lifecycle, 'resolve_commit', side_effect=fake_resolve):
+            problems = next_tickets.chain_problems('fx', fm)
+        for path in self.reports.glob(f'c{self.counter}-*.md'):
+            path.unlink(missing_ok=True)
+        return problems
+
+
+class DeliveryGateMatrix(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fixture = MatrixFixture(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_kept_two_round_truth_table(self):
+        """Exhaustive kept-commit truth table: Round 1 orientation x mid event x Round 2 session/range/orientation."""
+        ancestors = {'c1': {'c0'}, 'c2': {'c0', 'c1'}}
+        checked = 0
+        mid_events = (
+            'none',
+            'repro_c1_conf',
+            'repro_c1_fp',
+            'repro_c1_unv',
+            'repro_c2_conf',
+            'repro_c2_fp',
+            'plan',
+        )
+        r2_modes = (
+            ('full', 'S2', 'all'),
+            ('full', 'S1', 'all'),
+            ('delta', 'S2', 'all'),
+            ('delta', 'S1', 'all'),
+            ('angle_plus_delta', 'S2', 'Security'),
+        )
+        r2_orientations = (
+            None,
+            ('CONFIRMED', 'fixed'),
+            ('UNVERIFIED', 'fixed'),
+            ('CONFIRMED', 'dismissed'),
+            ('CONFIRMED', 'follow-up'),
+            ('FALSE-POSITIVE', 'dismissed'),
+            ('UNVERIFIED', 'follow-up'),
+            ('UNVERIFIED', 'dismissed'),
+            ('UNVERIFIED', 'comment'),
+            ('CONFIRMED', 'comment'),
+        )
+
+        mismatches = []
+        for r1_ori, mid, (r2_kind, r2_sess, r2_angle), r2_ori in product(
+                ORIENTATIONS, mid_events, r2_modes, r2_orientations):
+            events = []
+            r1_rows = [('F-1', *r1_ori)] if r1_ori else []
+            events.append({'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1',
+                           'rows': r1_rows})
+            if mid == 'repro_c1_conf':
+                events.append({'kind': 'reproduce', 'name': 'p/m', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]})
+            elif mid == 'repro_c1_fp':
+                events.append({'kind': 'reproduce', 'name': 'p/m', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+            elif mid == 'repro_c1_unv':
+                events.append({'kind': 'reproduce', 'name': 'p/m', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]})
+            elif mid == 'repro_c2_conf':
+                events.append({'kind': 'reproduce', 'name': 'p/m', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]})
+            elif mid == 'repro_c2_fp':
+                events.append({'kind': 'reproduce', 'name': 'p/m', 'to': 'c2', 'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+            elif mid == 'plan':
+                events.append({'kind': 'plan', 'findings': ['F-1']})
+
+            r2_rows = [('F-1', *r2_ori)] if r2_ori else []
+            if r2_kind == 'full':
+                events.append({'kind': 'review', 'name': 'p/2', 'session': r2_sess, 'since': 'c0', 'to': 'c2',
+                               'rows': r2_rows})
+                review_by = ['p/2']
+            elif r2_kind == 'delta':
+                events.append({'kind': 'review', 'name': 'p/2', 'session': r2_sess, 'since': 'c1', 'to': 'c2',
+                               'rows': r2_rows})
+                review_by = ['p/2']
+            else:
+                events.append({'kind': 'review', 'name': 'p/2a', 'session': r2_sess, 'since': 'c0', 'to': 'c2',
+                               'angle': r2_angle, 'rows': r2_rows})
+                events.append({'kind': 'review', 'name': 'p/2b', 'session': r2_sess, 'since': 'c1', 'to': 'c2',
+                               'angle': 'all', 'rows': r2_rows})
+                review_by = ['p/2b']
+
+            # Independent specification oracle for this kept 2-round case:
+            confirmed = (confirms_row(r1_ori) or confirms_row(r2_ori)
+                         or mid in ('repro_c1_conf', 'repro_c2_conf', 'plan'))
+
+            # `with_dispositions` preserves `follow-up` (any verdict) and `(CONFIRMED, dismissed)` across reproduce.
+            kept_decision = r1_ori is not None and (
+                r1_ori[1] == 'follow-up' or r1_ori == ('CONFIRMED', 'dismissed'))
+            c1_settled = (r1_ori is not None and is_settling(r1_ori) and mid != 'repro_c1_conf') or (
+                mid == 'repro_c1_fp') or (mid == 'repro_c1_conf' and kept_decision)
+            if not confirmed:
+                still_open = False
+            elif r2_ori is not None:
+                still_open = not is_settling(r2_ori)
+            elif mid == 'repro_c2_fp':
+                still_open = False
+            elif mid == 'repro_c2_conf':
+                still_open = not kept_decision
+            else:
+                listed_anywhere = r1_ori is not None or mid.startswith('repro_')
+                still_open = (not c1_settled) or (not listed_anywhere)
+
+            if not confirmed:
+                c1_needs_second = False
+            elif r1_ori is not None:
+                c1_needs_second = not c1_settled
+            else:
+                c2_review_open = (r2_ori is not None and not is_settling(r2_ori)
+                                  and r2_kind in ('full', 'angle_plus_delta'))
+                c1_needs_second = (mid == 'repro_c1_conf') and not c2_review_open
+
+            c2_needs_second = (confirmed and r2_ori is not None and not is_settling(r2_ori)
+                               and r2_kind in ('full', 'angle_plus_delta') and not c1_needs_second)
+
+            has_second_for_c1 = (r2_kind == 'full' and r2_sess != 'S1')
+            expected_accept = (not still_open) and (not c1_needs_second or has_second_for_c1) and (not c2_needs_second)
+
+            problems = self.fixture.evaluate(ancestors, 'c0', 'c2', events, review_by)
+            if (not problems) != expected_accept:
+                mismatches.append((r1_ori, mid, r2_kind, r2_sess, r2_ori, expected_accept, problems))
+            checked += 1
+        self.assertEqual(mismatches[:5], [], f'{len(mismatches)} mismatches out of {checked}: {mismatches[:5]}')
+        self.assertEqual(checked, 3500)
+
+    def test_dropped_commit_truth_table(self):
+        """Exhaustive dropped-commit truth table across both branch-from-base and branch-from-intermediate topologies."""
+        topologies = (
+            ('from_base', {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}),
+            ('from_c1', {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}),
+        )
+        dropped_settles = (
+            'none',
+            'repro_fp',
+            'repro_conf',
+            'repro_unv',
+            'rev_fp',
+            'rev_fixed',
+            'rev_unv_followup',
+        )
+        branch_endings = (
+            'delta_s1_fixed',      # (cd..c2, S1, fixed) -> no 2nd full read
+            'full_s1_fixed',       # (c0..c2, S1, fixed) -> same session
+            'full_s2_fixed',       # (c0..c2, S2, fixed) -> valid 2nd full read of head
+            'full_s2_below_head',  # (c0..c1, S2, fixed) + (c1..c2, S2, clean) -> below head!
+            'angle_s2_plus_delta', # (c0..c2, S2, Security, fixed) + (cd..c2, S1, fixed) -> angle only
+            's2_confirms_then_s2', # (c0..c1, S2, CONFIRMED) + (c0..c2, S2, fixed) -> tests stealing `first`!
+        )
+        checked = 0
+        mismatches = []
+        for topo_name, ancestors in topologies:
+            for d_ori, d_mid, ending in product(ORIENTATIONS, dropped_settles, branch_endings):
+                events = [{'kind': 'review', 'name': 'p/d1', 'session': 'S1', 'since': 'c0', 'to': 'cd',
+                           'rows': [('F-1', *d_ori)] if d_ori else []}]
+                if d_mid == 'repro_fp':
+                    events.append({'kind': 'reproduce', 'name': 'p/dm', 'to': 'cd', 'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+                elif d_mid == 'repro_conf':
+                    events.append({'kind': 'reproduce', 'name': 'p/dm', 'to': 'cd', 'verdicts': [('F-1', 'CONFIRMED')]})
+                elif d_mid == 'repro_unv':
+                    events.append({'kind': 'reproduce', 'name': 'p/dm', 'to': 'cd', 'verdicts': [('F-1', 'UNVERIFIED')]})
+                elif d_mid == 'rev_fp':
+                    events.append({'kind': 'review', 'name': 'p/dm', 'session': 'S1', 'since': 'c0', 'to': 'cd',
+                                   'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                elif d_mid == 'rev_fixed':
+                    events.append({'kind': 'review', 'name': 'p/dm', 'session': 'S1', 'since': 'c0', 'to': 'cd',
+                                   'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                elif d_mid == 'rev_unv_followup':
+                    events.append({'kind': 'review', 'name': 'p/dm', 'session': 'S1', 'since': 'c0', 'to': 'cd',
+                                   'rows': [('F-1', 'UNVERIFIED', 'follow-up')]})
+
+                if ending == 'delta_s1_fixed':
+                    events.append({'kind': 'review', 'name': 'p/end', 'session': 'S1', 'since': 'cd', 'to': 'c2',
+                                   'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                    review_by = ['p/end']
+                elif ending == 'full_s1_fixed':
+                    events.append({'kind': 'review', 'name': 'p/end', 'session': 'S1', 'since': 'c0', 'to': 'c2',
+                                   'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                    review_by = ['p/end']
+                elif ending == 'full_s2_fixed':
+                    events.append({'kind': 'review', 'name': 'p/end', 'session': 'S2', 'since': 'c0', 'to': 'c2',
+                                   'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                    review_by = ['p/end']
+                elif ending == 'full_s2_below_head':
+                    events.append({'kind': 'review', 'name': 'p/b1', 'session': 'S2', 'since': 'c0', 'to': 'c1',
+                                   'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                    events.append({'kind': 'review', 'name': 'p/end', 'session': 'S2', 'since': 'c1', 'to': 'c2',
+                                   'rows': []})
+                    review_by = ['p/end']
+                elif ending == 'angle_s2_plus_delta':
+                    events.append({'kind': 'review', 'name': 'p/ang', 'session': 'S2', 'since': 'c0', 'to': 'c2',
+                                   'angle': 'Security', 'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                    events.append({'kind': 'review', 'name': 'p/end', 'session': 'S1', 'since': 'cd', 'to': 'c2',
+                                   'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                    review_by = ['p/end']
+                else:  # s2_confirms_then_s2
+                    events.append({'kind': 'review', 'name': 'p/c1', 'session': 'S2', 'since': 'c0', 'to': 'c1',
+                                   'rows': [('F-1', 'CONFIRMED', 'comment')]})
+                    events.append({'kind': 'review', 'name': 'p/end', 'session': 'S2', 'since': 'c0', 'to': 'c2',
+                                   'rows': [('F-1', 'CONFIRMED', 'fixed')]})
+                    review_by = ['p/end']
+
+                d_review_raised = (
+                    (d_ori is not None and (not is_settling(d_ori) or confirms_row(d_ori)))
+                    or d_mid == 'rev_fixed'
+                )
+                d_repro_only = (not d_review_raised) and (d_mid == 'repro_conf') and (ending != 's2_confirms_then_s2')
+                cd_confirmed = d_review_raised or d_repro_only
+
+                if ending == 's2_confirms_then_s2':
+                    # In `from_c1`, c1 is an ancestor of cd, so c1 precedes cd in `started` and S2 is always `first`.
+                    # In `from_base`, cd precedes c1 by collection order: if cd genuinely raised/confirmed F-1, S1 was
+                    # reader 1 and S2 at c2 is reader 2; otherwise c1 (S2) is `first` and S2 cannot be its own reader.
+                    expected_accept = (topo_name == 'from_base') and d_review_raised
+                elif not cd_confirmed:
+                    expected_accept = True
+                else:
+                    expected_accept = (ending == 'full_s2_fixed')
+
+                problems = self.fixture.evaluate(ancestors, 'c0', 'c2', events, review_by)
+                if (not problems) != expected_accept:
+                    mismatches.append((topo_name, d_ori, d_mid, ending, expected_accept, problems))
+                checked += 1
+        self.assertEqual(mismatches[:5], [], f'{len(mismatches)} mismatches out of {checked}: {mismatches[:5]}')
+        self.assertEqual(checked, 840)
+
+    def test_confirmation_timing_and_trailing_events_matrix(self):
+        """Collection-order permutations: candidate S2 full read before vs after confirmation, plus trailing noise."""
+        kept_anc = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        drop_anc = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
+        confirm_kinds = ('repro_c1', 'repro_c2', 'review_c1_sec', 'plan', 'autofix_declined', 'legacy_plan')
+        trailing_kinds = ('none', 'late_repro_fp', 'late_dup_confirm', 'late_clean_angle', 'late_delta_fp')
+        checked = 0
+        mismatches = []
+
+        for dropped, confirm_kind, before_confirm, trailing in product(
+                (False, True), confirm_kinds, (True, False), trailing_kinds):
+            ancestors = drop_anc if dropped else kept_anc
+            first = 'cd' if dropped else 'c1'
+            head = 'c2' if dropped else 'c3'
+            s2_head = 'c2'
+
+            events = [{'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': first,
+                       'rows': [('F-1', 'UNVERIFIED', 'comment')]}]
+            planned_legacy = ()
+
+            def add_confirm():
+                nonlocal planned_legacy
+                if confirm_kind == 'repro_c1':
+                    events.append({'kind': 'reproduce', 'name': 'p/cf', 'to': first, 'verdicts': [('F-1', 'CONFIRMED')]})
+                elif confirm_kind == 'repro_c2':
+                    events.append({'kind': 'reproduce', 'name': 'p/cf', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]})
+                elif confirm_kind == 'review_c1_sec':
+                    events.append({'kind': 'review', 'name': 'p/cf', 'session': 'S3', 'since': 'c0', 'to': 'c1',
+                                   'angle': 'Security', 'rows': [('F-1', 'CONFIRMED', 'comment')]})
+                elif confirm_kind == 'plan':
+                    events.append({'kind': 'plan', 'findings': ['F-1']})
+                elif confirm_kind == 'autofix_declined':
+                    events.append({'kind': 'review', 'name': 'p/cf', 'session': 'S3', 'since': 'c0', 'to': 'c1',
+                                   'rows': [('F-1', 'CONFIRMED', 'comment')], 'declined': True,
+                                   'autofix_planned': ['F-1']})
+                elif confirm_kind == 'legacy_plan':
+                    planned_legacy = ('F-1',)
+
+            if before_confirm:
+                events.append({'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': s2_head,
+                               'rows': []})
+                add_confirm()
+                delta_since = first if dropped else 'c2'
+                events.append({'kind': 'review', 'name': 'p/3', 'session': 'S1', 'since': delta_since, 'to': head,
+                               'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                review_by = ['p/3']
+            else:
+                add_confirm()
+                events.append({'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': head,
+                               'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                review_by = ['p/2']
+
+            if trailing == 'late_repro_fp':
+                events.append({'kind': 'reproduce', 'name': 'p/t', 'to': first, 'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+            elif trailing == 'late_dup_confirm':
+                events.append({'kind': 'review', 'name': 'p/t', 'session': 'S4', 'since': 'c0', 'to': first,
+                               'rows': [('F-1', 'CONFIRMED', 'comment')]})
+            elif trailing == 'late_clean_angle':
+                events.append({'kind': 'review', 'name': 'p/t', 'session': 'S4', 'since': 'c0', 'to': first,
+                               'angle': 'Standards', 'rows': []})
+            elif trailing == 'late_delta_fp':
+                events.append({'kind': 'review', 'name': 'p/t', 'session': 'S4', 'since': head, 'to': head,
+                               'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+
+            problems = self.fixture.evaluate(ancestors, 'c0', head, events, review_by, planned_legacy=planned_legacy)
+            if before_confirm:
+                # A late FALSE-POSITIVE reproduce at kept c1 settles c1, except when `repro_c2` confirmed F-1 at c2
+                # itself (so c2 becomes the confirming full read with no second full read after it).
+                expected_accept = (not dropped) and (trailing == 'late_repro_fp') and (confirm_kind != 'repro_c2')
+            elif trailing == 'late_dup_confirm' and dropped:
+                # Dropped commit is incomparable with c2, so a late CONFIRMED collected after p/2 reopens F-1.
+                expected_accept = False
+            else:
+                expected_accept = True
+
+            if (not problems) != expected_accept:
+                mismatches.append((dropped, confirm_kind, before_confirm, trailing, expected_accept, problems))
+            checked += 1
+        self.assertEqual(mismatches[:5], [], f'{len(mismatches)} mismatches out of {checked}: {mismatches[:5]}')
+        self.assertEqual(checked, 120)
+
+    def test_exhaustive_loss_monotonicity(self):
+        """Losing or corrupting any single report (or pair of reports) can NEVER turn a refusal into acceptance,
+        unless a lost review was the sole witness of a finding and a later independent full read covered it."""
+        kept2 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}}
+        kept3 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        kept4 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+        drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
+        drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
+
+        refused_cases = [
+            ('clean_then_confirm_delta_kept', kept3, 'c3', ['p/3'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c2', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('clean_then_confirm_same_sess_dropped', drop0, 'c2', ['p/3'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': []},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('dropped_fp_then_s2_kept', drop0, 'c2', ['p/3'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('pre_confirm_repro_kept', kept3, 'c3', ['p/4'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'c2', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('pre_confirm_with_earlier_unv_repro', kept3, 'c3', ['p/5'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S1', 'since': 'c2', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('pre_confirm_with_earlier_clean_angle', kept3, 'c3', ['p/5'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S3', 'since': 'c0', 'to': 'c1', 'angle': 'Standards', 'rows': []},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S1', 'since': 'c2', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('double_loss_same_session_fp', kept3, 'c3', ['p/4'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+            ]),
+            ('dropped_unv_settled_on_dropped', drop1, 'c2', ['p/3'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'cd', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S1', 'since': 'cd', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('repro_on_clean_kept_then_s2', kept3, 'c3', ['p/4'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('repro_on_clean_dropped_then_s2', drop0, 'c2', ['p/4'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': []},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'cd', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('repro_only_same_sess_kept', kept2, 'c2', ['p/3'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('repro_only_angle_dropped', drop0, 'c2', ['p/4'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'cd', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'angle': 'Security', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'cd', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('multi_finding_repro_f1_s2_f2', kept3, 'c3', ['p/4'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2',
+                 'rows': [('F-1', 'CONFIRMED', 'fixed'), ('F-2', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c2', 'to': 'c3',
+                 'rows': [('F-2', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('downgraded_to_unverified_dismissed', kept2, 'c2', ['p/2'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'UNVERIFIED', 'dismissed')]},
+            ]),
+            ('clean_incomplete_confirm_delta', kept4, 'c4', ['p/4'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'status': 'incomplete', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S3', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed'), ('F-2', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S3', 'since': 'c3', 'to': 'c4', 'rows': [('F-2', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('replan_after_clear', drop0, 'c2', ['p/3'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'plan', 'findings': ['F-1']},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'plan', 'findings': [], 'replace': True},
+                {'kind': 'plan', 'findings': ['F-1']},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S1', 'since': 'cd', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+            ]),
+            ('reopened_at_c1', kept3, 'c3', ['p/5'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S1', 'since': 'c2', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+        ]
+
+        checked = 0
+        violations = []
+        for label, ancestors, head, review_by, events in refused_cases:
+            intact = self.fixture.evaluate(ancestors, 'c0', head, events, review_by)
+            self.assertTrue(intact, f'Control case {label} was unexpectedly accepted intact')
+            report_events = [ev for ev in events if ev['kind'] in ('review', 'reproduce')]
+            names = [ev['name'] for ev in report_events]
+            subsets = [(n,) for n in names] + list(combinations(names, 2))
+            for lost_names in subsets:
+                surviving_fids = set()
+                for ev in report_events:
+                    if ev['name'] in lost_names:
+                        continue
+                    if ev['kind'] == 'review':
+                        surviving_fids.update(r[0] for r in ev.get('rows', ()))
+                    else:
+                        surviving_fids.update(ev.get('assigned', [f for f, _ in ev.get('verdicts', ())]))
+                all_fids = set()
+                for ev in report_events:
+                    if ev['kind'] == 'review':
+                        all_fids.update(r[0] for r in ev.get('rows', ()))
+                    else:
+                        all_fids.update(ev.get('assigned', [f for f, _ in ev.get('verdicts', ())]))
+                only_lost_review_knew = (
+                    any(ev['kind'] == 'review' and ev['name'] in lost_names for ev in report_events)
+                    and not (all_fids <= surviving_fids)
+                )
+                modes = ('deleted', 'emptied', 'corrupt', 'null') if len(lost_names) == 1 else ('deleted',)
+                for how in modes:
+                    after = self.fixture.evaluate(ancestors, 'c0', head, events, review_by,
+                                                  lose=[(n, how) for n in lost_names])
+                    if not after and not only_lost_review_knew:
+                        violations.append((label, lost_names, how, intact))
+                    checked += 1
+        self.assertEqual(violations, [], f'Monotonicity violations: {violations}')
+        self.assertGreaterEqual(checked, 340)
+
+    def test_adversarial_dag_fuzz_monotonicity_and_crash_freedom(self):
+        """Deterministic sweep over 400 diverse kept/dropped multi-finding histories + single/pair losses:
+        asserts zero uncaught exceptions and zero loss-monotonicity violations."""
+        rng = random.Random(20270101)
+        dags = (
+            ({'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ('c1', 'c2', 'c3')),
+            ({'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}, 'c2', ('cd', 'c1', 'c2')),
+            ({'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}, 'c2', ('cd', 'c1', 'c2')),
+        )
+        violations = []
+        loss_checks = 0
+        for case_idx in range(400):
+            ancestors, head, commits = dags[case_idx % len(dags)]
+            events = []
+            # Guarantee at least one chain of reviews reaching head so we exercise the gate past trivial chain gaps.
+            mid = commits[0]
+            events.append({
+                'kind': 'review', 'name': 'p/1', 'session': rng.choice(('S1', 'S2')),
+                'since': 'c0', 'to': mid, 'angle': rng.choice(('all', 'all', 'Security')),
+                'status': rng.choice((None, None, 'incomplete')),
+                'rows': [(fid, *ori) for fid in ('F-1', 'F-2')
+                         if (ori := rng.choice(ORIENTATIONS)) is not None],
+            })
+            for idx in range(2, rng.randint(4, 6)):
+                kind = rng.choice(('review', 'review', 'reproduce', 'plan'))
+                if kind == 'plan':
+                    replace = rng.random() < 0.25
+                    fids = [f for f in ('F-1', 'F-2') if rng.random() < 0.5]
+                    events.append({'kind': 'plan', 'findings': fids, 'replace': replace})
+                elif kind == 'reproduce':
+                    fids = [f for f in ('F-1', 'F-2') if rng.random() < 0.7] or ['F-1']
+                    events.append({
+                        'kind': 'reproduce', 'name': f'p/{idx}', 'to': rng.choice(commits),
+                        'verdicts': [(f, rng.choice(('CONFIRMED', 'FALSE-POSITIVE', 'UNVERIFIED'))) for f in fids],
+                        'declined': rng.random() < 0.1,
+                    })
+                else:
+                    to = rng.choice(commits)
+                    since = rng.choice(('c0', 'c0', mid))
+                    rows = [(fid, *ori) for fid in ('F-1', 'F-2')
+                            if (ori := rng.choice(ORIENTATIONS)) is not None]
+                    events.append({
+                        'kind': 'review', 'name': f'p/{idx}', 'session': rng.choice(('S1', 'S2', 'S3')),
+                        'since': since, 'to': to, 'angle': rng.choice(('all', 'all', 'Security')),
+                        'status': rng.choice((None, None, 'incomplete')),
+                        'declined': rng.random() < 0.1,
+                        'rows': rows,
+                    })
+            # End with a clean whole-range pass at head so chain_problems reaches the finding & second-read checks.
+            final_name = f'p/{len(events) + 1}'
+            final_since = rng.choice(('c0', mid, commits[-2]))
+            final_rows = [(fid, *rng.choice((('CONFIRMED', 'fixed'), ('FALSE-POSITIVE', 'dismissed'),
+                                             ('CONFIRMED', 'follow-up'), ('CONFIRMED', 'dismissed'))))
+                          for fid in ('F-1', 'F-2') if rng.random() < 0.8]
+            events.append({
+                'kind': 'review', 'name': final_name, 'session': rng.choice(('S1', 'S2', 'S3')),
+                'since': final_since, 'to': head, 'angle': 'all', 'rows': final_rows,
+            })
+            intact = self.fixture.evaluate(ancestors, 'c0', head, events, [final_name])
+            if not intact:
+                continue
+            report_events = [ev for ev in events if ev['kind'] in ('review', 'reproduce') and not ev.get('declined')]
+            planned_fids = set()
+            for ev in events:
+                if ev['kind'] == 'plan':
+                    if ev.get('replace'):
+                        planned_fids = set(ev.get('findings', ()))
+                    else:
+                        planned_fids.update(ev.get('findings', ()))
+            for ev in report_events:
+                lost_name = ev['name']
+                surviving_fids = set(planned_fids)
+                all_fids = set(planned_fids)
+                for other in report_events:
+                    fids = ({r[0] for r in other.get('rows', ())} if other['kind'] == 'review'
+                            else set(other.get('assigned', [f for f, _ in other.get('verdicts', ())])))
+                    all_fids |= fids
+                    if other['name'] != lost_name:
+                        surviving_fids |= fids
+                only_lost_review_knew = (ev['kind'] == 'review') and not (all_fids <= surviving_fids)
+                after = self.fixture.evaluate(ancestors, 'c0', head, events, [final_name],
+                                              lose=[(lost_name, 'deleted')])
+                if not after and not only_lost_review_knew:
+                    violations.append((case_idx, lost_name, intact, events))
+                loss_checks += 1
+        self.assertEqual(violations[:3], [], f'{len(violations)} fuzz monotonicity violations: {violations[:3]}')
+        self.assertGreaterEqual(loss_checks, 500)
+
+
+if __name__ == '__main__':
+    unittest.main()

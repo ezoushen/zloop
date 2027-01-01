@@ -597,6 +597,7 @@ def chain_problems(slug, fm):
         records.append((commit, record, saved.get('reproduces')))
         record_eids.append(eid)
         record_jobs.append(saved['job'])
+    lost_eids = {eid for eid, (_, record, _) in zip(record_eids, records) if record is None}
     # A lost report is judged by the worst it may have said: that each finding it was assigned, or for a review each one a
     # readable report lists or the state holds as planned, is confirmed and open.
     listed = list(dict.fromkeys([*(row['id'] for _, record, _ in records for row in record or ()), *planned,
@@ -660,32 +661,6 @@ def chain_problems(slug, fm):
     started = worker_lifecycle.order_earlier_records(
         [(commit, commit) for saved, commit in reviews if saved.get('diff_base') == base and not saved.get('declined')],
         str(ROOT))
-    review_ids = {}
-    for _, commit, job, record in raw_entries:
-        if job == 'diff-review':
-            review_ids.setdefault(commit, set()).update(row['id'] for row in record)
-    started_review_ids = {name for commit in started for name in review_ids.get(commit, ())}
-
-    def open_at(commit):
-        at_commit = [record for _, at, _, record in ordered if at == commit]
-        # A reproduce verdict counts from the round whose review listed the finding, not from an earlier clean commit
-        # that never raised it; only when no full-read review listed it does a confirming reproduce stand for that commit.
-        reproduced_here = {row['id'] for _, at, job, record in raw_entries
-                           if at == commit and job == 'reproduce'
-                           for row in record if row['verdict'] == 'CONFIRMED'}
-        eligible = review_ids.get(commit, set()) | (reproduced_here - started_review_ids)
-        if held[commit]:
-            return [name for name in finding_record.still_open(at_commit, confirmed) if name in eligible]
-        # On a dropped commit, settlements there cannot waive what was opened or confirmed there; a finding only
-        # disproved or deferred as unproven there (and confirmed on another commit) was never raised open here.
-        raised_here = {row['id'] for _, at, job, record in raw_entries
-                       if at == commit and job == 'diff-review'
-                       for row in record
-                       if not finding_record.settles(row) or row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed'}
-        active = (raised_here | (reproduced_here - started_review_ids)) & confirmed
-        return [name for name in dict.fromkeys(row['id'] for record in at_commit for row in record) if name in active]
-
-    confirmed_at = {commit: open_at(commit) for _, commit, _, _ in ordered}
     planned_at = {}
     replaced_at = 0
     for eid, payload in plan_events:
@@ -697,64 +672,145 @@ def chain_problems(slug, fm):
             for name in planned_ids:
                 planned_at.setdefault(name, eid)
 
-    def confirm_eid(name):
-        eids = [eid for eid, _, _, record in raw_entries
-                if any(row['id'] == name and (row['verdict'] == 'CONFIRMED' or row.get('disposition') == 'fixed')
-                       for row in record)]
+    def confirm_eid(name, opened):
+        # Readable confirmations (and plans) establish when `name` was confirmed without letting a lost report's
+        # synthetic row backdate confirmation before a pre-confirmation full read.
+        eids = [eid for eid, _, _, record in raw_entries if eid not in lost_eids
+                and any(row['id'] == name and (row['verdict'] == 'CONFIRMED' or row.get('disposition') == 'fixed')
+                        for row in record)]
         if name in planned:
             if name in planned_at:
                 eids.append(planned_at[name])
             else:
-                eids += [eid for eid, (saved, _) in zip(result_eids, collected)
-                         if eid > replaced_at and name in (saved['result'].get('planned') or ())]
+                legacy_autofix = [eid for eid, (saved, _) in zip(result_eids, collected)
+                                  if eid > replaced_at and name in (saved['result'].get('planned') or ())]
+                if legacy_autofix:
+                    eids += legacy_autofix
+                else:
+                    # Legacy states without plan-findings events: hold earlier reads to the first held settlement
+                    # after opening (even if a late duplicate report arrives later).
+                    floor = max(opened, replaced_at)
+                    settled_at = min((eid for eid, at, _, record in ordered if eid > floor and held[at]
+                                      and any(row['id'] == name and finding_record.settles(row) for row in record)),
+                                     default=None)
+                    if settled_at is not None:
+                        eids.append(settled_at)
         if eids:
             return min(eids)
-        # Legacy states without plan-findings events: hold earlier reads to the settling event rather than deadlocking.
-        return max((eid for eid, at, _, record in ordered
-                    if held[at] and any(row['id'] == name and finding_record.settles(row) for row in record)), default=0)
+        # Confirmed only by lost report(s): take the latest so losing an earlier report never pulls `since` backwards.
+        lost_confirms = [eid for eid, _, _, record in raw_entries if eid in lost_eids
+                         and any(row['id'] == name and row['verdict'] == 'CONFIRMED' for row in record)]
+        return max(lost_confirms, default=0)
 
-    def opened_at(commit, name):
-        opened = None
-        if held[commit]:
-            for eid, at, _, record in ordered:
+    finished_heads = {item['head'] for item in finished}
+
+    def second_read_problems(entries, ordered_view):
+        review_ids, reproduced_by = {}, {}
+        for _, commit, job, record in entries:
+            if job == 'diff-review':
+                review_ids.setdefault(commit, set()).update(row['id'] for row in record)
+            elif job == 'reproduce':
+                reproduced_by.setdefault(commit, set()).update(
+                    row['id'] for row in record if row['verdict'] == 'CONFIRMED')
+
+        def review_open_at(commit):
+            at_commit = [record for _, at, _, record in ordered_view if at == commit]
+            if held[commit]:
+                return [name for name in finding_record.still_open(at_commit, confirmed)
+                        if name in review_ids.get(commit, ())]
+            # On a dropped commit, settlements there cannot waive what was opened or confirmed there; a finding only
+            # disproved or deferred as unproven there (and confirmed on another commit) was never raised open here.
+            raised = {row['id'] for _, at, job, record in entries if at == commit and job == 'diff-review'
+                      for row in record
+                      if not finding_record.settles(row) or row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed'}
+            active = raised & confirmed
+            return [name for name in dict.fromkeys(row['id'] for record in at_commit for row in record) if name in active]
+
+        # A reproduce verdict yields to a full-read review only when some started review actually left that finding open,
+        # not when a later pass merely settled it.
+        opened_by_started = {name for commit in started for name in review_open_at(commit)}
+
+        def open_at(commit):
+            found = review_open_at(commit)
+            extra = (reproduced_by.get(commit, set()) - opened_by_started) & confirmed
+            if not extra:
+                return found
+            at_commit = [record for _, at, _, record in ordered_view if at == commit]
+            still = set(finding_record.still_open(at_commit, confirmed)) if held[commit] else extra
+            return list(dict.fromkeys([*found, *(name for name in dict.fromkeys(
+                row['id'] for record in at_commit for row in record) if name in extra and name in still)]))
+
+        confirmed_at = {commit: open_at(commit) for _, commit, _, _ in ordered_view}
+
+        def opened_at(commit, name):
+            opened = None
+            if held[commit]:
+                # A lost report at `commit` may have settled `name` before a later report reopened it; if a later
+                # non-settling row exists after a lost report at `commit`, advance `opened` to it for monotonicity.
+                pending_reset = False
+                for eid, at, _, record in ordered_view:
+                    if at != commit:
+                        continue
+                    for row in record:
+                        if row['id'] != name:
+                            continue
+                        if finding_record.settles(row):
+                            opened = None
+                            pending_reset = False
+                        elif eid in lost_eids:
+                            if opened is None:
+                                opened = eid
+                            pending_reset = True
+                        elif opened is None or pending_reset:
+                            opened = eid
+                            pending_reset = False
+                return opened
+            for eid, at, job, record in entries:
                 if at != commit:
                     continue
                 for row in record:
                     if row['id'] != name:
                         continue
-                    if finding_record.settles(row):
-                        opened = None
-                    elif opened is None:
-                        opened = eid
+                    if job == 'diff-review' and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
+                                                 or row['disposition'] == 'fixed'):
+                        return eid
+                    if job == 'reproduce' and row['verdict'] == 'CONFIRMED' and name not in opened_by_started:
+                        return eid
             return opened
-        for eid, at, job, record in raw_entries:
-            if at != commit:
-                continue
-            for row in record:
-                if row['id'] != name:
-                    continue
-                if job == 'diff-review' and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
-                                             or row['disposition'] == 'fixed'):
-                    return eid
-                if job == 'reproduce' and row['verdict'] == 'CONFIRMED' and name not in started_review_ids:
-                    return eid
-        return opened
 
-    finished_heads = {item['head'] for item in finished}
-    # The oldest full read that confirmed something, finished or not, and the oldest finished one that did.
-    for first in dict.fromkeys(next(filter(found, started), None) for found in (
-            confirmed_at.get, lambda commit: commit in finished_heads and bool(confirmed_at.get(commit)))):
-        if not confirmed_at.get(first):
-            continue
-        readers = {saved['native_session'] for saved, commit in reviews if commit == first}
-        # The second full read must follow both the raising at `first` and the first confirmation of each finding there.
-        since = max(max(opened_at(first, name), confirm_eid(name)) for name in confirmed_at[first])
-        if not any(item['session'] not in readers and eid_of[item['name']] >= since and (
-                worker_lifecycle.is_ancestor(str(ROOT), first, item['head']) if held[first]
-                else item['head'] == head) for item in full):
-            problems.append(f"review_by: the full read at {first} confirmed {', '.join(confirmed_at[first])}, and no other "
-                            f'session read the whole change from {base} after the repairs' + (
-                                '' if held[first] else f': {first} is no longer in the branch, so that read is of {head}'))
+        found_problems = []
+        # The oldest full read that confirmed something, finished or not, and the oldest finished one that did.
+        for first in dict.fromkeys(next(filter(found, started), None) for found in (
+                confirmed_at.get, lambda commit: commit in finished_heads and bool(confirmed_at.get(commit)))):
+            if not confirmed_at.get(first):
+                continue
+            readers = {saved['native_session'] for saved, commit in reviews if commit == first}
+            # The second full read must follow both the raising at `first` and the first confirmation of each finding there.
+            since = max(max(at, confirm_eid(name, at))
+                        for name in confirmed_at[first] for at in (opened_at(first, name),))
+            if not any(item['session'] not in readers and eid_of[item['name']] >= since and (
+                    worker_lifecycle.is_ancestor(str(ROOT), first, item['head']) if held[first]
+                    else item['head'] == head) for item in full):
+                found_problems.append(
+                    f"review_by: the full read at {first} confirmed {', '.join(confirmed_at[first])}, and no other "
+                    f'session read the whole change from {base} after the repairs' + (
+                        '' if held[first] else f': {first} is no longer in the branch, so that read is of {head}'))
+        return found_problems
+
+    # Check both the worst-case view (lost reports confirmed everything) and the readable-only view (lost reports were
+    # clean) so losing an earlier report can never steal `first` from a later confirming read.
+    problems += second_read_problems(raw_entries, ordered)
+    if lost_eids:
+        readable_entries = [entry for entry in raw_entries if entry[0] not in lost_eids]
+        ordered_readable = worker_lifecycle.order_earlier_records(
+            [(entry[1], entry) for entry in readable_entries], str(ROOT))
+        readable_counts = [held[commit] for _, commit, _, _ in ordered_readable]
+        ordered_readable = [(eid, commit, job, rows) for (eid, commit, job, _), rows in zip(
+            ordered_readable,
+            finding_record.with_dispositions([rows for _, _, _, rows in ordered_readable], readable_counts))]
+        for problem in second_read_problems(readable_entries, ordered_readable):
+            if problem not in problems:
+                problems.append(problem)
     return problems
 
 

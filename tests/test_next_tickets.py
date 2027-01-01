@@ -3507,6 +3507,101 @@ if {first!r} in sys.argv:
             (0, 1, 'clean'), (0, 1, 'clean', {'job': 'reproduce'}), (1, 2, 'clean', CLOSED), commits='ab')
         self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
 
+    def reproduce_only_closed_later(self, *, dropped, angle=False):
+        # Rule: a later full-range pass that only settles F-1 does not erase a reproduce-confirmed first read.
+        same = {'session': 'same', 'checked': True}
+        first = 3 if dropped else 1
+        extra = ([(0, 2, 'clean', dict(CLOSED, angle='Security', checked=True)),
+                  (first, 2, 'clean', dict(CLOSED, checked=True))] if angle
+                 else [(0, 2, 'clean', dict(CLOSED, **same))])
+        refused = self.chain(
+            (0, first, 'clean', {'checked': True} if angle else dict(same, retain=True)),
+            (0, first, 'clean', {'job': 'reproduce', 'checked': True}),
+            *extra, commits='ab', dropped=0 if dropped else None)
+        self.assertIn(f'the full read at <{first}> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_same_session_full_read_closing_a_reproduce_only_finding_on_a_kept_commit_is_refused(self):
+        self.reproduce_only_closed_later(dropped=False)
+
+    def test_an_angle_pass_closing_a_reproduce_only_finding_on_a_kept_commit_is_no_second_read(self):
+        self.reproduce_only_closed_later(dropped=False, angle=True)
+
+    def test_a_same_session_full_read_closing_a_reproduce_only_finding_on_a_dropped_commit_is_refused(self):
+        self.reproduce_only_closed_later(dropped=True)
+
+    def test_an_angle_pass_closing_a_reproduce_only_finding_on_a_dropped_commit_is_no_second_read(self):
+        self.reproduce_only_closed_later(dropped=True, angle=True)
+
+    def test_losing_an_earlier_clean_kept_read_does_not_spare_a_later_confirming_read(self):
+        # Rule: losing an earlier clean read cannot steal `first` from the pass that confirmed F-1.
+        self.assertIn('the full read at <2> confirmed F-1', self.chain(
+            (0, 1, 'clean', {'checked': True}), (0, 2, 'findings', {'checked': True}),
+            (2, 3, 'clean', dict(CLOSED, checked=True)), commits='abc'))
+        self.lose('pass/1', 'deleted')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_losing_an_earlier_clean_dropped_read_does_not_spare_a_later_confirming_read(self):
+        same = {'session': 'same', 'checked': True}
+        self.assertIn('the full read at <1> confirmed F-1', self.chain(
+            (0, 3, 'clean', {'checked': True}), (0, 1, 'findings', dict(same, retain=True)),
+            (0, 2, 'clean', dict(CLOSED, **same)), commits='ab', dropped=0))
+        self.lose('pass/1', 'deleted')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_losing_an_unproven_first_read_does_not_backdate_a_later_confirmation(self):
+        same = {'session': 'same', 'checked': True}
+        self.assertIn('no other session read the whole change', self.chain(
+            (0, 1, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (0, 2, 'clean', {'checked': True}),
+            (0, 1, 'clean', {'job': 'reproduce', 'checked': True}),
+            (2, 3, 'clean', dict(CLOSED, **same)), commits='abc'))
+        self.lose('pass/1', 'deleted')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_losing_an_earlier_unproven_reproduction_does_not_backdate_a_later_confirmation(self):
+        same = {'session': 'same', 'checked': True}
+        self.assertIn('no other session read the whole change', self.chain(
+            (0, 1, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (0, 1, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED', 'checked': True}),
+            (0, 2, 'clean', {'checked': True}),
+            (0, 2, 'clean', {'job': 'reproduce', 'checked': True}),
+            (2, 3, 'clean', dict(CLOSED, **same)), commits='abc'))
+        self.lose('pass/2', 'deleted')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_losing_an_earlier_clean_angle_does_not_backdate_a_later_confirmation(self):
+        same = {'session': 'same', 'checked': True}
+        self.assertIn('no other session read the whole change', self.chain(
+            (0, 1, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (0, 1, 'clean', {'angle': 'Standards', 'checked': True}),
+            (0, 2, 'clean', {'checked': True}),
+            (0, 2, 'clean', {'job': 'reproduce', 'checked': True}),
+            (2, 3, 'clean', dict(CLOSED, **same)), commits='abc'))
+        self.lose('pass/2', 'deleted')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_losing_both_an_earlier_clean_read_and_a_later_reproduction_still_refuses_same_session_close(self):
+        same = {'session': 'same'}
+        self.assertIn('no other session read the whole change', self.chain(
+            (0, 1, 'clean'),
+            (0, 2, 'findings', dict(same, retain=True, verdict='UNVERIFIED')),
+            (0, 2, 'clean', {'job': 'reproduce'}),
+            (0, 3, 'clean', dict(same, verdict='FALSE-POSITIVE', rows=[('F-1', 'dismissed')])), commits='abc'))
+        self.lose('pass/1', 'deleted')
+        self.lose('pass/3', 'deleted')
+        self.assertIn('no other session read the whole change', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_legacy_planned_finding_stays_accepted_when_a_later_delta_repeats_the_disproof(self):
+        # Rule: legacy fallback picks the first held settlement after opening, so a later delta repeating it stays valid.
+        disproved = {'verdict': 'FALSE-POSITIVE', 'rows': [('F-1', 'dismissed')]}
+        self.assertEqual(self.chain(
+            (0, 1, 'findings', {'verdict': 'UNVERIFIED'}),
+            (0, 2, 'clean', dict(disproved, planned='F-1')),
+            (2, 3, 'clean', disproved), commits='abc'), '')
+        with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
+            db.execute("DELETE FROM events WHERE kind = 'plan-findings'")
+        self.cli('fx', '--delivery')
+
     def read_too_early(self, earliest, *confirming):
         """Rule: a read collected before the finding was confirmed on the dropped commit does not follow its repair,
         whatever else was collected there before."""
