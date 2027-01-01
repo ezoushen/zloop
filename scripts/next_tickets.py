@@ -545,20 +545,20 @@ def chain_problems(slug, fm):
     `diff_base` to the head it was assigned."""
     base, head = fm.get('review_diff_base'), fm['review_head']
     names = fm['review_by'] if isinstance(fm['review_by'], list) else [str(fm['review_by']).strip()]
-    with closing(sqlite3.connect(f"{(ISSUES / slug / 'reports/workers.sqlite').resolve().as_uri()}?mode=ro", uri=True,
-                                 timeout=10)) as db:
-        collected = [worker_lifecycle.get(db, name) for (name,) in
-                     db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
-        planned = worker_lifecycle.planned_findings(db)
-    collected = [(saved, saved['result'].get('resolved_head') or saved['result']['head']) for saved in collected]
+    state = ISSUES / slug / 'reports/workers.sqlite'
     try:
+        with closing(sqlite3.connect(f'{state.resolve().as_uri()}?mode=ro', uri=True, timeout=10)) as db:
+            collected = [worker_lifecycle.get(db, name) for (name,) in
+                         db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
+            planned = worker_lifecycle.planned_findings(db)
+        collected = [(saved, saved['result'].get('resolved_head') or saved['result']['head']) for saved in collected]
         reports = [(saved['job'], commit, Path(saved['result']['report_copy']).read_text(errors='replace'))
                    for saved, commit in collected if saved['job'] in ('diff-review', 'reproduce')
                    and saved['result']['status'] == 'completed' and not saved.get('declined')]
         records = [(commit, finding_record.verdict_rows(report) if job == 'reproduce'
                     else finding_record.read(report, strict=False)) for job, commit, report in reports]
-    except (KeyError, OSError, ValueError) as error:
-        return [f'review_by: the findings of an earlier review cannot be read: {error}']
+    except (KeyError, OSError, ValueError, sqlite3.Error) as error:
+        return [f'review_by: the earlier reviews in {state} cannot be read ({error}): they need a new full read']
     reviews = [(saved, commit) for saved, commit in collected if saved['job'] == 'diff-review']
     if declined := [saved['attempt'] for saved, _ in reviews if saved['attempt'] in names and saved.get('declined')]:
         return [f"review_by: {', '.join(declined)} was declined"]

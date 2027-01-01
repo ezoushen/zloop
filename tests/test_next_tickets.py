@@ -7,11 +7,12 @@ import re
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -2890,6 +2891,12 @@ if {first!r} in sys.argv:
         self.assertEqual(refused, 'fx: review_by: pass/2 was assigned <2>..<3>, and no collected passes join <0> to <2>: '
                          'review the commits between, or the whole change from <0> when its merge base '
                          'moved\n')
+
+    def test_a_state_an_older_version_wrote_is_refused_with_a_reason(self):
+        self.assertEqual(self.chain((0, 1, 'clean'), commits='a'), '')
+        with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db:
+            db.execute('DROP TABLE findings')
+        self.assertIn('(no such table: findings): they need a new full read', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_abbreviated_commits_join_like_full_ones(self):
         self.assertEqual(self.chain((0, 1, 'clean', {'short': 12}), (1, 2, 'clean', {'short': 12}), (2, 3, 'clean')), '')
