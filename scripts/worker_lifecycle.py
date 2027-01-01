@@ -932,7 +932,7 @@ def collected_records(db, *, include_declined=False, worktree=None):
             continue
         try:
             record = finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace'), strict=False)
-        except (OSError, ValueError):  # A lost report; delivery asks for the full read that covers it.
+        except (OSError, TypeError, ValueError):  # A lost report; delivery asks for the full read that covers it.
             continue
         commit = (row['result'].get('resolved_head')
                   or resolve_commit(row['worktree'], row['result']['head'], worktree, row.get('repo')))
@@ -992,7 +992,7 @@ def check_record(db, saved, data, content=None):
         finding_record.distinct(rows, [(row, same, declined) for _, record, same, declined in others for row in record],
                                 lines)
         here = {row['id']: row for _, record, same, declined in others if same and not declined for row in record}
-        settled_here = set(here) - set(finding_record.unresolved(here.values()))
+        settled_here = {name for name, row in here.items() if finding_record.settles(row)}
         before = [(commit, record) for commit, record, same, declined in others
                   if not same and not declined and not is_ancestor(saved['worktree'], resolved_head, commit)]
         # A round is a reviewed commit, however many reviewers read it.

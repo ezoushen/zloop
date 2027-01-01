@@ -252,6 +252,7 @@ class PerformanceContract(unittest.TestCase):
         self.assertEqual(spent, {3: budget, 12: budget})
 
 
+BY_HAND = (0, 1, 'clean', {'planned': 'F-1'}), (1, 2, 'clean')  # A planned finding no review lists.
 CLOSED = {'rows': [('F-1', 'fixed')]}  # A pass whose report settles the finding an earlier one confirmed.
 
 
@@ -2891,14 +2892,16 @@ if {first!r} in sys.argv:
                                     (0, 2, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED'}), commits='ab'), '')
 
     def lose(self, name, how='key'):
-        """Lose the retained report of a collected review: its `key` in the state, or the file, deleted, emptied or left
+        """Lose the retained report of a collected review: its `key` in the state, gone or null, or the file, deleted, emptied or left
         with `how` as its only row."""
         with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
             (data,) = db.execute('SELECT data FROM attempts WHERE id = ?', (name,)).fetchone()
             data = json.loads(data)
             copy = Path(data['result']['report_copy'])
-            if how == 'key':
+            if how in ('key', 'null'):
                 del data['result']['report_copy']
+                if how == 'null':
+                    data['result']['report_copy'] = None
                 db.execute('UPDATE attempts SET data = ? WHERE id = ?', (json.dumps(data), name))
             elif how == 'deleted':
                 copy.unlink()
@@ -2975,7 +2978,7 @@ if {first!r} in sys.argv:
 
     def test_a_lost_review_leaves_a_finding_first_readable_after_it_to_be_settled(self):
         # Rule: a lost review may have confirmed any finding a readable report lists, before or after it.
-        for_second = {'checked': True, 'verdict': 'UNVERIFIED', 'rows': [('F-1', 'comment')]}
+        for_second = {'verdict': 'UNVERIFIED', 'rows': [('F-1', 'comment')]}
         self.assertIn('F-1 is confirmed and still open', self.chain(
             (0, 1, 'findings', {'checked': True}), (0, 2, 'clean', for_second), commits='ab'))
         for how in ('emptied', 'deleted', 'key'):
@@ -3011,6 +3014,9 @@ if {first!r} in sys.argv:
 
     def test_the_full_read_the_refusal_asks_for_clears_a_deleted_report(self):
         self.remedied('deleted')
+
+    def test_the_full_read_the_refusal_asks_for_clears_a_report_without_a_saved_path(self):
+        self.remedied('null')
 
     def test_the_full_read_the_refusal_asks_for_clears_an_emptied_report(self):
         self.remedied('emptied')
@@ -3101,16 +3107,52 @@ if {first!r} in sys.argv:
     def repaired(self, became, *passes, **more):
         """What delivery says of `passes` once a repair worker returned the planned F-1 as `became`."""
         self.chain(*passes, commits='ab')
+        self.repair(became, **more)
+        return support.run_cli(SCRIPT, '--repo', str(self.root), 'fx', '--delivery').stderr
+
+    def repair(self, became, name='fix/1', head=None, **more):
         report = self.root / '.scratch/fx/reports/repair.md'
         report.write_text('## Fixed round 1\n\nF-1 at code.py:1\n')
-        support.collected_attempt(self.root, 'fx', 'fix/1', report, job='repair', head=self.git('rev-parse', 'HEAD'),
+        support.collected_attempt(self.root, 'fx', name, report, job='repair', head=head or self.git('rev-parse', 'HEAD'),
                                   settled={'F-1': became}, **more)
-        return support.run_cli(SCRIPT, '--repo', str(self.root), 'fx', '--delivery').stderr
+
+    def side_commit(self):
+        return self.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD~1', '-m', 'on another branch')
+
+    def test_a_repair_that_did_not_complete_settles_no_planned_finding(self):
+        for status in ('blocked', 'failed', 'cancelled'):
+            with self.subTest(status=status):
+                refused = (self.repaired('repaired', *BY_HAND, status=status) if status == 'blocked' else
+                           self.repair('repaired', f'fix/{status}', status=status)
+                           or self.cli('fx', '--delivery', code=1).stderr)
+                self.assertIn('F-1 is confirmed and still open', refused)
+
+    def test_a_repair_outside_the_branch_settles_no_planned_finding_until_accepted_as_a_commit_in_it(self):
+        self.chain(*BY_HAND, commits='ab')
+        self.repair('repaired', head=self.side_commit())
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+        self.repair('repaired', 'fix/2', head=self.side_commit(), accepted=self.side_commit())
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+        self.repair('repaired', 'fix/3', head=self.side_commit(), accepted=self.git('rev-parse', 'HEAD'))
+        self.cli('fx', '--delivery')
+
+    def test_the_last_repair_says_what_became_of_a_planned_finding(self):
+        # Rule: last registered, not last by name.
+        self.assertEqual(self.repaired('repaired', *BY_HAND), '')
+        self.repair('repaired', 'fix/2')
+        self.repair('open', 'fix/10')
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_repair_does_not_settle_a_finding_a_declined_review_raised(self):
+        # Rule: only a reviewer closes what a review raised, also where its report is lost since.
+        self.assertIn('F-1 is confirmed and still open', self.repaired(
+            'repaired', (0, 1, 'findings', {'planned': 'F-1', 'declined': True}), (0, 2, 'clean')))
+        self.lose('pass/1')
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_a_planned_finding_no_review_lists_is_settled_by_its_repair(self):
         # Rule: an audit's findings are planned by hand and stand in no review, so their repair settles them.
-        by_hand = (0, 1, 'clean', {'planned': 'F-1'}), (1, 2, 'clean')
-        self.assertEqual(self.repaired('repaired', *by_hand), '')
+        self.assertEqual(self.repaired('repaired', *BY_HAND), '')
 
     def test_a_planned_finding_no_review_lists_and_no_repair_holds_is_open(self):
         self.assertIn('F-1 is confirmed and still open', self.chain(
@@ -3149,7 +3191,10 @@ if {first!r} in sys.argv:
         damaged = ['{}', *(json.dumps({key: value for key, value in whole.items() if key != left}) for left in (
             'id', 'verdict', 'disposition', 'class', 'trace', 'anchor', 'instances')),
             *(json.dumps(dict(whole, **{key: value})) for key, value in (
-                ('id', 1), ('verdict', 'CONF'), ('disposition', 'comm'), ('anchor', {'file': 'code.py'}), ('instances', [1])))]
+                ('id', 1), ('id', ''), ('class', ' '), ('trace', ''), ('verdict', 'CONF'),
+                ('anchor', {'file': 'code.py', 'line': True, 'text': 'open(path)'}),
+                ('anchor', {'file': 'code.py', 'line': 0, 'text': 'open(path)'}),
+                ('anchor', {'file': '', 'line': 1, 'text': 'open(path)'}), ('anchor', {'file': 'code.py', 'line': 1, 'text': ''}), ('disposition', 'comm'), ('anchor', {'file': 'code.py'}), ('instances', [1])))]
         self.assertEqual(self.chain((0, 1, 'clean'), (1, 2, 'clean'), commits='ab'), '')
         for row in damaged:
             with self.subTest(row=row):
@@ -3162,6 +3207,31 @@ if {first!r} in sys.argv:
     def test_an_unverified_finding_that_was_repaired_needs_the_second_full_read(self):
         refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean', CLOSED), commits='ab')
         self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_an_unproven_finding_dismissed_and_later_confirmed_needs_the_second_full_read(self):
+        # Rule: a first read that dismissed it for want of proof raised it all the same.
+        self.dismissed_then((1, 2, 'findings'), (2, 3, 'clean', CLOSED))
+
+    def test_an_unproven_finding_dismissed_and_later_reproduced_needs_the_second_full_read(self):
+        self.dismissed_then((0, 2, 'clean', {'job': 'reproduce'}), (1, 3, 'clean', CLOSED))
+
+    def dismissed_then(self, *later):
+        refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED', 'rows': [('F-1', 'dismissed')]}), *later)
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_planning_a_finding_dismissed_as_unproven_opens_it(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'clean', {'verdict': 'UNVERIFIED', 'rows': [('F-1', 'dismissed')], 'planned': 'F-1'}), (1, 2, 'clean'),
+            commits='ab'))
+
+    def test_dismissing_a_confirmed_finding_as_unproven_does_not_settle_it(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'findings'), (0, 2, 'clean', {'verdict': 'UNVERIFIED', 'rows': [('F-1', 'dismissed')]}), (2, 3, 'clean')))
+
+    def test_a_reproduction_that_proves_nothing_keeps_an_accepted_exception_closed(self):
+        unproven = (0, 2, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED'})
+        self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'clean', {'rows': [('F-1', 'dismissed')]}), unproven,
+                                    commits='ab'), '')
 
     def test_an_unproven_finding_closed_as_fixed_needs_the_second_full_read(self):
         unproven = {'verdict': 'UNVERIFIED'}

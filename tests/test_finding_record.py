@@ -548,6 +548,12 @@ class FindingRecord(WorkerLifecycleCase):
         refused = self.review('review/2', row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
                               front=clean, head=second, code=2)
         self.assertIn('review_status is clean, but earlier open CONFIRMED findings are left out: F-2, F-3', refused)
+        # Calling them unproven settles none either; a candidate nobody confirmed may still be dismissed so.
+        refused = self.review('review/2', *(row(name, verdict='UNVERIFIED', disposition=disposition, cause='missed', anchor=moved,
+                                                **{'class': kind}) for name, disposition, kind in (
+            ('F-1', 'dismissed', 'a'), ('F-2', 'comment', 'b'), ('F-3', 'fixed', 'c'), ('F-6', 'dismissed', 'f'))),
+                              front=clean, head=second, code=2)
+        self.assertIn('findings an earlier round confirmed are only called unproven: F-1, F-2; disprove each', refused)
         # A non-clean later round may focus on a new finding without repeating earlier ones.
         self.review('review/2-findings', row('F-7', cause='missed', anchor=moved, **{'class': 'g'}),
                     front=findings, head=second)
@@ -556,6 +562,11 @@ class FindingRecord(WorkerLifecycleCase):
                     front=findings, head=second)
         self.assertIn('earlier open CONFIRMED findings are left out: F-1, F-2, F-3',
                       self.review('review/2-still-open', front=clean, head=second, code=2))
+        # Nor does a reader of this commit who only calls it unproven.
+        self.review('review/2-unproven-f1', row('F-1', verdict='UNVERIFIED', cause='missed', anchor=moved, **{'class': 'a'}),
+                    front=findings, head=second)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1, F-2, F-3',
+                      self.review('review/2-after-unproven', front=clean, head=second, code=2))
         self.review('review/2-declined-fix',
                     row('F-1', disposition='fixed', anchor=moved, **{'class': 'a'}),
                     row('F-2', disposition='dismissed', anchor=moved, **{'class': 'b'}),

@@ -24,6 +24,13 @@ def closed(row):
     return row['verdict'] == 'FALSE-POSITIVE' or row['disposition'] in SETTLED
 
 
+def settles(row):
+    """Whether a row ends a finding once confirmed: as `closed`, but not as dismissed for want of proof, or as a
+    follow-up."""
+    return (row['verdict'] == 'FALSE-POSITIVE' or row['disposition'] in ('fixed', 'follow-up')
+            or row['verdict'] == 'CONFIRMED' and row['disposition'] == 'dismissed')
+
+
 def to_repair(rows):
     return [row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and row['disposition'] == 'comment']
 
@@ -33,11 +40,11 @@ def unresolved(rows):
 
 
 def still_open(records, confirmed=()):
-    """The IDs that a row of `records`, rounds in order, or `confirmed` calls confirmed and whose latest row neither
-    closes nor makes a follow-up: losing the evidence later settles nothing."""
+    """The IDs that a row of `records`, rounds in order, or `confirmed` calls confirmed and whose latest row does not
+    settle them: losing the evidence later settles nothing."""
     latest = {row['id']: row for record in records for row in record}
     known = {row['id'] for record in records for row in record if row['verdict'] == 'CONFIRMED'} | set(confirmed)
-    return [name for name, row in latest.items() if name in known and not closed(row) and row['disposition'] in UNRESOLVED]
+    return [name for name, row in latest.items() if name in known and not settles(row)]
 
 
 def verdict_rows(report):
@@ -67,7 +74,8 @@ def check_verdicts(rows, assigned):
 
 def with_dispositions(records):
     """`records`, rounds in order, with a disposition for each reproduce verdict: that of the finding's last row where it
-    was made a follow-up or an accepted exception, or where the verdict proves nothing new; else open."""
+    was made a follow-up or an accepted exception, or where the verdict proves nothing new and leaves that row as it was;
+    else open."""
     latest, filled = {}, []
     for record in records:
         rows = []
@@ -76,7 +84,8 @@ def with_dispositions(records):
             if 'disposition' not in row:
                 keep = last and (row['verdict'] == 'UNVERIFIED' or last['disposition'] == 'follow-up'
                                  or last['disposition'] == 'dismissed' and last['verdict'] == 'CONFIRMED')
-                row = dict(row, disposition=last['disposition'] if keep else 'comment')
+                row = dict(row, disposition=last['disposition'] if keep else 'comment',
+                           verdict=last['verdict'] if last and row['verdict'] == 'UNVERIFIED' else row['verdict'])
             latest[row['id']] = row
             rows.append(row)
         filled.append(rows)
@@ -138,13 +147,16 @@ def require(value, message):
 
 def intact(row):
     """Whether an archived row still has the fields later rounds and delivery read, each of its type."""
+    def text(value):
+        return isinstance(value, str) and bool(value.strip())
+
     anchor, places = row.get('anchor'), row.get('instances')
-    return (all(isinstance(row.get(key), str) for key in ('id', 'class', 'trace'))
+    return (all(text(row.get(key)) for key in ('id', 'class', 'trace'))
             and row.get('verdict') in ('CONFIRMED', 'FALSE-POSITIVE', 'UNVERIFIED')
             and row.get('disposition') in (*SETTLED, *UNRESOLVED, 'follow-up')
-            and isinstance(anchor, dict) and isinstance(anchor.get('line'), int)
-            and all(isinstance(anchor.get(key), str) for key in ('file', 'text'))
-            and isinstance(places, list) and all(isinstance(place, str) for place in places))
+            and isinstance(anchor, dict) and type(anchor.get('line')) is int and anchor['line'] > 0
+            and all(text(anchor.get(key)) for key in ('file', 'text'))
+            and isinstance(places, list) and all(map(text, places)))
 
 
 def read(report, *, strict=True):
@@ -242,10 +254,14 @@ def follow(rows, earlier, clean=False, settled=(), number=1):
             seen_traces.setdefault(old['id'], set()).add(old['trace'].strip())
     listed = {row['id'] for row in rows}  # Closed or not, these stand at places of their own in this report.
     if clean and earlier:
-        covered = listed | set(settled)
-        omitted = [name for name in still_open(earlier) if name not in covered]
+        left = [name for name in still_open(earlier) if name not in settled]
+        omitted = [name for name in left if name not in listed]
         require(not omitted, 'review_status is clean, but earlier open CONFIRMED findings are left out: '
                              + ', '.join(omitted) + '; report each as fixed, dismissed or follow-up')
+        unproven = [row['id'] for row in rows if row['id'] in left and row['verdict'] == 'UNVERIFIED' and not settles(row)]
+        require(not unproven, 'review_status is clean, but findings an earlier round confirmed are only called unproven: '
+                              + ', '.join(unproven) + '; disprove each, or report it as fixed, follow-up or, as an '
+                              'accepted exception, dismissed and CONFIRMED')
     for row in rows:
         name, last = row['id'], latest.get(row['id'])
         if not earlier or closed(row):

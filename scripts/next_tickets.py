@@ -551,8 +551,8 @@ def chain_problems(slug, fm):
             collected = [worker_lifecycle.get(db, name) for (name,) in
                          db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
             planned = worker_lifecycle.planned_findings(db)
-            states = worker_lifecycle.finding_states(
-                db, [saved for saved in worker_lifecycle.attempts(db) if not saved.get('declined')])
+            registered = [worker_lifecycle.get(db, name) for (name,) in
+                          db.execute("SELECT attempt FROM events WHERE kind = 'register' ORDER BY id")]
         collected = [(saved, saved['result'].get('resolved_head') or saved['result']['head']) for saved in collected]
     except (OSError, sqlite3.Error) as error:
         return [f'review_by: the earlier reviews in {state} cannot be read ({error}): they need a new full read']
@@ -567,10 +567,10 @@ def chain_problems(slug, fm):
               and all(saved['result'].get('verdict', {}).get(field) in finished for field, finished in
                       (('review_status', ('clean', 'findings')), ('documentation_status', ('passed', 'findings'))))]
     full = [item for item in passes if item['since'] == base and item['whole']]
-    records, lost = [], []
+    records, lost, disputed = [], [], set()
     for saved, commit in collected:
         if (saved['job'] not in ('diff-review', 'reproduce') or saved['result']['status'] != 'completed'
-                or saved.get('declined')):
+                or saved.get('declined') and saved['job'] == 'reproduce'):
             continue
         try:
             report = Path(saved['result']['report_copy']).read_text(errors='replace')
@@ -579,10 +579,13 @@ def chain_problems(slug, fm):
                 finding_record.check_verdicts(record, saved['reproduces'])
             else:
                 record = finding_record.read(report, strict=False)
-        except (KeyError, OSError, ValueError):
+        except (KeyError, OSError, TypeError, ValueError):
             record = None
-            if not saved.get('reproduces'):
-                lost.append((saved, commit))
+        if saved.get('declined'):
+            disputed.update(planned if record is None else (row['id'] for row in record))
+            continue
+        if record is None and not saved.get('reproduces'):
+            lost.append((saved, commit))
         records.append((commit, record, saved.get('reproduces')))
     # A lost report is judged by the worst it may have said: that each finding it was assigned, or for a review each one a
     # readable report lists or the state holds as planned, is confirmed and open.
@@ -627,10 +630,18 @@ def chain_problems(slug, fm):
     # first read called it unproven.
     rows = [row for _, record in ordered for row in record]
     confirmed = {*planned, *(row['id'] for row in rows if row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed')}
-    # An audit's findings are planned by hand and stand in no review: their repair settles them.
-    unlisted = [name for name in planned if name not in {row['id'] for row in rows} and states.get(name) != 'repaired']
+    # An audit's findings are planned by hand and stand in no review: the last repair to hold one settles it, when it
+    # completed and its commit, or the one it was accepted as, is in the delivered branch. One a declined review raised
+    # still needs a reviewer.
+    repaired = {name: delivered_repair(saved, name, head) for saved in registered if not saved.get('declined')
+                for name in saved.get('findings', [])}
+    unlisted = [name for name in planned if name not in {row['id'] for row in rows}
+                and (name in disputed or not repaired.get(name))]
     problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
-                 for name in [*finding_record.still_open([record for _, record in ordered], confirmed), *unlisted]]
+                 for name in finding_record.still_open([record for _, record in ordered], confirmed)]
+    problems += [f'review_by: {name} is confirmed and still open, and no review lists it: a pass at {head} must settle it'
+                 + ('' if name in disputed else ', or a completed repair whose commit, or the one recorded when it was '
+                    '`accepted`, is in the branch') for name in unlisted]
     confirmed_at = {commit: finding_record.still_open([record for at, record in ordered if at == commit], confirmed)
                     for commit, _ in ordered}
     started = worker_lifecycle.order_earlier_records(
@@ -644,6 +655,14 @@ def chain_problems(slug, fm):
             problems.append(f"review_by: the full read at {first} confirmed {', '.join(confirmed_at[first])}, and no other "
                             f'session read the whole change from {base} after the repairs')
     return problems
+
+
+def delivered_repair(saved, finding, head):
+    """Whether a repair attempt completed with the finding repaired, in a commit that `head` holds."""
+    result = saved.get('result') or {}
+    return (result.get('status') == 'completed' and result['findings'][finding] == 'repaired' and any(
+        worker_lifecycle.is_ancestor(str(ROOT), worker_lifecycle.resolve_commit(str(ROOT), commit), head)
+        for commit in (result.get('resolved_head') or result['head'], (saved.get('accepted') or {}).get('commit')) if commit))
 
 
 def local_review_problems(binding):

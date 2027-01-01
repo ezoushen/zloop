@@ -462,12 +462,12 @@ def lifecycle_setup(state, env, action, *args):
 
 def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False,
                       angle='all', session=None, retain=False, since=None,
-                      assigned=None, checked=False, settled=None):
+                      assigned=None, checked=False, settled=None, accepted=None):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
     lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded. A
     review reads `angle` from commit `since`, by default its report's review_diff_base, to `assigned`, by
     default the head it returns, and its findings record is checked only when `checked`; a repair holds the findings `settled` maps to
-    what became of them; `session` is the worker's native session, its own by default, and `retain` keeps the worker
+    what became of them, and was `accepted` as that commit; `session` is the worker's native session, its own by default, and `retain` keeps the worker
     for another attempt in that session."""
     from unittest.mock import patch
     import agent_defs
@@ -511,6 +511,8 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
                         **({'findings': settled} if settled else {}))
     # Collection acknowledges the result receipt; a record that left it would be a yield gap of its own.
     lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
+    if accepted:
+        record('accepted', commit=accepted, evidence=['checks.log'])
     if declined:
         record('declined', reason='the orchestrator disagrees', evidence=['checks.log'])
     if retain:
