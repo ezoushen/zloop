@@ -552,12 +552,7 @@ def chain_problems(slug, fm):
                          db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
             planned = worker_lifecycle.planned_findings(db)
         collected = [(saved, saved['result'].get('resolved_head') or saved['result']['head']) for saved in collected]
-        reports = [(saved['job'], commit, Path(saved['result']['report_copy']).read_text(errors='replace'))
-                   for saved, commit in collected if saved['job'] in ('diff-review', 'reproduce')
-                   and saved['result']['status'] == 'completed' and not saved.get('declined')]
-        records = [(commit, finding_record.verdict_rows(report) if job == 'reproduce'
-                    else finding_record.read(report, strict=False)) for job, commit, report in reports]
-    except (KeyError, OSError, ValueError, sqlite3.Error) as error:
+    except (OSError, sqlite3.Error) as error:
         return [f'review_by: the earlier reviews in {state} cannot be read ({error}): they need a new full read']
     reviews = [(saved, commit) for saved, commit in collected if saved['job'] == 'diff-review']
     if declined := [saved['attempt'] for saved, _ in reviews if saved['attempt'] in names and saved.get('declined')]:
@@ -569,6 +564,23 @@ def chain_problems(slug, fm):
               and commit == worker_lifecycle.resolve_commit(str(ROOT), saved['head'])
               and all(saved['result'].get('verdict', {}).get(field) in finished for field, finished in
                       (('review_status', ('clean', 'findings')), ('documentation_status', ('passed', 'findings'))))]
+    full = [item for item in passes if item['since'] == base and item['whole']]
+    records, unread = [], []
+    for saved, commit in collected:
+        if (saved['job'] not in ('diff-review', 'reproduce') or saved['result']['status'] != 'completed'
+                or saved.get('declined')):
+            continue
+        try:
+            report = Path(saved['result']['report_copy']).read_text(errors='replace')
+            records.append((commit, [row for row in finding_record.verdict_rows(report)
+                                     if row['id'] in saved.get('reproduces', ())] if saved['job'] == 'reproduce'
+                            else finding_record.read(report, strict=False)))
+        except (KeyError, OSError, ValueError):
+            unread.append(saved['attempt'])
+    # A full read collected after a result whose findings are lost covers what that one read.
+    order = [saved['attempt'] for saved, _ in collected]
+    if unread and not any(order.index(item['name']) > order.index(unread[-1]) for item in full):
+        return [f"review_by: the findings of {', '.join(unread)} cannot be read: collect a new full read"]
     named = [item for item in passes if item['name'] in names]
     # Collection holds only such a pass to every finding still open and every criterion of the run.
     if not any(item['whole'] for item in named):
@@ -585,18 +597,18 @@ def chain_problems(slug, fm):
             problems.append(f"review_by: {item['name']} was assigned {item['since']}..{head}, and no collected passes join "
                             f"{base} to {item['since']}: review the commits between, or the whole change from {base} when "
                             'its merge base moved')
-    rows = [row for _, record in records for row in record]
-    # A finding planned for repair or repaired was confirmed, also where no report said so while it was open.
+    ordered = worker_lifecycle.order_earlier_records([(commit, (commit, record)) for commit, record in records], str(ROOT))
+    ordered = list(zip([commit for commit, _ in ordered], finding_record.with_dispositions([rows for _, rows in ordered])))
+    # Reviewers' rows have a class. A finding a reproduce job confirmed, or one planned for repair or repaired, was
+    # confirmed from the start, also where no reviewer said so while it was open.
+    rows = [row for _, record in ordered for row in record]
     unrecorded = {*planned, *(row['id'] for row in rows if row['disposition'] == 'fixed')} - {
-        row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and not finding_record.closed(row)}
-
-    def still_open(found):
-        return finding_record.still_open(worker_lifecycle.order_earlier_records(found, str(ROOT)), unrecorded)
-
+        row['id'] for row in rows if 'class' in row and row['verdict'] == 'CONFIRMED' and not finding_record.closed(row)}
+    unrecorded |= {row['id'] for row in rows if 'class' not in row and row['verdict'] == 'CONFIRMED'}
     problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
-                 for name in still_open(records)]
-    full = [item for item in passes if item['since'] == base and item['whole']]
-    confirmed_at = {commit: still_open([record for record in records if record[0] == commit]) for commit, _ in records}
+                 for name in finding_record.still_open([record for _, record in ordered], unrecorded)]
+    confirmed_at = {commit: finding_record.still_open([record for at, record in ordered if at == commit], unrecorded)
+                    for commit, _ in ordered}
     started = worker_lifecycle.order_earlier_records(
         [(commit, commit) for saved, commit in reviews if saved.get('diff_base') == base and not saved.get('declined')],
         str(ROOT))

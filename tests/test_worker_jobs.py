@@ -70,11 +70,24 @@ class Jobs(WorkerLifecycleCase):
         self.register('r/1', 'r', repo=str(self.worktree), worktree=str(self.worktree), head=head)
         self.ready('r/1')
         report = self.root / 'reproduce.md'
-        report.write_text('F-1 looks CONFIRMED to me.\n')
         result = dict(status='completed', head=head, report=str(report), evidence=['reproduce.md'])
-        self.assertIn('gives no verdict a script can read', self.completed('r/1', code=2, **result))
+        for text, problem in (('F-1: CONFIRMED\n\nThat is all.\n', 'no verdict for F-1'),
+                              ('Verdict: CONFIRMED\n', 'no verdict for F-1; a verdict for the unassigned Verdict'),
+                              ('F-1: CONFIRMED\nF-1: UNVERIFIED\n', 'two verdicts for F-1'),
+                              ('F-1: CONFIRMED\nF-2: CONFIRMED\n', 'a verdict for the unassigned F-2')):
+            report.write_text(text)
+            self.assertIn(problem, self.completed('r/1', code=2, **result))
         report.write_text('Ran it.\n\nF-1: CONFIRMED\n')
         self.completed('r/1', **result)
+
+    def test_a_reproduce_assignment_names_its_findings_by_id_alone(self):
+        self.use('reviewer', 'reproduce')
+        packet = self.packet('r/1')
+        text = packet.read_text()
+        packet.write_text(text.replace('findings: F-1', 'findings: F-1, as raised in review.md'))
+        self.assertIn('takes only finding IDs', self.register('r/1', 'r', code=2, packet=str(packet)))
+        packet.write_text(text.replace('findings: F-1', 'findings: F-1, security-F-2'))
+        self.register('r/1', 'r', packet=str(packet))
 
     def test_an_untracked_file_a_read_only_agent_edits_is_a_change(self):
         head = self.checkout()

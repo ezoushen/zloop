@@ -4,7 +4,7 @@ read(report) returns the rows; check(rows, schema, commit, lines) refuses, namin
 distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean, settled, number) holds a later
 round to the rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that
 block a clean status; still_open(records) names those no later round settled; verdict_rows(report) reads a reproduce
-job's verdicts; left_out(row, report) names the instances a repair's report leaves out.
+job's verdicts, which check_verdicts(rows, assigned) holds to its assignment and with_dispositions(records) places; left_out(row, report) names the instances a repair's report leaves out.
 """
 import json
 from pathlib import Path
@@ -41,9 +41,46 @@ def still_open(records, confirmed=()):
 
 
 def verdict_rows(report):
-    """The verdicts a reproduce job's report gives, one `<ID>: <verdict>` line per finding, as rows of a record."""
-    found = re.findall(r'(?m)^(?:[-*] )?`?([^\s,:`]+)`?: (CONFIRMED|FALSE-POSITIVE|UNVERIFIED)\b', report)
-    return [dict(id=name, verdict=verdict, disposition='comment') for name, verdict in found]
+    """The verdicts in the block of `<ID>: <verdict>` lines that ends a reproduce job's report, as rows without a
+    disposition; a line above that block is the worker's own."""
+    rows = []
+    for line in reversed(report.splitlines()):
+        plain = re.sub(r'^\s*[-+] |[*`]', '', line).strip().strip('_')
+        found = re.match(r'([^\s,:]+): (CONFIRMED|FALSE-POSITIVE|UNVERIFIED)\b', plain)
+        if found:
+            rows.insert(0, dict(id=found[1], verdict=found[2]))
+        elif plain:
+            break
+    return rows
+
+
+def check_verdicts(rows, assigned):
+    """Refuse a reproduce report's rows unless they give each assigned finding one verdict, and no other."""
+    given = [row['id'] for row in rows]
+    problems = [f'{what} {", ".join(names)}' for what, names in (
+        ('no verdict for', [name for name in assigned if name not in given]),
+        ('two verdicts for', [name for name in dict.fromkeys(given) if given.count(name) > 1]),
+        ('a verdict for the unassigned', [name for name in given if name not in assigned])) if names]
+    require(not problems, 'the block of `<ID>: <verdict>` lines that ends the report (CONFIRMED, FALSE-POSITIVE or '
+                          f'UNVERIFIED, one line per assigned finding) gives {"; ".join(problems)}')
+
+
+def with_dispositions(records):
+    """`records`, rounds in order, with a disposition for each reproduce verdict: that of the finding's last row where it
+    was made a follow-up or an accepted exception, or where the verdict proves nothing new; else open."""
+    latest, filled = {}, []
+    for record in records:
+        rows = []
+        for row in record:
+            last = latest.get(row['id'])
+            if 'disposition' not in row:
+                keep = last and (row['verdict'] == 'UNVERIFIED' or last['disposition'] == 'follow-up'
+                                 or last['disposition'] == 'dismissed' and last['verdict'] == 'CONFIRMED')
+                row = dict(row, disposition=last['disposition'] if keep else 'comment')
+            latest[row['id']] = row
+            rows.append(row)
+        filled.append(rows)
+    return filled
 
 
 def outside_fences(report):

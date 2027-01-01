@@ -38,7 +38,7 @@ The orchestrator assigns the rounds:
 
 - **Second full read:** a new reviewer session, never a retained one.
 - **Every later round:** the assignment names the round number and the findings still open, with their rows. A
-  [reproduce](jobs/reproduce.md) job's verdict counts like a reviewer's.
+  [reproduce](jobs/reproduce.md) job's verdict counts like a reviewer's, from the round that first listed the finding.
 - **Delta pass:** it gets the `changed files` of its own range. After a round that ends `incomplete`, the next pass starts
   where that one did.
 - **In every round,** one pass has the `angle` `all` or `sweep`.

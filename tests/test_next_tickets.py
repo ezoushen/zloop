@@ -2756,7 +2756,7 @@ if {first!r} in sys.argv:
                               + ''.join(json.dumps(row) + '\n' for row in rows))
             job = fields.pop('job', 'diff-review')
             if job == 'reproduce':
-                report.write_text(f'Ran it.\n\nF-1: {verdict}\n')
+                report.write_text(fields.pop('text', f'Ran it.\n\nF-1: {verdict}\n'))
             if planned := fields.pop('planned', None):
                 done = support.run_cli(support.script('worker_lifecycle.py'), 'plan', '--state',
                                        str(review.with_name('workers.sqlite')), '--job', 'repair', '--finding', planned)
@@ -2764,7 +2764,7 @@ if {first!r} in sys.argv:
             support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job=job,
                                       head=heads[to][:fields.get('short')], since=heads[since][:fields.get('short')],
                                       assigned=heads[fields.pop('assigned', to)][:fields.pop('short', None)], **fields)
-            last += [f'pass/{number}'] if to == len(commits) and status == 'clean' else []
+            last += [f'pass/{number}'] if to == len(commits) and status == 'clean' and job == 'diff-review' else []
         named = '\n'.join(['review_by:', *(f'  - {name}' for name in last)])
         review.write_text(evidence.replace('review_by: review/fx/1', named))
         done = support.run_cli(SCRIPT, '--repo', str(self.root), 'fx', '--delivery')
@@ -2847,6 +2847,63 @@ if {first!r} in sys.argv:
     def test_a_finding_a_reproduce_job_disproved_is_settled(self):
         self.assertEqual(self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean'),
                                     (0, 1, 'clean', {'job': 'reproduce', 'verdict': 'FALSE-POSITIVE'}), commits='ab'), '')
+
+    def reproduced(self, text, *later, commits='ab', at=1, first=('UNVERIFIED', 'comment')):
+        verdict, disposition = first
+        return self.chain((0, 1, 'findings', {'verdict': verdict, 'rows': [('F-1', disposition)]}),
+                          (0, at, 'clean', {'job': 'reproduce', 'checked': True, 'text': text}), *later, commits=commits)
+
+    def test_only_the_closing_lines_of_a_reproduce_report_are_verdicts(self):
+        # Rule: a word such as `Verdict` in the worker's own text is no finding.
+        self.assertEqual(self.reproduced('## F-1\n\nVerdict: CONFIRMED\n\nRan it.\n\nF-1: CONFIRMED\n',
+                                         (0, 2, 'clean', CLOSED)), '')
+
+    def test_an_emphasized_verdict_names_its_finding(self):
+        self.assertEqual(self.reproduced('Ran it.\n\n**F-1: CONFIRMED**\n', (0, 2, 'clean', CLOSED)), '')
+
+    def test_an_emphasized_disproof_settles_a_confirmed_finding(self):
+        self.assertEqual(self.reproduced('Ran it.\n\n- **F-1**: FALSE-POSITIVE\n', (1, 2, 'clean'),
+                                         first=('CONFIRMED', 'comment')), '')
+
+    def test_a_later_reproduction_of_a_first_read_finding_needs_the_second_full_read(self):
+        # Rule: the finding was there when the first read raised it, whenever it was confirmed.
+        refused = self.reproduced('F-1: CONFIRMED\n', (1, 2, 'clean', CLOSED), at=2)
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_later_reproduction_needs_the_second_full_read_even_when_a_pass_accepts_the_finding(self):
+        # Rule: it counts from the first read, as it would had that reviewer confirmed it.
+        accepted = {'rows': [('F-1', 'dismissed')]}
+        refused = self.reproduced('F-1: CONFIRMED\n', (1, 2, 'clean', accepted), at=2)
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_reproduction_keeps_the_decision_to_follow_up_or_accept_a_finding(self):
+        self.assertEqual(self.reproduced('F-1: CONFIRMED\n', (1, 2, 'clean'), first=('CONFIRMED', 'follow-up')), '')
+
+    def test_a_reproduction_keeps_an_accepted_exception(self):
+        self.assertEqual(self.reproduced('F-1: CONFIRMED\n', (1, 2, 'clean'), first=('CONFIRMED', 'dismissed')), '')
+
+    def test_a_reproduction_reopens_a_finding_dismissed_as_unproven(self):
+        refused = self.reproduced('F-1: CONFIRMED\n', (1, 2, 'clean'), first=('UNVERIFIED', 'dismissed'))
+        self.assertIn('F-1 is confirmed and still open', refused)
+
+    def test_a_reproduction_that_proves_nothing_leaves_a_repaired_finding_closed(self):
+        self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'clean', CLOSED),
+                                    (0, 2, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED'}), commits='ab'), '')
+
+    def test_a_result_whose_findings_are_lost_needs_a_full_read_collected_after_it(self):
+        # Rule: what the refusal asks for clears it.
+        def lose(name):
+            with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
+                (data,) = db.execute('SELECT data FROM attempts WHERE id = ?', (name,)).fetchone()
+                data = json.loads(data)
+                del data['result']['report_copy']
+                db.execute('UPDATE attempts SET data = ? WHERE id = ?', (json.dumps(data), name))
+        self.assertEqual(self.chain((0, 1, 'clean'), (0, 2, 'clean'), commits='ab'), '')
+        lose('pass/1')
+        self.cli('fx', '--delivery')
+        lose('pass/2')
+        self.assertIn('the findings of pass/1, pass/2 cannot be read: collect a new full read',
+                      self.cli('fx', '--delivery', code=1).stderr)
 
     def test_an_unverified_finding_planned_for_repair_counts_as_confirmed(self):
         refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean', {'planned': 'F-1'}), commits='ab')

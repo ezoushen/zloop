@@ -964,9 +964,11 @@ def check_record(db, saved, data, content=None):
     state's earlier rounds; none for a job that names no record schema."""
     schema, report = DEFINITIONS['jobs'][saved['job']]['record'], Path(data.get('report') or '')
     if saved['job'] == 'reproduce' and (content is not None or report.is_file()):
-        require(finding_record.verdict_rows(report.read_text(errors='replace') if content is None else content),
-                f'{report} gives no verdict a script can read: end it with one `<ID>: <verdict>` line per finding '
-                '(CONFIRMED, FALSE-POSITIVE or UNVERIFIED) and collect again')
+        try:
+            finding_record.check_verdicts(finding_record.verdict_rows(
+                report.read_text(errors='replace') if content is None else content), saved['reproduces'])
+        except ValueError as error:
+            raise ValueError(f'{error}; correct {report} and collect again') from None
     if not schema or (content is None and not report.is_file()):
         return []
     head = data.get('head')
@@ -1543,6 +1545,12 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             if execution['job'] == 'repair':
                 data['findings'] = assigned_findings(db, data['assignment'], agent_defs.input_value(
                     job, packet_text, 'findings'))
+            if execution['job'] == 'reproduce':
+                named = agent_defs.input_value(job, packet_text, 'findings')
+                reproduces = list(dict.fromkeys(filter(None, re.split(r'[\s,]+', named))))
+                require(all(re.fullmatch(r'[\w.-]*\d[\w.-]*', name) for name in reproduces),
+                        'The reproduce assignment\'s findings: takes only finding IDs, each with a number, separated by '
+                        f'commas or spaces; describe them in the lines below it, not in: {named[:120]}')
             problem = 'needs' in job['inputs'] and needs_problems(packet_text)
             require(not problem, f'The {execution["job"]} assignment {problem}')
             needs = assigned_list(packet_text, 'needs') if 'needs' in job['inputs'] else None
@@ -1623,6 +1631,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 assign_test_claims(saved, card)
             if angle is not None:
                 saved['angle'] = angle
+            if execution['job'] == 'reproduce':
+                saved['reproduces'] = reproduces
             if diff_base:
                 saved['diff_base'] = diff_base
             if placed and reg_transport is not None:

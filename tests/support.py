@@ -310,6 +310,8 @@ def assignment_file(root, job, text='', *, attempt='ticket-1/1'):
     # A ticket assignment needs no capability and no skill; a review's diff_base must be a commit.
     lines = [f'{name}: ' + {'ticket': 'fx/01', 'needs': '[]', 'skills': '[]', 'diff_base': 'HEAD'}.get(name, f'/fixture/{name.replace(" ", "-")}')
              for name in (*agent_defs.COMMON_INPUTS, *definition['inputs'])]
+    if job == 'reproduce':
+        lines = [line.replace('/fixture/findings', 'F-1') for line in lines]
     path = Path(root) / f'{job}-assignment.txt'
     path.write_text(f'attempt: {attempt}\n' + '\n'.join(lines) + '\n' + text)
     return path
