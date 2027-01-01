@@ -458,15 +458,19 @@ def lifecycle_setup(state, env, action, *args):
     return json.loads(output.getvalue())
 
 
-def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False):
+def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False,
+                      angle='all', session=None, retain=False):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
-    lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded."""
+    lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded. A
+    review reads `angle`; `session` is the worker's native session, its own by default, and `retain` keeps the worker
+    for another attempt in that session."""
     from unittest.mock import patch
     import agent_defs
     state = Path(repo) / '.scratch' / slug / 'reports' / 'workers.sqlite'
     state.parent.mkdir(parents=True, exist_ok=True)
     work = state.parent / 'fixture' / attempt.replace('/', '-')
     work.mkdir(parents=True, exist_ok=True)
+    session = session or f'native-{attempt}'
     execution = work / 'execution.json'
     execution.write_text(json.dumps({'host': 'claude', 'native_dispatch': True, 'agent': agent_defs.load()['jobs'][job]['agent'], 'job': job,
                                      'settings': {'model': 'sonnet', 'effort': 'high'}}))
@@ -478,10 +482,12 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
         event.write_text(json.dumps(dict(kind=kind, attempt=attempt, **fields)))
         return lifecycle_setup(state, env, 'record', '--input', str(event))
 
+    packet = assignment_file(work, job, attempt=attempt)
+    packet.write_text(packet.read_text().replace('/fixture/angle', angle))
     record('register', assignment=attempt.rpartition('/')[0] or attempt, repo=str(repo), worktree=str(repo),
            head=head, execution=str(execution), runtime='claude', worker=f'pane-{attempt}',
-           native_session=f'native-{attempt}', owned=True, packet=str(assignment_file(work, job, attempt=attempt)))
-    native = session_record(work / 'native.jsonl', 'claude', f'native-{attempt}', repo)
+           native_session=session, owned=True, packet=str(packet))
+    native = session_record(work / 'native.jsonl', 'claude', session, repo)
     record('startup', native=str(native))
     record('submitted', evidence=['native.jsonl:2:accepted prompt'])
     user_message(native, 'claude', f'assignment: {attempt.rpartition("/")[0] or attempt}  attempt: {attempt}')
@@ -493,4 +499,6 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
     lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
     if declined:
         record('declined', reason='the orchestrator disagrees', evidence=['checks.log'])
+    if retain:
+        record('retain', reason='the next round', next_use='review the repairs', evidence=['checks.log'])
     return state

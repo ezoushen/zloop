@@ -17,6 +17,28 @@ Repair and clean rules hold at every level: only CONFIRMED findings are repaired
 UNVERIFIED one keeps its usual handling. `review_status: clean` at `low` means its reported
 findings are closed, and the report names what the level left out.
 
+## Full reads and delta passes
+
+A full read covers the change from its merge base. Round 1 is one. When it confirmed anything, another session does a
+second after the repairs. Every later round is a delta pass: its `diff_base` is the head the round before reviewed. A
+moved merge base starts again with a full read.
+
+A delta pass applies the whole job, both axes and the documentation gate, to `diff_base..head` and what that affects:
+
+- **Each earlier finding still open:** check its anchor and every instance at this head, then repeat its `search` over the
+  whole tree and look past the hits for the same mistake reached another way, in unchanged code too.
+- **Each changed line:** follow its callers and consumers, and find unchanged comments, documentation and tests that the
+  change made false.
+- Leave the rest of the change unread; the full reads cover it. Coverage names only the changed files and what they affect.
+
+From the fourth round on, first write the earlier rounds' common cause and an approach not tried yet, then review by that
+approach. Each open row carries both, as `common_cause` and `approach`.
+
+Assign the second full read to a new reviewer session, never a retained one. A delta pass gets the `changed files` of its
+own range. In every round, one pass has the `angle` `all` or `sweep`, and each reviewer's own report gives the `diff_base`
+it was assigned as `review_diff_base`. Delivery joins the passes by those commits, from the merge base to the final head.
+It refuses a gap and a missing second full read, and sets no limit on rounds.
+
 ## Angles
 
 A per-angle review splits by this fixed list, one reviewer each: **Standards** and

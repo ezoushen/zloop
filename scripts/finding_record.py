@@ -1,9 +1,9 @@
 """The record a review report ends with: one JSON row per candidate under its last `## Findings` heading.
 
 read(report) returns the rows; check(rows, schema, commit, lines) refuses, naming the row, what a script cannot trust;
-distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean, settled) holds a later round to
-the rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that block a
-clean status; left_out(row, report) names the instances a repair's report leaves out.
+distinct(rows, others, lines) keeps an ID to one finding; follow(rows, earlier, clean, settled, number) holds a later
+round to the rounds before it; to_repair(rows) names those a repair may take; unresolved(rows) names CONFIRMED rows that
+block a clean status; left_out(row, report) names the instances a repair's report leaves out.
 """
 import json
 from pathlib import Path
@@ -15,6 +15,7 @@ MIN_ANCHOR_TEXT = 4  # Minimum trimmed characters for an anchor quote, unless qu
 
 
 SETTLED = ('fixed', 'dismissed')  # The dispositions that close a finding.
+NEW_APPROACH_ROUND = 4  # The first round that names what the earlier ones shared and looks another way.
 UNRESOLVED = ('comment', 'question', 'blocked')  # CONFIRMED dispositions that keep a report from clean.
 
 
@@ -163,8 +164,9 @@ def distinct(rows, others, lines):
                     f'{note}; keep that class and file if this is the same finding, else give it an ID of its own')
 
 
-def follow(rows, earlier, clean=False, settled=()):
-    """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, one
+def follow(rows, earlier, clean=False, settled=(), number=1):
+    """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, one without
+    the earlier rounds' common cause or an approach in round `number` NEW_APPROACH_ROUND or later, one
     that brings a closed finding back under another ID or with a trace already used in an earlier round (comparing
     trace text only, not whether it proves the claim), and (when `clean`) a later clean round that omits an earlier
     unresolved CONFIRMED finding not already settled at the same commit."""
@@ -184,6 +186,8 @@ def follow(rows, earlier, clean=False, settled=()):
         if not earlier or closed(row):
             continue
         require(row.get('cause'), f'{name}: an open finding after round 1 needs its cause')
+        for field in ('common_cause', 'approach') if number >= NEW_APPROACH_ROUND else ():
+            require(row.get(field), f'{name}: an open finding in round {number} needs its {field}')
         if last is None:
             other = next((old['id'] for old in latest.values() if closed(old) and old['id'] not in listed
                           and same_finding(row, old)), None)

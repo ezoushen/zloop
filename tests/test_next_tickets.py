@@ -2723,7 +2723,116 @@ if {first!r} in sys.argv:
         stub.chmod(0o755)
         return patch.dict(os.environ, {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
 
-    def test_delivery_names_the_whole_range_final_review_after_a_delta_recheck(self):
+    def chain(self, *passes, commits=('first', 'repair', 'later repair'), merged=None):
+        """What delivery says of fx, whose commits are numbered from 1 (0 is the merge base) and whose review passes are
+        (from, to, status[, fields]) in the order they were collected; review_by names the passes at the last commit."""
+        self.write_ticket('fx/01', 'done')
+        heads = [self.commit('start')]
+        self.git('checkout', '-b', 'feat/fx')
+        heads += [self.commit(name) for name in commits]
+        review, evidence = self.deliver('fx', 'feat/fx', heads[0], heads[-1], workers=False)
+        support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=heads[-1])
+        last = []
+        for number, (since, to, status, *more) in enumerate(passes, 1):
+            fields = dict(more[0]) if more else {}
+            verdict = fields.pop('verdict', 'CONFIRMED')
+            rows = [dict(id=name, verdict=verdict, disposition=disposition)
+                    for name, disposition in fields.pop('rows', [('F-1', 'comment')] if status == 'findings' else [])]
+            report = review.with_name(f'pass-{number}.md')
+            report.write_text(f'---\nreview_status: {status}\ndocumentation_status: passed\nreview_head: {heads[to]}\n'
+                              f'review_diff_base: {heads[since]}\n---\n## Findings\n'
+                              + ''.join(json.dumps(row) + '\n' for row in rows))
+            support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job='diff-review', head=heads[to], **fields)
+            last += [f'pass/{number}'] if to == len(commits) and status == 'clean' else []
+        named = '\n'.join(['review_by:', *(f'  - {name}' for name in last)])
+        review.write_text(evidence.replace('review_by: review/fx/1', named))
+        done = support.run_cli(SCRIPT, '--repo', str(self.root), 'fx', '--delivery')
+        self.assertEqual(done.returncode, 1 if done.stderr else 0, done.stderr)
+        for number, head in enumerate(heads):
+            done.stderr = done.stderr.replace(head, f'<{number}>')
+        return done.stderr
+
+    def test_delivery_accepts_two_full_reads_and_the_passes_over_later_changes(self):
+        # Rule: two full reads by different sessions, then passes over the later commits, cover the change.
+        self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'findings'), (2, 3, 'clean')), '')
+
+    def test_delivery_takes_any_number_of_rounds(self):
+        # Rule: no round count blocks delivery.
+        self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'findings'), (2, 3, 'findings'), (3, 4, 'findings'),
+                                    (4, 5, 'clean'), commits='abcde'), '')
+
+    def test_delivery_needs_one_full_read_when_it_confirmed_nothing(self):
+        self.assertEqual(self.chain((0, 1, 'clean'), (1, 2, 'clean'), commits='ab'), '')
+
+    def test_an_unproven_or_disproved_candidate_needs_no_second_full_read(self):
+        self.assertEqual(self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean'), commits='ab'), '')
+
+    def test_delivery_refuses_a_missing_second_full_read(self):
+        refused = self.chain((0, 1, 'findings'), (1, 2, 'clean'), commits='ab')
+        self.assertIn('fx: review_by: a full read confirmed findings (pass/1), and no other session read the whole '
+                      'change from <0> after the repairs', refused)
+
+    def test_the_second_full_read_is_another_sessions(self):
+        refused = self.chain((0, 1, 'findings', {'session': 'same', 'retain': True}),
+                             (0, 2, 'findings', {'session': 'same'}), (2, 3, 'clean'))
+        self.assertIn('no other session read the whole change', refused)
+
+    def test_two_full_reads_of_one_commit_leave_the_repairs_unread(self):
+        refused = self.chain((0, 1, 'findings'), (0, 1, 'clean'), (1, 2, 'clean'), commits='ab')
+        self.assertIn('no other session read the whole change', refused)
+
+    def test_a_finding_an_angle_confirmed_needs_the_second_full_read(self):
+        # Rule: a split review is one read, whose angles confirm for it.
+        refused = self.chain((0, 1, 'findings', {'angle': 'Security'}), (0, 1, 'clean', {'angle': 'sweep'}),
+                             (1, 2, 'clean'), commits='ab')
+        self.assertIn('no other session read the whole change', refused)
+
+    def test_delivery_refuses_a_gap_between_passes(self):
+        refused = self.chain((0, 1, 'clean'), (2, 3, 'clean'))
+        self.assertEqual(refused, 'fx: review_by: pass/2 read only <2>..<3>, and no collected passes join <0> to <2>: '
+                         'review the commits between, or the whole change from <0> when its merge base '
+                         'moved\n')
+
+    def test_an_angle_a_declined_or_an_incomplete_pass_joins_nothing(self):
+        refused = self.chain((0, 1, 'clean', {'angle': 'Security'}), (0, 1, 'clean', {'declined': True}),
+                             (0, 1, 'incomplete'), (1, 2, 'clean'), commits='ab')
+        self.assertIn('no collected passes join <0> to <1>', refused)
+
+    def test_the_last_round_has_a_pass_that_answers_for_every_finding(self):
+        # Rule: collection holds only an `all` or `sweep` pass to the findings still open, so one must end the chain.
+        refused = self.chain((0, 1, 'clean', {'angle': 'Security'}), commits='a')
+        self.assertIn('review_by: no attempt with the angle `all` or `sweep` reviewed <1>', refused)
+
+    def test_delivery_refuses_a_finding_another_pass_left_open_at_the_reviewed_commit(self):
+        refused = self.chain((0, 1, 'clean'), (0, 1, 'findings'), commits='a')
+        self.assertIn('fx: review_by: F-1, confirmed by pass/2 at <1>, is still open', refused)
+
+    def test_a_pass_that_closes_a_finding_at_the_same_commit_settles_it(self):
+        self.assertEqual(self.chain((0, 1, 'findings'), (0, 1, 'clean', {'rows': [('F-1', 'dismissed')]}), commits='a'), '')
+
+    def test_a_moved_merge_base_needs_a_full_read_again(self):
+        # Rule: a pass from an earlier merge base is no full read of the change as it stands.
+        self.write_ticket('fx/01', 'done')
+        old = self.commit('start')
+        self.git('checkout', '-b', 'feat/fx')
+        first = self.commit('work')
+        self.git('checkout', 'main')
+        start = self.commit('main moved')
+        self.git('checkout', 'feat/fx')
+        self.git('merge', '-q', '--no-edit', 'main')
+        head = self.git('rev-parse', 'HEAD').strip()
+        review, evidence = self.deliver('fx', 'feat/fx', start, head, workers=False)
+        support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=head)
+        for name, since, to in (('old', old, first), ('review/fx/1', first, head), ('again', start, head)):
+            report = review.with_name(f"{name.replace('/', '-')}.md")
+            report.write_text(evidence.replace(f'review_diff_base: {start}', f'review_diff_base: {since}')
+                              .replace(f'review_head: {head}', f'review_head: {to}'))
+            support.collected_attempt(self.root, 'fx', name, report, job='diff-review', head=to)
+        self.assertIn(f'no collected passes join {start} to {first}', self.cli('fx', '--delivery', code=1).stderr)
+        review.write_text(evidence.replace('review_by: review/fx/1', 'review_by: again'))
+        self.cli('fx', '--delivery')
+
+    def test_delivery_names_the_merge_base_the_report_must_record(self):
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('checkout', '-b', 'feat/fx')
@@ -2735,8 +2844,7 @@ if {first!r} in sys.argv:
         support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=head)
         refused = self.cli('fx', '--delivery', code=1).stderr
         self.assertIn(f'review_diff_base: {previous} is not the merge base', refused)
-        self.assertIn(f'run a whole-range final review from review_base {start} at head {head}', refused)
-        self.assertIn('collect its reviewer attempts and set review_by to them', refused)
+        self.assertIn(f'record {start}; when it moved, the review starts again with a full read', refused)
 
     def test_delivery_requires_the_crew_profile_to_name_the_workstream(self):
         self.write_ticket('fx/01', 'done')
@@ -2985,7 +3093,7 @@ if {first!r} in sys.argv:
     def test_delivery_names_each_field_that_fails(self):
         # Rule: a repair committed after review leaves review_head stale against the workstream head, and
         # E2E never ran; the gate names each failing field, not only the workstream, and what clears a stale head: a
-        # whole-range review there, and a passing E2E run there that reruns only what the newer commits can affect.
+        # review there, and a passing E2E run there that reruns only what the newer commits can affect.
         self.write_ticket('fx/01', 'done')
         start = self.commit('start')
         self.git('switch', '-q', '-c', 'feat/fx')
@@ -2998,8 +3106,8 @@ if {first!r} in sys.argv:
                           .replace('e2e_by: e2e/fx/1', 'e2e_by: none'))
         refused = self.cli('fx', '--delivery', code=1).stderr
         assert sorted(refused.splitlines()) == sorted([
-            f'fx: review_head: {reviewed} is stale against feat/fx head {repaired}, so review the whole range at that '
-            'head and name its reviewer attempts in review_by',
+            f'fx: review_head: {reviewed} is stale against feat/fx head {repaired}, so have '
+            'that head reviewed, as the review levels say, and name its reviewer attempts in review_by',
             'fx: e2e_status: not-run (needs passed)',
             f'fx: e2e_head: none is stale against feat/fx head {repaired}, so name in e2e_by a passing E2E run at that '
             'head, rerunning only the checks the commits since the last run can affect',

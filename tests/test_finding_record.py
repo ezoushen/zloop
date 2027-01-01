@@ -85,6 +85,24 @@ class FindingRecord(WorkerLifecycleCase):
         self.review('review/1-fenced', text='\n## Findings\n```json\n' + json.dumps(row()) + '\n```\n')
         self.review('review/2')  # A review without candidates ends with the empty section.
 
+    def test_from_the_fourth_round_an_open_finding_names_the_common_cause_and_the_approach(self):
+        # Rule: a fourth round looks another way instead of repeating the request; several readers of a commit are one.
+        self.review('review/1', front='---\nreview_status: incomplete\n---\n')
+        self.review('review/1b', front='---\nreview_status: incomplete\n---\n')
+        for number in (2, 3, 4, 5):
+            head = self.commit('import os\n' * number + SOURCE)
+            found = row(f'F-{number}', cause='missed', anchor=dict(row()['anchor'], line=number + 2), **{'class': f'c{number}'})
+            new = dict(common_cause='each repair fixed one caller', approach='list every caller first')
+            if number >= 4:
+                for field in new:
+                    partial = {key: value for key, value in new.items() if key != field}
+                    self.assertIn(f'F-{number}: an open finding in round {number} needs its {field}',
+                                  self.review(f'review/{number}', dict(found, **partial), head=head, code=2))
+                # A closed finding needs neither.
+                self.review(f'review/{number}-closed', dict(found, disposition='fixed'), head=head)
+                found.update(new)
+            self.review(f'review/{number}', found, head=head)
+
     def test_a_later_round_names_causes_and_brings_a_closed_finding_back_only_as_itself(self):
         closed = row('F-2', verdict='FALSE-POSITIVE', disposition='dismissed', trace='the caller closes it',
                      anchor={'file': 'src/load.py', 'line': 1, 'text': 'def load(path)'})

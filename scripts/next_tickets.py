@@ -56,6 +56,7 @@ import capability_probe  # noqa: E402
 import check_receipts  # noqa: E402
 import dispatch_state  # noqa: E402
 import factory_state  # noqa: E402
+import finding_record  # noqa: E402
 import front_matter  # noqa: E402
 import pr_safety  # noqa: E402
 import run_control  # noqa: E402
@@ -466,8 +467,8 @@ def structural_problems(slug, *, local_evidence=None):
             ['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', reviewed, sha]).returncode == 0:
         sha = reviewed
     problems += [f'{key}: {fm.get(key) or "missing"} is stale against {branch} head {sha}, so {step}'
-                 for key, step in (('review_head', 'review the whole range at that head and name its reviewer attempts '
-                                                   'in review_by'),
+                 for key, step in (('review_head', 'have that head reviewed, as the review levels say, and '
+                                                   'name its reviewer attempts in review_by'),
                                    ('e2e_head', 'name in e2e_by a passing E2E run at that head, rerunning only the '
                                                 'checks the commits since the last run can affect'))
                  if fm.get(key) != sha]
@@ -475,10 +476,11 @@ def structural_problems(slug, *, local_evidence=None):
         problems.append(f'review_head: {sha} is review_base, so nothing was reviewed')
     merge_base = subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--all', base, sha],
                                 capture_output=True, text=True)
-    if merge_base.returncode or merge_base.stdout.splitlines() != [fm.get('review_diff_base')]:
+    found = merge_base.stdout.splitlines()
+    if merge_base.returncode or found != [fm.get('review_diff_base')]:
         problems.append(f'review_diff_base: {fm.get("review_diff_base") or "missing"} is not the merge base of '
-                        f'review_base and {branch} head {sha}; run a whole-range final review from review_base '
-                        f'{base} at head {sha}, collect its reviewer attempts and set review_by to them')
+                        f'review_base and {branch} head {sha}; record {", ".join(found) or "the one they have"}; when it '
+                        'moved, the review starts again with a full read')
     return problems
 
 
@@ -513,8 +515,7 @@ def adr_candidate_problems(slug):
 
 
 # The statuses each worker field vouches for: a required value, or None for the value the review report records.
-VERDICTS = {"review_by": {"review_status": "clean", "documentation_status": "passed", "review_head": None,
-                          "review_diff_base": None},
+VERDICTS = {"review_by": {"review_status": "clean", "documentation_status": "passed", "review_head": None},
             "e2e_by": {"e2e_status": "passed", "e2e_head": None}}
 
 
@@ -536,6 +537,61 @@ def review_by_problems(fm, attempts, binding=None):
         elif saved['result'].get('head') != fm.get('review_head'):
             problems.append(f"review_by: {name} head {saved['result'].get('head')} is not review_head {fm.get('review_head')}")
     return problems
+
+
+def chain_problems(fm, attempts):
+    """Why the collected review passes do not cover the change from its merge base to review_head with
+    the full reads and delta passes the review levels ask for. A pass covers the commits from the `review_diff_base` its
+    own report gives to its head."""
+    base, head = fm.get('review_diff_base'), fm['review_head']
+    names = fm['review_by'] if isinstance(fm['review_by'], list) else [str(fm['review_by']).strip()]
+    passes = [dict(name=saved['attempt'], session=saved.get('native_session'), rows=pass_rows(saved['result']),
+                   since=saved['result']['verdict'].get('review_diff_base'), head=saved['result']['head'],
+                   status=saved['result']['verdict']['review_status'],
+                   whole=bool(saved.get('angle')) and worker_lifecycle.is_whole_range(saved))
+              for saved in attempts
+              if saved.get('job') == 'diff-review' and (saved['attempt'] in names or not saved.get('declined'))
+              and (saved.get('result') or {}).get('status') == 'completed'
+              and saved['result'].get('verdict', {}).get('review_status') in ('clean', 'findings')]
+    named = [item for item in passes if item['name'] in names]
+    # Collection holds only such a pass to every finding still open and every criterion of the run.
+    if not any(item['whole'] for item in named):
+        return [f'review_by: no attempt with the angle `all` or `sweep` reviewed {head}']
+    problems = []
+    for item in named:
+        joined, waiting = set(), [item['since']]
+        while waiting:
+            commit = waiting.pop()
+            if commit not in joined:
+                joined.add(commit)
+                waiting += [other['since'] for other in passes if other['whole'] and other['head'] == commit]
+        if base not in joined:
+            problems.append(f"review_by: {item['name']} read only {item['since']}..{head}, and no collected passes join "
+                            f"{base} to {item['since']}: review the commits between, or the whole change from {base} when "
+                            'its merge base moved')
+    closed = {row['id'] for item in named for row in item['rows'] or ()} - {
+        name for item in named for name in finding_record.unresolved(item['rows'] or ())}
+    problems += [f"review_by: {name}, confirmed by {item['name']} at {head}, is still open" for item in passes
+                 if item['head'] == head for name in finding_record.unresolved(item['rows'] or ()) if name not in closed]
+    full = [item for item in passes if item['since'] == base]
+    reads = [item for item in full if item['whole']]
+    # A report without a readable record counts by its status.
+    confirming = [item for item in full if (item['status'] == 'findings' if item['rows'] is None
+                                            else finding_record.unresolved(item['rows']))]
+    if reads and confirming and not any(
+            first['session'] != second['session'] and (first['head'] != second['head'] or first['head'] == head)
+            for first in reads for second in reads):
+        problems.append(f"review_by: a full read confirmed findings ({', '.join(item['name'] for item in confirming)}), and "
+                        f'no other session read the whole change from {base} after the repairs')
+    return problems
+
+
+def pass_rows(result):
+    """The findings a collected review's retained report ends with, or None when it holds no readable record."""
+    try:
+        return finding_record.read(Path(result['report_copy']).read_text(errors='replace'), strict=False)
+    except (KeyError, OSError, ValueError):
+        return None
 
 
 def local_review_problems(binding):
@@ -614,6 +670,8 @@ def verdict_problems(slug, key, fm):
             problems.append(f"e2e_by: {name} was collected at {saved['result'].get('head')}, not e2e_head {fm.get('e2e_head')}")
         else:
             problems += returned_verdict_problems(key, name, saved, fm)
+    if key == 'review_by' and not problems:
+        problems = chain_problems(fm, saved_attempts)
     return problems
 
 

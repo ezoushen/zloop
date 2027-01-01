@@ -30,7 +30,8 @@ also carries the verified findings. Read `## Scope and priorities` in the report
 
 ## Finish line
 
-Follow [review layers](../layers.md), including blocked dependencies
+When `diff_base` is an earlier round's head, this is a [delta pass](../levels.md#full-reads-and-delta-passes): that section
+sets what you read. Follow [review layers](../layers.md), including blocked dependencies
 and incremental invalidation. As implementation-review owner, apply the
 [implementation review method](../method.md) in this worker to the exact
 pinned range, spec, eligible coverage and standards supplied. If assigned only an

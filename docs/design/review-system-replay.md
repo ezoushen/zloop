@@ -2,14 +2,15 @@
 
 Phase 3 of the [plan](review-system-dev-plan.md), measured on 2026-12-31 and 2027-01-01 on the
 [eleven reviews](review-system-baseline.md#the-eleven-reviews), with `claude-opus-5-6` at effort `medium` and level `high`, three
-runs a side, scored blind. Today's rule is the review text of `cdfcda82`. The new rule is `1fbe561f`, a local commit that
-isn't published.
+runs a side, scored blind. Today's rule is the review text of `cdfcda82`. The new rule is the text this
+change adds to [levels.md](../../skills/review/levels.md#full-reads-and-delta-passes), before its last paragraph.
 
 The plan's bar is no fewer finds and at least 25% fewer tokens as the host reports them. **The new rule missed it: 22.5%.**
 The replay's own pass rule, fixed before the first run and not part of the plan, adds: "Real usage (cache writes, cache reads
 and output, summed over each run's calls) is reported beside it. If the two disagree about the 25%, the owner decides."
 
-**The new rule found more, and the two token figures disagree.** Today's rule stays until the owner decides.
+**The new rule found more, and the two token figures disagree.** With both in view, the owner chose real usage on 2027-01-01,
+so the new rule replaces today's. The host's figure still misses the plan's bar.
 
 | Measure | Today's rule | New rule | Change |
 |---|---|---|---|
