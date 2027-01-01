@@ -2926,6 +2926,81 @@ if {first!r} in sys.argv:
         self.lose('pass/1')
         self.assertIn('the findings of pass/1 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
 
+    def lost_reproduction(self, *later, at=2, commits='abc', text=None):
+        """What delivery says once the report that confirmed F-1 at commit `at` is lost, or holds `text`; the first read
+        raised F-1 unproven."""
+        intact = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED', 'session': 'same', 'retain': True}),
+                            (0, at, 'clean', {'job': 'reproduce', 'checked': True}), *later, commits=commits)
+        if text is None:
+            self.lose('pass/2')
+        else:
+            with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db:
+                (data,) = db.execute("SELECT data FROM attempts WHERE id = 'pass/2'").fetchone()
+            Path(json.loads(data)['result']['report_copy']).write_text(text)
+        lost = support.run_cli(SCRIPT, '--repo', str(self.root), 'fx', '--delivery').stderr
+        self.assertEqual(bool(lost), bool(intact), (intact, lost))
+        return lost
+
+    def test_a_lost_reproduction_still_holds_the_first_reader_and_the_finding_open(self):
+        # Rule: a lost verdict may have been the confirming one, so losing it changes nothing.
+        refused = self.lost_reproduction((0, 3, 'clean', {'session': 'same'}))
+        self.assertIn('F-1 is confirmed and still open', refused)
+        self.assertIn('no other session read the whole change', refused)
+
+    def test_a_lost_reproduction_still_needs_the_second_reader_when_the_first_dismisses_the_finding(self):
+        refused = self.lost_reproduction((0, 3, 'clean', {'session': 'same', 'rows': [('F-1', 'dismissed')]}))
+        self.assertIn('no other session read the whole change', refused)
+
+    def test_a_lost_reproduction_at_the_final_commit_still_holds_the_finding_open(self):
+        refused = self.lost_reproduction((0, 2, 'clean', {'session': 'same'}), commits='ab')
+        self.assertIn('F-1 is confirmed and still open', refused)
+
+    def test_a_lost_reproduction_still_holds_a_new_reader_to_the_finding(self):
+        self.assertIn('F-1 is confirmed and still open', self.lost_reproduction((0, 3, 'clean')))
+
+    def test_a_lost_reproduction_is_cleared_by_a_new_reader_who_settles_the_finding(self):
+        self.assertEqual(self.lost_reproduction((0, 3, 'clean', CLOSED)), '')
+
+    def test_an_emptied_reproduction_counts_as_lost(self):
+        self.assertIn('F-1 is confirmed and still open', self.lost_reproduction((0, 3, 'clean'), text=''))
+
+    def test_a_lost_review_leaves_the_findings_listed_before_it_to_be_settled(self):
+        # Rule: the lost review may have confirmed a finding the first read raised unproven.
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'findings'), (0, 3, 'clean'), commits='abc'))
+        self.lose('pass/2')
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_full_read_collected_before_a_lost_report_does_not_cover_it(self):
+        self.assertEqual(self.chain((0, 2, 'clean'), (0, 1, 'clean'), commits='ab'), '')
+        self.lose('pass/2')
+        self.assertIn('the findings of pass/2 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
+
+    def amended(self, **fields):
+        """A clean full read whose commit was then amended and whose report was lost, and a full read of the new head."""
+        self.write_ticket('fx/01', 'done')
+        start = self.commit('start')
+        self.git('checkout', '-b', 'feat/fx')
+        before = self.commit('work')
+        self.git('commit', '-q', '--amend', '--allow-empty', '-m', 'better work')
+        head = self.git('rev-parse', 'HEAD')
+        review, evidence = self.deliver('fx', 'feat/fx', start, head, workers=False)
+        support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=head)
+        for name, at, extra in (('old/1', before, {'session': 'same', 'retain': True}), ('old/2', head, fields)):
+            report = review.with_name(name.replace('/', '-') + '.md')
+            report.write_text(evidence.replace(f'review_head: {head}', f'review_head: {at}'))
+            support.collected_attempt(self.root, 'fx', name, report, job='diff-review', head=at, **extra)
+        review.write_text(evidence.replace('review_by: review/fx/1', 'review_by: old/2'))
+        self.cli('fx', '--delivery')
+        self.lose('old/1')
+        return support.run_cli(SCRIPT, '--repo', str(self.root), 'fx', '--delivery').stderr
+
+    def test_a_full_read_of_the_amended_head_covers_a_report_lost_before_the_amend(self):
+        self.assertEqual(self.amended(), '')
+
+    def test_the_author_of_a_report_lost_before_an_amend_does_not_cover_it(self):
+        self.assertIn('the findings of old/1 cannot be read', self.amended(session='same'))
+
     def test_a_new_full_read_covers_a_report_lost_at_the_reviewed_commit(self):
         self.assertEqual(self.chain((0, 1, 'clean'), (0, 1, 'clean'), commits='a'), '')
         self.lose('pass/1')
