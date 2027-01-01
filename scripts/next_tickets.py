@@ -598,6 +598,7 @@ def chain_problems(slug, fm):
         record_eids.append(eid)
         record_jobs.append(saved['job'])
     lost_eids = {eid for eid, (_, record, _) in zip(record_eids, records) if record is None}
+    lost_assigned = {eid: assigned for eid, (_, record, assigned) in zip(record_eids, records) if record is None}
     # A lost report is judged by the worst it may have said: that each finding it was assigned, or for a review each one a
     # readable report lists or the state holds as planned, is confirmed and open.
     listed = list(dict.fromkeys([*(row['id'] for _, record, _ in records for row in record or ()), *planned,
@@ -672,10 +673,21 @@ def chain_problems(slug, fm):
             for name in planned_ids:
                 planned_at.setdefault(name, eid)
 
-    def confirm_eid(name, opened):
+    if lost_eids:
+        readable_only = [entry for entry in raw_entries if entry[0] not in lost_eids]
+        readable_ordered = worker_lifecycle.order_earlier_records(
+            [(entry[1], entry) for entry in readable_only], str(ROOT))
+        readable_counts = [held[commit] for _, commit, _, _ in readable_ordered]
+        readable_ordered = [(eid, commit, job, rows) for (eid, commit, job, _), rows in zip(
+            readable_ordered,
+            finding_record.with_dispositions([rows for _, _, _, rows in readable_ordered], readable_counts))]
+    else:
+        readable_ordered = ordered
+
+    def confirm_eid(name, opened, view_entries):
         # Readable confirmations (and plans) establish when `name` was confirmed without letting a lost report's
         # synthetic row backdate confirmation before a pre-confirmation full read.
-        eids = [eid for eid, _, _, record in raw_entries if eid not in lost_eids
+        eids = [eid for eid, _, _, record in view_entries if eid not in lost_eids
                 and any(row['id'] == name and (row['verdict'] == 'CONFIRMED' or row.get('disposition') == 'fixed')
                         for row in record)]
         if name in planned:
@@ -687,10 +699,12 @@ def chain_problems(slug, fm):
                 if legacy_autofix:
                     eids += legacy_autofix
                 else:
-                    # Legacy states without plan-findings events: hold earlier reads to the first held settlement
-                    # after opening (even if a late duplicate report arrives later).
+                    # Legacy states without plan-findings events: hold earlier reads to the first held readable
+                    # settlement after opening (computed without synthetic rows so a lost report cannot leak a
+                    # settlement into a readable UNVERIFIED reproduction).
                     floor = max(opened, replaced_at)
-                    settled_at = min((eid for eid, at, _, record in ordered if eid > floor and held[at]
+                    settled_at = min((eid for eid, at, _, record in readable_ordered
+                                      if eid > floor and held[at]
                                       and any(row['id'] == name and finding_record.settles(row) for row in record)),
                                      default=None)
                     if settled_at is not None:
@@ -698,13 +712,15 @@ def chain_problems(slug, fm):
         if eids:
             return min(eids)
         # Confirmed only by lost report(s): take the latest so losing an earlier report never pulls `since` backwards.
-        lost_confirms = [eid for eid, _, _, record in raw_entries if eid in lost_eids
-                         and any(row['id'] == name and row['verdict'] == 'CONFIRMED' for row in record)]
+        lost_confirms = [eid for eid, _, _, record in view_entries if eid in lost_eids
+                         and any(row['id'] == name and (row['verdict'] == 'CONFIRMED'
+                                                        or row.get('disposition') == 'fixed')
+                                 for row in record)]
         return max(lost_confirms, default=0)
 
     finished_heads = {item['head'] for item in finished}
 
-    def second_read_problems(entries, ordered_view):
+    def second_read_problems(entries, ordered_view, view_confirmed):
         review_ids, reproduced_by = {}, {}
         for _, commit, job, record in entries:
             if job == 'diff-review':
@@ -716,14 +732,14 @@ def chain_problems(slug, fm):
         def review_open_at(commit):
             at_commit = [record for _, at, _, record in ordered_view if at == commit]
             if held[commit]:
-                return [name for name in finding_record.still_open(at_commit, confirmed)
+                return [name for name in finding_record.still_open(at_commit, view_confirmed)
                         if name in review_ids.get(commit, ())]
             # On a dropped commit, settlements there cannot waive what was opened or confirmed there; a finding only
             # disproved or deferred as unproven there (and confirmed on another commit) was never raised open here.
             raised = {row['id'] for _, at, job, record in entries if at == commit and job == 'diff-review'
                       for row in record
                       if not finding_record.settles(row) or row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed'}
-            active = raised & confirmed
+            active = raised & view_confirmed
             return [name for name in dict.fromkeys(row['id'] for record in at_commit for row in record) if name in active]
 
         # A reproduce verdict yields to a full-read review only when some started review actually left that finding open,
@@ -732,11 +748,11 @@ def chain_problems(slug, fm):
 
         def open_at(commit):
             found = review_open_at(commit)
-            extra = (reproduced_by.get(commit, set()) - opened_by_started) & confirmed
+            extra = (reproduced_by.get(commit, set()) - opened_by_started) & view_confirmed
             if not extra:
                 return found
             at_commit = [record for _, at, _, record in ordered_view if at == commit]
-            still = set(finding_record.still_open(at_commit, confirmed)) if held[commit] else extra
+            still = set(finding_record.still_open(at_commit, view_confirmed)) if held[commit] else extra
             return list(dict.fromkeys([*found, *(name for name in dict.fromkeys(
                 row['id'] for record in at_commit for row in record) if name in extra and name in still)]))
 
@@ -745,8 +761,8 @@ def chain_problems(slug, fm):
         def opened_at(commit, name):
             opened = None
             if held[commit]:
-                # A lost report at `commit` may have settled `name` before a later report reopened it; if a later
-                # non-settling row exists after a lost report at `commit`, advance `opened` to it for monotonicity.
+                # A lost report at `commit` may have settled `name` (or been clean) before a later report opened it;
+                # advance `opened` across lost entries so losing an earlier report never pulls `since` backwards.
                 pending_reset = False
                 for eid, at, _, record in ordered_view:
                     if at != commit:
@@ -758,7 +774,7 @@ def chain_problems(slug, fm):
                             opened = None
                             pending_reset = False
                         elif eid in lost_eids:
-                            if opened is None:
+                            if opened is None or opened in lost_eids or pending_reset:
                                 opened = eid
                             pending_reset = True
                         elif opened is None or pending_reset:
@@ -771,11 +787,12 @@ def chain_problems(slug, fm):
                 for row in record:
                     if row['id'] != name:
                         continue
-                    if job == 'diff-review' and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
-                                                 or row['disposition'] == 'fixed'):
-                        return eid
-                    if job == 'reproduce' and row['verdict'] == 'CONFIRMED' and name not in opened_by_started:
-                        return eid
+                    if (job == 'diff-review' and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
+                                                  or row['disposition'] == 'fixed')
+                            or job == 'reproduce' and row['verdict'] == 'CONFIRMED' and name not in opened_by_started):
+                        if eid not in lost_eids:
+                            return eid
+                        opened = eid
             return opened
 
         found_problems = []
@@ -786,7 +803,7 @@ def chain_problems(slug, fm):
                 continue
             readers = {saved['native_session'] for saved, commit in reviews if commit == first}
             # The second full read must follow both the raising at `first` and the first confirmation of each finding there.
-            since = max(max(at, confirm_eid(name, at))
+            since = max(max(at, confirm_eid(name, at, entries))
                         for name in confirmed_at[first] for at in (opened_at(first, name),))
             if not any(item['session'] not in readers and eid_of[item['name']] >= since and (
                     worker_lifecycle.is_ancestor(str(ROOT), first, item['head']) if held[first]
@@ -797,20 +814,203 @@ def chain_problems(slug, fm):
                         '' if held[first] else f': {first} is no longer in the branch, so that read is of {head}'))
         return found_problems
 
-    # Check both the worst-case view (lost reports confirmed everything) and the readable-only view (lost reports were
-    # clean) so losing an earlier report can never steal `first` from a later confirming read.
-    problems += second_read_problems(raw_entries, ordered)
+    # Check the all-synthetic view first, then when reports are lost test each candidate confirming commit in a world
+    # where earlier lost reports stay clean or settle what they can while the candidate's lost reports confirm, so
+    # losing reports can never steal `first` or hide who read the repairs.
+    problems += second_read_problems(raw_entries, ordered, confirmed)
     if lost_eids:
-        readable_entries = [entry for entry in raw_entries if entry[0] not in lost_eids]
-        ordered_readable = worker_lifecycle.order_earlier_records(
-            [(entry[1], entry) for entry in readable_entries], str(ROOT))
-        readable_counts = [held[commit] for _, commit, _, _ in ordered_readable]
-        ordered_readable = [(eid, commit, job, rows) for (eid, commit, job, _), rows in zip(
-            ordered_readable,
-            finding_record.with_dispositions([rows for _, _, _, rows in ordered_readable], readable_counts))]
-        for problem in second_read_problems(readable_entries, ordered_readable):
-            if problem not in problems:
-                problems.append(problem)
+        unique_started = list(dict.fromkeys(started))
+        started_set = set(unique_started)
+        ordered_pos = {eid: pos for pos, (eid, _, _, _) in enumerate(ordered)}
+        must_confirmed = {*planned, *(row['id'] for eid, _, _, record in raw_entries if eid not in lost_eids
+                                      for row in record
+                                      if row['verdict'] == 'CONFIRMED' or row.get('disposition') == 'fixed')}
+        max_any_eid = max([*record_eids, *result_eids, *(eid for eid, _ in plan_events)], default=0)
+
+        def can_clear_review(commit, name):
+            if not held[commit]:
+                return not any(
+                    eid not in lost_eids and at == commit and job == 'diff-review'
+                    and any(row['id'] == name and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
+                                                   or row.get('disposition') == 'fixed')
+                            for row in record)
+                    for eid, at, job, record in raw_entries)
+            if not any(eid not in lost_eids and at == commit and job == 'diff-review'
+                       and any(row['id'] == name for row in record)
+                       for eid, at, job, record in raw_entries):
+                return True
+            is_open, protected = False, False
+            for eid, at, job, record in raw_entries:
+                if at != commit:
+                    continue
+                if eid in lost_eids:
+                    if name not in (lost_assigned[eid] or listed):
+                        continue
+                    is_open = False
+                    if job == 'diff-review':
+                        protected = True
+                    continue
+                for row in record:
+                    if row['id'] != name:
+                        continue
+                    if job == 'diff-review':
+                        is_open = not finding_record.settles(row)
+                        protected = (row.get('disposition') == 'follow-up'
+                                     or (row['verdict'] == 'CONFIRMED' and row.get('disposition') == 'dismissed'))
+                    elif row['verdict'] == 'FALSE-POSITIVE':
+                        is_open = False
+                    elif row['verdict'] == 'CONFIRMED' and not protected:
+                        is_open = True
+            return not is_open
+
+        def target_review_opens(target, name):
+            if not held[target]:
+                return any(
+                    at == target and job == 'diff-review' and (
+                        (eid in lost_eids and name in (lost_assigned[eid] or listed))
+                        or (eid not in lost_eids and any(
+                            row['id'] == name and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
+                                                   or row.get('disposition') == 'fixed')
+                            for row in record)))
+                    for eid, at, job, record in raw_entries)
+            has_review, is_open, protected = False, False, False
+            for eid, at, job, record in raw_entries:
+                if at != target:
+                    continue
+                if eid in lost_eids:
+                    if name not in (lost_assigned[eid] or listed):
+                        continue
+                    if job == 'diff-review':
+                        has_review, is_open, protected = True, True, False
+                    elif not protected:
+                        is_open = True
+                    continue
+                for row in record:
+                    if row['id'] != name:
+                        continue
+                    if job == 'diff-review':
+                        has_review = True
+                        is_open = not finding_record.settles(row)
+                        protected = (row.get('disposition') == 'follow-up'
+                                     or (row['verdict'] == 'CONFIRMED' and row.get('disposition') == 'dismissed'))
+                    elif row['verdict'] == 'FALSE-POSITIVE':
+                        is_open = False
+                    elif row['verdict'] == 'CONFIRMED' and not protected:
+                        is_open = True
+            return has_review and is_open
+
+        def review_state_in_view(entries_so_far, commit, name):
+            has_review, is_open, protected = False, False, False
+            for _, at, job, rec in entries_so_far:
+                if at != commit:
+                    continue
+                for row in rec:
+                    if row['id'] != name:
+                        continue
+                    if job == 'diff-review':
+                        has_review = True
+                        is_open = not finding_record.settles(row)
+                        protected = (row.get('disposition') == 'follow-up'
+                                     or (row['verdict'] == 'CONFIRMED' and row.get('disposition') == 'dismissed'))
+                    elif row['verdict'] == 'FALSE-POSITIVE':
+                        is_open = False
+                    elif row['verdict'] == 'CONFIRMED' and not protected:
+                        is_open = True
+            return has_review, is_open, protected
+
+        for idx, target in enumerate(unique_started):
+            readers_target = {saved['native_session'] for saved, commit in reviews if commit == target}
+            max_valid_eid = max((
+                eid_of[item['name']] for item in full if item['session'] not in readers_target and (
+                    worker_lifecycle.is_ancestor(str(ROOT), target, item['head']) if held[target]
+                    else item['head'] == head)), default=-1)
+            if max_valid_eid >= max_any_eid:
+                continue
+            blockers = {commit for commit in unique_started[:idx]
+                        if target not in finished_heads or commit in finished_heads}
+            safe_cache, opens_cache = {}, {}
+
+            def safe_to_confirm(name):
+                if name not in safe_cache:
+                    safe_cache[name] = name in must_confirmed or all(can_clear_review(b, name) for b in blockers)
+                return safe_cache[name]
+
+            def opens_target_review(name):
+                if name not in opens_cache:
+                    opens_cache[name] = target_review_opens(target, name)
+                return opens_cache[name]
+
+            view_entries = []
+            for eid, commit, job, record in raw_entries:
+                if eid not in lost_eids:
+                    view_entries.append((eid, commit, job, record))
+                    continue
+                candidates = lost_assigned[eid] or listed
+                cur_pos = ordered_pos[eid]
+                synth = []
+                for name in candidates:
+                    if not safe_to_confirm(name):
+                        if job == 'reproduce':
+                            synth.append({'id': name, 'verdict': 'FALSE-POSITIVE'})
+                        continue
+                    if commit == target:
+                        synth.append({'id': name, 'verdict': 'CONFIRMED'} if job == 'reproduce'
+                                     else {'id': name, 'verdict': 'CONFIRMED', 'disposition': 'comment'})
+                        continue
+                    if job == 'diff-review':
+                        if held[commit]:
+                            protects_blocker = any(
+                                r_eid not in lost_eids and r_job == 'reproduce'
+                                and r_at in blockers and held[r_at] and ordered_pos[r_eid] > cur_pos
+                                and any(row['id'] == name and row['verdict'] == 'CONFIRMED' for row in r_rec)
+                                for r_eid, r_at, r_job, r_rec in raw_entries)
+                            same_commit_repro = any(
+                                r_eid not in lost_eids and r_job == 'reproduce'
+                                and r_at == commit and r_eid > eid
+                                and any(row['id'] == name and row['verdict'] == 'CONFIRMED' for row in r_rec)
+                                for r_eid, r_at, r_job, r_rec in raw_entries)
+                            if protects_blocker:
+                                synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'follow-up'})
+                            elif same_commit_repro:
+                                has_readable_review = any(
+                                    r_eid not in lost_eids and r_at == commit and r_job == 'diff-review'
+                                    and any(row['id'] == name for row in r_rec)
+                                    for r_eid, r_at, r_job, r_rec in raw_entries)
+                                if commit not in blockers and not has_readable_review:
+                                    continue
+                                if commit in started_set and not opens_target_review(name):
+                                    synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'follow-up'})
+                                else:
+                                    synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'fixed'})
+                            else:
+                                synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'fixed'})
+                        elif commit not in blockers and (commit not in started_set or opens_target_review(name)):
+                            synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'comment'})
+                    else:
+                        has_review, is_open, protected = review_state_in_view(view_entries, commit, name)
+                        need_settle = (held[commit]
+                                       and (commit in blockers
+                                            or (commit in started_set and not opens_target_review(name)))
+                                       and (is_open or (has_review and not protected)))
+                        if need_settle:
+                            synth.append({'id': name, 'verdict': 'FALSE-POSITIVE'})
+                        elif commit not in blockers or opens_target_review(name):
+                            synth.append({'id': name, 'verdict': 'CONFIRMED'})
+                        else:
+                            synth.append({'id': name, 'verdict': 'FALSE-POSITIVE'})
+                view_entries.append((eid, commit, job, synth))
+
+            ordered_view = worker_lifecycle.order_earlier_records(
+                [(entry[1], entry) for entry in view_entries], str(ROOT))
+            view_counts = [held[commit] for _, commit, _, _ in ordered_view]
+            ordered_view = [(eid, commit, job, rows) for (eid, commit, job, _), rows in zip(
+                ordered_view,
+                finding_record.with_dispositions([rows for _, _, _, rows in ordered_view], view_counts))]
+            view_confirmed = {*planned, *(row['id'] for _, _, _, record in ordered_view for row in record
+                                          if row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed')}
+            for problem in second_read_problems(view_entries, ordered_view, view_confirmed):
+                if problem not in problems:
+                    problems.append(problem)
     return problems
 
 
