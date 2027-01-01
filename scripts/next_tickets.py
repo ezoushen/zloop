@@ -553,20 +553,24 @@ def chain_problems(slug, fm):
             planned = worker_lifecycle.planned_findings(db)
             registered = [worker_lifecycle.get(db, name) for (name,) in
                           db.execute("SELECT attempt FROM events WHERE kind = 'register' ORDER BY id")]
-        collected = [(saved, saved['result'].get('resolved_head') or saved['result']['head']) for saved in collected]
+        collected = [(saved, saved['result'].get('resolved_head') or saved['result'].get('head')) for saved in collected]
     except (OSError, sqlite3.Error) as error:
         return [f'review_by: the earlier reviews in {state} cannot be read ({error}): they need a new full read']
     reviews = [(saved, commit) for saved, commit in collected if saved['job'] == 'diff-review']
     if declined := [saved['attempt'] for saved, _ in reviews if saved['attempt'] in names and saved.get('declined')]:
         return [f"review_by: {', '.join(declined)} was declined"]
     passes = [dict(name=saved['attempt'], session=saved['native_session'], since=saved.get('diff_base'), head=commit,
-                   whole=bool(saved.get('angle')) and worker_lifecycle.is_whole_range(saved))
+                   whole=worker_lifecycle.text(saved.get('angle')) and worker_lifecycle.is_whole_range(saved))
               for saved, commit in reviews
               if not saved.get('declined') and saved['result']['status'] == 'completed'
               and commit == worker_lifecycle.resolve_commit(str(ROOT), saved['head'])
               and all(saved['result'].get('verdict', {}).get(field) in finished for field, finished in
                       (('review_status', ('clean', 'findings')), ('documentation_status', ('passed', 'findings'))))]
-    full = [item for item in passes if item['since'] == base and item['whole']]
+    # An amend, a rebase or a reset can drop a reviewed commit: what was confirmed there stays, what was settled or read
+    # there is no evidence for this branch.
+    held = {commit: commit == head or worker_lifecycle.is_ancestor(str(ROOT), commit, head) for _, commit in collected}
+    finished = [item for item in passes if item['since'] == base and item['whole']]
+    full = [item for item in finished if held[item['head']]]
     records, lost, disputed = [], [], set()
     for saved, commit in collected:
         if (saved['job'] not in ('diff-review', 'reproduce') or saved['result']['status'] != 'completed'
@@ -625,7 +629,9 @@ def chain_problems(slug, fm):
                             f"{base} to {item['since']}: review the commits between, or the whole change from {base} when "
                             'its merge base moved')
     ordered = worker_lifecycle.order_earlier_records([(commit, (commit, record)) for commit, record in records], str(ROOT))
-    ordered = list(zip([commit for commit, _ in ordered], finding_record.with_dispositions([rows for _, rows in ordered])))
+    counts = [held[commit] for commit, _ in ordered]
+    ordered = list(zip([commit for commit, _ in ordered],
+                       finding_record.with_dispositions([rows for _, rows in ordered], counts)))
     # A finding confirmed by any report, planned for repair or repaired was confirmed from the start, also where the
     # first read called it unproven.
     rows = [row for _, record in ordered for row in record]
@@ -638,10 +644,10 @@ def chain_problems(slug, fm):
     unlisted = [name for name in planned if name not in {row['id'] for row in rows}
                 and (name in disputed or not repaired.get(name))]
     problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
-                 for name in finding_record.still_open([record for _, record in ordered], confirmed)]
+                 for name in finding_record.still_open([record for _, record in ordered], confirmed, counts)]
     problems += [f'review_by: {name} is confirmed and still open, and no review lists it: a pass at {head} must settle it'
-                 + ('' if name in disputed else ', or a completed repair whose commit, or the one recorded when it was '
-                    '`accepted`, is in the branch') for name in unlisted]
+                 + ('' if name in disputed else ', or a completed repair whose commit, or the one whose hash was recorded '
+                    'when it was `accepted`, is in the branch') for name in unlisted]
     confirmed_at = {commit: finding_record.still_open([record for at, record in ordered if at == commit], confirmed)
                     for commit, _ in ordered}
     started = worker_lifecycle.order_earlier_records(
@@ -649,20 +655,24 @@ def chain_problems(slug, fm):
         str(ROOT))
     # The oldest full read that finished, and the oldest that confirmed something, finished or not.
     for first in dict.fromkeys(next(filter(found, started), None) for found in (
-            confirmed_at.get, {item['head'] for item in full}.__contains__)):
+            confirmed_at.get, {item['head'] for item in finished}.__contains__)):
         readers = {saved['native_session'] for saved, commit in reviews if commit == first}
-        if confirmed_at.get(first) and not any(item['session'] not in readers for item in full):
+        since = next((place for place, (_, commit) in enumerate(collected) if commit == first), None)
+        if confirmed_at.get(first) and not any(item['session'] not in readers and (
+                worker_lifecycle.is_ancestor(str(ROOT), first, item['head']) if held[first]
+                else item['head'] == head and order.index(item['name']) > since) for item in full):
             problems.append(f"review_by: the full read at {first} confirmed {', '.join(confirmed_at[first])}, and no other "
-                            f'session read the whole change from {base} after the repairs')
+                            f'session read the whole change from {base} after the repairs' + (
+                                '' if held[first] else f': {first} is no longer in the branch, so that read is of {head}'))
     return problems
 
 
 def delivered_repair(saved, finding, head):
     """Whether a repair attempt completed with the finding repaired, in a commit that `head` holds."""
     result = saved.get('result') or {}
-    return (result.get('status') == 'completed' and result['findings'][finding] == 'repaired' and any(
-        worker_lifecycle.is_ancestor(str(ROOT), worker_lifecycle.resolve_commit(str(ROOT), commit), head)
-        for commit in (result.get('resolved_head') or result['head'], (saved.get('accepted') or {}).get('commit')) if commit))
+    return (result.get('status') == 'completed' and (result.get('findings') or {}).get(finding) == 'repaired' and any(
+        worker_lifecycle.is_ancestor(str(ROOT), commit, head)  # Only a hash: a name such as HEAD says nothing by now.
+        for commit in (result.get('resolved_head') or result.get('head'), (saved.get('accepted') or {}).get('commit'))))
 
 
 def local_review_problems(binding):

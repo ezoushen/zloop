@@ -996,8 +996,10 @@ def check_record(db, saved, data, content=None):
         before = [(commit, record) for commit, record, same, declined in others
                   if not same and not declined and not is_ancestor(saved['worktree'], resolved_head, commit)]
         # A round is a reviewed commit, however many reviewers read it.
-        finding_record.follow(rows, order_earlier_records(before, saved['worktree']), clean=whole_range,
-                              settled=settled_here, number=len({commit for commit, _ in before}) + 1)
+        held = {commit: is_ancestor(saved['worktree'], commit, resolved_head) for commit, _ in before}
+        before = order_earlier_records([(commit, (commit, record)) for commit, record in before], saved['worktree'])
+        finding_record.follow(rows, [record for _, record in before], clean=whole_range, settled=settled_here,
+                              number=len(held) + 1, held=[held[commit] for commit, _ in before])
         require(verdict.get('review_status') != 'findings'
                 or not all(map(finding_record.closed, rows)),
                 f'review_status is findings, but no row under `{finding_record.HEADING}` is open: give each finding its row')

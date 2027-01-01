@@ -27,8 +27,8 @@ def closed(row):
 def settles(row):
     """Whether a row ends a finding once confirmed: as `closed`, but not as dismissed for want of proof, or as a
     follow-up."""
-    return (row['verdict'] == 'FALSE-POSITIVE' or row['disposition'] in ('fixed', 'follow-up')
-            or row['verdict'] == 'CONFIRMED' and row['disposition'] == 'dismissed')
+    return (row['verdict'] == 'FALSE-POSITIVE' or row.get('disposition') in ('fixed', 'follow-up')
+            or row['verdict'] == 'CONFIRMED' and row.get('disposition') == 'dismissed')
 
 
 def to_repair(rows):
@@ -39,12 +39,20 @@ def unresolved(rows):
     return [row['id'] for row in rows if row['verdict'] == 'CONFIRMED' and row['disposition'] in UNRESOLVED]
 
 
-def still_open(records, confirmed=()):
+def still_open(records, confirmed=(), held=None):
     """The IDs that a row of `records`, rounds in order, or `confirmed` calls confirmed and whose latest row does not
-    settle them: losing the evidence later settles nothing."""
-    latest = {row['id']: row for record in records for row in record}
+    settle them: losing the evidence later settles nothing, nor does a round whose commit the branch no longer has,
+    False in `held`, which answers for each record."""
+    latest = standing(records, held)
     known = {row['id'] for record in records for row in record if row['verdict'] == 'CONFIRMED'} | set(confirmed)
-    return [name for name, row in latest.items() if name in known and not settles(row)]
+    return [name for name in dict.fromkeys(row['id'] for record in records for row in record)
+            if name in known and not (name in latest and settles(latest[name]))]
+
+
+def standing(records, held=None):
+    """Each finding's latest row that still counts: one that settles it does so only where `held` has its commit."""
+    return {row['id']: row for record, here in zip(records, held or [True] * len(records)) for row in record
+            if here or not settles(row)}
 
 
 def verdict_rows(report):
@@ -72,12 +80,12 @@ def check_verdicts(rows, assigned):
                           f'UNVERIFIED, one line per assigned finding) gives {"; ".join(problems)}')
 
 
-def with_dispositions(records):
+def with_dispositions(records, held=None):
     """`records`, rounds in order, with a disposition for each reproduce verdict: that of the finding's last row where it
     was made a follow-up or an accepted exception, or where the verdict proves nothing new and leaves that row as it was;
-    else open."""
+    else open. `held` is as in `still_open`."""
     latest, filled = {}, []
-    for record in records:
+    for record, here in zip(records, held or [True] * len(records)):
         rows = []
         for row in record:
             last = latest.get(row['id'])
@@ -86,7 +94,8 @@ def with_dispositions(records):
                                  or last['disposition'] == 'dismissed' and last['verdict'] == 'CONFIRMED')
                 row = dict(row, disposition=last['disposition'] if keep else 'comment',
                            verdict=last['verdict'] if last and row['verdict'] == 'UNVERIFIED' else row['verdict'])
-            latest[row['id']] = row
+            if here or not settles(row):
+                latest[row['id']] = row
             rows.append(row)
         filled.append(rows)
     return filled
@@ -241,20 +250,20 @@ def distinct(rows, others, lines):
                     f'{note}; keep that class and file if this is the same finding, else give it an ID of its own')
 
 
-def follow(rows, earlier, clean=False, settled=(), number=1):
+def follow(rows, earlier, clean=False, settled=(), number=1, held=None):
     """Refuse an open row without a cause once `earlier`, the earlier rounds' rows in order, holds a round, one without
     the earlier rounds' common cause or an approach in round `number` NEW_APPROACH_ROUND or later, one
     that brings a closed finding back under another ID or with a trace already used in an earlier round (comparing
     trace text only, not whether it proves the claim), and (when `clean`) a later clean round that omits an earlier
-    unresolved CONFIRMED finding not already settled at the same commit."""
-    latest, seen_traces = {}, {}
+    unresolved CONFIRMED finding not already settled at the same commit. What a round settled at a commit the branch no
+    longer has (`held`, as in `still_open`) is open again."""
+    latest, seen_traces = standing(earlier, held), {}
     for record in earlier:
         for old in record:
-            latest[old['id']] = old
             seen_traces.setdefault(old['id'], set()).add(old['trace'].strip())
     listed = {row['id'] for row in rows}  # Closed or not, these stand at places of their own in this report.
     if clean and earlier:
-        left = [name for name in still_open(earlier) if name not in settled]
+        left = [name for name in still_open(earlier, held=held) if name not in settled]
         omitted = [name for name in left if name not in listed]
         require(not omitted, 'review_status is clean, but earlier open CONFIRMED findings are left out: '
                              + ', '.join(omitted) + '; report each as fixed, dismissed or follow-up')

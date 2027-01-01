@@ -2732,10 +2732,11 @@ if {first!r} in sys.argv:
         stub.chmod(0o755)
         return patch.dict(os.environ, {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
 
-    def chain(self, *passes, commits=('first', 'repair', 'later repair'), merged=None):
+    def chain(self, *passes, commits=('first', 'repair', 'later repair'), merged=None, dropped=None):
         """What delivery says of fx, whose commits are numbered from 1 (0 is the merge base) and whose review passes are
         (from, to, status[, fields]) in the order they were collected; review_by names the clean ones at the last commit.
-        Each report names the merge base, whatever range its pass was assigned."""
+        Each report names the merge base, whatever range its pass was assigned. `dropped` numbers the commit a last one,
+        no longer in the branch, was made on."""
         self.write_ticket('fx/01', 'done')
         (self.root / 'code.py').write_text('data = open(path).read()\n')
         self.git('add', 'code.py')
@@ -2744,6 +2745,8 @@ if {first!r} in sys.argv:
         heads += [self.commit(name) for name in commits]
         review, evidence = self.deliver('fx', 'feat/fx', heads[0], heads[-1], workers=False)
         support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=heads[-1])
+        if dropped is not None:
+            heads.append(self.git('commit-tree', f'{heads[dropped]}^{{tree}}', '-p', heads[dropped], '-m', 'dropped'))
         last = []
         for number, (since, to, status, *more) in enumerate(passes, 1):
             fields = dict(more[0]) if more else {}
@@ -3133,6 +3136,8 @@ if {first!r} in sys.argv:
         self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
         self.repair('repaired', 'fix/2', head=self.side_commit(), accepted=self.side_commit())
         self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+        self.repair('repaired', 'fix/named', head=self.side_commit(), accepted='HEAD')  # HEAD of whichever checkout?
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
         self.repair('repaired', 'fix/3', head=self.side_commit(), accepted=self.git('rev-parse', 'HEAD'))
         self.cli('fx', '--delivery')
 
@@ -3232,6 +3237,86 @@ if {first!r} in sys.argv:
         unproven = (0, 2, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED'})
         self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'clean', {'rows': [('F-1', 'dismissed')]}), unproven,
                                     commits='ab'), '')
+
+    def test_what_a_dropped_commit_settled_is_open_in_the_branch(self):
+        # Rule: a repair read on a commit the branch no longer has shows nothing of the branch; 3 is that commit.
+        refused = self.chain((0, 1, 'findings'), (0, 3, 'clean', CLOSED), (1, 2, 'clean'), commits='ab', dropped=1)
+        self.assertIn('F-1 is confirmed and still open', refused)
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_a_disproof_of_a_dropped_commit_does_not_settle_a_finding(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'findings'), (0, 3, 'clean', {'job': 'reproduce', 'verdict': 'FALSE-POSITIVE'}), (0, 2, 'clean'),
+            commits='ab', dropped=1))
+
+    def test_a_reproduction_that_proves_nothing_does_not_keep_what_a_dropped_commit_settled(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'findings'), (0, 3, 'clean', CLOSED), (0, 2, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED'}),
+            (0, 2, 'clean'), commits='ab', dropped=1))
+
+    def test_what_a_dropped_commit_confirmed_stays_open(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'clean'), (0, 3, 'findings'), (1, 2, 'clean'), commits='ab', dropped=1))
+
+    def test_what_only_a_dropped_commit_repaired_stays_open(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'clean'), (0, 3, 'clean', CLOSED), (1, 2, 'clean'), commits='ab', dropped=1))
+
+    def test_a_full_read_of_a_dropped_commit_is_no_second_full_read(self):
+        self.assertIn('no other session read the whole change', self.chain(
+            (0, 1, 'findings'), (0, 3, 'clean'), (1, 2, 'clean', CLOSED), commits='ab', dropped=1))
+
+    def test_a_full_read_of_a_dropped_commit_does_not_cover_a_lost_report(self):
+        self.assertEqual(self.chain((0, 1, 'clean'), (0, 3, 'clean'), (1, 2, 'clean'), commits='ab', dropped=1), '')
+        self.lose('pass/1')
+        self.assertIn('the findings of pass/1 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_pass_over_what_changed_since_a_dropped_commit_joins_its_read(self):
+        # Rule: the read of the dropped commit and the difference to the branch together show the whole change.
+        self.assertEqual(self.chain((0, 3, 'clean'), (3, 2, 'clean'), commits='ab', dropped=1), '')
+
+    def test_a_finding_of_a_dropped_first_read_needs_a_later_full_read_of_the_final_commit(self):
+        self.assertEqual(self.chain((0, 3, 'findings'), (0, 2, 'clean', CLOSED), commits='ab', dropped=0), '')
+
+    def test_the_second_reader_after_a_dropped_first_read_may_read_again(self):
+        # Rule: the dropped read was the first, so what the second reader confirms asks for no third one.
+        same = {'session': 'same'}
+        self.assertEqual(self.chain(
+            (0, 3, 'findings'), (0, 1, 'findings', dict(same, retain=True, rows=[('F-1', 'fixed'), ('F-2', 'comment')])),
+            (0, 2, 'clean', dict(same, rows=[('F-1', 'fixed'), ('F-2', 'fixed')])), commits='ab', dropped=0), '')
+
+    def test_a_full_read_below_the_final_commit_does_not_follow_a_dropped_first_read(self):
+        self.assertIn('<3> is no longer in the branch, so that read is of <2>', self.chain(
+            (0, 3, 'findings'), (0, 1, 'clean', CLOSED), (1, 2, 'clean'), commits='ab', dropped=0))
+
+    def test_a_full_read_before_a_dropped_first_finding_is_no_second_full_read(self):
+        same = {'session': 'same'}
+        self.assertIn('no other session read the whole change', self.chain(
+            (0, 2, 'clean'), (0, 3, 'findings', dict(same, retain=True)), (0, 2, 'clean', dict(CLOSED, **same)),
+            commits='ab', dropped=0))
+
+    def test_a_full_read_before_the_one_that_confirmed_a_finding_is_no_second_full_read(self):
+        # Rule: the second full read follows the repairs.
+        self.assertIn('the full read at <2> confirmed F-1, and no other session read the whole change', self.chain(
+            (0, 1, 'clean'), (0, 2, 'findings'), (2, 3, 'clean', CLOSED)))
+
+    def test_a_full_read_after_the_one_that_confirmed_a_finding_is_the_second(self):
+        self.assertEqual(self.chain((0, 1, 'clean'), (0, 2, 'findings'), (0, 3, 'clean', CLOSED)), '')
+
+    def change(self, name, path, value):
+        """Change one value of an attempt in the workstream's state, as an older version or damage would leave it."""
+        with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
+            db.execute('UPDATE attempts SET data = json_set(data, ?, json(?)) WHERE id = ?', (path, json.dumps(value), name))
+
+    def test_a_repair_without_findings_settles_nothing(self):
+        self.repaired('repaired', *BY_HAND)
+        self.change('fix/1', '$.result.findings', None)
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_review_with_a_blank_angle_is_no_read_of_the_whole_range(self):
+        self.assertEqual(self.chain((0, 1, 'clean'), commits='a'), '')
+        self.change('pass/1', '$.angle', '  ')
+        self.assertIn('no attempt with the angle `all` or `sweep`', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_an_unproven_finding_closed_as_fixed_needs_the_second_full_read(self):
         unproven = {'verdict': 'UNVERIFIED'}

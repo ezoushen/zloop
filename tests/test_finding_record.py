@@ -765,6 +765,20 @@ class FindingRecord(WorkerLifecycleCase):
                       self.review('review/2', front=clean, head=round2, code=2))
         self.review('review/2', row('F-1', disposition='fixed', anchor=moved), front=clean, head=round2)
 
+    def test_what_a_dropped_round_settled_is_open_in_the_next_one(self):
+        clean, findings = (f'---\nreview_status: {status}\n---\n' for status in ('clean', 'findings'))
+        self.review('review/1', row('F-1'), front=findings, head=self.first)
+        moved = dict(row()['anchor'], line=3)
+        self.git(self.checkout, 'checkout', '-q', '-b', 'dropped')
+        self.review('review/2', row('F-1', disposition='fixed', anchor=moved), front=clean,
+                    head=self.commit('import os\n' + SOURCE))
+        self.git(self.checkout, 'checkout', '-q', '-b', 'kept', self.first)
+        kept = self.commit('import sys\n' + SOURCE)
+        self.assertIn('earlier open CONFIRMED findings are left out: F-1',
+                      self.review('review/3', front=clean, head=kept, code=2))
+        # It was never closed here, so it needs no new evidence.
+        self.review('review/3', row('F-1', cause='incomplete-repair', anchor=moved), front=findings, head=kept)
+
     def test_reopening_uses_pinned_resolved_head_after_branch_advances(self):
         (self.root / 'spec-review.md').write_text('---\nautofix: true\n---\n')
         # Pin review/1 at self.first via symbolic HEAD.

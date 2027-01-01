@@ -21,7 +21,8 @@ findings are closed, and the report names what the level left out.
 
 A full read covers the change from its merge base. Round 1 is one. When it left a confirmed finding open, another session
 does a second after the repairs. Every later round is a delta pass: its `diff_base` is the head the round before reviewed. A
-moved merge base starts again with a full read.
+moved merge base starts again with a full read. An amend, rebase or reset that drops a reviewed commit drops what was
+settled there: the next pass lists those findings again.
 
 A delta pass applies the whole job, both axes and the documentation gate, to `diff_base..head` and what that affects:
 
