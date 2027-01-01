@@ -2748,8 +2748,8 @@ if {first!r} in sys.argv:
                               f'review_diff_base: {heads[0]}\n---\n## Findings\n'
                               + ''.join(json.dumps(row) + '\n' for row in rows))
             support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job='diff-review',
-                                      head=heads[to][:fields.get('short')], since=heads[since][:fields.pop('short', None)],
-                                      assigned=heads[fields.pop('assigned', to)], **fields)
+                                      head=heads[to][:fields.get('short')], since=heads[since][:fields.get('short')],
+                                      assigned=heads[fields.pop('assigned', to)][:fields.pop('short', None)], **fields)
             last += [f'pass/{number}'] if to == len(commits) and status == 'clean' else []
         named = '\n'.join(['review_by:', *(f'  - {name}' for name in last)])
         review.write_text(evidence.replace('review_by: review/fx/1', named))
@@ -2796,6 +2796,15 @@ if {first!r} in sys.argv:
         refused = self.chain((0, 1, 'incomplete', {'session': 'same', 'retain': True, 'rows': [('F-1', 'comment')]}),
                              (0, 1, 'clean'), (0, 2, 'clean', dict(CLOSED, session='same')), commits='ab')
         self.assertIn('no other session read the whole change', refused)
+
+    def test_an_unfinished_first_read_that_confirmed_something_needs_another_reader(self):
+        first = (0, 1, 'incomplete', {'session': 'same', 'retain': True, 'rows': [('F-1', 'comment')]})
+        refused = self.chain(first, (0, 2, 'clean', dict(CLOSED, session='same')), commits='ab')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_another_session_may_read_the_whole_change_after_an_unfinished_first_read(self):
+        self.assertEqual(self.chain((0, 1, 'incomplete', {'rows': [('F-1', 'comment')]}), (0, 2, 'clean', CLOSED),
+                                    commits='ab'), '')
 
     def test_another_reader_of_the_first_commit_does_not_make_its_author_a_second_reader(self):
         refused = self.chain((0, 1, 'findings', {'session': 'same', 'retain': True}), (0, 1, 'clean'),

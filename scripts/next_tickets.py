@@ -583,11 +583,15 @@ def chain_problems(slug, fm):
                             'its merge base moved')
     problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
                  for name in still_open(records)]
-    full = [item for item in passes if item['since'] == base]
-    first = next((item['head'] for item in full if item['whole']), None)
+    full = [item for item in passes if item['since'] == base and item['whole']]
+    confirmed_at = {commit: still_open([record for record in records if record[0] == commit]) for commit, _ in records}
+    # The first read counts from its first finding, finished or not.
+    first = next((commit for saved, commit in reviews
+                  if saved.get('diff_base') == base and not saved.get('declined')
+                  and (confirmed_at.get(commit) or commit in {item['head'] for item in full})), None)
     readers = {saved['native_session'] for saved, commit in reviews if commit == first}
-    confirmed = still_open([(commit, record) for commit, record in records if commit == first])
-    if confirmed and not any(item['whole'] and item['session'] not in readers for item in full):
+    confirmed = confirmed_at.get(first)
+    if confirmed and not any(item['session'] not in readers for item in full):
         problems.append(f"review_by: the full read at {first} confirmed {', '.join(confirmed)}, and no other session read "
                         f'the whole change from {base} after the repairs')
     return problems
