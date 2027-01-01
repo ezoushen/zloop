@@ -700,6 +700,39 @@ class DeliveryGateMatrix(unittest.TestCase):
                 {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
                 {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
             ]),
+            ('lost_angle_before_settled_blocker_repro_must_not_leak_followup', kept4, 'c4', ['p/5'], [
+                {'kind': 'review', 'name': 'p/0', 'session': 'S0', 'since': 'c0', 'to': 'c1', 'angle': 'Security', 'rows': []},
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'reproduce', 'name': 'p/2b', 'to': 'c2', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c3', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c4', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('cross_commit_overwrite_of_protected_before_lost_blocker_repro', drop0, 'c2', ['p/4'], [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'angle': 'Security',
+                 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'cd', 'angle': 'Security',
+                 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('diamond_dag_lost_review_must_not_leak_fixed_into_unverified_repro',
+             {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ['p/4'], [
+                 {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                 {'kind': 'review', 'name': 'p/2', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                 {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
+            ('diamond_dag_lost_repro_must_not_leak_fp_into_unverified_repro',
+             {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ['p/4'], [
+                 {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                 {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
         ]
 
         checked = 0
@@ -762,13 +795,14 @@ class DeliveryGateMatrix(unittest.TestCase):
         self.assertGreaterEqual(checked, 550)
 
     def test_adversarial_dag_fuzz_monotonicity_and_crash_freedom(self):
-        """Deterministic sweep over 300 diverse kept/dropped multi-finding histories + single/pair losses:
+        """Deterministic sweep over 300 diverse kept/dropped/diamond multi-finding histories + single/pair losses:
         asserts zero uncaught exceptions and zero loss-monotonicity violations."""
         rng = random.Random(20270101)
         dags = (
             ({'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ('c1', 'c2', 'c3')),
             ({'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}, 'c2', ('cd', 'c1', 'c2')),
             ({'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}, 'c2', ('cd', 'c1', 'c2')),
+            ({'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ('c1', 'c2', 'c3')),
         )
         violations = []
         loss_checks = 0
