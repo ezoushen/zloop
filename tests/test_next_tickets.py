@@ -2802,6 +2802,11 @@ if {first!r} in sys.argv:
         refused = self.chain(first, (0, 2, 'clean', dict(CLOSED, session='same')), commits='ab')
         self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
 
+    def test_a_first_read_collected_after_a_later_one_still_needs_another_reader(self):
+        refused = self.chain((0, 2, 'incomplete'), (0, 1, 'findings', {'session': 'same', 'retain': True}),
+                             (0, 2, 'clean', dict(CLOSED, session='same')), commits='ab')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
     def test_another_session_may_read_the_whole_change_after_an_unfinished_first_read(self):
         self.assertEqual(self.chain((0, 1, 'incomplete', {'rows': [('F-1', 'comment')]}), (0, 2, 'clean', CLOSED),
                                     commits='ab'), '')

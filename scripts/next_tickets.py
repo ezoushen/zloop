@@ -585,8 +585,9 @@ def chain_problems(slug, fm):
                  for name in still_open(records)]
     full = [item for item in passes if item['since'] == base and item['whole']]
     confirmed_at = {commit: still_open([record for record in records if record[0] == commit]) for commit, _ in records}
-    # The first read counts from its first finding, finished or not.
-    first = next((commit for saved, commit in reviews
+    # The first read is the one of the oldest commit, and counts from its first finding, finished or not.
+    oldest = worker_lifecycle.order_earlier_records([(commit, (saved, commit)) for saved, commit in reviews], str(ROOT))
+    first = next((commit for saved, commit in oldest
                   if saved.get('diff_base') == base and not saved.get('declined')
                   and (confirmed_at.get(commit) or commit in {item['head'] for item in full})), None)
     readers = {saved['native_session'] for saved, commit in reviews if commit == first}
