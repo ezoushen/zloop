@@ -922,21 +922,21 @@ def finding_instances(records, worktree=None):
 
 def collected_records(db, *, include_declined=False, worktree=None):
     """The job, resolved reviewed commit, rows, declined flag and worktree of each collected report that ends with a
-    record, in collection order; declined attempts are left out unless `include_declined` is true."""
+    record a script can still read, in collection order; declined attempts are left out unless `include_declined` is
+    true."""
     rows = [get(db, name) for (name,) in db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
     records = []
     for row in rows:
         if not (DEFINITIONS['jobs'].get(row['job'], {}).get('record') and row['result']['status'] == 'completed'
                 and (include_declined or not row.get('declined')) and 'report_copy' in row['result']):
             continue
-        copy = Path(row['result']['report_copy'])
-        if row.get('declined') and not copy.is_file():
+        try:
+            record = finding_record.read(Path(row['result']['report_copy']).read_text(errors='replace'), strict=False)
+        except (OSError, ValueError):  # A lost report; delivery asks for the full read that covers it.
             continue
         commit = (row['result'].get('resolved_head')
                   or resolve_commit(row['worktree'], row['result']['head'], worktree, row.get('repo')))
-        records.append((row['job'], commit,
-                        finding_record.read(copy.read_text(errors='replace'), strict=False), bool(row.get('declined')),
-                        row['worktree']))
+        records.append((row['job'], commit, record, bool(row.get('declined')), row['worktree']))
     return records
 
 
@@ -1548,9 +1548,9 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
             if execution['job'] == 'reproduce':
                 named = agent_defs.input_value(job, packet_text, 'findings')
                 reproduces = list(dict.fromkeys(filter(None, re.split(r'[\s,]+', named))))
-                require(all(re.fullmatch(r'[\w.-]*\d[\w.-]*', name) for name in reproduces),
-                        'The reproduce assignment\'s findings: takes only finding IDs, each with a number, separated by '
-                        f'commas or spaces; describe them in the lines below it, not in: {named[:120]}')
+                require(reproduces and not any('/' in name or name.isalpha() and not name.isupper() for name in reproduces),
+                        'The reproduce assignment\'s findings: takes only finding IDs, such as F-1, separated by commas or '
+                        f'spaces; describe them in the lines below it, not in: {named[:120]}')
             problem = 'needs' in job['inputs'] and needs_problems(packet_text)
             require(not problem, f'The {execution["job"]} assignment {problem}')
             needs = assigned_list(packet_text, 'needs') if 'needs' in job['inputs'] else None

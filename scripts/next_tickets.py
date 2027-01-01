@@ -565,7 +565,7 @@ def chain_problems(slug, fm):
               and all(saved['result'].get('verdict', {}).get(field) in finished for field, finished in
                       (('review_status', ('clean', 'findings')), ('documentation_status', ('passed', 'findings'))))]
     full = [item for item in passes if item['since'] == base and item['whole']]
-    records, lost, listed, doubtful = [], [], set(), set()
+    records, lost = [], []
     for saved, commit in collected:
         if (saved['job'] not in ('diff-review', 'reproduce') or saved['result']['status'] != 'completed'
                 or saved.get('declined')):
@@ -578,32 +578,30 @@ def chain_problems(slug, fm):
             else:
                 record = finding_record.read(report, strict=False)
         except (KeyError, OSError, ValueError):
-            if saved.get('reproduces'):  # A lost verdict may have been the confirming one.
-                record = [dict(id=name, verdict='CONFIRMED') for name in saved['reproduces']]
-            else:  # So may any verdict of a lost review, on the findings listed before it too.
+            record = None
+            if not saved.get('reproduces'):
                 lost.append((saved, commit))
-                doubtful |= listed
-                continue
-        listed |= {row['id'] for row in record}
-        records.append((commit, record))
-    # What only a lost review listed needs what a confirmed finding would: a later full read by a session that did not review
-    # that commit, or, at the final commit, by one that lost no findings. It reads that commit or a newer one, or the
-    # final commit where an amend or a rebase took that commit out of the branch.
+        records.append((commit, record, saved.get('reproduces')))
+    # A lost report is judged by the worst it may have said: that each finding it was assigned, or for a review each one a
+    # readable report lists, is confirmed and open.
+    listed = list(dict.fromkeys(row['id'] for _, record, _ in records for row in record or ()))
+    records = [(commit, [dict(id=name, verdict='CONFIRMED', **({} if assigned else {'disposition': 'comment'}))
+                         for name in assigned or listed] if record is None else record)
+               for commit, record, assigned in records]
+    # A finding only a lost review listed needs what a confirmed one would: a later full read by a session that did not
+    # review that commit, or, at the final commit, by one that lost no findings. It reads that commit or a newer one; the
+    # final commit counts also where an amend or a rebase took that commit out of the branch.
     order = [saved['attempt'] for saved, _ in collected]
     losers = {saved['native_session'] for saved, _ in lost}
-
-    def holds(older, newer):
-        return worker_lifecycle.is_ancestor(str(ROOT), older, newer)
-
     uncovered = [saved['attempt'] for saved, commit in lost if not any(
         order.index(item['name']) > order.index(saved['attempt']) and item['session'] not in losers
-        and (holds(commit, item['head']) or item['head'] == head and not holds(commit, head))
+        and (item['head'] == head or worker_lifecycle.is_ancestor(str(ROOT), commit, item['head']))
         and (commit == item['head'] == head
              or item['session'] not in {other['native_session'] for other, at in reviews if at == commit})
         for item in full)]
     if uncovered:
         return [f"review_by: the findings of {', '.join(uncovered)} cannot be read: collect a new full read of {base}..{head} "
-                'from a new session']
+                'from a new session' + (f", which settles {', '.join(listed)}" if listed else '')]
     named = [item for item in passes if item['name'] in names]
     # Collection holds only such a pass to every finding still open and every criterion of the run.
     if not any(item['whole'] for item in named):
@@ -629,7 +627,7 @@ def chain_problems(slug, fm):
         row['id'] for row in rows if 'class' in row and row['verdict'] == 'CONFIRMED' and not finding_record.closed(row)}
     unrecorded |= {row['id'] for row in rows if 'class' not in row and row['verdict'] == 'CONFIRMED'}
     problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
-                 for name in finding_record.still_open([record for _, record in ordered], unrecorded | doubtful)]
+                 for name in finding_record.still_open([record for _, record in ordered], unrecorded)]
     confirmed_at = {commit: finding_record.still_open([record for at, record in ordered if at == commit], unrecorded)
                     for commit, _ in ordered}
     started = worker_lifecycle.order_earlier_records(

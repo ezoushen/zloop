@@ -86,7 +86,9 @@ class Jobs(WorkerLifecycleCase):
         text = packet.read_text()
         packet.write_text(text.replace('findings: F-1', 'findings: F-1, as raised in review.md'))
         self.assertIn('takes only finding IDs', self.register('r/1', 'r', code=2, packet=str(packet)))
-        packet.write_text(text.replace('findings: F-1', 'findings: F-1, security-F-2'))
+        packet.write_text(text.replace('findings: F-1', 'findings: ,'))
+        self.assertIn('takes only finding IDs', self.register('r/1', 'r', code=2, packet=str(packet)))
+        packet.write_text(text.replace('findings: F-1', 'findings: F-1, security-F-2, NULL-DEREF'))
         self.register('r/1', 'r', packet=str(packet))
 
     def test_an_untracked_file_a_read_only_agent_edits_is_a_change(self):

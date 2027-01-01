@@ -256,7 +256,7 @@ CLOSED = {'rows': [('F-1', 'fixed')]}  # A pass whose report settles the finding
 
 
 FINDING = {'axis': 'spec', 'scope': 'new here', 'priority': 'P1', 'trace': 'never closed', 'class': 'leak', 'search': 'x',
-           'anchor': {'file': 'code.py', 'line': 1, 'text': 'open(path)'}, 'instances': []}
+           'cause': 'unknown', 'anchor': {'file': 'code.py', 'line': 1, 'text': 'open(path)'}, 'instances': []}
 
 
 class BoardCLI(unittest.TestCase):
@@ -2890,13 +2890,19 @@ if {first!r} in sys.argv:
         self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'clean', CLOSED),
                                     (0, 2, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED'}), commits='ab'), '')
 
-    def lose(self, name):
-        """Forget the retained report of a collected review."""
+    def lose(self, name, how='key'):
+        """Lose the retained report of a collected review: its `key` in the state, or the file, deleted or emptied."""
         with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
             (data,) = db.execute('SELECT data FROM attempts WHERE id = ?', (name,)).fetchone()
             data = json.loads(data)
-            del data['result']['report_copy']
-            db.execute('UPDATE attempts SET data = ? WHERE id = ?', (json.dumps(data), name))
+            copy = Path(data['result']['report_copy'])
+            if how == 'key':
+                del data['result']['report_copy']
+                db.execute('UPDATE attempts SET data = ? WHERE id = ?', (json.dumps(data), name))
+            elif how == 'deleted':
+                copy.unlink()
+            else:
+                copy.write_text('')
 
     def test_a_result_whose_findings_are_lost_needs_a_full_read_collected_after_it(self):
         # Rule: what the refusal asks for clears it.
@@ -2926,17 +2932,12 @@ if {first!r} in sys.argv:
         self.lose('pass/1')
         self.assertIn('the findings of pass/1 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
 
-    def lost_reproduction(self, *later, at=2, commits='abc', text=None):
-        """What delivery says once the report that confirmed F-1 at commit `at` is lost, or holds `text`; the first read
-        raised F-1 unproven."""
+    def lost_reproduction(self, *later, at=2, commits='abc', how='key'):
+        """What delivery says once the report that confirmed F-1 at commit `at` is lost; the first read raised F-1
+        unproven."""
         intact = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED', 'session': 'same', 'retain': True}),
                             (0, at, 'clean', {'job': 'reproduce', 'checked': True}), *later, commits=commits)
-        if text is None:
-            self.lose('pass/2')
-        else:
-            with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db:
-                (data,) = db.execute("SELECT data FROM attempts WHERE id = 'pass/2'").fetchone()
-            Path(json.loads(data)['result']['report_copy']).write_text(text)
+        self.lose('pass/2', how)
         lost = support.run_cli(SCRIPT, '--repo', str(self.root), 'fx', '--delivery').stderr
         self.assertEqual(bool(lost), bool(intact), (intact, lost))
         return lost
@@ -2962,7 +2963,7 @@ if {first!r} in sys.argv:
         self.assertEqual(self.lost_reproduction((0, 3, 'clean', CLOSED)), '')
 
     def test_an_emptied_reproduction_counts_as_lost(self):
-        self.assertIn('F-1 is confirmed and still open', self.lost_reproduction((0, 3, 'clean'), text=''))
+        self.assertIn('F-1 is confirmed and still open', self.lost_reproduction((0, 3, 'clean'), how='emptied'))
 
     def test_a_lost_review_leaves_the_findings_listed_before_it_to_be_settled(self):
         # Rule: the lost review may have confirmed a finding the first read raised unproven.
@@ -2970,6 +2971,48 @@ if {first!r} in sys.argv:
             (0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'findings'), (0, 3, 'clean'), commits='abc'))
         self.lose('pass/2')
         self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_lost_review_leaves_a_finding_first_readable_after_it_to_be_settled(self):
+        # Rule: a lost review may have confirmed any finding a readable report lists, before or after it.
+        for_second = {'checked': True, 'verdict': 'UNVERIFIED', 'rows': [('F-1', 'comment')]}
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'findings', {'checked': True}), (0, 2, 'clean', for_second), commits='ab'))
+        for how in ('emptied', 'deleted', 'key'):
+            self.lose('pass/1', how)
+            self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr, how)
+
+    def test_a_lost_review_may_have_reopened_a_finding_closed_before_it(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'findings'), (0, 2, 'clean', CLOSED), (2, 3, 'findings'), (0, 3, 'clean'), commits='abc'))
+        self.lose('pass/3')
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_lost_review_may_have_reopened_a_follow_up(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'clean', {'rows': [('F-1', 'follow-up')]}), (1, 2, 'findings'), (0, 3, 'clean'), commits='abc'))
+        self.lose('pass/2')
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def remedied(self, how):
+        """Lose the first of two clean reports, then collect the full read the refusal asks for, with nothing stubbed."""
+        checked = {'checked': True}
+        self.assertEqual(self.chain((0, 1, 'clean', checked), (1, 2, 'clean', checked), commits='ab'), '')
+        self.lose('pass/1', how)
+        self.assertIn('the findings of pass/1 cannot be read: collect a new full read',
+                      self.cli('fx', '--delivery', code=1).stderr)
+        review = self.root / '.scratch/fx/reports/spec-review.md'
+        report = review.with_name('remedy.md')
+        report.write_text(review.with_name('pass-2.md').read_text())
+        support.collected_attempt(self.root, 'fx', 'remedy/1', report, job='diff-review', checked=True,
+                                  head=self.git('rev-parse', 'HEAD'), since=self.git('rev-parse', 'HEAD~2'))
+        review.write_text(review.read_text().replace('  - pass/2', '  - remedy/1'))
+        self.cli('fx', '--delivery')
+
+    def test_the_full_read_the_refusal_asks_for_clears_a_deleted_report(self):
+        self.remedied('deleted')
+
+    def test_the_full_read_the_refusal_asks_for_clears_an_emptied_report(self):
+        self.remedied('emptied')
 
     def test_a_full_read_collected_before_a_lost_report_does_not_cover_it(self):
         self.assertEqual(self.chain((0, 2, 'clean'), (0, 1, 'clean'), commits='ab'), '')
@@ -2997,6 +3040,25 @@ if {first!r} in sys.argv:
 
     def test_a_full_read_of_the_amended_head_covers_a_report_lost_before_the_amend(self):
         self.assertEqual(self.amended(), '')
+
+    def test_a_late_full_read_below_the_amended_commit_does_not_cover_a_lost_report(self):
+        # Rule: a read of a commit under the rewritten one never saw what the lost report read.
+        self.write_ticket('fx/01', 'done')
+        start = self.commit('start')
+        self.git('checkout', '-b', 'feat/fx')
+        below, before = self.commit('below'), self.commit('work')
+        self.git('commit', '-q', '--amend', '--allow-empty', '-m', 'better work')
+        head = self.git('rev-parse', 'HEAD')
+        review, evidence = self.deliver('fx', 'feat/fx', start, head, workers=False)
+        support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=head)
+        for name, since, at in (('old/1', start, before), ('low/1', start, below), ('top/1', below, head)):
+            report = review.with_name(name.replace('/', '-') + '.md')
+            report.write_text(evidence.replace(f'review_head: {head}', f'review_head: {at}'))
+            support.collected_attempt(self.root, 'fx', name, report, job='diff-review', head=at, since=since)
+        review.write_text(evidence.replace('review_by: review/fx/1', 'review_by: top/1'))
+        self.cli('fx', '--delivery')
+        self.lose('old/1')
+        self.assertIn('the findings of old/1 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
 
     def test_the_author_of_a_report_lost_before_an_amend_does_not_cover_it(self):
         self.assertIn('the findings of old/1 cannot be read', self.amended(session='same'))
