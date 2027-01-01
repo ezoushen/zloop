@@ -1546,6 +1546,7 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                       if 'ticket' in job['inputs'] else None)
             angle = (agent_defs.input_value(job, packet_text, 'angle')
                      if 'angle' in job['inputs'] else None)
+            diff_base = (agent_defs.input_value(job, packet_text, 'diff_base') or '').split()
             problem = 'skills' in job['inputs'] and skills_problems(packet_text, ticket)
             require(not problem, f'The {execution["job"]} assignment {problem}')
             runtime = execution.get('target_runtime') or (execution.get('host') if execution.get('native_dispatch') else None)
@@ -1612,6 +1613,8 @@ def record_event(db, data, refuse_changes=False, submitting=False, waiting=30, a
                 assign_test_claims(saved, card)
             if angle is not None:
                 saved['angle'] = angle
+            if diff_base:
+                saved['diff_base'] = resolve_commit(data['worktree'], diff_base[0], data['repo'])
             if placed and reg_transport is not None:
                 # Each registered transport stores its own verified placement record under its transport name.
                 saved[reg_transport.name] = placed

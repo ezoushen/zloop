@@ -539,19 +539,27 @@ def review_by_problems(fm, attempts, binding=None):
     return problems
 
 
-def chain_problems(fm, attempts):
-    """Why the collected review passes do not cover the change from its merge base to review_head with
-    the full reads and delta passes the review levels ask for. A pass covers the commits from the `review_diff_base` its
-    own report gives to its head."""
+def chain_problems(slug, fm):
+    """Why the collected review passes do not cover the change from its merge base to review_head with the full reads and
+    delta passes the review levels ask for, or leave a confirmed finding open. A pass covers the commits from the
+    `diff_base` it was assigned to its head."""
     base, head = fm.get('review_diff_base'), fm['review_head']
     names = fm['review_by'] if isinstance(fm['review_by'], list) else [str(fm['review_by']).strip()]
-    passes = [dict(name=saved['attempt'], session=saved.get('native_session'), rows=pass_rows(saved['result']),
-                   since=saved['result']['verdict'].get('review_diff_base'), head=saved['result']['head'],
-                   status=saved['result']['verdict']['review_status'],
+    with closing(sqlite3.connect(f"{(ISSUES / slug / 'reports/workers.sqlite').resolve().as_uri()}?mode=ro", uri=True,
+                                 timeout=10)) as db:
+        collected = [worker_lifecycle.get(db, name) for (name,) in
+                     db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
+        try:
+            records = [(commit, record) for job, commit, record, *_ in worker_lifecycle.collected_records(db)
+                       if job == 'diff-review']
+        except (OSError, ValueError) as error:
+            return [f'review_by: the findings of an earlier review cannot be read: {error}']
+    passes = [dict(name=saved['attempt'], session=saved['native_session'], since=saved.get('diff_base'),
+                   head=saved['result'].get('resolved_head') or saved['result']['head'],
                    whole=bool(saved.get('angle')) and worker_lifecycle.is_whole_range(saved))
-              for saved in attempts
-              if saved.get('job') == 'diff-review' and (saved['attempt'] in names or not saved.get('declined'))
-              and (saved.get('result') or {}).get('status') == 'completed'
+              for saved in collected
+              if saved['job'] == 'diff-review' and (saved['attempt'] in names or not saved.get('declined'))
+              and saved['result']['status'] == 'completed'
               and saved['result'].get('verdict', {}).get('review_status') in ('clean', 'findings')]
     named = [item for item in passes if item['name'] in names]
     # Collection holds only such a pass to every finding still open and every criterion of the run.
@@ -566,32 +574,25 @@ def chain_problems(fm, attempts):
                 joined.add(commit)
                 waiting += [other['since'] for other in passes if other['whole'] and other['head'] == commit]
         if base not in joined:
-            problems.append(f"review_by: {item['name']} read only {item['since']}..{head}, and no collected passes join "
+            problems.append(f"review_by: {item['name']} was assigned {item['since']}..{head}, and no collected passes join "
                             f"{base} to {item['since']}: review the commits between, or the whole change from {base} when "
                             'its merge base moved')
-    closed = {row['id'] for item in named for row in item['rows'] or ()} - {
-        name for item in named for name in finding_record.unresolved(item['rows'] or ())}
-    problems += [f"review_by: {name}, confirmed by {item['name']} at {head}, is still open" for item in passes
-                 if item['head'] == head for name in finding_record.unresolved(item['rows'] or ()) if name not in closed]
+    problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
+                 for name in still_open(records)]
     full = [item for item in passes if item['since'] == base]
-    reads = [item for item in full if item['whole']]
-    # A report without a readable record counts by its status.
-    confirming = [item for item in full if (item['status'] == 'findings' if item['rows'] is None
-                                            else finding_record.unresolved(item['rows']))]
-    if reads and confirming and not any(
-            first['session'] != second['session'] and (first['head'] != second['head'] or first['head'] == head)
-            for first in reads for second in reads):
-        problems.append(f"review_by: a full read confirmed findings ({', '.join(item['name'] for item in confirming)}), and "
-                        f'no other session read the whole change from {base} after the repairs')
+    first = next((item['head'] for item in full if item['whole']), None)
+    readers = {item['session'] for item in full if item['head'] == first}
+    confirmed = still_open([(commit, record) for commit, record in records if commit == first])
+    if confirmed and not any(item['whole'] and item['session'] not in readers for item in full):
+        problems.append(f"review_by: the full read at {first} confirmed {', '.join(confirmed)}, and no other session read "
+                        f'the whole change from {base} after the repairs')
     return problems
 
 
-def pass_rows(result):
-    """The findings a collected review's retained report ends with, or None when it holds no readable record."""
-    try:
-        return finding_record.read(Path(result['report_copy']).read_text(errors='replace'), strict=False)
-    except (KeyError, OSError, ValueError):
-        return None
+def still_open(records):
+    """The IDs whose latest row, by reviewed commit and then collection, is an unresolved confirmed finding."""
+    latest = {row['id']: row for record in worker_lifecycle.order_earlier_records(records, str(ROOT)) for row in record}
+    return finding_record.unresolved(latest.values())
 
 
 def local_review_problems(binding):
@@ -671,7 +672,7 @@ def verdict_problems(slug, key, fm):
         else:
             problems += returned_verdict_problems(key, name, saved, fm)
     if key == 'review_by' and not problems:
-        problems = chain_problems(fm, saved_attempts)
+        problems = chain_problems(slug, fm)
     return problems
 
 

@@ -251,6 +251,9 @@ class PerformanceContract(unittest.TestCase):
         self.assertEqual(spent, {3: budget, 12: budget})
 
 
+CLOSED = {'rows': [('F-1', 'fixed')]}  # A pass whose report settles the finding an earlier one confirmed.
+
+
 class BoardCLI(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='zloop-board-')
@@ -2725,7 +2728,8 @@ if {first!r} in sys.argv:
 
     def chain(self, *passes, commits=('first', 'repair', 'later repair'), merged=None):
         """What delivery says of fx, whose commits are numbered from 1 (0 is the merge base) and whose review passes are
-        (from, to, status[, fields]) in the order they were collected; review_by names the passes at the last commit."""
+        (from, to, status[, fields]) in the order they were collected; review_by names the clean ones at the last commit.
+        Each report names the merge base, whatever range its pass was assigned."""
         self.write_ticket('fx/01', 'done')
         heads = [self.commit('start')]
         self.git('checkout', '-b', 'feat/fx')
@@ -2736,13 +2740,14 @@ if {first!r} in sys.argv:
         for number, (since, to, status, *more) in enumerate(passes, 1):
             fields = dict(more[0]) if more else {}
             verdict = fields.pop('verdict', 'CONFIRMED')
-            rows = [dict(id=name, verdict=verdict, disposition=disposition)
-                    for name, disposition in fields.pop('rows', [('F-1', 'comment')] if status == 'findings' else [])]
+            since, rows = fields.pop('since', since), [
+                dict(id=name, verdict=verdict, disposition=disposition) for name, disposition in fields.pop('rows', [('F-1', 'comment')] if status == 'findings' else [])]
             report = review.with_name(f'pass-{number}.md')
             report.write_text(f'---\nreview_status: {status}\ndocumentation_status: passed\nreview_head: {heads[to]}\n'
-                              f'review_diff_base: {heads[since]}\n---\n## Findings\n'
+                              f'review_diff_base: {heads[0]}\n---\n## Findings\n'
                               + ''.join(json.dumps(row) + '\n' for row in rows))
-            support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job='diff-review', head=heads[to], **fields)
+            support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job='diff-review', head=heads[to],
+                                      since=heads[since], **fields)
             last += [f'pass/{number}'] if to == len(commits) and status == 'clean' else []
         named = '\n'.join(['review_by:', *(f'  - {name}' for name in last)])
         review.write_text(evidence.replace('review_by: review/fx/1', named))
@@ -2754,12 +2759,12 @@ if {first!r} in sys.argv:
 
     def test_delivery_accepts_two_full_reads_and_the_passes_over_later_changes(self):
         # Rule: two full reads by different sessions, then passes over the later commits, cover the change.
-        self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'findings'), (2, 3, 'clean')), '')
+        self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'findings'), (2, 3, 'clean', CLOSED)), '')
 
     def test_delivery_takes_any_number_of_rounds(self):
         # Rule: no round count blocks delivery.
         self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'findings'), (2, 3, 'findings'), (3, 4, 'findings'),
-                                    (4, 5, 'clean'), commits='abcde'), '')
+                                    (4, 5, 'clean', CLOSED), commits='abcde'), '')
 
     def test_delivery_needs_one_full_read_when_it_confirmed_nothing(self):
         self.assertEqual(self.chain((0, 1, 'clean'), (1, 2, 'clean'), commits='ab'), '')
@@ -2768,28 +2773,41 @@ if {first!r} in sys.argv:
         self.assertEqual(self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean'), commits='ab'), '')
 
     def test_delivery_refuses_a_missing_second_full_read(self):
-        refused = self.chain((0, 1, 'findings'), (1, 2, 'clean'), commits='ab')
-        self.assertIn('fx: review_by: a full read confirmed findings (pass/1), and no other session read the whole '
-                      'change from <0> after the repairs', refused)
+        self.assertEqual(self.chain((0, 1, 'findings'), (1, 2, 'clean', CLOSED), commits='ab'),
+                         'fx: review_by: the full read at <1> confirmed F-1, and no other session read the whole change '
+                         'from <0> after the repairs\n')
 
     def test_the_second_full_read_is_another_sessions(self):
         refused = self.chain((0, 1, 'findings', {'session': 'same', 'retain': True}),
-                             (0, 2, 'findings', {'session': 'same'}), (2, 3, 'clean'))
+                             (0, 2, 'findings', {'session': 'same'}), (2, 3, 'clean', CLOSED))
         self.assertIn('no other session read the whole change', refused)
 
     def test_two_full_reads_of_one_commit_leave_the_repairs_unread(self):
-        refused = self.chain((0, 1, 'findings'), (0, 1, 'clean'), (1, 2, 'clean'), commits='ab')
+        refused = self.chain((0, 1, 'findings'), (0, 1, 'clean'), (1, 2, 'clean', CLOSED), commits='ab')
+        self.assertIn('no other session read the whole change', refused)
+
+    def test_one_angle_over_the_whole_change_is_no_second_full_read(self):
+        refused = self.chain((0, 1, 'findings'), (0, 2, 'clean', {'angle': 'Security'}), (1, 2, 'clean', CLOSED), commits='ab')
+        self.assertIn('no other session read the whole change', refused)
+
+    def test_another_reader_of_the_first_commit_does_not_make_its_author_a_second_reader(self):
+        refused = self.chain((0, 1, 'findings', {'session': 'same', 'retain': True}), (0, 1, 'clean'),
+                             (0, 2, 'clean', dict(CLOSED, session='same')), commits='ab')
         self.assertIn('no other session read the whole change', refused)
 
     def test_a_finding_an_angle_confirmed_needs_the_second_full_read(self):
         # Rule: a split review is one read, whose angles confirm for it.
         refused = self.chain((0, 1, 'findings', {'angle': 'Security'}), (0, 1, 'clean', {'angle': 'sweep'}),
-                             (1, 2, 'clean'), commits='ab')
+                             (1, 2, 'clean', CLOSED), commits='ab')
         self.assertIn('no other session read the whole change', refused)
+
+    def test_a_finding_the_sweep_dismissed_needs_no_second_full_read(self):
+        self.assertEqual(self.chain((0, 1, 'findings', {'angle': 'Security'}),
+                                    (0, 1, 'clean', {'angle': 'sweep', 'rows': [('F-1', 'dismissed')]}), commits='a'), '')
 
     def test_delivery_refuses_a_gap_between_passes(self):
         refused = self.chain((0, 1, 'clean'), (2, 3, 'clean'))
-        self.assertEqual(refused, 'fx: review_by: pass/2 read only <2>..<3>, and no collected passes join <0> to <2>: '
+        self.assertEqual(refused, 'fx: review_by: pass/2 was assigned <2>..<3>, and no collected passes join <0> to <2>: '
                          'review the commits between, or the whole change from <0> when its merge base '
                          'moved\n')
 
@@ -2804,8 +2822,19 @@ if {first!r} in sys.argv:
         self.assertIn('review_by: no attempt with the angle `all` or `sweep` reviewed <1>', refused)
 
     def test_delivery_refuses_a_finding_another_pass_left_open_at_the_reviewed_commit(self):
-        refused = self.chain((0, 1, 'clean'), (0, 1, 'findings'), commits='a')
-        self.assertIn('fx: review_by: F-1, confirmed by pass/2 at <1>, is still open', refused)
+        # Rule: a finding is open until the last pass to list it, by commit and then collection, settles it.
+        opened = 'fx: review_by: F-1 is confirmed and still open: a pass at <{}> must settle it\n'
+        self.assertIn(opened.format(1), self.chain((0, 1, 'clean', CLOSED), (0, 1, 'findings'), commits='a'))
+
+    def test_delivery_refuses_a_finding_collected_late_or_left_by_an_incomplete_pass(self):
+        opened = 'F-9 is confirmed and still open: a pass at <2> must settle it'
+        refused = self.chain((0, 1, 'clean'), (0, 2, 'clean'), (0, 1, 'findings', {'angle': 'Security', 'rows': [('F-9', 'comment')]}),
+                             (1, 2, 'incomplete', {'rows': [('F-8', 'blocked')]}), commits='ab')
+        self.assertIn(opened, refused)
+        self.assertIn(opened.replace('F-9', 'F-8'), refused)
+
+    def test_a_late_report_of_an_earlier_commit_does_not_reopen_what_a_later_one_closed(self):
+        self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'clean', CLOSED), (0, 1, 'findings'), commits='ab'), '')
 
     def test_a_pass_that_closes_a_finding_at_the_same_commit_settles_it(self):
         self.assertEqual(self.chain((0, 1, 'findings'), (0, 1, 'clean', {'rows': [('F-1', 'dismissed')]}), commits='a'), '')
@@ -2825,9 +2854,8 @@ if {first!r} in sys.argv:
         support.collected_attempt(self.root, 'fx', 'e2e/fx/1', review, job='e2e-gate', head=head)
         for name, since, to in (('old', old, first), ('review/fx/1', first, head), ('again', start, head)):
             report = review.with_name(f"{name.replace('/', '-')}.md")
-            report.write_text(evidence.replace(f'review_diff_base: {start}', f'review_diff_base: {since}')
-                              .replace(f'review_head: {head}', f'review_head: {to}'))
-            support.collected_attempt(self.root, 'fx', name, report, job='diff-review', head=to)
+            report.write_text(evidence.replace(f'review_head: {head}', f'review_head: {to}'))
+            support.collected_attempt(self.root, 'fx', name, report, job='diff-review', head=to, since=since)
         self.assertIn(f'no collected passes join {start} to {first}', self.cli('fx', '--delivery', code=1).stderr)
         review.write_text(evidence.replace('review_by: review/fx/1', 'review_by: again'))
         self.cli('fx', '--delivery')

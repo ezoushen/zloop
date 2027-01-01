@@ -35,9 +35,9 @@ From the fourth round on, first write the earlier rounds' common cause and an ap
 approach. Each open row carries both, as `common_cause` and `approach`.
 
 Assign the second full read to a new reviewer session, never a retained one. A delta pass gets the `changed files` of its
-own range. In every round, one pass has the `angle` `all` or `sweep`, and each reviewer's own report gives the `diff_base`
-it was assigned as `review_diff_base`. Delivery joins the passes by those commits, from the merge base to the final head.
-It refuses a gap and a missing second full read, and sets no limit on rounds.
+own range. In every round, one pass has the `angle` `all` or `sweep`. Delivery joins the passes by the `diff_base` and
+`head` each was assigned, from the merge base to the final head. It refuses a gap, a missing second full read and a
+confirmed finding that no later pass settled, and sets no limit on rounds.
 
 ## Angles
 
