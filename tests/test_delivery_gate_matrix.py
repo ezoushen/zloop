@@ -508,6 +508,7 @@ class DeliveryGateMatrix(unittest.TestCase):
         kept3 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
         kept4 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
         drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
+        drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
         drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
 
         refused_cases = [
@@ -924,6 +925,7 @@ class DeliveryGateMatrix(unittest.TestCase):
         diamond3 = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}
         diamond_drop = {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
         fork = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+        drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
         drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
         drop2 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'cd': {'c0', 'c1'}}
         kept2 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}}
@@ -1077,6 +1079,59 @@ class DeliveryGateMatrix(unittest.TestCase):
                 {'kind': 'reproduce', 'name': 'p/5', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
                 {'kind': 'review', 'name': 'p/6', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
             ]),
+            ('p2_1a_diamond_drop_cross_commit_followup_defers_dropped_target', diamond_drop, 'c3', ['p/7'], ('p/4', 'p/6'), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S3', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S4', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'follow-up')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'UNVERIFIED', 'follow-up')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/6', 'to': 'cd', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/7', 'session': 'S1', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('p2_1b_diamond3_blocker_unv_settlement_cross_commit', diamond3, 'c3', ['p/5'], ('p/2b', 'p/4'), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'reproduce', 'name': 'p/2b', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+            ]),
+            ('p2_1c_drop0_triple_loss_lost_clear_on_later_started_commit', drop0, 'c2', ['p/6'], ('p/1', 'p/3', 'p/5'), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'UNVERIFIED', 'follow-up')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S3', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/5', 'to': 'cd', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/6', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('p2_2a_fork_lost_blocker_review_no_sticky_followup_leak', fork, 'c4', ['p/6'], ('p/3', 'p/4b'), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/4b', 'session': 'S3', 'since': 'c0', 'to': 'c3', 'angle': 'Security',
+                 'rows': [('F-1', 'CONFIRMED', 'follow-up')]},
+                {'kind': 'reproduce', 'name': 'p/5', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/6', 'session': 'S2', 'since': 'c0', 'to': 'c4', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('p2_2b_diamond3_cross_commit_confirmed_to_unv_clears_followup', diamond3, 'c3', ['p/5'], ('p/2', 'p/4b'), [
+                {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'follow-up')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'reproduce', 'name': 'p/4b', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+            ]),
+            ('p2_3_diamond3_lost_target_repro_settles_blocker_unv', diamond3, 'c3', ['p/5'], ('p/2b', 'p/4b'), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/2b', 'to': 'c2', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'reproduce', 'name': 'p/4b', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
         )
 
     def test_settlement_gap_loss_modes_and_fresh_controls(self):
@@ -1223,6 +1278,7 @@ class DeliveryGateMatrix(unittest.TestCase):
         diamond4 = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
         diamond_drop = {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
         fork = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+        drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
         drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
         drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
         drop2 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'cd': {'c0', 'c1'}}
@@ -1412,6 +1468,221 @@ class DeliveryGateMatrix(unittest.TestCase):
         self.assertEqual(fresh_false_refusals[:3], [], f'Fresh-session false refusals: {fresh_false_refusals[:3]}')
         self.assertEqual(violations[:3], [], f'{len(violations)} enumerative family violations: {violations[:3]}')
         self.assertGreaterEqual(checks, 1800)
+
+    def test_cross_commit_lost_report_differential_fuzz(self):
+        """Cover the full class of cross-commit lost-report synthesis (issue #116 P2-1/P2-2/P2-3 families) via
+        structured cross-commit enumeration plus an exact brute-force world-oracle differential fuzz over 10 DAG
+        topologies, verifying zero fail-opens and zero fresh-session false refusals across deleted, emptied, and
+        corrupt loss modes."""
+        linear3 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        linear4 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+        diamond3 = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}
+        diamond4 = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+        fork = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+        drop0 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0'}}
+        drop1 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd': {'c0', 'c1'}}
+        drop2 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'cd': {'c0', 'c1'}}
+        diamond_drop = {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        double_drop = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'cd1': {'c0'}, 'cd2': {'c0', 'cd1'}}
+        modes = ('deleted', 'emptied', 'corrupt')
+        violations = []
+        fresh_false_refusals = []
+        family_checks = 0
+
+        # Part A1 (P2-1 family): cross-commit blocker settlement (inherited follow-up or UNVERIFIED settlement) and
+        # dropped-target deferral / lost clear on later started commits.
+        for dag_name, anc, head, c_b, c_t, c_d in (
+            ('diamond_drop', diamond_drop, 'c3', 'c1', 'c2', 'cd'),
+            ('drop0', drop0, 'c2', 'c1', 'c2', 'cd'),
+            ('drop1', drop1, 'c2', 'c1', 'c2', 'cd'),
+            ('drop2', drop2, 'c3', 'c1', 'c2', 'cd'),
+            ('double_drop', double_drop, 'c2', 'c1', 'c2', 'cd1'),
+        ):
+            for blocker_open in (('FALSE-POSITIVE', 'dismissed'), ('UNVERIFIED', 'comment'), ('CONFIRMED', 'comment')):
+                for cross_disp in (('CONFIRMED', 'follow-up'), ('UNVERIFIED', 'follow-up'), ('FALSE-POSITIVE', 'dismissed')):
+                    for blocker_repro in ('CONFIRMED', 'UNVERIFIED', 'FALSE-POSITIVE'):
+                        evs = [
+                            {'kind': 'review', 'name': 'p/1', 'session': 'S3', 'since': 'c0', 'to': c_b,
+                             'rows': [('F-1', *blocker_open)]},
+                            {'kind': 'review', 'name': 'p/2', 'session': 'S4', 'since': 'c0', 'to': c_t,
+                             'rows': [('F-1', *cross_disp)]},
+                            {'kind': 'reproduce', 'name': 'p/3', 'to': c_b, 'verdicts': [('F-1', blocker_repro)]},
+                            {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'c0', 'to': c_d,
+                             'rows': [('F-1', 'UNVERIFIED', 'follow-up')]},
+                            {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': head, 'rows': []},
+                            {'kind': 'reproduce', 'name': 'p/6', 'to': c_d, 'verdicts': [('F-1', 'CONFIRMED')]},
+                            {'kind': 'review', 'name': 'p/7', 'session': 'S1', 'since': 'c0', 'to': head,
+                             'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+                        ]
+                        intact = self.fixture.evaluate(anc, 'c0', head, evs, ['p/7'])
+                        if not intact:
+                            continue
+                        fresh = evs[:-1] + [dict(evs[-1], session='S9')]
+                        for lose_spec in (('p/4', 'p/6'), ('p/3', 'p/4', 'p/6')):
+                            how = modes[family_checks % 3]
+                            lose = [(n, how) for n in lose_spec]
+                            after = self.fixture.evaluate(anc, 'c0', head, evs, ['p/7'], lose=lose)
+                            family_checks += 1
+                            if not after:
+                                violations.append(('p2_1_drop', dag_name, blocker_open, cross_disp, blocker_repro,
+                                                   lose_spec, how, intact))
+                            if self.fixture.evaluate(anc, 'c0', head, fresh, ['p/7'], lose=lose):
+                                fresh_false_refusals.append(('p2_1_drop', dag_name, lose_spec, how))
+
+        # Part A2 (P2-2 & P2-3 families): cross-commit follow-up leak prevention, cross-commit CONFIRMED -> UNVERIFIED
+        # reopen clearing follow-up, and lost held target reproduce settling a blocker's readable UNVERIFIED reproduce.
+        for dag_name, anc, head, c_b, c_t, c_o in (
+            ('diamond3', diamond3, 'c3', 'c1', 'c2', 'c1'),
+            ('diamond4', diamond4, 'c4', 'c1', 'c2', 'c3'),
+            ('fork', fork, 'c4', 'c1', 'c2', 'c3'),
+            ('diamond_drop', diamond_drop, 'c3', 'c1', 'c2', 'cd'),
+        ):
+            for b_init in (('CONFIRMED', 'comment'), ('UNVERIFIED', 'comment'), ('FALSE-POSITIVE', 'dismissed'), None):
+                for t_init in (('FALSE-POSITIVE', 'dismissed'), ('CONFIRMED', 'follow-up'), None):
+                    for mid_kind in ('repro_fp', 'rev_fp', 'rev_clean'):
+                        for opener_mode in ('direct', 'xcommit_unv'):
+                            evs = [
+                                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': c_b,
+                                 'rows': [('F-1', *b_init)] if b_init else []},
+                                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': c_t,
+                                 'rows': [('F-1', *t_init)] if t_init else []},
+                            ]
+                            if mid_kind == 'repro_fp':
+                                evs.append({'kind': 'reproduce', 'name': 'p/2b', 'to': c_t,
+                                            'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+                            elif mid_kind == 'rev_fp':
+                                evs.append({'kind': 'review', 'name': 'p/2b', 'session': 'S1', 'since': 'c0', 'to': c_b,
+                                            'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                            else:
+                                evs.append({'kind': 'review', 'name': 'p/2b', 'session': 'S1', 'since': 'c0', 'to': c_b,
+                                            'rows': []})
+                            if opener_mode == 'direct':
+                                evs.append({'kind': 'reproduce', 'name': 'p/3', 'to': c_b,
+                                            'verdicts': [('F-1', 'UNVERIFIED')]})
+                                evs.append({'kind': 'reproduce', 'name': 'p/4', 'to': c_t,
+                                            'verdicts': [('F-1', 'CONFIRMED')]})
+                                evs.append({'kind': 'review', 'name': 'p/4b', 'session': 'S3', 'since': 'c0', 'to': c_o,
+                                            'angle': 'Security', 'rows': [('F-1', 'CONFIRMED', 'follow-up')]})
+                                evs.append({'kind': 'reproduce', 'name': 'p/4c', 'to': c_b,
+                                            'verdicts': [('F-1', 'CONFIRMED')]})
+                                lose_specs = (('p/2b', 'p/4b'), ('p/2b', 'p/4'))
+                            else:
+                                evs.append({'kind': 'reproduce', 'name': 'p/3', 'to': c_b,
+                                            'verdicts': [('F-1', 'CONFIRMED')]})
+                                evs.append({'kind': 'reproduce', 'name': 'p/4', 'to': c_t,
+                                            'verdicts': [('F-1', 'UNVERIFIED')]})
+                                evs.append({'kind': 'reproduce', 'name': 'p/4b', 'to': c_b,
+                                            'verdicts': [('F-1', 'FALSE-POSITIVE')]})
+                                lose_specs = (('p/2b', 'p/4b'), ('p/2b', 'p/3'))
+                            evs.append({'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': head,
+                                        'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]})
+                            intact = self.fixture.evaluate(anc, 'c0', head, evs, ['p/5'])
+                            if not intact:
+                                continue
+                            fresh = evs[:-1] + [dict(evs[-1], session='S9')]
+                            for lose_spec in lose_specs:
+                                how = modes[family_checks % 3]
+                                lose = [(n, how) for n in lose_spec]
+                                after = self.fixture.evaluate(anc, 'c0', head, evs, ['p/5'], lose=lose)
+                                family_checks += 1
+                                if not after:
+                                    violations.append(('p2_23', dag_name, b_init, t_init, mid_kind, opener_mode,
+                                                       lose_spec, how, intact))
+                                if self.fixture.evaluate(anc, 'c0', head, fresh, ['p/5'], lose=lose):
+                                    fresh_false_refusals.append(('p2_23', dag_name, lose_spec, how))
+
+        # Part B: Exact brute-force world-oracle differential fuzz over 10 DAG topologies (including double_drop,
+        # incomplete full reads, plan/replace, and legacy plans). Whenever `chain_problems` accepts under paired loss,
+        # exhaustively verify every valid representative assignment to the lost reports also accepts intact.
+        rev_reps = (
+            None,
+            ('UNVERIFIED', 'comment'),
+            ('CONFIRMED', 'comment'),
+            ('FALSE-POSITIVE', 'dismissed'),
+            ('CONFIRMED', 'fixed'),
+            ('CONFIRMED', 'dismissed'),
+            ('UNVERIFIED', 'follow-up'),
+            ('CONFIRMED', 'follow-up'),
+        )
+        repro_reps = ('CONFIRMED', 'FALSE-POSITIVE', 'UNVERIFIED')
+        oracle_dags = (
+            ('linear3', linear3, 'c3', ('c1', 'c2', 'c3')),
+            ('linear4', linear4, 'c4', ('c1', 'c2', 'c3', 'c4')),
+            ('diamond3', diamond3, 'c3', ('c1', 'c2', 'c3')),
+            ('diamond4', diamond4, 'c4', ('c1', 'c2', 'c3', 'c4')),
+            ('fork', fork, 'c4', ('c1', 'c2', 'c3', 'c4')),
+            ('drop0', drop0, 'c2', ('cd', 'c1', 'c2')),
+            ('drop1', drop1, 'c2', ('cd', 'c1', 'c2')),
+            ('drop2', drop2, 'c3', ('cd', 'c1', 'c2', 'c3')),
+            ('diamond_drop', diamond_drop, 'c3', ('cd', 'c1', 'c2', 'c3')),
+            ('double_drop', double_drop, 'c2', ('cd1', 'cd2', 'c1', 'c2')),
+        )
+        rng = random.Random(20270116)
+        oracle_cases = 0
+        oracle_worlds = 0
+        for case_idx in range(300):
+            dag_name, anc, head, commits = oracle_dags[case_idx % len(oracle_dags)]
+            use_legacy = (case_idx % 10 == 0)
+            planned_legacy = ('F-1',) if use_legacy else ()
+            evs = []
+            n_ev = rng.randint(4, 6)
+            for idx in range(1, n_ev):
+                kind = rng.choice(('review', 'review', 'reproduce', 'reproduce', 'plan'))
+                if kind == 'plan' and not use_legacy:
+                    evs.append({'kind': 'plan', 'findings': ['F-1'] if rng.random() < 0.7 else [],
+                                'replace': rng.random() < 0.3})
+                elif kind == 'reproduce':
+                    evs.append({'kind': 'reproduce', 'name': f'p/{idx}', 'to': rng.choice(commits),
+                                'verdicts': [('F-1', rng.choice(repro_reps))]})
+                else:
+                    ori = rng.choice(rev_reps)
+                    evs.append({
+                        'kind': 'review', 'name': f'p/{idx}', 'session': rng.choice(('S1', 'S2', 'S3')),
+                        'since': rng.choice(('c0', 'c0', commits[0])), 'to': rng.choice(commits),
+                        'angle': rng.choice(('all', 'all', 'Security')),
+                        'status': rng.choice((None, None, None, 'incomplete')),
+                        'rows': [('F-1', *ori)] if ori else [],
+                    })
+            final_name = f'p/{n_ev}'
+            evs.append({
+                'kind': 'review', 'name': final_name, 'session': rng.choice(('S1', 'S2', 'S3')),
+                'since': 'c0', 'to': head, 'angle': 'all',
+                'rows': [('F-1', *rng.choice((('CONFIRMED', 'fixed'), ('FALSE-POSITIVE', 'dismissed'))))],
+            })
+            report_idxs = [i for i, ev in enumerate(evs[:-1]) if ev['kind'] in ('review', 'reproduce')]
+            if len(report_idxs) < 2:
+                continue
+            lost_idxs = sorted(rng.sample(report_idxs, 2))
+            lost_names = tuple(evs[i]['name'] for i in lost_idxs)
+            how = modes[case_idx % len(modes)]
+            res_lost = self.fixture.evaluate(anc, 'c0', head, evs, [final_name],
+                                             planned_legacy=planned_legacy,
+                                             lose=[(n, how) for n in lost_names])
+            oracle_cases += 1
+            if res_lost:
+                continue
+            domains = [repro_reps if evs[i]['kind'] == 'reproduce' else rev_reps for i in lost_idxs]
+            for vals in product(*domains):
+                w_events = [dict(ev) for ev in evs]
+                for i, val in zip(lost_idxs, vals):
+                    if w_events[i]['kind'] == 'reproduce':
+                        w_events[i]['verdicts'] = [('F-1', val)]
+                    else:
+                        w_events[i]['rows'] = [('F-1', *val)] if val else []
+                        if w_events[i].get('status') is None:
+                            w_events[i]['status'] = ('findings' if (val and val[0] == 'CONFIRMED' and val[1] == 'comment')
+                                                     else 'clean')
+                oracle_worlds += 1
+                w_res = self.fixture.evaluate(anc, 'c0', head, w_events, [final_name], planned_legacy=planned_legacy)
+                if w_res:
+                    violations.append(('oracle', case_idx, dag_name, planned_legacy, lost_names, how, vals, w_res))
+                    break
+
+        self.assertEqual(fresh_false_refusals[:3], [], f'Fresh-session false refusals: {fresh_false_refusals[:3]}')
+        self.assertEqual(violations[:3], [], f'{len(violations)} cross-commit fuzz violations: {violations[:3]}')
+        self.assertGreaterEqual(family_checks, 350)
+        self.assertGreaterEqual(oracle_cases, 250)
+        self.assertGreaterEqual(oracle_worlds, 400)
 
 
 if __name__ == '__main__':
