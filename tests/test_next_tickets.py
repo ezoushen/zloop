@@ -2890,20 +2890,46 @@ if {first!r} in sys.argv:
         self.assertEqual(self.chain((0, 1, 'findings'), (0, 2, 'clean', CLOSED),
                                     (0, 2, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED'}), commits='ab'), '')
 
+    def lose(self, name):
+        """Forget the retained report of a collected review."""
+        with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
+            (data,) = db.execute('SELECT data FROM attempts WHERE id = ?', (name,)).fetchone()
+            data = json.loads(data)
+            del data['result']['report_copy']
+            db.execute('UPDATE attempts SET data = ? WHERE id = ?', (json.dumps(data), name))
+
     def test_a_result_whose_findings_are_lost_needs_a_full_read_collected_after_it(self):
         # Rule: what the refusal asks for clears it.
-        def lose(name):
-            with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
-                (data,) = db.execute('SELECT data FROM attempts WHERE id = ?', (name,)).fetchone()
-                data = json.loads(data)
-                del data['result']['report_copy']
-                db.execute('UPDATE attempts SET data = ? WHERE id = ?', (json.dumps(data), name))
         self.assertEqual(self.chain((0, 1, 'clean'), (0, 2, 'clean'), commits='ab'), '')
-        lose('pass/1')
+        self.lose('pass/1')
         self.cli('fx', '--delivery')
-        lose('pass/2')
-        self.assertIn('the findings of pass/1, pass/2 cannot be read: collect a new full read',
-                      self.cli('fx', '--delivery', code=1).stderr)
+        self.lose('pass/2')
+        self.assertIn('the findings of pass/1, pass/2 cannot be read: collect a new full read', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_losing_a_report_does_not_let_its_author_do_the_second_full_read(self):
+        # Rule: lost findings may have been confirmed ones.
+        same = {'session': 'same'}
+        self.assertIn('no other session read', self.chain(
+            (0, 1, 'findings', dict(same, retain=True)), (0, 2, 'clean', dict(CLOSED, **same)), commits='ab'))
+        self.lose('pass/1')
+        self.assertIn('the findings of pass/1 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_losing_a_report_does_not_let_another_reader_of_its_commit_do_the_second_full_read(self):
+        same = {'session': 'same'}
+        self.assertIn('no other session read', self.chain(
+            (0, 1, 'findings'), (0, 1, 'clean', dict(same, retain=True)), (0, 2, 'clean', dict(CLOSED, **same)), commits='ab'))
+        self.lose('pass/1')
+        self.assertIn('the findings of pass/1 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_late_full_read_of_an_older_commit_does_not_cover_a_lost_report(self):
+        self.assertEqual(self.chain((0, 2, 'clean', {'angle': 'Security'}), (0, 1, 'clean'), (1, 2, 'clean'), commits='ab'), '')
+        self.lose('pass/1')
+        self.assertIn('the findings of pass/1 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_new_full_read_covers_a_report_lost_at_the_reviewed_commit(self):
+        self.assertEqual(self.chain((0, 1, 'clean'), (0, 1, 'clean'), commits='a'), '')
+        self.lose('pass/1')
+        self.cli('fx', '--delivery')
 
     def test_an_unverified_finding_planned_for_repair_counts_as_confirmed(self):
         refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean', {'planned': 'F-1'}), commits='ab')

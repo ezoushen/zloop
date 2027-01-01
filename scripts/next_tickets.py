@@ -576,11 +576,19 @@ def chain_problems(slug, fm):
                                      if row['id'] in saved.get('reproduces', ())] if saved['job'] == 'reproduce'
                             else finding_record.read(report, strict=False)))
         except (KeyError, OSError, ValueError):
-            unread.append(saved['attempt'])
-    # A full read collected after a result whose findings are lost covers what that one read.
+            unread.append((saved, commit))
+    # Lost findings may have been confirmed ones, so they need what those would: a later full read of that commit or a newer
+    # one, by a session that did not review that commit, or, at the final commit, by one that lost no findings.
     order = [saved['attempt'] for saved, _ in collected]
-    if unread and not any(order.index(item['name']) > order.index(unread[-1]) for item in full):
-        return [f"review_by: the findings of {', '.join(unread)} cannot be read: collect a new full read"]
+    lost = {saved['native_session'] for saved, _ in unread}
+    uncovered = [saved['attempt'] for saved, commit in unread if not any(
+        order.index(item['name']) > order.index(saved['attempt']) and item['session'] not in lost
+        and worker_lifecycle.is_ancestor(str(ROOT), commit, item['head']) and (commit == item['head'] == head
+             or item['session'] not in {other['native_session'] for other, at in reviews if at == commit})
+        for item in full)]
+    if uncovered:
+        return [f"review_by: the findings of {', '.join(uncovered)} cannot be read: collect a new full read of {base}..{head} "
+                'from a new session']
     named = [item for item in passes if item['name'] in names]
     # Collection holds only such a pass to every finding still open and every criterion of the run.
     if not any(item['whole'] for item in named):
