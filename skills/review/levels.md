@@ -35,7 +35,7 @@ From the fourth round on, first write the earlier rounds' common cause and an ap
 approach. Each open row carries both, as `common_cause` and `approach`.
 
 Assign the second full read to a new reviewer session, never a retained one. A delta pass gets the `changed files` of its
-own range. In every round, one pass has the `angle` `all` or `sweep`. Delivery joins the passes by the `diff_base` and
+own range. After a round that ends `incomplete`, the next pass starts where that one did. In every round, one pass has the `angle` `all` or `sweep`. Delivery joins the passes by the `diff_base` and
 `head` each was assigned, from the merge base to the final head. It refuses a gap, a missing second full read and a
 confirmed finding that no later pass settled, and sets no limit on rounds.
 
@@ -50,9 +50,9 @@ documentation gate and the tautological-test and comment checks belong to the St
 angle, and the sweep re-checks them with the verified list. The sweep looks for what the
 angles missed. At `xhigh` and `max` every angle reviewer and the sweep set `review_status` and
 `documentation_status` for their own assignment: Standards runs the documentation gate over its
-assignment, the whole range at `xhigh` and its module at `max`, a lens angle checks documentation
+assignment, the assigned range at `xhigh` and its module at `max`, a lens angle checks documentation
 through its angle and returns `passed` when that check finds no defect, and the sweep re-checks
-the gate over the whole range with the verified list. `review_by` names
+the gate over the assigned range with the verified list. `review_by` names
 every angle and sweep attempt that reviewed the final head. `max` splits each angle by module. A module is one of the project's areas the changed
 files fall in: its area or `touches` convention, else top-level directories.
 

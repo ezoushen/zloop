@@ -542,7 +542,7 @@ def review_by_problems(fm, attempts, binding=None):
 def chain_problems(slug, fm):
     """Why the collected review passes do not cover the change from its merge base to review_head with the full reads and
     delta passes the review levels ask for, or leave a confirmed finding open. A pass covers the commits from the
-    `diff_base` it was assigned to its head."""
+    `diff_base` to the head it was assigned."""
     base, head = fm.get('review_diff_base'), fm['review_head']
     names = fm['review_by'] if isinstance(fm['review_by'], list) else [str(fm['review_by']).strip()]
     with closing(sqlite3.connect(f"{(ISSUES / slug / 'reports/workers.sqlite').resolve().as_uri()}?mode=ro", uri=True,
@@ -554,17 +554,21 @@ def chain_problems(slug, fm):
                        if job == 'diff-review']
         except (OSError, ValueError) as error:
             return [f'review_by: the findings of an earlier review cannot be read: {error}']
-    passes = [dict(name=saved['attempt'], session=saved['native_session'], since=saved.get('diff_base'),
-                   head=saved['result'].get('resolved_head') or saved['result']['head'],
+    reviews = [(saved, saved['result'].get('resolved_head') or saved['result']['head'])
+               for saved in collected if saved['job'] == 'diff-review']
+    if declined := [saved['attempt'] for saved, _ in reviews if saved['attempt'] in names and saved.get('declined')]:
+        return [f"review_by: {', '.join(declined)} was declined"]
+    passes = [dict(name=saved['attempt'], session=saved['native_session'], since=saved.get('diff_base'), head=commit,
                    whole=bool(saved.get('angle')) and worker_lifecycle.is_whole_range(saved))
-              for saved in collected
-              if saved['job'] == 'diff-review' and (saved['attempt'] in names or not saved.get('declined'))
-              and saved['result']['status'] == 'completed'
-              and saved['result'].get('verdict', {}).get('review_status') in ('clean', 'findings')]
+              for saved, commit in reviews
+              if not saved.get('declined') and saved['result']['status'] == 'completed'
+              and commit == worker_lifecycle.resolve_commit(str(ROOT), saved['head'])
+              and all(saved['result'].get('verdict', {}).get(field) in finished for field, finished in
+                      (('review_status', ('clean', 'findings')), ('documentation_status', ('passed', 'findings'))))]
     named = [item for item in passes if item['name'] in names]
     # Collection holds only such a pass to every finding still open and every criterion of the run.
     if not any(item['whole'] for item in named):
-        return [f'review_by: no attempt with the angle `all` or `sweep` reviewed {head}']
+        return [f'review_by: no attempt with the angle `all` or `sweep` was assigned {head}']
     problems = []
     for item in named:
         joined, waiting = set(), [item['since']]
@@ -581,7 +585,7 @@ def chain_problems(slug, fm):
                  for name in still_open(records)]
     full = [item for item in passes if item['since'] == base]
     first = next((item['head'] for item in full if item['whole']), None)
-    readers = {item['session'] for item in full if item['head'] == first}
+    readers = {saved['native_session'] for saved, commit in reviews if commit == first}
     confirmed = still_open([(commit, record) for commit, record in records if commit == first])
     if confirmed and not any(item['whole'] and item['session'] not in readers for item in full):
         problems.append(f"review_by: the full read at {first} confirmed {', '.join(confirmed)}, and no other session read "

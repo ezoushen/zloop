@@ -2743,11 +2743,13 @@ if {first!r} in sys.argv:
             since, rows = fields.pop('since', since), [
                 dict(id=name, verdict=verdict, disposition=disposition) for name, disposition in fields.pop('rows', [('F-1', 'comment')] if status == 'findings' else [])]
             report = review.with_name(f'pass-{number}.md')
-            report.write_text(f'---\nreview_status: {status}\ndocumentation_status: passed\nreview_head: {heads[to]}\n'
+            documented = fields.pop('documentation', 'passed')
+            report.write_text(f'---\nreview_status: {status}\ndocumentation_status: {documented}\nreview_head: {heads[to]}\n'
                               f'review_diff_base: {heads[0]}\n---\n## Findings\n'
                               + ''.join(json.dumps(row) + '\n' for row in rows))
-            support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job='diff-review', head=heads[to],
-                                      since=heads[since], **fields)
+            support.collected_attempt(self.root, 'fx', f'pass/{number}', report, job='diff-review',
+                                      head=heads[to][:fields.get('short')], since=heads[since][:fields.pop('short', None)],
+                                      assigned=heads[fields.pop('assigned', to)], **fields)
             last += [f'pass/{number}'] if to == len(commits) and status == 'clean' else []
         named = '\n'.join(['review_by:', *(f'  - {name}' for name in last)])
         review.write_text(evidence.replace('review_by: review/fx/1', named))
@@ -2790,6 +2792,11 @@ if {first!r} in sys.argv:
         refused = self.chain((0, 1, 'findings'), (0, 2, 'clean', {'angle': 'Security'}), (1, 2, 'clean', CLOSED), commits='ab')
         self.assertIn('no other session read the whole change', refused)
 
+    def test_an_incomplete_first_report_still_makes_its_author_a_first_reader(self):
+        refused = self.chain((0, 1, 'incomplete', {'session': 'same', 'retain': True, 'rows': [('F-1', 'comment')]}),
+                             (0, 1, 'clean'), (0, 2, 'clean', dict(CLOSED, session='same')), commits='ab')
+        self.assertIn('no other session read the whole change', refused)
+
     def test_another_reader_of_the_first_commit_does_not_make_its_author_a_second_reader(self):
         refused = self.chain((0, 1, 'findings', {'session': 'same', 'retain': True}), (0, 1, 'clean'),
                              (0, 2, 'clean', dict(CLOSED, session='same')), commits='ab')
@@ -2811,6 +2818,21 @@ if {first!r} in sys.argv:
                          'review the commits between, or the whole change from <0> when its merge base '
                          'moved\n')
 
+    def test_abbreviated_commits_join_like_full_ones(self):
+        self.assertEqual(self.chain((0, 1, 'clean', {'short': 12}), (1, 2, 'clean', {'short': 12}), (2, 3, 'clean')), '')
+
+    def test_a_pass_collected_at_another_commit_than_it_was_assigned_joins_nothing(self):
+        refused = self.chain((0, 2, 'clean', {'assigned': 1}), (2, 3, 'clean'))
+        self.assertIn('no collected passes join <0> to <2>', refused)
+
+    def test_a_pass_that_left_the_documentation_gate_unfinished_joins_nothing(self):
+        refused = self.chain((0, 1, 'clean', {'documentation': 'incomplete'}), (1, 2, 'clean'), commits='ab')
+        self.assertIn('no collected passes join <0> to <1>', refused)
+
+    def test_a_declined_review_is_no_evidence(self):
+        self.assertEqual(self.chain((0, 1, 'clean', {'declined': True}), commits='a'),
+                         'fx: review_by: pass/1 was declined\n')
+
     def test_an_angle_a_declined_or_an_incomplete_pass_joins_nothing(self):
         refused = self.chain((0, 1, 'clean', {'angle': 'Security'}), (0, 1, 'clean', {'declined': True}),
                              (0, 1, 'incomplete'), (1, 2, 'clean'), commits='ab')
@@ -2819,7 +2841,7 @@ if {first!r} in sys.argv:
     def test_the_last_round_has_a_pass_that_answers_for_every_finding(self):
         # Rule: collection holds only an `all` or `sweep` pass to the findings still open, so one must end the chain.
         refused = self.chain((0, 1, 'clean', {'angle': 'Security'}), commits='a')
-        self.assertIn('review_by: no attempt with the angle `all` or `sweep` reviewed <1>', refused)
+        self.assertIn('review_by: no attempt with the angle `all` or `sweep` was assigned <1>', refused)
 
     def test_delivery_refuses_a_finding_another_pass_left_open_at_the_reviewed_commit(self):
         # Rule: a finding is open until the last pass to list it, by commit and then collection, settles it.

@@ -459,10 +459,12 @@ def lifecycle_setup(state, env, action, *args):
 
 
 def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False,
-                      angle='all', session=None, retain=False, since=None):
+                      angle='all', session=None, retain=False, since=None,
+                      assigned=None):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
     lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded. A
-    review reads `angle` from commit `since`, by default its report's review_diff_base; `session` is the worker's native session, its own by default, and `retain` keeps the worker
+    review reads `angle` from commit `since`, by default its report's review_diff_base, to `assigned`, by
+    default the head it returns; `session` is the worker's native session, its own by default, and `retain` keeps the worker
     for another attempt in that session."""
     from unittest.mock import patch
     import agent_defs
@@ -491,7 +493,7 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
         since = since or worker_lifecycle.report_verdict(report).get('review_diff_base', '/fixture/diff_base')
         packet.write_text(packet.read_text().replace('/fixture/angle', angle).replace('/fixture/diff_base', since))
     record('register', assignment=attempt.rpartition('/')[0] or attempt, repo=str(repo), worktree=str(repo),
-           head=head, execution=str(execution), runtime='claude', worker=f'pane-{attempt}',
+           head=assigned or head, execution=str(execution), runtime='claude', worker=f'pane-{attempt}',
            native_session=session, owned=True, packet=str(packet))
     native = session_record(work / 'native.jsonl', 'claude', session, repo)
     record('startup', native=str(native))
