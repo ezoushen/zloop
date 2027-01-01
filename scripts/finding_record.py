@@ -136,10 +136,22 @@ def require(value, message):
         raise ValueError(message)
 
 
+def intact(row):
+    """Whether an archived row still has the fields later rounds and delivery read, each of its type."""
+    anchor, places = row.get('anchor'), row.get('instances')
+    return (all(isinstance(row.get(key), str) for key in ('id', 'class', 'trace'))
+            and row.get('verdict') in ('CONFIRMED', 'FALSE-POSITIVE', 'UNVERIFIED')
+            and row.get('disposition') in (*SETTLED, *UNRESOLVED, 'follow-up')
+            and isinstance(anchor, dict) and isinstance(anchor.get('line'), int)
+            and all(isinstance(anchor.get(key), str) for key in ('file', 'text'))
+            and isinstance(places, list) and all(isinstance(place, str) for place in places))
+
+
 def read(report, *, strict=True):
     """The rows of a report's text, in order. With `strict` (the default, for a report being collected), an indented
     row under an earlier heading is also refused; with `strict=False` (for archived reports), only column-0 rows under
-    an earlier heading are refused."""
+    an earlier heading are refused, and a row without the fields later rounds read: `check` passed it once, so the copy
+    is damaged."""
     parts = re.split(rf'(?m)^{HEADING}[ \t]*$', report)
     require(len(parts) > 1, f'the report has no `{HEADING}` section: end it with one JSON row per candidate')
     earlier_row = (lambda line: line.lstrip().startswith('{')) if strict else (lambda line: line.startswith('{'))
@@ -154,6 +166,7 @@ def read(report, *, strict=True):
         except ValueError:
             row = None
         require(isinstance(row, dict), f'line {number} under `{HEADING}` is not a JSON object: {line[:80]}')
+        require(strict or intact(row), f'line {number} under `{HEADING}` lacks what a collected row has: {line[:80]}')
         rows.append(row)
     return rows
 

@@ -551,6 +551,8 @@ def chain_problems(slug, fm):
             collected = [worker_lifecycle.get(db, name) for (name,) in
                          db.execute("SELECT attempt FROM events WHERE kind = 'result' ORDER BY id")]
             planned = worker_lifecycle.planned_findings(db)
+            states = worker_lifecycle.finding_states(
+                db, [saved for saved in worker_lifecycle.attempts(db) if not saved.get('declined')])
         collected = [(saved, saved['result'].get('resolved_head') or saved['result']['head']) for saved in collected]
     except (OSError, sqlite3.Error) as error:
         return [f'review_by: the earlier reviews in {state} cannot be read ({error}): they need a new full read']
@@ -583,8 +585,9 @@ def chain_problems(slug, fm):
                 lost.append((saved, commit))
         records.append((commit, record, saved.get('reproduces')))
     # A lost report is judged by the worst it may have said: that each finding it was assigned, or for a review each one a
-    # readable report lists, is confirmed and open.
-    listed = list(dict.fromkeys(row['id'] for _, record, _ in records for row in record or ()))
+    # readable report lists or the state holds as planned, is confirmed and open.
+    listed = list(dict.fromkeys([*(row['id'] for _, record, _ in records for row in record or ()), *planned,
+                                 *(name for saved, _ in lost for name in saved['result'].get('planned', []))]))
     records = [(commit, [dict(id=name, verdict='CONFIRMED', **({} if assigned else {'disposition': 'comment'}))
                          for name in assigned or listed] if record is None else record)
                for commit, record, assigned in records]
@@ -620,15 +623,15 @@ def chain_problems(slug, fm):
                             'its merge base moved')
     ordered = worker_lifecycle.order_earlier_records([(commit, (commit, record)) for commit, record in records], str(ROOT))
     ordered = list(zip([commit for commit, _ in ordered], finding_record.with_dispositions([rows for _, rows in ordered])))
-    # Reviewers' rows have a class. A finding a reproduce job confirmed, or one planned for repair or repaired, was
-    # confirmed from the start, also where no reviewer said so while it was open.
+    # A finding confirmed by any report, planned for repair or repaired was confirmed from the start, also where the
+    # first read called it unproven.
     rows = [row for _, record in ordered for row in record]
-    unrecorded = {*planned, *(row['id'] for row in rows if row['disposition'] == 'fixed')} - {
-        row['id'] for row in rows if 'class' in row and row['verdict'] == 'CONFIRMED' and not finding_record.closed(row)}
-    unrecorded |= {row['id'] for row in rows if 'class' not in row and row['verdict'] == 'CONFIRMED'}
+    confirmed = {*planned, *(row['id'] for row in rows if row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed')}
+    # An audit's findings are planned by hand and stand in no review: their repair settles them.
+    unlisted = [name for name in planned if name not in {row['id'] for row in rows} and states.get(name) != 'repaired']
     problems += [f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
-                 for name in finding_record.still_open([record for _, record in ordered], unrecorded)]
-    confirmed_at = {commit: finding_record.still_open([record for at, record in ordered if at == commit], unrecorded)
+                 for name in [*finding_record.still_open([record for _, record in ordered], confirmed), *unlisted]]
+    confirmed_at = {commit: finding_record.still_open([record for at, record in ordered if at == commit], confirmed)
                     for commit, _ in ordered}
     started = worker_lifecycle.order_earlier_records(
         [(commit, commit) for saved, commit in reviews if saved.get('diff_base') == base and not saved.get('declined')],

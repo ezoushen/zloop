@@ -462,11 +462,12 @@ def lifecycle_setup(state, env, action, *args):
 
 def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', status='completed', declined=False,
                       angle='all', session=None, retain=False, since=None,
-                      assigned=None, checked=False):
+                      assigned=None, checked=False, settled=None):
     """A worker attempt of a workstream's lifecycle that returned report and was collected, driven through the
     lifecycle in process: registered, started with the settings it was given, prompted, then its result recorded. A
     review reads `angle` from commit `since`, by default its report's review_diff_base, to `assigned`, by
-    default the head it returns, and its findings record is checked only when `checked`; `session` is the worker's native session, its own by default, and `retain` keeps the worker
+    default the head it returns, and its findings record is checked only when `checked`; a repair holds the findings `settled` maps to
+    what became of them; `session` is the worker's native session, its own by default, and `retain` keeps the worker
     for another attempt in that session."""
     from unittest.mock import patch
     import agent_defs
@@ -494,6 +495,8 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
             Path(report).write_text(content + '\n## Findings\n')
         since = since or worker_lifecycle.report_verdict(report).get('review_diff_base', 'HEAD')
         packet.write_text(packet.read_text().replace('/fixture/angle', angle).replace('diff_base: HEAD', f'diff_base: {since}'))
+    if settled:
+        packet.write_text(packet.read_text().replace('/fixture/findings', ', '.join(settled)))
     record('register', assignment=attempt.rpartition('/')[0] or attempt, repo=str(repo), worktree=str(repo),
            head=assigned or head, execution=str(execution), runtime='claude', worker=f'pane-{attempt}',
            native_session=session, owned=True, packet=str(packet))
@@ -504,7 +507,8 @@ def collected_attempt(repo, slug, attempt, report, job='ticket', head='head-1', 
     assistant_turn(native, 'claude')
     # The report's findings record is not this fixture's subject: its commit may not even exist.
     with nullcontext() if checked else patch('worker_lifecycle.check_record', return_value=[]):
-        result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'])
+        result = record('result', status=status, head=head, report=str(report), native=str(native), evidence=['checks.log'],
+                        **({'findings': settled} if settled else {}))
     # Collection acknowledges the result receipt; a record that left it would be a yield gap of its own.
     lifecycle_setup(state, env, 'ack', '--event-id', str(result['event_id']))
     if declined:

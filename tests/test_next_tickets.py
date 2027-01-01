@@ -2891,7 +2891,8 @@ if {first!r} in sys.argv:
                                     (0, 2, 'clean', {'job': 'reproduce', 'verdict': 'UNVERIFIED'}), commits='ab'), '')
 
     def lose(self, name, how='key'):
-        """Lose the retained report of a collected review: its `key` in the state, or the file, deleted or emptied."""
+        """Lose the retained report of a collected review: its `key` in the state, or the file, deleted, emptied or left
+        with `how` as its only row."""
         with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
             (data,) = db.execute('SELECT data FROM attempts WHERE id = ?', (name,)).fetchone()
             data = json.loads(data)
@@ -2902,7 +2903,7 @@ if {first!r} in sys.argv:
             elif how == 'deleted':
                 copy.unlink()
             else:
-                copy.write_text('')
+                copy.write_text('' if how == 'emptied' else f'## Findings\n{how}\n')
 
     def test_a_result_whose_findings_are_lost_needs_a_full_read_collected_after_it(self):
         # Rule: what the refusal asks for clears it.
@@ -3072,8 +3073,99 @@ if {first!r} in sys.argv:
         refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean', {'planned': 'F-1'}), commits='ab')
         self.assertIn('F-1 is confirmed and still open', refused)
 
+    def test_a_lost_review_leaves_a_planned_finding_no_report_lists_to_be_settled(self):
+        # Rule: the repair plan remembers what the lost review confirmed, also where its own result does not.
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'findings', {'planned': 'F-1'}), (0, 2, 'clean'), commits='ab'))
+        self.lose('pass/1')
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_lost_review_needs_its_planned_finding_settled_also_once_repaired(self):
+        self.repaired('repaired', (0, 1, 'findings', {'planned': 'F-1'}), (0, 2, 'clean'))
+        self.lose('pass/1')
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_a_lost_review_leaves_what_its_result_planned_to_be_settled_after_the_plan_is_replaced(self):
+        self.chain((0, 1, 'findings'), (0, 2, 'clean'), commits='ab')
+        self.lose('pass/1')
+        self.cli('fx', '--delivery')
+        with closing(sqlite3.connect(self.root / '.scratch/fx/reports/workers.sqlite')) as db, db:
+            db.execute("UPDATE attempts SET data = json_set(data, '$.result.planned', json('[\"F-1\"]')) WHERE id = 'pass/1'")
+        self.assertIn('F-1 is confirmed and still open', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_the_full_read_a_lost_review_needs_is_told_the_planned_finding(self):
+        self.chain((0, 1, 'findings', {'planned': 'F-1'}), (1, 2, 'clean'), commits='ab')
+        self.lose('pass/1')
+        self.assertIn('from a new session, which settles F-1', self.cli('fx', '--delivery', code=1).stderr)
+
+    def repaired(self, became, *passes, **more):
+        """What delivery says of `passes` once a repair worker returned the planned F-1 as `became`."""
+        self.chain(*passes, commits='ab')
+        report = self.root / '.scratch/fx/reports/repair.md'
+        report.write_text('## Fixed round 1\n\nF-1 at code.py:1\n')
+        support.collected_attempt(self.root, 'fx', 'fix/1', report, job='repair', head=self.git('rev-parse', 'HEAD'),
+                                  settled={'F-1': became}, **more)
+        return support.run_cli(SCRIPT, '--repo', str(self.root), 'fx', '--delivery').stderr
+
+    def test_a_planned_finding_no_review_lists_is_settled_by_its_repair(self):
+        # Rule: an audit's findings are planned by hand and stand in no review, so their repair settles them.
+        by_hand = (0, 1, 'clean', {'planned': 'F-1'}), (1, 2, 'clean')
+        self.assertEqual(self.repaired('repaired', *by_hand), '')
+
+    def test_a_planned_finding_no_review_lists_and_no_repair_holds_is_open(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'clean', {'planned': 'F-1'}), (1, 2, 'clean'), commits='ab'))
+
+    def test_a_planned_finding_its_repair_left_open_is_open(self):
+        self.assertIn('F-1 is confirmed and still open',
+                      self.repaired('open', (0, 1, 'clean', {'planned': 'F-1'}), (1, 2, 'clean')))
+
+    def test_a_declined_repair_settles_no_planned_finding(self):
+        self.assertIn('F-1 is confirmed and still open',
+                      self.repaired('repaired', (0, 1, 'clean', {'planned': 'F-1'}), (1, 2, 'clean'), declined=True))
+
+    def test_a_finding_a_declined_review_planned_is_open(self):
+        self.assertIn('F-1 is confirmed and still open', self.chain(
+            (0, 1, 'findings', {'planned': 'F-1', 'declined': True}), (0, 2, 'clean'), commits='ab'))
+
+    def test_an_unproven_finding_a_later_pass_confirmed_needs_the_second_full_read(self):
+        # Rule: it was there when the first read raised it, whoever confirmed it and however it was closed.
+        self.later_confirmed('fixed')
+
+    def test_an_unproven_finding_a_later_pass_confirmed_needs_the_second_full_read_even_when_accepted(self):
+        self.later_confirmed('dismissed')
+
+    def later_confirmed(self, closed):
+        refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'findings'),
+                             (2, 3, 'clean', {'rows': [('F-1', closed)]}))
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_an_unproven_finding_a_later_pass_confirmed_passes_with_the_second_full_read(self):
+        self.assertEqual(self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'findings'),
+                                    (0, 3, 'clean', CLOSED)), '')
+
+    def test_a_report_with_a_damaged_row_counts_as_lost(self):
+        whole = dict(FINDING, id='F-1', verdict='CONFIRMED', disposition='comment')
+        damaged = ['{}', *(json.dumps({key: value for key, value in whole.items() if key != left}) for left in (
+            'id', 'verdict', 'disposition', 'class', 'trace', 'anchor', 'instances')),
+            *(json.dumps(dict(whole, **{key: value})) for key, value in (
+                ('id', 1), ('verdict', 'CONF'), ('disposition', 'comm'), ('anchor', {'file': 'code.py'}), ('instances', [1])))]
+        self.assertEqual(self.chain((0, 1, 'clean'), (1, 2, 'clean'), commits='ab'), '')
+        for row in damaged:
+            with self.subTest(row=row):
+                self.lose('pass/1', row)
+                self.assertIn('the findings of pass/1 cannot be read', self.cli('fx', '--delivery', code=1).stderr)
+
+    def test_the_full_read_the_refusal_asks_for_clears_a_report_with_a_damaged_row(self):
+        self.remedied('{}')
+
     def test_an_unverified_finding_that_was_repaired_needs_the_second_full_read(self):
         refused = self.chain((0, 1, 'findings', {'verdict': 'UNVERIFIED'}), (1, 2, 'clean', CLOSED), commits='ab')
+        self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
+
+    def test_an_unproven_finding_closed_as_fixed_needs_the_second_full_read(self):
+        unproven = {'verdict': 'UNVERIFIED'}
+        refused = self.chain((0, 1, 'findings', unproven), (1, 2, 'clean', dict(CLOSED, **unproven)), commits='ab')
         self.assertIn('the full read at <1> confirmed F-1, and no other session read the whole change', refused)
 
     def test_losing_the_evidence_does_not_settle_a_confirmed_finding(self):
