@@ -733,6 +733,87 @@ class DeliveryGateMatrix(unittest.TestCase):
                  {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
                  {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
              ]),
+            ('diamond_dag_paired_loss_review_defers_settle_past_target_unverified_repro',
+             {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ['p/4'], [
+                 {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                 {'kind': 'review', 'name': 'p/2', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                 {'kind': 'reproduce', 'name': 'p/3b', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                 {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
+            ('diamond_dag_paired_loss_repro_defers_settle_past_target_unverified_repro',
+             {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ['p/4'], [
+                 {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                 {'kind': 'reproduce', 'name': 'p/3b', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                 {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
+            ('lost_held_diff_review_clears_inherited_followup_before_target_repro',
+             kept4, 'c4', ['p/6'], [
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'follow-up')]},
+                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                 {'kind': 'review', 'name': 'p/3', 'session': 'S3', 'since': 'c0', 'to': 'c2', 'angle': 'Security',
+                  'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                 {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': []},
+                 {'kind': 'reproduce', 'name': 'p/5', 'to': 'c3', 'verdicts': [('F-1', 'CONFIRMED')]},
+                 {'kind': 'review', 'name': 'p/6', 'session': 'S2', 'since': 'c0', 'to': 'c4', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
+            ('diamond_drop_blocker_unverified_repro_after_lost_review_and_incomparable_overwrite',
+             {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ['p/8'], [
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                 {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                 {'kind': 'review', 'name': 'p/6', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                 {'kind': 'reproduce', 'name': 'p/7', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                 {'kind': 'review', 'name': 'p/8', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
+            ('confirmed_dismissed_stripped_by_lost_fp_repro_at_target',
+             kept2, 'c2', ['p/4'], [
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                 {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
+            ('confirmed_dismissed_stripped_by_lost_fp_repro_at_blocker',
+             kept3, 'c3', ['p/5'], [
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                 {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                 {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                 {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
+            ('diamond4_non_target_lost_repro_feeds_target_unverified_repro',
+             {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}, 'c4', ['p/8'], [
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'angle': 'Security',
+                  'rows': [('F-1', 'UNVERIFIED', 'fixed'), ('F-2', 'CONFIRMED', 'follow-up')]},
+                 {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'angle': 'Security',
+                  'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed'), ('F-2', 'CONFIRMED', 'fixed')]},
+                 {'kind': 'reproduce', 'name': 'p/3', 'to': 'c3', 'verdicts': [('F-2', 'UNVERIFIED')]},
+                 {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'c0', 'to': 'c4', 'angle': 'all',
+                  'rows': [('F-1', 'CONFIRMED', 'dismissed'), ('F-2', 'CONFIRMED', 'comment')]},
+                 {'kind': 'reproduce', 'name': 'p/5', 'to': 'c3', 'verdicts': [('F-1', 'CONFIRMED'), ('F-2', 'UNVERIFIED')]},
+                 {'kind': 'review', 'name': 'p/6', 'session': 'S1', 'since': 'c1', 'to': 'c2', 'angle': 'all',
+                  'rows': [('F-2', 'CONFIRMED', 'follow-up')]},
+                 {'kind': 'reproduce', 'name': 'p/7', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED'), ('F-2', 'UNVERIFIED')]},
+                 {'kind': 'review', 'name': 'p/8', 'session': 'S2', 'since': 'c0', 'to': 'c4', 'angle': 'all',
+                  'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed'), ('F-2', 'CONFIRMED', 'fixed')]},
+             ]),
+            ('dropped_target_early_lost_review_defers_to_late_lost_repro',
+             drop1, 'c2', ['p/8'], [
+                 {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'cd', 'angle': 'Security',
+                  'rows': [('F-1', 'UNVERIFIED', 'follow-up')]},
+                 {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                 {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'cd', 'to': 'c1', 'angle': 'Security',
+                  'rows': [('F-1', 'UNVERIFIED', 'fixed')]},
+                 {'kind': 'review', 'name': 'p/4', 'session': 'S3', 'since': 'c0', 'to': 'c2', 'angle': 'all', 'rows': []},
+                 {'kind': 'reproduce', 'name': 'p/5', 'to': 'cd', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                 {'kind': 'reproduce', 'name': 'p/6', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                 {'kind': 'reproduce', 'name': 'p/7', 'to': 'cd', 'verdicts': [('F-1', 'CONFIRMED')]},
+                 {'kind': 'review', 'name': 'p/8', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'angle': 'all',
+                  'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+             ]),
         ]
 
         checked = 0
@@ -886,6 +967,161 @@ class DeliveryGateMatrix(unittest.TestCase):
                 loss_checks += 1
         self.assertEqual(violations[:3], [], f'{len(violations)} fuzz monotonicity violations: {violations[:3]}')
         self.assertGreaterEqual(loss_checks, 1500)
+
+    def test_settlement_gap_loss_modes_and_fresh_controls(self):
+        """Each settlement-gap repro rejects under deleted, emptied, and corrupt loss while fresh-session reads pass."""
+        diamond3 = {'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}
+        diamond_drop = {'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        kept2 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}}
+        kept3 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}}
+        kept4 = {'c1': {'c0'}, 'c2': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}, 'c4': {'c0', 'c1', 'c2', 'c3'}}
+
+        scenarios = (
+            ('diamond_paired_review', diamond3, 'c3', ['p/4'], ('p/2', 'p/3b'), [
+                {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'reproduce', 'name': 'p/3b', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('diamond_paired_repro', diamond3, 'c3', ['p/4'], ('p/2', 'p/3b'), [
+                {'kind': 'review', 'name': 'p/0', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'review', 'name': 'p/1', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'comment')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'reproduce', 'name': 'p/3b', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('lost_review_clears_followup', kept4, 'c4', ['p/6'], ('p/1', 'p/3'), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'follow-up')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S3', 'since': 'c0', 'to': 'c2', 'angle': 'Security',
+                 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/5', 'to': 'c3', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/6', 'session': 'S2', 'since': 'c0', 'to': 'c4', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('diamond_drop_blocker_unverified', diamond_drop, 'c3', ['p/8'], ('p/6',), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'review', 'name': 'p/2', 'session': 'S2', 'since': 'c0', 'to': 'cd', 'rows': [('F-1', 'UNVERIFIED', 'comment')]},
+                {'kind': 'review', 'name': 'p/6', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'FALSE-POSITIVE', 'dismissed')]},
+                {'kind': 'reproduce', 'name': 'p/7', 'to': 'c2', 'verdicts': [('F-1', 'UNVERIFIED')]},
+                {'kind': 'review', 'name': 'p/8', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('confirmed_dismissed_stripped_target', kept2, 'c2', ['p/4'], ('p/2',), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'reproduce', 'name': 'p/3', 'to': 'c1', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/4', 'session': 'S1', 'since': 'c0', 'to': 'c2', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+            ('confirmed_dismissed_stripped_blocker', kept3, 'c3', ['p/5'], ('p/2',), [
+                {'kind': 'review', 'name': 'p/1', 'session': 'S1', 'since': 'c0', 'to': 'c1', 'rows': [('F-1', 'CONFIRMED', 'dismissed')]},
+                {'kind': 'reproduce', 'name': 'p/2', 'to': 'c1', 'verdicts': [('F-1', 'FALSE-POSITIVE')]},
+                {'kind': 'review', 'name': 'p/3', 'session': 'S2', 'since': 'c0', 'to': 'c2', 'rows': []},
+                {'kind': 'reproduce', 'name': 'p/4', 'to': 'c2', 'verdicts': [('F-1', 'CONFIRMED')]},
+                {'kind': 'review', 'name': 'p/5', 'session': 'S2', 'since': 'c0', 'to': 'c3', 'rows': [('F-1', 'CONFIRMED', 'fixed')]},
+            ]),
+        )
+
+        for label, ancestors, head, review_by, lost_names, events in scenarios:
+            self.assertTrue(self.fixture.evaluate(ancestors, 'c0', head, events, review_by),
+                            f'{label} must refuse intact')
+            fresh = events[:-1] + [dict(events[-1], session='S9')]
+            for how in ('deleted', 'emptied', 'corrupt'):
+                lose = [(name, how) for name in lost_names]
+                self.assertTrue(
+                    self.fixture.evaluate(ancestors, 'c0', head, events, review_by, lose=lose),
+                    f'{label} failed open under {how} loss of {lost_names}')
+                self.assertEqual(
+                    self.fixture.evaluate(ancestors, 'c0', head, fresh, review_by, lose=lose), [],
+                    f'{label} fresh-session control falsely refused under {how} loss of {lost_names}')
+
+    def test_diamond_dag_randomized_loss_sweep(self):
+        """Deterministic randomized loss-sweep over diamond3, diamond4, and diamond_drop DAGs across single and paired
+        deleted/emptied/corrupt losses, checking monotonicity and fresh-session acceptance."""
+        rng = random.Random(20270102)
+        dags = (
+            ({'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1', 'c2'}}, 'c3', ('c1', 'c2', 'c3')),
+            ({'c1': {'c0'}, 'c2': {'c0'}, 'c3': {'c0', 'c1'}, 'c4': {'c0', 'c1', 'c2', 'c3'}},
+             'c4', ('c1', 'c2', 'c3', 'c4')),
+            ({'c1': {'c0'}, 'c2': {'c0'}, 'cd': {'c0', 'c1'}, 'c3': {'c0', 'c1', 'c2'}},
+             'c3', ('c1', 'c2', 'cd', 'c3')),
+        )
+        modes = ('deleted', 'emptied', 'corrupt')
+        violations = []
+        fresh_false_refusals = []
+        loss_checks = 0
+        for case_idx in range(360):
+            ancestors, head, commits = dags[case_idx % len(dags)]
+            fids_pool = ('F-1',) if case_idx % 2 == 0 else ('F-1', 'F-2')
+            events = []
+            first_commit = commits[0]
+            events.append({
+                'kind': 'review', 'name': 'p/1', 'session': rng.choice(('S1', 'S2')),
+                'since': 'c0', 'to': first_commit, 'angle': rng.choice(('all', 'all', 'Security')),
+                'rows': [(fid, *ori) for fid in fids_pool if (ori := rng.choice(ORIENTATIONS)) is not None],
+            })
+            for idx in range(2, rng.randint(5, 8)):
+                if rng.random() < 0.45:
+                    fids = [f for f in fids_pool if rng.random() < 0.75] or ['F-1']
+                    events.append({
+                        'kind': 'reproduce', 'name': f'p/{idx}', 'to': rng.choice(commits),
+                        'verdicts': [(f, rng.choice(('CONFIRMED', 'FALSE-POSITIVE', 'UNVERIFIED'))) for f in fids],
+                    })
+                else:
+                    to = rng.choice(commits)
+                    since = rng.choice(('c0', 'c0', first_commit))
+                    events.append({
+                        'kind': 'review', 'name': f'p/{idx}', 'session': rng.choice(('S1', 'S2', 'S3')),
+                        'since': since, 'to': to, 'angle': rng.choice(('all', 'all', 'Security')),
+                        'rows': [(fid, *ori) for fid in fids_pool if (ori := rng.choice(ORIENTATIONS)) is not None],
+                    })
+            final_name = f'p/{len(events) + 1}'
+            final_rows = [(fid, *rng.choice((('CONFIRMED', 'fixed'), ('FALSE-POSITIVE', 'dismissed'))))
+                          for fid in fids_pool]
+            events.append({
+                'kind': 'review', 'name': final_name, 'session': rng.choice(('S1', 'S2', 'S3')),
+                'since': 'c0', 'to': head, 'angle': 'all', 'rows': final_rows,
+            })
+
+            # Fresh independent full-read control at head must stay accepted under loss of earlier reports.
+            fresh_events = events[:-1] + [dict(events[-1], session='S4')]
+            if not self.fixture.evaluate(ancestors, 'c0', head, fresh_events, [final_name]):
+                earlier_names = [ev['name'] for ev in fresh_events[:-1]]
+                pair = tuple(rng.sample(earlier_names, min(2, len(earlier_names))))
+                how = modes[case_idx % len(modes)]
+                if self.fixture.evaluate(ancestors, 'c0', head, fresh_events, [final_name],
+                                         lose=[(n, how) for n in pair]):
+                    fresh_false_refusals.append((case_idx, pair, how, fresh_events))
+
+            intact = self.fixture.evaluate(ancestors, 'c0', head, events, [final_name])
+            if not intact:
+                continue
+            names = [ev['name'] for ev in events]
+            subsets = [(n,) for n in names] + list(combinations(names, 2))
+            for idx_sub, lost_names in enumerate(subsets):
+                surviving_fids = set()
+                all_fids = set()
+                for ev in events:
+                    fids = ({r[0] for r in ev.get('rows', ())} if ev['kind'] == 'review'
+                            else set(ev.get('assigned', [f for f, _ in ev.get('verdicts', ())])))
+                    all_fids |= fids
+                    if ev['name'] not in lost_names:
+                        surviving_fids |= fids
+                only_lost_review_knew = (
+                    any(ev['kind'] == 'review' and ev['name'] in lost_names for ev in events)
+                    and not (all_fids <= surviving_fids)
+                )
+                how = modes[(case_idx + idx_sub) % len(modes)]
+                after = self.fixture.evaluate(ancestors, 'c0', head, events, [final_name],
+                                              lose=[(n, how) for n in lost_names])
+                if not after and not only_lost_review_knew:
+                    violations.append((case_idx, lost_names, how, intact, events))
+                loss_checks += 1
+        self.assertEqual(fresh_false_refusals[:3], [], f'Fresh-session false refusals: {fresh_false_refusals[:3]}')
+        self.assertEqual(violations[:3], [], f'{len(violations)} diamond fuzz violations: {violations[:3]}')
+        self.assertGreaterEqual(loss_checks, 2400)
 
 
 if __name__ == '__main__':
