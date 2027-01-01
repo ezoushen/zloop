@@ -684,10 +684,11 @@ def chain_problems(slug, fm):
     else:
         readable_ordered = ordered
 
-    def confirm_eid(name, opened, view_entries):
+    def confirm_eid(name, opened, view_entries, view_ordered=None, intact=False):
         # Readable confirmations (and plans) establish when `name` was confirmed without letting a lost report's
-        # synthetic row backdate confirmation before a pre-confirmation full read.
-        eids = [eid for eid, _, _, record in view_entries if eid not in lost_eids
+        # synthetic row backdate confirmation before a pre-confirmation full read. When verifying a concrete intact
+        # witness (`intact=True`), every entry in `view_entries` is treated as readable.
+        eids = [eid for eid, _, _, record in view_entries if (intact or eid not in lost_eids)
                 and any(row['id'] == name and (row['verdict'] == 'CONFIRMED' or row.get('disposition') == 'fixed')
                         for row in record)]
         if name in planned:
@@ -699,11 +700,11 @@ def chain_problems(slug, fm):
                 if legacy_autofix:
                     eids += legacy_autofix
                 else:
-                    # Legacy states without plan-findings events: hold earlier reads to the first held readable
-                    # settlement after opening (computed without synthetic rows so a lost report cannot leak a
-                    # settlement into a readable UNVERIFIED reproduction).
+                    # Legacy states without plan-findings events: hold earlier reads to the first held settlement after
+                    # opening (computed without synthetic rows unless evaluating a concrete intact witness).
                     floor = max(opened, replaced_at)
-                    settled_at = min((eid for eid, at, _, record in readable_ordered
+                    source = view_ordered if intact and view_ordered is not None else readable_ordered
+                    settled_at = min((eid for eid, at, _, record in source
                                       if eid > floor and held[at]
                                       and any(row['id'] == name and finding_record.settles(row) for row in record)),
                                      default=None)
@@ -711,6 +712,8 @@ def chain_problems(slug, fm):
                         eids.append(settled_at)
         if eids:
             return min(eids)
+        if intact:
+            return 0
         # Confirmed only by lost report(s): take the latest so losing an earlier report never pulls `since` backwards.
         lost_confirms = [eid for eid, _, _, record in view_entries if eid in lost_eids
                          and any(row['id'] == name and (row['verdict'] == 'CONFIRMED'
@@ -720,7 +723,7 @@ def chain_problems(slug, fm):
 
     finished_heads = {item['head'] for item in finished}
 
-    def second_read_problems(entries, ordered_view, view_confirmed):
+    def second_read_problems(entries, ordered_view, view_confirmed, *, intact=False):
         review_ids, reproduced_by = {}, {}
         for _, commit, job, record in entries:
             if job == 'diff-review':
@@ -773,7 +776,7 @@ def chain_problems(slug, fm):
                         if finding_record.settles(row):
                             opened = None
                             pending_reset = False
-                        elif eid in lost_eids:
+                        elif not intact and eid in lost_eids:
                             if opened is None or opened in lost_eids or pending_reset:
                                 opened = eid
                             pending_reset = True
@@ -790,7 +793,7 @@ def chain_problems(slug, fm):
                     if (job == 'diff-review' and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
                                                   or row['disposition'] == 'fixed')
                             or job == 'reproduce' and row['verdict'] == 'CONFIRMED' and name not in opened_by_started):
-                        if eid not in lost_eids:
+                        if intact or eid not in lost_eids:
                             return eid
                         opened = eid
             return opened
@@ -803,7 +806,7 @@ def chain_problems(slug, fm):
                 continue
             readers = {saved['native_session'] for saved, commit in reviews if commit == first}
             # The second full read must follow both the raising at `first` and the first confirmation of each finding there.
-            since = max(max(at, confirm_eid(name, at, entries))
+            since = max(max(at, confirm_eid(name, at, entries, ordered_view, intact))
                         for name in confirmed_at[first] for at in (opened_at(first, name),))
             if not any(item['session'] not in readers and eid_of[item['name']] >= since and (
                     worker_lifecycle.is_ancestor(str(ROOT), first, item['head']) if held[first]
@@ -814,9 +817,9 @@ def chain_problems(slug, fm):
                         '' if held[first] else f': {first} is no longer in the branch, so that read is of {head}'))
         return found_problems
 
-    # Check the all-synthetic view, the readable-only view, and (when reports are lost) each candidate confirming
-    # commit in a consistent world where earlier blockers clear what they can while the candidate's lost reports
-    # confirm, so losing reports can never steal `first` or hide who read the repairs.
+    # Check the all-synthetic view, the readable-only view, and (when reports are lost) exact per-finding reachability
+    # over every valid content assignment to the lost reports, reconstructing and verifying a concrete witness world so
+    # losing reports can never hide an open finding or a missing second read.
     problems += second_read_problems(raw_entries, ordered, confirmed)
     if lost_eids:
         readable_confirmed = {*planned, *(row['id'] for _, _, _, record in readable_ordered for row in record
@@ -829,106 +832,442 @@ def chain_problems(slug, fm):
         started_set = set(unique_started)
         ordered_raw = worker_lifecycle.order_earlier_records(
             [(entry[1], entry) for entry in raw_entries], str(ROOT))
-        readable_confirmed_ids = {
-            row['id'] for eid, _, _, record in raw_entries if eid not in lost_eids
-            for row in record if row['verdict'] == 'CONFIRMED' or row.get('disposition') == 'fixed'}
-        must_confirmed = {*planned, *readable_confirmed_ids}
-        fixed_confirm_eid_ids = readable_confirmed_ids | (set(planned) & set(planned_at))
+        all_findings = list(dict.fromkeys([
+            *listed, *(name for names in lost_assigned.values() for name in (names or ()))]))
         max_any_eid = max([*record_eids, *result_eids, *(eid for eid, _ in plan_events)], default=0)
 
-        def is_protected_row(row):
-            return bool(row and (row.get('disposition') == 'follow-up'
-                                 or (row['verdict'] == 'CONFIRMED' and row.get('disposition') == 'dismissed')))
+        # `finding_record.with_dispositions` reduces each finding's latest-row state to 4 exact equivalence classes.
+        L_OPEN, L_SETTLED, L_CONF_DISM, L_FOLLOWUP = 0, 1, 2, 3
+        REPRO_CHOICES = (('repro', 'CONFIRMED'), ('repro', 'FALSE-POSITIVE'), ('repro', 'UNVERIFIED'))
+        REV_DROPPED = (None, ('rev', 'UNVERIFIED', 'comment'), ('rev', 'CONFIRMED', 'comment'),
+                       ('rev', 'CONFIRMED', 'fixed'))
+        REV_HELD_NO_CONF = (None, ('rev', 'UNVERIFIED', 'comment'), ('rev', 'FALSE-POSITIVE', 'dismissed'),
+                            ('rev', 'CONFIRMED', 'dismissed'), ('rev', 'UNVERIFIED', 'follow-up'))
+        REV_HELD_ALL = (None, ('rev', 'UNVERIFIED', 'comment'), ('rev', 'CONFIRMED', 'comment'),
+                        ('rev', 'FALSE-POSITIVE', 'dismissed'), ('rev', 'CONFIRMED', 'fixed'),
+                        ('rev', 'CONFIRMED', 'dismissed'), ('rev', 'UNVERIFIED', 'follow-up'),
+                        ('rev', 'CONFIRMED', 'follow-up'))
 
-        def can_clear_review(commit, name):
-            if not held[commit]:
-                return not any(
-                    eid not in lost_eids and at == commit and job == 'diff-review'
-                    and any(row['id'] == name and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
-                                                   or row.get('disposition') == 'fixed')
-                            for row in record)
-                    for eid, at, job, record in raw_entries)
-            if not any(eid not in lost_eids and at == commit and job == 'diff-review'
-                       and any(row['id'] == name for row in record)
-                       for eid, at, job, record in raw_entries):
-                return True
-            is_open, protected = False, False
-            for eid, at, job, record in raw_entries:
-                if at != commit:
-                    continue
+        def choice_to_row(name, choice):
+            if choice is None:
+                return None
+            if choice[0] == 'repro':
+                return {'id': name, 'verdict': choice[1]}
+            return {'id': name, 'verdict': choice[1], 'disposition': choice[2]}
+
+        def step_row(latest, row, job, is_held):
+            if job == 'diff-review':
+                verdict, disp = row['verdict'], row.get('disposition')
+                raw_conf = verdict == 'CONFIRMED' or disp == 'fixed'
+                settles_row = finding_record.settles(row)
+                if disp == 'follow-up':
+                    cls = L_FOLLOWUP
+                elif verdict == 'CONFIRMED' and disp == 'dismissed':
+                    cls = L_CONF_DISM
+                elif settles_row:
+                    cls = L_SETTLED
+                else:
+                    cls = L_OPEN
+                return (cls if (is_held or not settles_row) else latest,
+                        settles_row, raw_conf, True, False, (not settles_row) or raw_conf)
+            verdict = row['verdict']
+            raw_conf = verdict == 'CONFIRMED'
+            if verdict == 'UNVERIFIED':
+                settles_row, cls = latest != L_OPEN, latest
+            elif verdict == 'FALSE-POSITIVE':
+                settles_row, cls = True, (L_FOLLOWUP if latest == L_FOLLOWUP else L_SETTLED)
+            elif latest == L_FOLLOWUP:
+                settles_row, cls = True, L_FOLLOWUP
+            elif latest == L_CONF_DISM:
+                settles_row, cls = True, L_CONF_DISM
+            else:
+                settles_row, cls = False, L_OPEN
+            return (cls if (is_held or not settles_row) else latest,
+                    settles_row, raw_conf, False, raw_conf, False)
+
+        # Precompute per-finding relevant timelines and confirmation metadata.
+        relevant_by_name = {}
+        min_fixed_confirm = {}
+        is_legacy_plan = {}
+        must_confirmed = set(planned)
+        for name in all_findings:
+            rel = []
+            read_conf = []
+            for eid, commit, job, record in ordered_raw:
                 if eid in lost_eids:
-                    if name not in (lost_assigned[eid] or listed):
-                        continue
-                    is_open = False
-                    if job == 'diff-review':
-                        protected = True
-                    continue
-                for row in record:
-                    if row['id'] != name:
-                        continue
-                    if job == 'diff-review':
-                        is_open = not finding_record.settles(row)
-                        protected = is_protected_row(row)
-                    elif row['verdict'] == 'FALSE-POSITIVE':
-                        is_open = False
-                    elif row['verdict'] == 'CONFIRMED' and not protected:
-                        is_open = True
-            return not is_open
+                    if job == 'diff-review' or name in (lost_assigned[eid] or ()):
+                        rel.append((eid, commit, job, True, ()))
+                else:
+                    matching = tuple(row for row in record if row['id'] == name)
+                    if matching:
+                        rel.append((eid, commit, job, False, matching))
+                        if any(r['verdict'] == 'CONFIRMED' or r.get('disposition') == 'fixed' for r in matching):
+                            read_conf.append(eid)
+                            must_confirmed.add(name)
+            relevant_by_name[name] = rel
+            fixed_eids = list(read_conf)
+            legacy_plan = False
+            if name in planned:
+                if name in planned_at:
+                    fixed_eids.append(planned_at[name])
+                else:
+                    legacy_autofix = [eid for eid, (saved, _) in zip(result_eids, collected)
+                                      if eid > replaced_at and name in (saved['result'].get('planned') or ())]
+                    if legacy_autofix:
+                        fixed_eids += legacy_autofix
+                    else:
+                        legacy_plan = True
+            min_fixed_confirm[name] = min(fixed_eids, default=None)
+            is_legacy_plan[name] = legacy_plan
 
-        def target_review_opens(target, name):
-            if not held[target]:
-                return any(
-                    at == target and job == 'diff-review' and (
-                        (eid in lost_eids and name in (lost_assigned[eid] or listed))
-                        or (eid not in lost_eids and any(
-                            row['id'] == name and (not finding_record.settles(row) or row['verdict'] == 'CONFIRMED'
-                                                   or row.get('disposition') == 'fixed')
-                            for row in record)))
-                    for eid, at, job, record in raw_entries)
-            has_review, is_open, protected = False, False, False
-            for eid, at, job, record in raw_entries:
-                if at != target:
-                    continue
-                if eid in lost_eids:
-                    if name not in (lost_assigned[eid] or listed):
-                        continue
-                    if job == 'diff-review':
-                        has_review, is_open, protected = True, True, False
-                    elif not protected:
-                        is_open = True
-                    continue
-                for row in record:
-                    if row['id'] != name:
-                        continue
-                    if job == 'diff-review':
-                        has_review = True
-                        is_open = not finding_record.settles(row)
-                        protected = is_protected_row(row)
-                    elif row['verdict'] == 'FALSE-POSITIVE':
-                        is_open = False
-                    elif row['verdict'] == 'CONFIRMED' and not protected:
-                        is_open = True
-            return has_review and is_open
+        # Check whether any valid lost-report assignment leaves a finding `still_open` at `head` (e.g., a lost
+        # FALSE-POSITIVE reproduce stripping CONFIRMED dismissed before a later readable CONFIRMED reproduce).
+        for name in all_findings:
+            open_msg = f'review_by: {name} is confirmed and still open: a pass at {head} must settle it'
+            if open_msg in problems:
+                continue
+            rel = relevant_by_name[name]
+            if not any(is_lost for _, _, _, is_lost, _ in rel):
+                continue
+            layers = [{(L_OPEN, name in planned, False): None}]
+            for eid, commit, job, is_lost, rows in rel:
+                is_held = held[commit]
+                nxt = {}
+                if not is_lost:
+                    for state in layers[-1]:
+                        lat, is_conf, seen = state
+                        for row in rows:
+                            lat, _, raw_conf, _, _, _ = step_row(lat, row, job, is_held)
+                            is_conf = is_conf or raw_conf
+                            seen = True
+                        nxt.setdefault((lat, is_conf, seen), (state, None))
+                else:
+                    choices = REPRO_CHOICES if job == 'reproduce' else (REV_HELD_ALL if is_held else REV_DROPPED)
+                    for state in layers[-1]:
+                        lat0, conf0, seen0 = state
+                        for ch in choices:
+                            if ch is None:
+                                nxt.setdefault(state, (state, ch))
+                            else:
+                                lat, _, raw_conf, _, _, _ = step_row(lat0, choice_to_row(name, ch), job, is_held)
+                                nxt.setdefault((lat, conf0 or raw_conf, True), (state, ch))
+                layers.append(nxt)
+            goal = next((s for s in layers[-1] if s[0] == L_OPEN and s[1] and s[2]), None)
+            if goal is not None:
+                witness_map = {}
+                cur = goal
+                for pos in range(len(rel) - 1, -1, -1):
+                    prev, ch = layers[pos + 1][cur]
+                    if rel[pos][3]:
+                        witness_map[rel[pos][0]] = choice_to_row(name, ch)
+                    cur = prev
+                w_records = []
+                for eid, commit, job, record in ordered_raw:
+                    if eid in lost_eids:
+                        row = witness_map.get(eid)
+                        w_records.append([row] if row is not None else [])
+                    else:
+                        w_records.append([r for r in record if r['id'] == name])
+                w_filled = finding_record.with_dispositions(w_records, counts)
+                w_conf = {*planned, *(r['id'] for rec in w_filled for r in rec
+                                      if r['verdict'] == 'CONFIRMED' or r.get('disposition') == 'fixed')}
+                if name in finding_record.still_open(w_filled, w_conf, counts):
+                    problems.append(open_msg)
 
-        def unsettled_readable_repro_at(commit, after_pos, name):
-            """Whether `commit` (held) ends with a readable CONFIRMED reproduce after `after_pos` that no later
-            entry at `commit` settles."""
-            unsettled = False
-            for pos, (r_eid, r_at, r_job, r_rec) in enumerate(ordered_raw):
-                if r_at != commit:
+        def solve_finding(name, target, blockers, max_valid_eid, mode):
+            """Exact finite-state reachability for a single finding `name` across `relevant_by_name[name]`.
+            Returns a dict `{lost_eid: row_or_None}` witnessing `mode`, or `None` if no valid assignment exists.
+            Modes:
+            - `'fail_rev'`: `name` opens `target` via review, clears every blocker's review, and exceeds `max_valid_eid`.
+            - `'fail_repro'`: `name` opens `target` via reproduce only, clears every started review and blocker repro,
+              and exceeds `max_valid_eid`.
+            - `'clear_no_obs'`: `name` (in `must_confirmed`) clears every blocker (both review and reproduce).
+            - `'clear_with_obs'`: `name` (in `must_confirmed`) clears every blocker's review and opens some non-blocker
+              started review (`opened_by_started`)."""
+            rel = relevant_by_name[name]
+            m = len(rel)
+            is_fail = mode in ('fail_rev', 'fail_repro')
+            target_held = held[target]
+
+            if is_fail:
+                if not any(c == target for _, c, _, _, _ in rel):
+                    return None
+                if mode == 'fail_rev' and not any(c == target and j == 'diff-review' for _, c, j, _, _ in rel):
+                    return None
+                if mode == 'fail_repro':
+                    if target_held and any(c == target and j == 'diff-review' and not il
+                                           for _, c, j, il, _ in rel):
+                        return None
+                    if not any(c == target and j == 'reproduce'
+                               and (il or any(r['verdict'] == 'CONFIRMED' for r in rows))
+                               for _, c, j, il, rows in rel):
+                        return None
+
+            mfc = min_fixed_confirm[name]
+            legacy = is_legacy_plan[name] and (mfc is None or mfc > max_valid_eid)
+            if is_fail:
+                if mfc is not None and mfc <= max_valid_eid:
+                    conf_kind = 'fixed_le'
+                    if not any(c == target and eid > max_valid_eid for eid, c, _, _, _ in rel):
+                        return None
+                elif legacy:
+                    conf_kind = 'legacy'
+                elif mfc is not None:
+                    conf_kind = 'fixed_gt'
+                else:
+                    conf_kind = 'free'
+                    if not any(il or any(r['verdict'] == 'CONFIRMED' or r.get('disposition') == 'fixed' for r in rows)
+                               for _, _, _, il, rows in rel):
+                        return None
+            else:
+                conf_kind = 'none'
+
+            # Identify held commits whose per-commit state must be tracked while live (`first_pos < pos <= last_pos`).
+            has_rev_at = {c for _, c, j, _, _ in rel if j == 'diff-review'}
+            has_any_at = {c for _, c, j, il, rows in rel
+                          if j == 'diff-review' or il or any(r['verdict'] == 'CONFIRMED' for r in rows)}
+            tracked_role = {}
+            if mode == 'fail_rev':
+                for b in blockers:
+                    if held[b] and b in has_rev_at:
+                        tracked_role[b] = 'block_rev'
+            elif mode == 'fail_repro':
+                for b in blockers:
+                    if held[b] and b in has_any_at:
+                        tracked_role[b] = 'block_any'
+                for s in started_set:
+                    if s != target and s not in blockers and held[s] and s in has_rev_at:
+                        tracked_role[s] = 'block_rev'
+            elif mode == 'clear_no_obs':
+                for b in blockers:
+                    if held[b] and b in has_any_at:
+                        tracked_role[b] = 'block_any'
+            else:  # clear_with_obs
+                for b in blockers:
+                    if held[b] and b in has_rev_at:
+                        tracked_role[b] = 'block_rev'
+                for s in started_set:
+                    if s not in blockers and held[s] and s in has_rev_at:
+                        tracked_role[s] = 'witness_rev'
+
+            first_pos, last_pos = {}, {}
+            for pos, (_, c, _, _, _) in enumerate(rel):
+                if c in tracked_role:
+                    if c not in first_pos:
+                        first_pos[c] = pos
+                    last_pos[c] = pos
+            tracked_order = list(first_pos)
+
+            live_before = [
+                tuple(c for c in tracked_order if first_pos[c] < pos <= last_pos[c])
+                for pos in range(m + 1)
+            ]
+            # Precompute slot transitions for each step so the inner loop does only integer tuple ops.
+            step_meta = []
+            for pos, (eid, commit, job, is_lost, rows) in enumerate(rel):
+                lb = live_before[pos]
+                la = live_before[pos + 1]
+                role = tracked_role.get(commit)
+                in_idx = lb.index(commit) if role and commit in lb else -1
+                out_idx = la.index(commit) if role and commit in la else -1
+                keep_map = tuple(lb.index(c) if c != commit else -1 for c in la)
+                witness_mask = tuple(tracked_role[c] == 'witness_rev' for c in la)
+                step_meta.append((eid, commit, job, is_lost, rows, role, in_idx, out_idx, keep_map, witness_mask))
+
+            # Build initial state: (latest, conf_state, t_flag, t_opened, obs_achieved, live_tuple)
+            if conf_kind == 'legacy':
+                init_conf = (False, mfc is not None, 0, False)
+            elif conf_kind == 'fixed_gt':
+                init_conf = False  # conf_le
+            elif conf_kind == 'free':
+                init_conf = 0  # 0=none, 1=gt_only, 2=has_le
+            else:
+                init_conf = 0
+            init_state = (L_OPEN, init_conf, False, 0, False, ())
+            layers = [{init_state: None}]
+
+            for pos, (eid, commit, job, is_lost, rows, role, in_idx, out_idx, keep_map, witness_mask) in enumerate(step_meta):
+                is_held = held[commit]
+                is_target = is_fail and commit == target
+                is_dropped_blocker = (not is_held) and (commit in blockers)
+                is_dropped_started = (not is_held) and (commit in started_set)
+                is_dropped_witness = (mode == 'clear_with_obs') and is_dropped_started and (commit not in blockers)
+                eid_gt = eid > max_valid_eid
+                if not is_lost:
+                    choices = (None,)
+                elif job == 'reproduce':
+                    choices = REPRO_CHOICES
+                elif mode == 'fail_repro' and is_target:
+                    choices = (None,)
+                elif is_dropped_blocker or (mode == 'fail_repro' and is_dropped_started):
+                    choices = (None,)
+                elif not is_held:
+                    choices = REV_DROPPED
+                elif conf_kind in ('fixed_le', 'none') or (conf_kind == 'fixed_gt' and eid_gt):
+                    choices = REV_HELD_NO_CONF
+                else:
+                    choices = REV_HELD_ALL
+
+                nxt = {}
+                for state in layers[-1]:
+                    lat0, conf0, tflag0, topen0, obs0, live0 = state
+                    cval0 = (live0[in_idx] if in_idx >= 0 else 0) if role else 0
+                    for ch in choices:
+                        if is_lost:
+                            if ch is None:
+                                # No row emitted at this lost diff-review: only retirement of `commit` can happen.
+                                if role and out_idx < 0:
+                                    c_flag, c_open = cval0 >> 1, cval0 & 1
+                                    if role in ('block_rev', 'block_any') and c_flag and c_open:
+                                        continue
+                                    obs1 = obs0 or (role == 'witness_rev' and bool(c_flag and c_open))
+                                else:
+                                    obs1 = obs0
+                                live1 = tuple(0 if (obs1 and witness_mask[k]) else (cval0 if idx < 0 else live0[idx])
+                                              for k, idx in enumerate(keep_map))
+                                nxt.setdefault((lat0, conf0, tflag0, topen0, obs1, live1), (state, ch))
+                                continue
+                            iter_rows = (choice_to_row(name, ch),)
+                        else:
+                            iter_rows = rows
+
+                        lat, conf, tflag, topen, obs = lat0, conf0, tflag0, topen0, obs0
+                        c_flag, c_open = cval0 >> 1, cval0 & 1
+                        pruned = False
+                        for row in iter_rows:
+                            lat, settles_r, raw_conf, is_rev, raw_repro_c, drop_raises = step_row(
+                                lat, row, job, is_held)
+                            if is_dropped_blocker:
+                                if drop_raises or (mode in ('fail_repro', 'clear_no_obs') and raw_repro_c):
+                                    pruned = True
+                                    break
+                            elif mode == 'fail_repro' and is_dropped_started and not is_target and drop_raises:
+                                pruned = True
+                                break
+                            if is_dropped_witness and drop_raises:
+                                obs = True
+
+                            if role:
+                                if role == 'block_any':
+                                    if is_rev or raw_repro_c:
+                                        c_flag = 1
+                                elif is_rev:
+                                    c_flag = 1
+                                c_open = 0 if settles_r else 1
+
+                            if is_target:
+                                if target_held:
+                                    if mode == 'fail_rev':
+                                        if is_rev:
+                                            tflag = True
+                                    else:  # fail_repro
+                                        if is_rev:
+                                            pruned = True
+                                            break
+                                        if raw_repro_c:
+                                            tflag = True
+                                    if settles_r:
+                                        topen = 0
+                                    elif topen == 0:
+                                        topen = eid if legacy else (2 if eid_gt else 1)
+                                else:
+                                    if mode == 'fail_rev':
+                                        if is_rev and drop_raises and topen == 0:
+                                            topen = eid if legacy else (2 if eid_gt else 1)
+                                    else:  # fail_repro
+                                        if is_rev and drop_raises:
+                                            pruned = True
+                                            break
+                                        if raw_repro_c and topen == 0:
+                                            topen = eid if legacy else (2 if eid_gt else 1)
+
+                            if conf_kind == 'legacy':
+                                c_le, c_gt, ms_le, s_gt = conf
+                                if raw_conf:
+                                    if eid_gt:
+                                        c_gt = True
+                                    else:
+                                        c_le = True
+                                if is_held and settles_r:
+                                    if not eid_gt:
+                                        if eid > ms_le:
+                                            ms_le = eid
+                                    elif eid > replaced_at:
+                                        s_gt = True
+                                conf = (c_le, c_gt, ms_le, s_gt)
+                            elif conf_kind == 'fixed_gt':
+                                if raw_conf and not eid_gt:
+                                    conf = True
+                            elif conf_kind == 'free':
+                                if raw_conf:
+                                    if not eid_gt:
+                                        conf = 2
+                                    elif conf == 0:
+                                        conf = 1
+
+                        if pruned:
+                            continue
+                        if role and out_idx < 0:
+                            if role in ('block_rev', 'block_any') and c_flag and c_open:
+                                continue
+                            if role == 'witness_rev' and c_flag and c_open:
+                                obs = True
+                        cval1 = (c_flag << 1) | c_open
+                        live1 = tuple(0 if (obs and witness_mask[k]) else (cval1 if idx < 0 else live0[idx])
+                                      for k, idx in enumerate(keep_map))
+                        nxt.setdefault((lat, conf, tflag, topen, obs, live1), (state, ch))
+                if not nxt:
+                    return None
+                layers.append(nxt)
+
+            goal = None
+            for state in layers[-1]:
+                _, conf, tflag, topen, obs, _ = state
+                if mode == 'clear_no_obs':
+                    goal = state
+                    break
+                if mode == 'clear_with_obs':
+                    if obs:
+                        goal = state
+                        break
                     continue
-                if r_eid in lost_eids:
-                    if name in (lost_assigned[r_eid] or listed):
-                        unsettled = False
+                if target_held and not tflag:
                     continue
-                for row in r_rec:
-                    if row['id'] != name:
-                        continue
-                    if r_job == 'reproduce' and row['verdict'] == 'CONFIRMED' and pos > after_pos:
-                        unsettled = True
-                    elif r_job == 'diff-review' or row['verdict'] == 'FALSE-POSITIVE':
-                        unsettled = False
-            return unsettled
+                if topen == 0:
+                    continue
+                if conf_kind == 'fixed_le':
+                    ok = topen == 2
+                elif conf_kind == 'legacy':
+                    c_le, c_gt, ms_le, s_gt = conf
+                    ok = (topen > max_valid_eid) or (
+                        not c_le and ms_le <= max(topen, replaced_at) and (c_gt or s_gt))
+                elif conf_kind == 'fixed_gt':
+                    ok = (topen == 2) or (not conf)
+                else:  # free
+                    ok = (conf == 1) or (conf == 2 and topen == 2)
+                if ok:
+                    goal = state
+                    break
+            if goal is None:
+                return None
+            witness = {}
+            cur = goal
+            for pos in range(m - 1, -1, -1):
+                prev, ch = layers[pos + 1][cur]
+                if rel[pos][3]:
+                    witness[rel[pos][0]] = choice_to_row(name, ch)
+                cur = prev
+            return witness
+
+        def clear_blockers_witness(name, target, blockers, max_valid_eid):
+            if not blockers or name not in must_confirmed:
+                return {eid: ({'id': name, 'verdict': 'FALSE-POSITIVE'} if job == 'reproduce' else None)
+                        for eid, _, job, _ in raw_entries if eid in lost_eids
+                        and (job == 'diff-review' or name in (lost_assigned[eid] or ()))}
+            witness = solve_finding(name, target, blockers, max_valid_eid, 'clear_no_obs')
+            if witness is None:
+                witness = solve_finding(name, target, blockers, max_valid_eid, 'clear_with_obs')
+            return witness
 
         for idx, target in enumerate(unique_started):
             readers_target = {saved['native_session'] for saved, commit in reviews if commit == target}
@@ -940,133 +1279,33 @@ def chain_problems(slug, fm):
                 continue
             blockers = {commit for commit in unique_started[:idx]
                         if target not in finished_heads or commit in finished_heads}
-            safe_cache, opens_cache = {}, {}
-
-            def safe_to_confirm(name):
-                if name not in safe_cache:
-                    safe_cache[name] = name in must_confirmed or all(can_clear_review(b, name) for b in blockers)
-                return safe_cache[name]
-
-            def opens_target_review(name):
-                if name not in opens_cache:
-                    opens_cache[name] = target_review_opens(target, name)
-                return opens_cache[name]
-
-            def target_relies_on_repro(name, after_pos):
-                """Whether emitting a sticky follow-up at `after_pos` can leak into a reproduce that `target` relies on."""
-                if opens_target_review(name):
-                    return False
-                for r_eid, r_at, r_job, r_rec in ordered_raw[after_pos + 1:]:
-                    if r_eid in lost_eids:
-                        if r_at == target and r_job == 'reproduce' and name in (lost_assigned[r_eid] or ()):
-                            return True
-                        continue
-                    for row in r_rec:
-                        if row['id'] != name:
-                            continue
-                        if r_job == 'diff-review' and held[r_at]:
-                            return False
-                        if r_at == target and r_job == 'reproduce' and row['verdict'] == 'CONFIRMED':
-                            return True
-                return False
-
-            def leaks_settle_to_target_unv_repro(after_pos, name):
-                """Whether emitting a settling row at `after_pos` would be inherited by a readable UNVERIFIED reproduce
-                at `target` while `target` is open for `name`."""
-                if not held[target] or not commit_open.get((target, name), False):
-                    return False
-                for r_eid, r_at, r_job, r_rec in ordered_raw[after_pos + 1:]:
-                    if r_eid in lost_eids:
-                        continue
-                    for row in r_rec:
-                        if row['id'] != name:
-                            continue
-                        if r_job == 'diff-review' and held[r_at]:
-                            return False
-                        if r_at == target and r_job == 'reproduce' and row['verdict'] == 'UNVERIFIED':
-                            return True
-                return False
-
-            latest_in_view, commit_has_review, commit_open = {}, {}, {}
-
-            def advance_state(commit, job, rows):
-                for row in rows:
-                    name = row['id']
-                    last = latest_in_view.get(name)
-                    if 'disposition' not in row:
-                        keep = last and (row['verdict'] == 'UNVERIFIED' or is_protected_row(last))
-                        filled = dict(row, disposition=last['disposition'] if keep else 'comment',
-                                      verdict=last['verdict'] if last and row['verdict'] == 'UNVERIFIED'
-                                      else row['verdict'])
-                    else:
-                        filled = row
-                        commit_has_review[(commit, name)] = True
-                    if held[commit] or not finding_record.settles(filled):
-                        latest_in_view[name] = filled
-                    if held[commit]:
-                        commit_open[(commit, name)] = not finding_record.settles(filled)
-
+            witness_by_name = {}
+            for name in all_findings:
+                w = solve_finding(name, target, blockers, max_valid_eid, 'fail_rev')
+                if w is None:
+                    w = solve_finding(name, target, blockers, max_valid_eid, 'fail_repro')
+                if w is not None:
+                    witness_by_name[name] = w
+            if not witness_by_name:
+                continue
+            blocked = False
+            for name in all_findings:
+                if name in witness_by_name:
+                    continue
+                w = clear_blockers_witness(name, target, blockers, max_valid_eid)
+                if w is None:
+                    blocked = True
+                    break
+                witness_by_name[name] = w
+            if blocked:
+                continue
             view_by_eid = {}
-            for cur_pos, (eid, commit, job, record) in enumerate(ordered_raw):
+            for eid, _, _, record in raw_entries:
                 if eid not in lost_eids:
                     view_by_eid[eid] = record
-                    advance_state(commit, job, record)
-                    continue
-                candidates = lost_assigned[eid] or listed
-                synth = []
-                for name in candidates:
-                    if not safe_to_confirm(name):
-                        if job == 'reproduce':
-                            synth.append({'id': name, 'verdict': 'FALSE-POSITIVE'})
-                        continue
-                    if commit == target:
-                        synth.append({'id': name, 'verdict': 'CONFIRMED'} if job == 'reproduce'
-                                     else {'id': name, 'verdict': 'CONFIRMED', 'disposition': 'comment'})
-                        continue
-                    last = latest_in_view.get(name)
-                    last_protected = is_protected_row(last)
-                    has_rev = commit_has_review.get((commit, name), False)
-                    is_op = commit_open.get((commit, name), False)
-                    if job == 'diff-review':
-                        if held[commit]:
-                            protects_blocker = (
-                                any(unsettled_readable_repro_at(b, cur_pos, name) for b in blockers if held[b])
-                                and not target_relies_on_repro(name, cur_pos))
-                            same_unsettled_repro = unsettled_readable_repro_at(commit, cur_pos, name)
-                            commit_needs_settle = is_op and (
-                                commit in blockers or (commit in started_set and not opens_target_review(name)))
-                            clear_inherited_fu = last_protected and target_relies_on_repro(name, cur_pos)
-                            need_confirm = (name not in fixed_confirm_eid_ids
-                                            and not leaks_settle_to_target_unv_repro(cur_pos, name))
-                            if protects_blocker:
-                                synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'follow-up'})
-                            elif same_unsettled_repro:
-                                if (has_rev and commit in started_set and not opens_target_review(name)
-                                        and not target_relies_on_repro(name, cur_pos)):
-                                    synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'follow-up'})
-                                elif commit_needs_settle:
-                                    synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'fixed'})
-                            elif commit_needs_settle or clear_inherited_fu or need_confirm:
-                                synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'fixed'}
-                                             if name not in fixed_confirm_eid_ids
-                                             else {'id': name, 'verdict': 'FALSE-POSITIVE', 'disposition': 'dismissed'})
-                        elif (name not in fixed_confirm_eid_ids and commit not in blockers
-                              and (commit not in started_set or opens_target_review(name))):
-                            synth.append({'id': name, 'verdict': 'CONFIRMED', 'disposition': 'comment'})
-                    else:
-                        must_keep_closed = held[commit] and (
-                            commit in blockers or (commit in started_set and not opens_target_review(name)))
-                        if must_keep_closed and (is_op or (has_rev and (not last or not finding_record.settles(last)))):
-                            synth.append({'id': name, 'verdict': 'FALSE-POSITIVE'})
-                        elif (name not in fixed_confirm_eid_ids
-                              and not (must_keep_closed and has_rev and not last_protected)
-                              and (commit not in blockers or (opens_target_review(name) and not has_rev))):
-                            synth.append({'id': name, 'verdict': 'CONFIRMED'})
-                        else:
-                            synth.append({'id': name, 'verdict': 'UNVERIFIED'})
-                view_by_eid[eid] = synth
-                advance_state(commit, job, synth)
-
+                else:
+                    view_by_eid[eid] = [row for name in all_findings
+                                        if (row := witness_by_name[name].get(eid)) is not None]
             view_entries = [(eid, commit, job, view_by_eid[eid]) for eid, commit, job, _ in raw_entries]
             ordered_view = [(eid, commit, job, view_by_eid[eid]) for eid, commit, job, _ in ordered_raw]
             view_counts = [held[commit] for _, commit, _, _ in ordered_view]
@@ -1075,7 +1314,7 @@ def chain_problems(slug, fm):
                 finding_record.with_dispositions([rows for _, _, _, rows in ordered_view], view_counts))]
             view_confirmed = {*planned, *(row['id'] for _, _, _, record in ordered_view for row in record
                                           if row['verdict'] == 'CONFIRMED' or row['disposition'] == 'fixed')}
-            for problem in second_read_problems(view_entries, ordered_view, view_confirmed):
+            for problem in second_read_problems(view_entries, ordered_view, view_confirmed, intact=True):
                 if problem not in problems:
                     problems.append(problem)
     return problems
