@@ -118,7 +118,7 @@ A decision that is the user's to make: one the mandate reserves, an assumable on
 _Avoid_: none
 
 **Grant**:
-Explicit user authority for a bounded reserved action (re-confirmation, take-over, local delivery, merge or recovery) within its scope and expiry.
+Explicit user authority for a bounded reserved action (re-confirmation, take-over, local delivery, merge or one-shot recovery) within its scope and any expiry.
 _Avoid_: none
 
 **Assumption**:

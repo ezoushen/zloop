@@ -6,15 +6,15 @@ terms are in the [root glossary](../../GLOSSARY.md).
 ## Language
 
 **Model**:
-A cataloged reasoning model with task-fit information, optional roles and bindings to worker runtimes or T3 providers.
+A cataloged reasoning model with task-fit information, optional roles and bindings to worker runtimes, direct T3 providers or direct Orca agents.
 _Avoid_: none
 
 **Runtime binding**:
-A model's registered identity and thinking policy for one worker runtime or direct T3 provider.
+A model's registered identity and thinking policy for one worker runtime, direct T3 provider or direct Orca agent.
 _Avoid_: none
 
 **Transport**:
-A built-in worker launch mechanism (`subagent`, `herdr` or `t3`) that starts, waits for, collects and retires a worker.
+A built-in worker launch mechanism (`subagent`, `herdr`, `t3` or `orca`) that starts, waits for, collects and retires a worker.
 _Avoid_: none
 
 **Executor**:
@@ -22,11 +22,11 @@ The resolved launch mechanism (`native` or a transport) that carries a worker th
 _Avoid_: none
 
 **Executor type**:
-The kind of transport a resolved route uses: `subagent`, `herdr` or `t3`.
+The kind of transport a resolved route uses: `subagent`, `herdr`, `t3` or `orca`.
 _Avoid_: none
 
 **Route**:
-A reachable launch path from the caller's context to a worker runtime or T3 provider through a transport.
+A reachable launch path from the caller's context to a worker runtime, direct T3 provider or direct Orca agent through a transport.
 _Avoid_: none
 
 **Linked environment**:

@@ -93,14 +93,17 @@ class ZloopGlossary(unittest.TestCase):
                 self.assertTrue(avoided.strip(), 'use none when there are no avoided words')
 
     def test_routing_and_agent_definitions_match_current_architecture(self):
-        # Rule: Agent names all four built-in agents; Executor type names the three built-in transports (no retired
-        # skill/program executors); Profile is flat by agent or job rather than nested by worker runtime.
+        # Rule: Agent names all four built-in agents; Transport and Executor type name all four built-in transports
+        # (no retired skill/program executors); Profile is flat by agent or job rather than nested by worker runtime.
         entries = dict(vocabulary())
         agent = entries['Agent'].partition('_Avoid_:')[0]
         for role in ('builder', 'researcher', 'reviewer', 'verifier'):
             self.assertIn(role, agent)
+        transports = ('`subagent`', '`herdr`', '`t3`', '`orca`')
+        transport = entries['Transport'].partition('_Avoid_:')[0]
         exec_type = entries['Executor type'].partition('_Avoid_:')[0]
-        for kind in ('`subagent`', '`herdr`', '`t3`'):
+        for kind in transports:
+            self.assertIn(kind, transport)
             self.assertIn(kind, exec_type)
         self.assertNotIn('skill or program', exec_type)
         profile = entries['Profile'].partition('_Avoid_:')[0]
