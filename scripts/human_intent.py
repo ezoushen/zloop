@@ -141,6 +141,22 @@ def local_mcp():
     return endpoint, token
 
 
+def local_thread_origin(item, thread):
+    """Whether a user item belongs locally to `thread` rather than being relayed from another thread."""
+    return item.get('senderThreadId') is None and item.get('sourceThreadId') in (None, thread)
+
+
+def is_truncated(item):
+    """Whether T3 marked the item's text as truncated (or gave a non-boolean truncation flag)."""
+    truncated = item.get('textTruncated')
+    return truncated is not None and truncated is not False
+
+
+def is_local_visibility(item):
+    """Whether the item's visibility is omitted/null (current T3 schema) or explicitly `'local'` (legacy)."""
+    return item.get('visibility') in (None, 'local')
+
+
 def current_item(thread):
     """Get the only user item for the active T3 turn of the bound thread."""
     import t3_mcp
@@ -185,7 +201,7 @@ def current_item(thread):
             positions.add(position)
             seen.add(item_id)
             if item['runId'] == run and item['type'] == 'user_message':
-                if candidate is not None or item.get('sourceThreadId') != thread:
+                if candidate is not None or not local_thread_origin(item, thread):
                     raise NoMatchingItem('the current T3 user item is absent or ambiguous')
                 candidate = item
         if not more:
@@ -214,7 +230,8 @@ def human_turn(bound_thread, is_command, after=None):
         run, item = current_item(thread)
         item_id = item['itemId']
         if (not isinstance(item_id, str) or not item_id or item['createdBy'] != 'user'
-                or item['creationSource'] not in ORIGINS or item['visibility'] != 'local'
+                or item['creationSource'] not in ORIGINS or not local_thread_origin(item, thread)
+                or not is_local_visibility(item) or is_truncated(item)
                 or not is_command(item['text'])):
             raise ValueError('a person did not start the current T3 turn from the T3 app with that command')
         requested = datetime.fromisoformat(run['requestedAt'].replace('Z', '+00:00'))
@@ -250,9 +267,10 @@ def verify(card, text, action, words, bound_thread, *, provider_sessions=(), con
         now = time.time()
         item_id = item['itemId']
         if (requested.tzinfo is None or not isinstance(item.get('messageId'), str) or not item['messageId']
-                or item.get('textTruncated') is not False or not isinstance(item_id, str) or not item_id or item_id in consumed
+                or is_truncated(item) or not isinstance(item_id, str) or not item_id or item_id in consumed
                 or item['createdBy'] != 'user' or item['creationSource'] not in ORIGINS
-                or item['visibility'] != 'local' or item['text'] != expected
+                or not local_thread_origin(item, thread) or not is_local_visibility(item)
+                or item['text'] != expected
                 or not now - FRESH_SECONDS < at <= now):
             raise NoMatchingItem('the current T3 item is not a fresh matching human response')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:

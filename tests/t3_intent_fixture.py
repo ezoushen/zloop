@@ -116,6 +116,15 @@ with fixture_trust(home, int(pid), int(port)):
                 'visibility': 'local', 'createdBy': author, 'creationSource': source, 'text': words,
                 'updatedAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
+    def current_item(self, words, *, source='mobile', author='user', run=None, item='fixture-item', **extra):
+        """Current T3 `t3_thread_read` user item: omits `sourceThreadId`, `textTruncated`, and `visibility`."""
+        run = run or self.run
+        payload = {'runId': run, 'itemId': item, 'messageId': 'message-' + item,
+                   'type': 'user_message', 'createdBy': author, 'creationSource': source, 'text': words,
+                   'updatedAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        payload.update(extra)
+        return payload
+
     def readback(self, *items, thread=None, run=None):
         run = run or self.run
         items = [dict(item, position=item.get('position', len(items) - index)) for index, item in enumerate(items)]

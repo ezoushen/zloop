@@ -417,6 +417,112 @@ class HumanIntent(unittest.TestCase):
                                      '--reason', 'ended start', '--merge-pr', '12'),
                             'traced to a person')
 
+    def test_current_t3_schema_verifies_confirm_and_human_turn_while_rejecting_unsafe_items(self):
+        self.env.pop('CODEX_SESSION_ID', None)
+        app_data = self.root / 'antigravity-acp'
+        (app_data / 'brain/agy-current/.system_generated/logs').mkdir(parents=True)
+        self.env.update(ANTIGRAVITY_APP_DATA_DIR=str(app_data), ANTIGRAVITY_CONVERSATION_ID='agy-current',
+                        T3CODE_CLI_PATH='/t3/bin/t3')
+        host = self.host(acp=True)
+        card = self.card(confirmed='no')
+
+        # A thread launched by another agent starts with a relayed, truncated MCP item; intent-probe still
+        # reports T3 proof and confirm prints the scoped challenge.
+        relayed_launch = host.current_item('/zloop:autopilot run task', source='mcp', author='agent',
+                                           item='launch-item', senderThreadId='parent-thread',
+                                           textTruncated=True, nextTextOffset=500)
+        host.readback(relayed_launch)
+        probe = self.cli('autopilot_card.py', 'intent-probe')
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        self.assertEqual(json.loads(probe.stdout)['proof'], 't3')
+        words = self.request_text(self.confirm(card, '--confirmed-by', 'human'), 'Confirm this card')
+
+        unsafe = [
+            ('senderThreadId-other', dict(senderThreadId='other-thread')),
+            ('senderThreadId-self', dict(senderThreadId=self.THREAD)),
+            ('senderThreadId-empty', dict(senderThreadId='')),
+            ('sourceThreadId-other', dict(sourceThreadId='other-thread')),
+            ('sourceThreadId-empty', dict(sourceThreadId='')),
+            ('truncated-true', dict(textTruncated=True, nextTextOffset=len(words))),
+            ('truncated-int-1', dict(textTruncated=1)),
+            ('truncated-int-0', dict(textTruncated=0)),
+            ('truncated-str', dict(textTruncated='false')),
+            ('visibility-synthetic', dict(visibility='synthetic')),
+            ('visibility-empty', dict(visibility='')),
+            ('agent-author', dict(author='agent')),
+            ('mcp-source', dict(source='mcp')),
+            ('provider-source', dict(source='provider')),
+        ]
+        before = card.read_bytes()
+        for label, overrides in unsafe:
+            with self.subTest(phase='confirm', case=label):
+                host.readback(host.current_item(words, item=f'bad-confirm-{label}', **overrides))
+                self.assert_waiting(self.confirm(card, '--confirmed-by', 'human'), 'human intent')
+                self.assertEqual(card.read_bytes(), before)
+
+        # Prior relayed launch turn plus current-schema mobile user confirmation passes.
+        host.readback(
+            dict(relayed_launch, runId='prior-launch-run', position=0),
+            host.current_item(words, source='mobile', item='mobile-confirm-item', position=155),
+        )
+        confirmed = self.confirm(card, '--confirmed-by', 'human')
+        self.assertEqual(confirmed.returncode, 0, confirmed.stderr)
+        card_text = card.read_text()
+        self.assertIn('confirmed-by: human\n', card_text)
+        self.assertIn('confirmation-item: mobile-confirm-item\n', card_text)
+        self.assertIn(f'intent-thread: {self.THREAD}\n', card_text)
+        # Replaying the same current-schema confirmation item is still rejected.
+        self.assert_waiting(self.confirm(card, '--confirmed-by', 'human'), 'human intent')
+
+        # Take-over (human_turn) rejects the same unsafe payloads and accepts current-schema local items.
+        os.utime(card, (1, 1))
+        before_takeover = card.read_bytes()
+        for label, overrides in unsafe:
+            with self.subTest(phase='take-over', case=label):
+                host.readback(host.current_item('autopilot --take-over', item=f'bad-takeover-{label}', **overrides))
+                self.assert_waiting(self.cli('autopilot_card.py', 'take-over', card), 'traced to a person')
+                self.assertEqual(card.read_bytes(), before_takeover)
+        host.readback(host.current_item('autopilot --take-over', source='mobile', item='mobile-takeover-item'))
+        taken = self.cli('autopilot_card.py', 'take-over', card)
+        self.assertEqual(taken.returncode, 0, taken.stderr)
+        self.assertIn('take-over-item: mobile-takeover-item\n', card.read_text())
+
+        # Managed resume (human_turn) rejects unsafe payloads and accepts current-schema & explicit-null items.
+        self.adopt(card)
+        resume_args = ('run_control.py', 'resume', card, '--expect', '1', '--request-id', 'current-resume',
+                       '--reason', 'resume from current T3 schema', '--merge-pr', '12')
+        before_control = self.control(card).read_bytes()
+        for label, overrides in unsafe:
+            with self.subTest(phase='resume', case=label):
+                host.readback(host.current_item(self.COMMAND, item=f'bad-resume-{label}', **overrides))
+                self.assert_waiting(self.cli(*resume_args), 'traced to a person')
+                self.assertEqual(self.control(card).read_bytes(), before_control)
+        host.readback(host.current_item(self.COMMAND, source='mobile', item='mobile-resume-item'))
+        resumed = self.cli(*resume_args)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        origin = json.loads(self.control(card).read_text())['events'][-1]['source']['origin']
+        self.assertEqual((origin['origin'], origin['thread'], origin['item']),
+                         ('mobile', self.THREAD, 'mobile-resume-item'))
+
+        # Explicit null optional fields (when serialized as JSON null) also pass on current schema.
+        card_null = support.run_card(self.root / 'null-optional/autopilot.md', phase='pr', confirmed='no',
+                                     session=self.THREAD, mode='full',
+                                     **{'dispatch-effort': 'medium', 'review-effort': 'medium'})
+        null_words = self.request_text(self.confirm(card_null, '--confirmed-by', 'human'), 'Confirm this card')
+        host.readback(host.current_item(null_words, source='web', item='null-optional-confirm',
+                                        sourceThreadId=None, senderThreadId=None,
+                                        textTruncated=None, visibility=None))
+        null_confirmed = self.confirm(card_null, '--confirmed-by', 'human')
+        self.assertEqual(null_confirmed.returncode, 0, null_confirmed.stderr)
+        self.assertIn('confirmation-item: null-optional-confirm\n', card_null.read_text())
+        os.utime(card_null, (1, 1))
+        host.readback(host.current_item('autopilot --take-over', source='web', item='null-optional-takeover',
+                                        sourceThreadId=None, senderThreadId=None,
+                                        textTruncated=None, visibility=None))
+        null_taken = self.cli('autopilot_card.py', 'take-over', card_null)
+        self.assertEqual(null_taken.returncode, 0, null_taken.stderr)
+        self.assertIn('take-over-item: null-optional-takeover\n', card_null.read_text())
+
 
 if __name__ == '__main__':
     unittest.main()
