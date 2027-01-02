@@ -40,7 +40,7 @@ execution evidence instead of treating a hard-coded model as a routed choice.
 ## Profiles, ambient transports and thinking
 
 The routing profile is selected as [launch](launch.md) says.
-Profile lookup is by agent and worker runtime, not caller. Consume selection options
+Profile lookup is by agent or job, not caller. Consume selection options
 before forwarding phase arguments to the scheduler or review target helper.
 When `HERDR_ENV=1` or inside an Orca session (`ORCA_TERMINAL_HANDLE` or
 `ORCA_AGENT_SESSION_ID`), also read that transport's environment guidance before

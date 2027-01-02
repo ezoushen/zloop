@@ -66,21 +66,21 @@ class ZloopGlossary(unittest.TestCase):
         terms = [term for term, _ in entries]
         required = {
             'Workstream', 'Ticket', 'Assignment', 'Attempt', 'Job', 'Agent',
-            'Builder', 'Reviewer', 'Verifier', 'Worker', 'Orchestrator', 'Host',
-            'Runtime', 'Executor', 'Route', 'Candidate', 'Pool', 'Profile',
+            'Builder', 'Researcher', 'Reviewer', 'Verifier', 'Worker', 'Orchestrator', 'Host',
+            'Runtime', 'Transport', 'Executor', 'Route', 'Candidate', 'Pool', 'Profile',
             'Router', 'Thinking', 'Effort', 'Effort level', 'Mandate', 'Ledger', 'Alignment',
-            'Run card', 'Run', 'Phase', 'Checkpoint', 'Decision family', 'Report',
-            'Evidence', 'Check tier', 'Full gate', 'E2E', 'Board', 'Tracker',
+            'Research Pack', 'Run card', 'Control record', 'Run', 'Phase', 'Checkpoint', 'Decision family', 'Report',
+            'Evidence', 'Acceptance criterion', 'Check tier', 'Full gate', 'E2E', 'Board', 'Tracker',
             'Slug', 'Panel', 'Allowance', 'Kind', 'Standard', 'ADR',
-            'Goal', 'Principle', 'Constraint', 'Decision', 'Hinge', 'Veto',
-            'Interview', 'Skill', 'Command', 'Session', 'Hook', 'Model',
+            'Goal', 'Human intent', 'Relay', 'Principle', 'Constraint', 'Decision', 'Hinge', 'Veto',
+            'Interview', 'Skill', 'Command', 'Session', 'Hook', 'Yield gate', 'Model',
             'Runtime binding', 'Executor type', 'Provider', 'Backend', 'Capacity',
             'Configuration scope', 'Calibration', 'Journal', 'Case', 'Review',
             'Finding', 'Repair', 'Review target', 'Base', 'Head', 'Worktree',
-            'Branch', 'PR', 'Project', 'Milestone', 'Issue', 'Focus', 'Depth',
-            'Scope', 'Comment policy', 'Standing directive', 'Stop condition',
-            'Autopilot', 'Autofix', 'Review layer',
-            'Reserved decision', 'Assumption', 'Escalation',
+            'Branch', 'PR', 'Approval path', 'Local delivery', 'Project', 'Milestone', 'Issue', 'Focus', 'Depth',
+            'Scope', 'Comment policy', 'Standing directive', 'Stop condition', 'Take-over',
+            'Autopilot', 'Autofix', 'Review layer', 'Review angle',
+            'Reserved decision', 'Grant', 'Assumption', 'Escalation',
         }
         self.assertFalse(required - set(terms), f'missing terms: {sorted(required - set(terms))}')
         self.assertEqual(len(terms), len({term.casefold() for term in terms}),
@@ -91,6 +91,24 @@ class ZloopGlossary(unittest.TestCase):
                 self.assertTrue(definition.strip(), 'the term needs a definition')
                 self.assertEqual(marker, '_Avoid_:', 'the term needs an Avoid list')
                 self.assertTrue(avoided.strip(), 'use none when there are no avoided words')
+
+    def test_routing_and_agent_definitions_match_current_architecture(self):
+        # Rule: Agent names all four built-in agents; Transport and Executor type name all four built-in transports
+        # (no retired skill/program executors); Profile is flat by agent or job rather than nested by worker runtime.
+        entries = dict(vocabulary())
+        agent = entries['Agent'].partition('_Avoid_:')[0]
+        for role in ('builder', 'researcher', 'reviewer', 'verifier'):
+            self.assertIn(role, agent)
+        transports = ('`subagent`', '`herdr`', '`t3`', '`orca`')
+        transport = entries['Transport'].partition('_Avoid_:')[0]
+        exec_type = entries['Executor type'].partition('_Avoid_:')[0]
+        for kind in transports:
+            self.assertIn(kind, transport)
+            self.assertIn(kind, exec_type)
+        self.assertNotIn('skill or program', exec_type)
+        profile = entries['Profile'].partition('_Avoid_:')[0]
+        self.assertIn('flat', profile)
+        self.assertNotIn('worker runtime', profile)
 
 
 class Glossary(unittest.TestCase):

@@ -11,9 +11,9 @@ Contents:
 
 The loop runs align, refine, dispatch, review and pr. [`/zloop:autopilot`](../autopilot/SKILL.md)
 runs it hands-off after alignment and run-card confirmation. Workstream artefacts live in
-`.scratch/<slug>/`. The principal answers **steering** questions (goal, principles,
+`.scratch/<slug>/`. The user answers **steering** questions (goal, principles,
 constraints) and **context** questions (what the machine cannot know). The agent decides
-the rest. Align and refine share one `ledger.md` for consequential choices the principal
+the rest. Align and refine share one `ledger.md` for consequential choices the user
 can veto. Each row records the number, decision, hinge and rejected alternatives.
 
 | Phase | Command | Owns | Writes | Hands on |
