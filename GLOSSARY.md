@@ -54,15 +54,19 @@ _Avoid_: none
 ## Intent and decisions
 
 **Goal**:
-The outcome the user wants a workstream or command to achieve.
+The outcome the user wants a workstream or command to achieve, or a measurable target maintained for the project.
 _Avoid_: none
 
 **Human intent**:
 A verified user decision for a specific pending action and scope.
 _Avoid_: none
 
+**Relay**:
+A bot or intermediary carrying a user's message to a gate, counting as theirs only once verified for the owner's account.
+_Avoid_: none
+
 **Principle**:
-A user-owned priority for choosing among ways to achieve the goal.
+A user-owned priority for a project or workstream that decides which side wins when options conflict.
 _Avoid_: none
 
 **Constraint**:
@@ -83,6 +87,10 @@ _Avoid_: none
 
 **Alignment**:
 The agreed WHAT, WHY and HOW of a workstream, grounded in its mandate and ledger.
+_Avoid_: none
+
+**Research Pack**:
+A cited record of primary-source facts, consumer coverage, gaps and readiness required before direction or refinement.
 _Avoid_: none
 
 **Decision**:
@@ -109,6 +117,10 @@ _Avoid_: none
 A decision that is the user's to make: one the mandate reserves, an assumable one the mandate is silent on, or a grant-only one that changes what was agreed, cannot be undone or reaches outside the workstream.
 _Avoid_: none
 
+**Grant**:
+Explicit user authority for a bounded reserved action (re-confirmation, take-over, local delivery, merge or recovery) within its scope and expiry.
+_Avoid_: none
+
 **Assumption**:
 An agent's decision on an assumable reserved decision, recorded in the ledger with its hinge and open to veto.
 _Avoid_: none
@@ -122,7 +134,11 @@ The hands-off workstream command, without further questions: an interview (skipp
 _Avoid_: none
 
 **Run card**:
-An autopilot run's agreement, user-confirmed or by rule (direct or assume path): scope, stop, reserved actions.
+An autopilot run's agreement, user-confirmed or by rule (direct or assume path): scope, stop, reserved actions and any pre-authorized grants.
+_Avoid_: none
+
+**Control record**:
+The machine-owned authoritative state of a managed autopilot run, from which its run card view is projected.
 _Avoid_: none
 
 **Run**:
@@ -131,6 +147,10 @@ _Avoid_: none
 
 **Stop condition**:
 The agreed outcome or boundary at which an autopilot run ends or returns control under its run card.
+_Avoid_: none
+
+**Take-over**:
+Transferring or resuming ownership of an active, paused or ended autopilot run or workstream from this session.
 _Avoid_: none
 
 **Phase**:
@@ -164,11 +184,15 @@ _Avoid_: none
 ## People and execution
 
 **Agent**:
-A role definition supplying permissions and principles shared by its jobs; builder, reviewer and verifier are agents.
+A role definition supplying permissions and principles shared by its jobs; builder, researcher, reviewer and verifier are agents.
 _Avoid_: none
 
 **Builder**:
 The agent that implements, tests and documents within an assigned job.
+_Avoid_: none
+
+**Researcher**:
+The read-only agent that gathers primary-source evidence for a bounded question without changing the subject.
 _Avoid_: none
 
 **Reviewer**:
@@ -227,6 +251,10 @@ _Avoid_: none
 A host event handler that supplies context or enforces a workflow rule at a session or tool boundary.
 _Avoid_: none
 
+**Yield gate**:
+The stop-boundary check keeping an orchestrator session alive while a worker could finish unseen or a card requirement stays open.
+_Avoid_: none
+
 **Worktree**:
 An isolated checkout for a worker or workstream, so its changes are checked and integrated separately.
 _Avoid_: none
@@ -247,6 +275,10 @@ _Avoid_: none
 
 **Evidence**:
 Retained observations and artifacts tied to the inputs checked, supporting a report's claims.
+_Avoid_: none
+
+**Acceptance criterion**:
+A verifiable outcome a workstream or ticket must satisfy, judged by an independent reviewer from observed evidence.
 _Avoid_: none
 
 **Check tier**:
@@ -272,6 +304,10 @@ _Avoid_: none
 
 **Review layer**:
 One of the ordered levels a review assesses: direction (why, what, how), scope, then implementation; an unresolved decision pauses only the review that depends on it.
+_Avoid_: none
+
+**Review angle**:
+One of the six fixed perspectives at `xhigh` and `max`: Standards, Spec, Security, Testability, Integrity and Maintainability.
 _Avoid_: none
 
 **Autofix**:
@@ -320,4 +356,12 @@ _Avoid_: none
 
 **PR**:
 A pull request presenting a workstream's changes for review and integration after required evidence is current.
+_Avoid_: none
+
+**Approval path**:
+A repository's branch rules, required checks and review requirements governing how a PR may merge.
+_Avoid_: none
+
+**Local delivery**:
+Completing a workstream on its local branch without a PR when no PR host exists or a confirmed run card selects it.
 _Avoid_: none

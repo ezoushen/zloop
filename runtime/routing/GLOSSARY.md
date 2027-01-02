@@ -1,28 +1,32 @@
 # Routing
 
-How a worker's executor, model and thinking are chosen and configured. The workflow's own
+How a worker's transport, executor, model and thinking are chosen and configured. The workflow's own
 terms are in the [root glossary](../../GLOSSARY.md).
 
 ## Language
 
 **Model**:
-A cataloged reasoning model with task-fit information and bindings to supported worker runtimes.
+A cataloged reasoning model with task-fit information, optional roles and bindings to worker runtimes or T3 providers.
 _Avoid_: none
 
 **Runtime binding**:
-A model's registered identity and thinking policy within one worker runtime.
+A model's registered identity and thinking policy for one worker runtime or direct T3 provider.
+_Avoid_: none
+
+**Transport**:
+A built-in worker launch mechanism (`subagent`, `herdr` or `t3`) that starts, waits for, collects and retires a worker.
 _Avoid_: none
 
 **Executor**:
-The mechanism that launches, communicates with and collects a worker through a selected route.
+The resolved launch mechanism (`native` or a transport) that carries a worker through a selected route.
 _Avoid_: none
 
 **Executor type**:
-A reusable launch mechanism definition referenced by executors, such as a native sub-agent, skill or program.
+The kind of transport a resolved route uses: `subagent`, `herdr` or `t3`.
 _Avoid_: none
 
 **Route**:
-A reachable launch path from the caller's context to a worker runtime through an executor.
+A reachable launch path from the caller's context to a worker runtime or T3 provider through a transport.
 _Avoid_: none
 
 **Linked environment**:
@@ -42,7 +46,7 @@ The selection policy that chooses a candidate and optional thinking setting from
 _Avoid_: none
 
 **Profile**:
-A named set of candidate and thinking overrides by agent or job and worker runtime, within existing pools and routes.
+A named set of flat candidate and thinking overrides by agent or job, within existing pools and routes.
 _Avoid_: none
 
 **Thinking**:
